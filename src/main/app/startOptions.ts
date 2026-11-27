@@ -5,6 +5,7 @@ import type { AttentionService } from '../attention'
 import { chooseClaudeLaunch } from './claudeLaunch'
 import { OPENCODE_PLUGIN_ENV_VAR, applyConfigPatch, opencodeSupportsStandalone } from '../opencode'
 import { CURSOR_INSTALL_HINT, detectCursorCommand } from '../cursor/command'
+import { ensureCursorWorkspaceTrusted } from '../cursor/workspaceTrust'
 import { asCliCommand, commandOnPath } from './cliCommand'
 import { cliAgentById, cliLaunchArgs, type CliAgentDef } from '../../shared/cliAgents'
 
@@ -184,6 +185,7 @@ export function buildCursorStartOptions(session: Session, attention: AttentionSe
   if (command === null) {
     throw new Error(`Cursor CLI not found. ${CURSOR_INSTALL_HINT}`)
   }
+  ensureCursorWorkspaceTrusted(session.cwd)
   const internalArgs = [
     '--yolo',
     '--trust',

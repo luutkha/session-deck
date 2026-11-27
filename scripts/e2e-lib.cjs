@@ -37,18 +37,24 @@ async function launchApp({ port, userData, exePath, extraArgs = [] } = {}) {
   const electron = path.join(ROOT, 'node_modules', 'electron', 'dist', 'electron.exe')
   // A stale app on this port would make the new run attach to the wrong window (and mix two suites' state).
   try {
-    await fetch(`http://127.0.0.1:${debugPort}/json`)
+    await fetch(`http://127.0.0.1:${debugPort}/json`, { signal: AbortSignal.timeout(3000) })
     throw new Error(`CDP port ${debugPort} is already in use: a previous e2e run is still holding it`)
   } catch (error) {
     if (String(error instanceof Error ? error.message : error).includes('already in use')) throw error
+    // A listener that accepts but never answers (timeout) also blocks the port: fail now instead of hanging for minutes.
+    if (error && error.name === 'TimeoutError') throw new Error(`CDP port ${debugPort} is held by a process that does not answer; use another port`)
   }
   const log = fs.openSync(path.join(dataDir, `app-${Date.now()}.log`), 'w')
   const args = exePath
     ? [`--remote-debugging-port=${debugPort}`, `--user-data-dir=${dataDir}`, ...extraArgs]
     : [ROOT, `--remote-debugging-port=${debugPort}`, `--user-data-dir=${dataDir}`, ...extraArgs]
   const app = spawn(exePath ?? electron, args, { stdio: ['ignore', log, log], cwd: exePath ? path.dirname(exePath) : ROOT })
-  const target = await waitFor(async () => (await (await fetch(`http://127.0.0.1:${debugPort}/json`)).json()).find((t) => t.type === 'page' && !t.url.startsWith('devtools')) ?? null, 30000)
-  if (!target) throw new Error('no CDP page target')
+  const target = await waitFor(async () => (await (await fetch(`http://127.0.0.1:${debugPort}/json`, { signal: AbortSignal.timeout(3000) })).json()).find((t) => t.type === 'page' && !t.url.startsWith('devtools')) ?? null, 30000)
+  if (!target) {
+    let tail = ''
+    try { tail = fs.readFileSync(path.join(dataDir, fs.readdirSync(dataDir).filter((f) => f.startsWith('app-')).sort().pop()), 'utf8').slice(-600) } catch { /* no log */ }
+    throw new Error('no CDP page target; app log tail: ' + tail)
+  }
   const ws = new WebSocket(target.webSocketDebuggerUrl)
   await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = () => reject(new Error('ws error')) })
   let counter = 0

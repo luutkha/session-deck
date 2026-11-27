@@ -1,4 +1,7 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { Session } from '../../shared/types'
 import type { AttentionService } from '../attention'
 import { CURSOR_INSTALL_HINT, resetCursorCommandCache, setCursorCommandRunnerForTests } from '../cursor/command'
@@ -19,7 +22,16 @@ function installed(names: Array<'cursor-agent' | 'agent'>): void {
   setCursorCommandRunnerForTests((command) => names.includes(command))
 }
 
+// The builder pre-trusts the folder in Cursor's config dir: keep that out of the real ~/.cursor.
+let configDir = ''
+beforeEach(() => {
+  configDir = mkdtempSync(join(tmpdir(), 'sd-cursor-start-'))
+  process.env.SESSIONDECK_CURSOR_CONFIG_DIR = configDir
+})
+
 afterEach(() => {
+  delete process.env.SESSIONDECK_CURSOR_CONFIG_DIR
+  rmSync(configDir, { recursive: true, force: true })
   setCursorCommandRunnerForTests(null)
   resetCursorCommandCache()
 })
