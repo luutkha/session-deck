@@ -22,7 +22,7 @@ async function main() {
   try {
     const proj = path.join(root, 'proj')
     fs.mkdirSync(proj)
-    app = await launchApp({ port: 9404 })
+    app = await launchApp({ port: 9494 })
     await sleep(1200)
     const js = (value) => JSON.stringify(value)
     const mk = (name) => app.evaluate(`window.api.createSession({ cwd: ${js(proj)}, name: ${js(name)}, agent: 'opencode' })`)

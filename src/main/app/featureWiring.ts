@@ -46,6 +46,8 @@ export interface FeatureWiring {
   onUsageLimit(id: Id): void
   /** A key, click or wheel in the window, or typing into a terminal. */
   onUserActivity(): void
+  /** Re-polls the Codex/Cursor/Kimi/Grok bars (manual refresh); never throws. */
+  refreshAgentUsage(): Promise<void>
   /** Reads the timeline file. Call before the hook server starts so no event lands on an empty state. */
   loadTimeline(): Promise<void>
   /** Reads the autopilot state and arms its reset timer. Call once the window exists so its alerts are seen. */
@@ -169,6 +171,7 @@ export function createFeatureWiring(deps: FeatureWiringDeps): FeatureWiring {
       autopilot.onUsageLimit(id)
     },
     onUserActivity: () => presence.noteInput(),
+    refreshAgentUsage: () => providerUsage.refreshNow(),
     loadTimeline: () => timeline.load(),
     startAutopilot: () => {
       autopilotReady = autopilot.load()

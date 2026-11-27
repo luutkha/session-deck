@@ -31,13 +31,14 @@ async function main() {
   fs.writeFileSync(path.join(bin, 'codex.cmd'), '@node "%~dp0fake.js" %*\r\n')
 
   const requests = []
+  let primaryPercent = 37
   const server = http.createServer((req, res) => {
     requests.push({ url: req.url, authorization: req.headers.authorization })
     const nowSec = Math.floor(Date.now() / 1000)
     res.setHeader('content-type', 'application/json')
     res.end(js({
       rate_limit: {
-        primary_window: { used_percent: 37, limit_window_seconds: 18000, reset_at: nowSec + 3600 },
+        primary_window: { used_percent: primaryPercent, limit_window_seconds: 18000, reset_at: nowSec + 3600 },
         secondary_window: { used_percent: 12, limit_window_seconds: 604800, reset_at: nowSec + 3 * 86400 }
       }
     }))
@@ -71,6 +72,17 @@ async function main() {
     await sleep(800)
     const bar = await ev(`document.querySelector('[data-account="codex"]')?.innerText ?? null`)
     t.check('the status bar shows the Codex group', typeof bar === 'string' && /37/.test(bar), js(bar))
+
+    // The manual Refresh button re-polls the agent bars too (it used to refresh Claude only).
+    primaryPercent = 64
+    const refreshResult = await ev('window.api.refreshUsage()')
+    const before = requests.length
+    const refreshed = await waitFor(async () => {
+      const u = await ev('window.api.getUsage()')
+      const c = (u.accounts ?? []).find((x) => x.provider === 'codex')
+      return c && c.fiveHour && c.fiveHour.usedPercentage === 64 ? c : null
+    }, 10000, 300)
+    t.check('the Refresh button re-polls the Codex bar (37% -> 64%)', !!refreshed, js({ refreshResult, requestsBefore: before, requestsAfter: requests.length }))
 
     // The Settings switch hides the bar at once and brings it back.
     await ev(`window.api.updateSettings({ quota: { showAgentUsage: false } })`)

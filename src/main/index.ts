@@ -14,7 +14,7 @@ import { createAttentionService } from './attention'
 import { createRuntimeRegistry } from './app/runtimeRegistry'
 import { createSessionController } from './app/sessionController'
 import { createSoundRelay } from './app/soundRelay'
-import { createUsageService, createUsageRefresher, readClaudeAccessToken, fetchOAuthUsage } from './usage'
+import { createUsageService, createUsageRefresher, type UsageRefresher, readClaudeAccessToken, fetchOAuthUsage } from './usage'
 import { registerIpcHandlers } from './app/ipcHandlers'
 import { createMainWindow, focusSessionInWindow, showMainWindow, CHANGES_DEFAULT_SIZE } from './app/window'
 import { createViewerWindowSet } from './app/viewerWindows'
@@ -557,6 +557,15 @@ if (!gotTheLock) {
       },
       onError
     })
+    // Manual refresh (button and Jarvis): Claude's answer, plus a re-poll of the agent bars (Codex, Cursor, Kimi, Grok).
+    const refreshAllUsage: UsageRefresher = {
+      refresh: async () => {
+        const agents = features.refreshAgentUsage().catch(() => undefined)
+        const result = await usageRefresher.refresh()
+        await agents
+        return result
+      }
+    }
 
     const conversationSearch = createConversationSearch({
       configDir: claudeConfigDir,
@@ -637,7 +646,7 @@ if (!gotTheLock) {
           removePreset: (id) => store.removePreset(id),
           clearAttention: (id) => attention.clear(id),
           markUnread: (id) => attention.markUnread(id),
-          refreshUsage: () => usageRefresher.refresh(),
+          refreshUsage: () => refreshAllUsage.refresh(),
           autopilot: {
             state: async () => features.autopilot.getState(),
             sleepIdle: async () => features.autopilot.sleepIdle(),
@@ -875,7 +884,7 @@ if (!gotTheLock) {
       attention,
       runtime,
       usage,
-      usageRefresher,
+      usageRefresher: refreshAllUsage,
       workers,
       promptQueue,
       conversationSearch,

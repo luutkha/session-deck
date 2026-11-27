@@ -34,6 +34,8 @@ export function wantedProviders(sessions: readonly Session[], enabled: boolean):
 
 export interface ProviderUsageWiring {
   readonly poller: ProviderUsagePoller
+  /** Manual refresh: polls every wanted provider now (a 429 deadline and a signed-out suspension still hold). */
+  refreshNow(): Promise<void>
   /** Stops polling and unsubscribes. */
   stop(): void
 }
@@ -73,6 +75,9 @@ export function wireProviderUsage(
   const unsubscribe = store.subscribe(apply)
   return {
     poller,
+    refreshNow: async () => {
+      await Promise.all([...wantedProviders(store.get().sessions, enabled())].map((provider) => poller.pollNow(provider)))
+    },
     stop: () => {
       unsubscribe()
       poller.stop()
