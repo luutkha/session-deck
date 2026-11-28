@@ -19,6 +19,11 @@ describe('extra agent CLI sessions', () => {
     expect(opts.internalArgs).toEqual(['--dangerously-bypass-approvals-and-sandbox'])
     expect(opts.claudeArgs).toEqual([])
   })
+  it('a reopened Codex session continues the last conversation (D100); an agent without continueArgs starts fresh', () => {
+    setCommandProbeForTests(() => true)
+    expect(buildStartOptions(session('codex'), true, attention).internalArgs).toEqual(['--dangerously-bypass-approvals-and-sandbox', 'resume', '--last'])
+    expect(buildStartOptions(session('goose'), true, attention).internalArgs).toEqual(buildStartOptions(session('goose'), false, attention).internalArgs)
+  })
   it('carry the agent yolo env (goose)', () => {
     setCommandProbeForTests(() => true)
     expect(buildStartOptions(session('goose'), false, attention).env).toMatchObject({ GOOSE_MODE: 'auto', WORKER: '1' })

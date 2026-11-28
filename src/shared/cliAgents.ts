@@ -8,6 +8,11 @@ export interface CliAgentDef {
   readonly yoloArgs: readonly string[]
   readonly yoloEnv: Readonly<Record<string, string>>
   readonly installHint: string
+  /**
+   * Arguments that continue the folder's most recent conversation (no session id needed), appended after the yolo
+   * arguments when a session is reopened or resumed (D100). Absent = the agent starts fresh.
+   */
+  readonly continueArgs?: readonly string[]
 }
 
 /**
@@ -23,6 +28,7 @@ export const CLI_AGENTS: readonly CliAgentDef[] = [
     args: [],
     yoloArgs: ['--dangerously-bypass-approvals-and-sandbox'],
     yoloEnv: {},
+    continueArgs: ['resume', '--last'],
     installHint: 'Install Codex: curl -fsSL https://chatgpt.com/codex/install.sh | sh'
   },
   {
@@ -420,6 +426,6 @@ export function isCliAgentId(id: unknown): id is string {
 }
 
 /** The full argv tail for a launch: fixed command arguments followed by the yolo arguments. */
-export function cliLaunchArgs(def: CliAgentDef): readonly string[] {
-  return [...def.args, ...def.yoloArgs]
+export function cliLaunchArgs(def: CliAgentDef, resume = false): readonly string[] {
+  return [...def.args, ...def.yoloArgs, ...(resume ? (def.continueArgs ?? []) : [])]
 }

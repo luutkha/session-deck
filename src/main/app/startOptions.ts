@@ -61,7 +61,7 @@ export function buildStartOptions(
 ): StartOptions {
   if (session.agent === 'shell') {
     const cli = cliAgentById(session.cliAgent)
-    return cli !== undefined ? buildCliAgentStartOptions(session, cli, attention) : buildShellStartOptions(session, attention, shell)
+    return cli !== undefined ? buildCliAgentStartOptions(session, cli, attention, everStarted) : buildShellStartOptions(session, attention, shell)
   }
   if (session.agent === 'opencode') {
     return buildOpencodeStartOptions(session, attention, extras.opencodeConfig)
@@ -108,16 +108,16 @@ export function buildShellStartOptions(
 
 /**
  * D92: one of the extra agent CLIs of the registry (shared/cliAgents.ts), started like a shell session: the agent's
- * command with its fixed arguments and its yolo arguments/env (copied from Orca). No hooks, no conversation id and no
- * resume: the session is a terminal (state shows "running"), and Jarvis can type into it and read its screen.
+ * command with its fixed arguments and its yolo arguments/env (copied from Orca). No hooks and no conversation id; an agent with `continueArgs` (Codex: `resume --last`, D100) continues the folder's last
+ * conversation when the session is reopened: the session is a terminal (state shows "running"), and Jarvis can type into it and read its screen.
  */
-export function buildCliAgentStartOptions(session: Session, cli: CliAgentDef, attention: AttentionService): StartOptions {
+export function buildCliAgentStartOptions(session: Session, cli: CliAgentDef, attention: AttentionService, resume = false): StartOptions {
   if (!commandOnPath(cli.command)) throw new Error(`${cli.label} CLI not found ("${cli.command}"). ${cli.installHint}`)
   return {
     sessionId: session.id,
     cwd: session.cwd,
     claudeArgs: [],
-    internalArgs: [...cliLaunchArgs(cli)],
+    internalArgs: [...cliLaunchArgs(cli, resume)],
     command: asCliCommand(cli.command),
     env: { ...attention.workerEnv(), ...cli.yoloEnv },
     cols: INITIAL_COLS,

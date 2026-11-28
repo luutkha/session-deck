@@ -39,6 +39,9 @@ describe('CLI agent registry', () => {
     for (const def of CLI_AGENTS) {
       expect(cliLaunchArgs(def), def.id).toEqual([...def.args, ...def.yoloArgs])
     }
+    expect(cliLaunchArgs(cliAgentById('codex')!, true)).toEqual(['--dangerously-bypass-approvals-and-sandbox', 'resume', '--last'])
+    expect(cliLaunchArgs(cliAgentById('codex')!)).toEqual(['--dangerously-bypass-approvals-and-sandbox'])
+    expect(cliLaunchArgs(cliAgentById('kiro')!, true)).toEqual(cliLaunchArgs(cliAgentById('kiro')!))
     expect(cliLaunchArgs(cliAgentById('kiro')!)).toEqual(['chat', '--tui', '--trust-all-tools'])
     expect(cliLaunchArgs(cliAgentById('goose')!)).toEqual([])
   })
