@@ -1,5 +1,5 @@
 // Office mode (D101): the Office screen's data hook. Loads the snapshot once, follows main's pushes and runs the
-// screen's five actions with ONE busy flag and ONE plain error message. No state is set after unmount.
+// screen's six actions with ONE busy flag and ONE plain error message. No state is set after unmount.
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { OfficeSettingsFile, OfficeSnapshot } from '../../shared/officeTypes'
@@ -13,6 +13,7 @@ export interface UseOfficeResult {
   readonly createDeveloper: (name: string, worktreeId: string | null) => Promise<void>
   readonly answerQuestion: (id: string, answer: string) => Promise<void>
   readonly saveSettings: (settings: OfficeSettingsFile) => Promise<void>
+  readonly submitTask: (title: string, description: string) => Promise<void>
 }
 
 /** A thrown value must always read as a sentence in the banner, even when it carried no message. */
@@ -96,6 +97,20 @@ export function useOffice(): UseOfficeResult {
       run(() => window.api.officeSetSettings(settings)),
     [run]
   )
+  const submitTask = useCallback(
+    (title: string, description: string): Promise<void> =>
+      run(() => window.api.officeSubmitTask(title, description)),
+    [run]
+  )
 
-  return { snapshot, error, busy, startAdvisors, createDeveloper, answerQuestion, saveSettings }
+  return {
+    snapshot,
+    error,
+    busy,
+    startAdvisors,
+    createDeveloper,
+    answerQuestion,
+    saveSettings,
+    submitTask
+  }
 }

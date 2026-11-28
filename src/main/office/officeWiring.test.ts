@@ -22,6 +22,8 @@ function session(partial: Partial<Session> & Pick<Session, 'id' | 'name'>): Sess
 
 interface SetupOptions {
   readonly sessions?: readonly Session[]
+  /** When set, the Tech Lead's send_prompt rejects with this message: the Office could not reach it. */
+  readonly failSendPrompt?: string
 }
 
 function setup(options: SetupOptions = {}) {
@@ -96,6 +98,7 @@ function setup(options: SetupOptions = {}) {
     getRuntime: (_id: string): RuntimeState | undefined => undefined,
     runJarvisTool: async (name, args) => {
       toolCalls.push({ name, args })
+      if (name === 'send_prompt' && options.failSendPrompt !== undefined) throw new Error(options.failSendPrompt)
       return 'the answer'
     },
     broadcast: () => {},
@@ -241,5 +244,57 @@ describe('createOfficeWiring', () => {
     await wiring.start()
     await wiring.stop()
     expect(stopped()).toBe(1)
+  })
+})
+
+describe('createOfficeWiring submitTask', () => {
+  const TASKS_PATH = join(USER_DATA, 'office', 'tasks.json')
+
+  interface StoredTask {
+    readonly id: string
+    readonly title: string
+    readonly description: string
+    readonly status: string
+    readonly notes: readonly string[]
+  }
+
+  function storedTasks(files: ReadonlyMap<string, string>): StoredTask[] {
+    const text = files.get(TASKS_PATH)
+    return text === undefined ? [] : (JSON.parse(text) as { tasks: StoredTask[] }).tasks
+  }
+
+  const techLead = session({ id: 'tl-1', name: 'Tech Lead', officeRole: 'techlead' })
+
+  it('stores the task in planning and sends the prompt to the Tech Lead', async () => {
+    const { wiring, files, toolCalls } = setup({ sessions: [techLead] })
+    await wiring.start()
+
+    const snapshot = await wiring.submitTask({ title: 'Add dark mode', description: 'Follow the operating system theme.' })
+
+    const [task] = storedTasks(files)
+    expect(task?.title).toBe('Add dark mode')
+    expect(task?.status).toBe('planning')
+    expect(task?.notes).toContain('Sent to the Tech Lead')
+    expect(snapshot.tasks.map((view) => view.id)).toContain(task?.id)
+
+    const sent = toolCalls.filter((call) => call.name === 'send_prompt')
+    expect(sent).toHaveLength(1)
+    expect(sent[0]?.args.session).toBe('tl-1')
+    expect(sent[0]?.args.when).toBe('auto')
+    expect(String(sent[0]?.args.text)).toContain('Add dark mode')
+  })
+
+  it('notes the failure and throws when the Tech Lead cannot be reached', async () => {
+    const { wiring, files } = setup({ sessions: [techLead], failSendPrompt: 'session is closed' })
+    await wiring.start()
+
+    await expect(wiring.submitTask({ title: 'Add dark mode', description: 'Follow the system theme.' })).rejects.toThrow(
+      /Could not send the task/
+    )
+
+    const [task] = storedTasks(files)
+    // The task stays planning: the Tech Lead never saw it, so it must not look delivered.
+    expect(task?.status).toBe('planning')
+    expect(task?.notes.some((note) => note === 'Could not reach the Tech Lead: session is closed')).toBe(true)
   })
 })

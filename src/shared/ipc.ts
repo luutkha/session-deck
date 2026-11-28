@@ -27,6 +27,7 @@ export const IPC = {
   officeStartAdvisors: 'office:startAdvisors', // () -> OfficeSnapshot: makes sure each adviser role has its ONE main session (D101)
   officeCreateDeveloper: 'office:createDeveloper', // (name, worktreeId | null) -> OfficeSnapshot: a new developer session, in a Code-mode worktree when given (D101)
   officeAnswerQuestion: 'office:answerQuestion', // (questionId, answer text <= 4000) -> OfficeSnapshot: the real person answers a Question hub entry (D101)
+  officeSubmitTask: 'office:submitTask', // (title <= 120, description <= 8000) -> OfficeSnapshot: the user sends a task to the team: stored as a task and handed to the Tech Lead, who consults BA, SA and DBA (D101)
   officeSetSettings: 'office:setSettings', // (OfficeSettingsFile) -> OfficeSnapshot: hub root, question hub file, model (D101)
   jarvisUiReply: 'jarvis:uiReply', // (commandId, ok boolean, text <= 20000): the window's answer to an evJarvisUi (D55)
   sessionRename: 'session:rename',
@@ -206,6 +207,7 @@ export interface Api {
   officeCreateDeveloper(name: string, worktreeId: string | null): Promise<OfficeSnapshot>
   officeAnswerQuestion(questionId: string, answer: string): Promise<OfficeSnapshot>
   officeSetSettings(settings: OfficeSettingsFile): Promise<OfficeSnapshot>
+  officeSubmitTask(title: string, description: string): Promise<OfficeSnapshot>
   onOfficeChanged(cb: (snapshot: OfficeSnapshot) => void): () => void
   /** D52: finds text in the saved Claude conversations of SessionDeck's sessions (read-only). */
   searchConversations(query: string): Promise<ConversationSearchResult>

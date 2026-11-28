@@ -1,12 +1,13 @@
-// Office mode (D101): the Office screen. Header (Start team), then Advisers, Developers, Tasks, Question hub and the
-// collapsible Office settings. Self-contained: the screen is not mounted yet; the props are just open-a-session and
-// the Code-mode worktrees a new developer can be put into.
+// Office mode (D101): the Office screen. Header (Start team), then the New task form, Advisers, Developers, Tasks,
+// Question hub and the collapsible Office settings. Self-contained: the screen is not mounted yet; the props are
+// just open-a-session and the Code-mode worktrees a new developer can be put into.
 
 import { useState, type ReactElement } from 'react'
 import { ChevronDown, Settings2, Users } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { OfficeAdvisors } from './OfficeAdvisors'
+import { OfficeNewTask } from './OfficeNewTask'
 import { OfficeQuestions } from './OfficeQuestions'
 import { OfficeSettingsForm } from './OfficeSettingsForm'
 import { OfficeTasks } from './OfficeTasks'
@@ -19,7 +20,8 @@ export interface OfficeViewProps {
 }
 
 export function OfficeView({ onOpenSession, worktrees }: OfficeViewProps): ReactElement {
-  const { snapshot, error, busy, startAdvisors, createDeveloper, answerQuestion, saveSettings } = useOffice()
+  const { snapshot, error, busy, startAdvisors, createDeveloper, answerQuestion, saveSettings, submitTask } =
+    useOffice()
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false)
 
   // "Team running" means every adviser already has its one main session; only then is Start team pointless.
@@ -69,6 +71,8 @@ export function OfficeView({ onOpenSession, worktrees }: OfficeViewProps): React
           <p className="px-4 py-6 text-[12px] text-muted-foreground">Loading the office...</p>
         ) : (
           <div className="flex flex-col gap-4 p-4">
+            <OfficeNewTask busy={busy} onSubmit={submitTask} />
+
             <OfficeAdvisors
               advisors={snapshot.advisors}
               developers={snapshot.developers}

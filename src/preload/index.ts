@@ -240,6 +240,10 @@ const api: Api = {
     return ipcRenderer.invoke(IPC.officeAnswerQuestion, questionId, answer)
   },
 
+  officeSubmitTask(title: string, description: string): Promise<OfficeSnapshot> {
+    return ipcRenderer.invoke(IPC.officeSubmitTask, title, description)
+  },
+
   officeSetSettings(settings: OfficeSettingsFile): Promise<OfficeSnapshot> {
     return ipcRenderer.invoke(IPC.officeSetSettings, settings)
   },

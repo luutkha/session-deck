@@ -1,5 +1,5 @@
 // Office mode (D101): pure renderer logic for the Office screen. The task board's columns and grouping, the header
-// counts, the session state tone, the two form validators and the "ago" labels. No React, no IO: all unit-tested.
+// counts, the session state tone, the three form validators and the "ago" labels. No React, no IO: all unit-tested.
 
 import type {
   OfficeQuestion,
@@ -176,6 +176,30 @@ export function validateSettingsForm(form: OfficeSettingsFile): string | null {
   }
   if (model.length > 0 && !MODEL_PATTERN.test(model)) {
     return 'The model name may use letters, digits and . _ : [ ] - only.'
+  }
+  return null
+}
+
+/** Longest accepted task title (main caps the IPC payload at the same 120 chars). */
+const TASK_TITLE_MAX = 120
+/** Longest accepted task description (main caps the IPC payload at the same 8000 chars). */
+const TASK_DESCRIPTION_MAX = 8000
+
+/**
+ * Null when the "New task" form can be sent. Both fields are measured trimmed: that is what main stores and hands to
+ * the Tech Lead, so a title of only blanks is not a task. The limits mirror main's, so a form that looks valid is
+ * never rejected after a few seconds of "Sending...".
+ */
+export function validateTaskForm(title: string, description: string): string | null {
+  const trimmedTitle = title.trim()
+  const trimmedDescription = description.trim()
+  if (trimmedTitle.length === 0) return 'Enter a task title.'
+  if (trimmedTitle.length > TASK_TITLE_MAX) {
+    return `Keep the title to ${String(TASK_TITLE_MAX)} characters or fewer.`
+  }
+  if (trimmedDescription.length === 0) return 'Describe what the team should build.'
+  if (trimmedDescription.length > TASK_DESCRIPTION_MAX) {
+    return `Keep the description to ${String(TASK_DESCRIPTION_MAX)} characters or fewer.`
   }
   return null
 }

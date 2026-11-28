@@ -14,11 +14,12 @@ import type { SessionController } from '../app/sessionController'
 import type { SessionStore } from '../store/SessionStore'
 import { clip } from '../jarvis/toolArgs'
 import { validateOfficeSettings } from './officeConfigFile'
-import type { OfficeTask, OfficeToolDeps, OfficeSessionsApi } from './officeContract'
+import type { OfficeTask, OfficeTaskStore, OfficeToolDeps, OfficeSessionsApi } from './officeContract'
 import { createKnowledgeHub } from './knowledgeHub'
 import { createOfficeMcpHost } from './officeMcpHost'
 import { createOfficeService } from './officeService'
 import { activeTaskIdFor, buildOfficeSnapshot, officeStateText } from './officeSnapshot'
+import { buildTechLeadTaskPrompt } from './officeTaskPrompt'
 import { createOfficeTasks } from './officeTasks'
 import { createOfficeTools } from './officeTools'
 import { createQuestionHub } from './questionHub'
@@ -51,7 +52,50 @@ export interface OfficeWiring {
   launchExtrasFor(session: Session): LaunchExtras
   registerIpc(): void
   snapshot(): Promise<OfficeSnapshot>
+  /** The real person sends a task to the Office team (IPC.officeSubmitTask); stored in 'planning', handed to the Tech Lead. */
+  submitTask(input: OfficeSubmitTaskInput): Promise<OfficeSnapshot>
   stop(): Promise<void>
+}
+
+export interface OfficeSubmitTaskInput {
+  readonly title: string
+  readonly description: string
+}
+
+/** What handing a task to the Tech Lead needs; injected so the body is testable without Electron or a real store. */
+export interface OfficeSubmitTaskDeps {
+  /** Starts (or revives) every adviser; the service reports its own failures, so this only has to resolve. */
+  readonly ensureAdvisors: () => Promise<unknown>
+  readonly tasks: Pick<OfficeTaskStore, 'create' | 'update'>
+  /** The Tech Lead's main session id, if one exists after the advisers were ensured. */
+  readonly findTechLead: () => string | undefined
+  readonly sendPrompt: (sessionId: string, text: string) => Promise<void>
+  readonly snapshot: () => Promise<OfficeSnapshot>
+}
+
+/**
+ * Stores the person's task and hands it to the Tech Lead.
+ *
+ * It stays 'planning' (the Tech Lead splits it itself; 'assigned' would mean a developer already owns it) and gets a
+ * note so the task log shows where it went. A failed send is not hidden: the task keeps a note saying so and the
+ * person gets an error, because a task the Tech Lead never saw must not look delivered.
+ */
+export async function submitTaskToTechLead(
+  deps: OfficeSubmitTaskDeps,
+  input: OfficeSubmitTaskInput
+): Promise<OfficeSnapshot> {
+  await deps.ensureAdvisors()
+  const task = await deps.tasks.create({ title: input.title, description: input.description })
+  const techLead = deps.findTechLead()
+  if (techLead === undefined) throw new Error('The Tech Lead session could not be started.')
+  await deps.tasks.update(task.id, { note: 'Sent to the Tech Lead' })
+  try {
+    await deps.sendPrompt(techLead, buildTechLeadTaskPrompt(task))
+  } catch (error) {
+    await deps.tasks.update(task.id, { note: `Could not reach the Tech Lead: ${errorMessage(error)}` })
+    throw new Error(`Could not send the task to the Tech Lead: ${errorMessage(error)}`)
+  }
+  return deps.snapshot()
 }
 
 export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<OfficeWiringIo> = {}): OfficeWiring {
@@ -223,6 +267,21 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     onError: (message) => deps.onError('office service', message)
   })
 
+  /** The one path for "send a task to the team": the IPC handler and OfficeWiring.submitTask both use it. */
+  const submitTask = (input: OfficeSubmitTaskInput): Promise<OfficeSnapshot> =>
+    submitTaskToTechLead(
+      {
+        ensureAdvisors: () => service.ensureAllAdvisors(),
+        tasks: officeTasks,
+        findTechLead: () => sessionsApi.findAdvisor('techlead')?.id,
+        sendPrompt: async (sessionId, text) => {
+          await deps.runJarvisTool('send_prompt', { session: sessionId, text, when: 'auto' })
+        },
+        snapshot: () => buildSnapshot()
+      },
+      input
+    )
+
   // ---- the tools the Office sessions call ------------------------------------------------------------------------
   const toolDeps: OfficeToolDeps = {
     tasks: officeTasks,
@@ -376,6 +435,19 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
               }
             }
           )
+          ipcMain.handle(
+            IPC.officeSubmitTask,
+            async (_event, rawTitle: unknown, rawDescription: unknown): Promise<OfficeSnapshot> => {
+              asked = true
+              try {
+                const title = assertNonEmptyString(rawTitle, 'task title', 120)
+                const description = assertNonEmptyString(rawDescription, 'task description', 8000)
+                return await submitTask({ title, description })
+              } catch (error) {
+                return fail(error)
+              }
+            }
+          )
           ipcMain.handle(IPC.officeSetSettings, async (_event, raw: unknown): Promise<OfficeSnapshot> => {
             asked = true
             try {
@@ -392,6 +464,12 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     snapshot(): Promise<OfficeSnapshot> {
       asked = true
       return buildSnapshot()
+    },
+
+    submitTask(input: OfficeSubmitTaskInput): Promise<OfficeSnapshot> {
+      // A submit is a change the person caused; mark asked so the task store's change push reaches the window.
+      asked = true
+      return submitTask(input)
     },
 
     async stop(): Promise<void> {

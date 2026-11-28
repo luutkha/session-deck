@@ -15,7 +15,8 @@ import {
   stateTone,
   taskCounts,
   validateDeveloperName,
-  validateSettingsForm
+  validateSettingsForm,
+  validateTaskForm
 } from './officeLogic'
 
 let taskCounter = 0
@@ -276,6 +277,37 @@ describe('validateSettingsForm', () => {
 
   it('validates the model trimmed', () => {
     expect(validateSettingsForm(makeSettings({ model: '  claude-opus-4-5  ' }))).toBeNull()
+  })
+})
+
+describe('validateTaskForm', () => {
+  it('accepts a normal title and description', () => {
+    expect(validateTaskForm('Add dark mode', 'Toggle the theme in settings.')).toBeNull()
+    expect(validateTaskForm('  Add dark mode  ', '  Details  ')).toBeNull()
+  })
+
+  it('rejects an empty or whitespace-only title first', () => {
+    expect(validateTaskForm('', 'Details')).not.toBeNull()
+    expect(validateTaskForm('   ', 'Details')).not.toBeNull()
+  })
+
+  it('rejects an empty or whitespace-only description', () => {
+    expect(validateTaskForm('Add dark mode', '')).not.toBeNull()
+    expect(validateTaskForm('Add dark mode', '   ')).not.toBeNull()
+  })
+
+  it('accepts a 120-char title and rejects 121', () => {
+    expect(validateTaskForm('a'.repeat(120), 'Details')).toBeNull()
+    expect(validateTaskForm('a'.repeat(121), 'Details')).not.toBeNull()
+  })
+
+  it('accepts an 8000-char description and rejects 8001', () => {
+    expect(validateTaskForm('Add dark mode', 'd'.repeat(8000))).toBeNull()
+    expect(validateTaskForm('Add dark mode', 'd'.repeat(8001))).not.toBeNull()
+  })
+
+  it('measures both fields trimmed', () => {
+    expect(validateTaskForm(`  ${'a'.repeat(120)}  `, `  ${'d'.repeat(8000)}  `)).toBeNull()
   })
 })
 

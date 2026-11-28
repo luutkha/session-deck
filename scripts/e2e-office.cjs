@@ -120,6 +120,30 @@ async function main() {
     const answered = snap.questions.find((q) => q.id === question.id)
     t.check('the answer is stored on the question', answered?.status === 'answered' && answered.answer === 'Use Stripe.')
 
+    // ---------- the real person sends a task through the form
+    const typeInto = async (selector, text) => {
+      await click(`document.querySelector(${js(selector)})`, selector)
+      await app.send('Input.insertText', { text })
+      await sleep(250)
+    }
+    await typeInto('[data-office-task-title]', 'Add dark mode')
+    await typeInto('[data-office-task-description]', 'A toggle in settings, remembered between runs.')
+    await click(`document.querySelector('[data-office-task-send]')`, 'Send to team')
+    const sent = await waitFor(async () => {
+      const state = await ev('window.api.officeState()')
+      return state.tasks.find((x) => x.title === 'Add dark mode') || null
+    }, 20000, 400)
+    t.check('the form stores the task (planning)', !!sent && sent.status === 'planning')
+    t.check('the task log says it went to the Tech Lead', !!sent && sent.notes.some((n) => /Tech Lead/.test(n)))
+    const leadSession = (await ev('window.api.getStore()')).data.sessions.find((x) => x.officeRole === 'techlead')
+    const typed = await waitFor(async () => {
+      const replay = await ev(`window.api.ptyReplay(${js(leadSession.id)})`)
+      return /New task from the user/.test(typeof replay === 'string' ? replay : replay.data || '') ? true : null
+    }, 20000, 500)
+    t.check('the Tech Lead session received the task prompt', !!typed)
+    const cleared = await waitFor(() => ev(`document.querySelector('[data-office-task-title]').value === ''`), 40000, 500)
+    t.check('the form clears after sending', cleared === true)
+
     // ---------- screenshot
     if (process.env.E2E_SHOT_DIR) {
       fs.mkdirSync(process.env.E2E_SHOT_DIR, { recursive: true })
