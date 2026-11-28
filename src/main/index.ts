@@ -48,6 +48,7 @@ import { claudeConfigDir } from './app/transcript'
 import { readdir, stat } from 'node:fs/promises'
 import { IPC } from '../shared/ipc'
 import { createJarvisWiring } from './jarvis/jarvisWiring'
+import { createOfficeWiring } from './office/officeWiring'
 import { renderScreenText } from './jarvis/screenText'
 import { errorMessage } from '../shared/guards'
 import { asChecklist, asPreset, assertNonEmptyString, assertStatusDef } from './app/ipcValidation'
@@ -516,8 +517,8 @@ if (!gotTheLock) {
       },
       userDataDir: userData,
       onUsageLimit: (id) => features.onUsageLimit(id),
-      // Only Jarvis gets extra arguments (D53); `jarvis` is created below, before any session can start.
-      launchExtras: (session) => jarvis.launchExtrasFor(session)
+      // Only Jarvis (D53) and the Office roles (D101) get extra arguments; both are created below, before any session can start.
+      launchExtras: (session) => (session.officeRole !== undefined ? office.launchExtrasFor(session) : jarvis.launchExtrasFor(session))
     })
 
     // Prompt queue (D47): the next queued prompt is typed in when a session's turn finishes.
@@ -728,6 +729,19 @@ if (!gotTheLock) {
       onError
     })
 
+    // D101: Office mode (a team of Claude sessions); it types into sessions through Jarvis's own tools.
+    const office = createOfficeWiring({
+      userDataDir: userData,
+      store,
+      controller,
+      getRuntime: (id) => runtime.get(id),
+      runJarvisTool: (name, args) => jarvis.runTool(name, args),
+      broadcast: sendToWindow,
+      notify: (title, body) => notifier.notifyApp(title, body),
+      onError,
+      appVersion: app.getVersion()
+    })
+
     // Code mode (D31): repos, worktrees, changes and diffs.
     // D60: an e2e run lists the pages it would open instead of opening a browser on the PC (inert when unset).
     const openedUrlsFile = process.env.SESSIONDECK_E2E_OPENED_URLS_FILE
@@ -771,7 +785,8 @@ if (!gotTheLock) {
       launchResume.loadSaved(),
       features.loadTimeline(),
       attention.start(),
-      jarvis.start().catch((error: unknown) => onError('jarvis start', error))
+      jarvis.start().catch((error: unknown) => onError('jarvis start', error)),
+      office.start().catch((error: unknown) => onError('office start', error))
     ])
     launchResume.startTracking()
     // Test seam: lets an end-to-end script reach the hook server of this run. Does nothing unless the variable is set.
@@ -928,6 +943,7 @@ if (!gotTheLock) {
     features.registerIpc()
     code.registerIpc()
     jarvis.registerIpc()
+    office.registerIpc()
     await autopilotLoaded
 
     // Tray icon and menu, close-to-tray (the window is hidden, sessions keep running). Never throws.
@@ -959,6 +975,7 @@ if (!gotTheLock) {
       workers.dispose()
       promptQueue.stop()
       await runShutdownStep('jarvis', () => jarvis.stop())
+      await runShutdownStep('office', () => office.stop())
       await runShutdownStep('timeline + autopilot', () => features.shutdown())
       await runShutdownStep('code mode', () => code.shutdown())
       await runShutdownStep('last active', () => lastActive.flush())
