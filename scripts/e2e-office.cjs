@@ -863,8 +863,68 @@ async function main() {
     // ---------- screenshot
     if (process.env.E2E_SHOT_DIR) {
       fs.mkdirSync(process.env.E2E_SHOT_DIR, { recursive: true })
-      const shot = await app.send('Page.captureScreenshot', { format: 'png' })
-      fs.writeFileSync(path.join(process.env.E2E_SHOT_DIR, 'office.png'), Buffer.from(shot.result.data, 'base64'))
+      const shotTo = async (name) => {
+        await sleep(600)
+        const shot = await app.send('Page.captureScreenshot', { format: 'png' })
+        fs.writeFileSync(path.join(process.env.E2E_SHOT_DIR, name), Buffer.from(shot.result.data, 'base64'))
+      }
+      const escape = async () => {
+        await app.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+        await app.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+        await sleep(400)
+      }
+      await shotTo('office.png')
+      // D104 screens: a plan waiting for approval (card + drawer), a hold with no question left, the error banner,
+      // the plan switch in Setup, the phone card with its links, and the phone page itself.
+      const shotWf = (await office()).settings.workflow
+      await ev(`window.api.officeSetSettings({ ...${JSON.stringify((await office()).settings)}, workflow: { ...${JSON.stringify(shotWf)}, approvePlan: true } })`)
+      await call(byRole.techlead, 'office_create_task', { title: 'Add CSV export to reports', description: 'Export the monthly report as CSV.' })
+      const planTask = await waitFor(() => taskByTitle('Add CSV export to reports'), 10000, 250)
+      await call(byRole.techlead, 'office_submit_plan', {
+        task_id: planTask.id,
+        plan: '## Approach\nReuse the report query and stream rows as CSV.\n\n## Sub-tasks\n1. `src/reports/csv.ts`: the serializer (DBA reviewed the query).\n2. `src/ui/ReportPage.tsx`: an Export button.\n\n## Risks\nLarge months: stream instead of building the whole file.'
+      })
+      await waitFor(async () => ((await taskByTitle('Add CSV export to reports'))?.plan?.status === 'waiting' ? true : null), 8000, 250)
+      await ev(`window.api.officeSetSettings({ ...${JSON.stringify((await office()).settings)}, remoteAnswers: { enabled: true, port: 1 } })`).catch(() => undefined)
+      await shotTo('v4-board.png')
+      await click(`document.querySelector('[data-office-task=${js(planTask.id)}]')`, 'plan task card')
+      await waitFor(() => ev(`document.querySelector('[data-office-task-drawer]') ? true : null`), 8000, 200)
+      await shotTo('v4-drawer-plan.png')
+      await escape()
+      await click(`document.querySelector('[data-office-task=${js(taskB.id)}]')`, 'task B card')
+      await waitFor(() => ev(`document.querySelector('[data-office-task-drawer]') ? true : null`), 8000, 200)
+      await shotTo('v4-drawer-timeline.png')
+      await escape()
+      await click(`document.querySelector('[data-office-tab="setup"]')`, 'Setup tab')
+      await shotTo('v4-setup.png')
+      await click(`document.querySelector('[data-office-tab="team"]')`, 'Team tab')
+      const freePort = await new Promise((resolve) => { const srv = net.createServer(); srv.listen(0, () => { const p = srv.address().port; srv.close(() => resolve(p)) }) })
+      await ev(`window.api.officeSetSettings({ ...${JSON.stringify((await office()).settings)}, remoteAnswers: { enabled: true, port: ${freePort} } })`)
+      await call(byRole.techlead, 'office_raise_question', {
+        task_id: planTask.id,
+        context: 'The DBA and the BA could not decide.',
+        questions: [
+          { text: 'Which separator should the CSV use?', kind: 'single', options: [{ id: 'comma', label: 'Comma' }, { id: 'semicolon', label: 'Semicolon', description: 'Excel in many European locales' }], recommended: 'comma' },
+          { text: 'Include the totals row?', kind: 'confirm', recommended: 'yes' }
+        ]
+      })
+      await click(`document.querySelector('[data-office-settings-toggle]')`, 'Settings toggle')
+      await waitFor(() => ev(`document.querySelector('[data-office-remote]') ? true : null`), 8000, 200)
+      await ev(`document.querySelector('[data-office-remote]').scrollIntoView({ block: 'center' })`)
+      await shotTo('v4-phone-card.png')
+      const phoneUrl = (await office()).remote.urls[0]
+      if (phoneUrl !== undefined) {
+        const local = phoneUrl.replace(/^http:\/\/[^:/]+/, 'http://127.0.0.1')
+        const edge = ['C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Microsoft/Edge/Application/msedge.exe'].find((p) => fs.existsSync(p))
+        if (edge !== undefined) {
+          try {
+            execFileSync(edge, ['--headless=new', '--disable-gpu', '--hide-scrollbars', '--window-size=420,900',
+              `--screenshot=${path.join(process.env.E2E_SHOT_DIR, 'v4-phone-page.png')}`, local], { timeout: 60000 })
+          } catch (error) {
+            console.error('phone page screenshot failed:', error.message)
+          }
+        }
+      }
     }
 
     // ---------- cleanup: the sessions this run made
