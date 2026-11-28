@@ -54,6 +54,7 @@ export function wireProviderUsage(
     now: () => Date.now(),
     setTimeout: (callback, ms) => setTimeout(callback, ms),
     clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+    status: (provider, status) => usage.setAgentStatus(provider, status),
     onError
   })
   let previous: ReadonlySet<PolledProvider> = new Set()

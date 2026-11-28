@@ -20,6 +20,13 @@ export interface ProviderUsagePollerDeps {
   readonly setTimeout: (cb: () => void, ms: number) => unknown
   readonly clearTimeout: (handle: unknown) => void
   readonly onError: (where: string, error: unknown) => void
+  /** Last outcome for the Settings explanation; null clears it (provider no longer polled). Optional. */
+  readonly status?: (provider: PolledProvider, status: ProviderPollStatus | null) => void
+}
+
+export interface ProviderPollStatus {
+  readonly kind: 'ok' | 'not-signed-in' | 'unauthorized' | 'rate-limited' | 'unavailable'
+  readonly retryAt: number | null
 }
 
 export interface ProviderUsagePoller {
@@ -124,7 +131,16 @@ export function createProviderUsagePoller(deps: ProviderUsagePollerDeps): Provid
   function applyUnavailable(provider: PolledProvider, st: ProviderState, gen: number): void {
     const delay = Math.min(UNAVAILABLE_BASE_MS * 2 ** st.failures, MAX_UNAVAILABLE_RETRY_MS)
     st.failures += 1
+    report(provider, { kind: 'unavailable', retryAt: deps.now() + delay })
     schedule(provider, st, gen, delay, 'unavailable')
+  }
+
+  function report(provider: PolledProvider, status: ProviderPollStatus | null): void {
+    try {
+      deps.status?.(provider, status)
+    } catch (error) {
+      deps.onError(`provider usage status ${provider}`, error)
+    }
   }
 
   function handleResult(provider: PolledProvider, st: ProviderState, gen: number, result: ProviderUsageResult): void {
@@ -133,6 +149,7 @@ export function createProviderUsagePoller(deps: ProviderUsagePollerDeps): Provid
         applyUnavailable(provider, st, gen)
         return
       }
+      report(provider, { kind: 'ok', retryAt: null })
       st.failures = 0
       schedule(provider, st, gen, POLL_INTERVAL_MS, 'interval')
       return
@@ -145,6 +162,7 @@ export function createProviderUsagePoller(deps: ProviderUsagePollerDeps): Provid
           applyUnavailable(provider, st, gen)
           return
         }
+        report(provider, { kind: 'not-signed-in', retryAt: null })
         st.failures = 0
         schedule(provider, st, gen, POLL_INTERVAL_MS, 'interval')
         return
@@ -154,6 +172,7 @@ export function createProviderUsagePoller(deps: ProviderUsagePollerDeps): Provid
           applyUnavailable(provider, st, gen)
           return
         }
+        report(provider, { kind: 'unauthorized', retryAt: null })
         st.suspended = true
         clearTimer(st)
         return
@@ -162,7 +181,9 @@ export function createProviderUsagePoller(deps: ProviderUsagePollerDeps): Provid
         const delay =
           typeof asked === 'number' && Number.isFinite(asked) && asked >= 0 ? asked : RATE_LIMIT_DEFAULT_RETRY_MS
         st.failures = 0
-        schedule(provider, st, gen, Math.min(delay, MAX_RATE_LIMIT_RETRY_MS), 'rate-limited')
+        const wait = Math.min(delay, MAX_RATE_LIMIT_RETRY_MS)
+        report(provider, { kind: 'rate-limited', retryAt: deps.now() + wait })
+        schedule(provider, st, gen, wait, 'rate-limited')
         return
       }
       case 'unavailable':
@@ -202,6 +223,7 @@ export function createProviderUsagePoller(deps: ProviderUsagePollerDeps): Provid
       if (next === st.wanted) continue
       st.wanted = next
       restart(st)
+      if (!next) report(provider, null)
       if (next) void runFetch(provider, st.generation)
     }
   }

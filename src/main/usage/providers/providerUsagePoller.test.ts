@@ -1,5 +1,9 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { createProviderUsagePoller, type ProviderUsagePoller } from './providerUsagePoller'
+import {
+  createProviderUsagePoller,
+  type ProviderPollStatus,
+  type ProviderUsagePoller
+} from './providerUsagePoller'
 import {
   MAX_RATE_LIMIT_RETRY_MS,
   MAX_UNAVAILABLE_RETRY_MS,
@@ -31,8 +35,9 @@ interface Harness {
   delays: number[]
   cleared: unknown[]
   ingests: { provider: PolledProvider; windows: ProviderWindows | null }[]
+  statuses: { provider: PolledProvider; status: ProviderPollStatus | null }[]
   errors: { where: string; error: unknown }[]
-  config: { ingestError: unknown | null }
+  config: { ingestError: unknown | null; statusError: unknown | null }
   flush(): Promise<void>
   advance(ms: number): Promise<void>
 }
@@ -44,8 +49,9 @@ function setup(): Harness {
   const delays: number[] = []
   const cleared: unknown[] = []
   const ingests: Harness['ingests'] = []
+  const statuses: Harness['statuses'] = []
   const errors: Harness['errors'] = []
-  const config: Harness['config'] = { ingestError: null }
+  const config: Harness['config'] = { ingestError: null, statusError: null }
   const results = new Map<PolledProvider, ResultFactory>()
   for (const provider of PROVIDERS) results.set(provider, () => ({ ok: true, windows: windows(1) }))
 
@@ -82,6 +88,10 @@ function setup(): Harness {
     },
     wanted: () => wanted,
     now: () => Date.now(),
+    status: (provider, status) => {
+      if (config.statusError !== null) throw config.statusError
+      statuses.push({ provider, status })
+    },
     setTimeout: (cb, ms) => {
       delays.push(ms)
       return setTimeout(cb, ms)
@@ -101,6 +111,7 @@ function setup(): Harness {
     delays,
     cleared,
     ingests,
+    statuses,
     errors,
     config,
     async flush(): Promise<void> {
@@ -394,5 +405,137 @@ describe('providerUsagePoller', () => {
     await h.poller.pollNow('codex')
     await h.flush()
     expect(h.calls).toHaveLength(1)
+  })
+})
+
+describe('providerUsagePoller status reporting', () => {
+  it('reports ok with no retry time after a good fetch', async () => {
+    const h = setup()
+    h.wanted.add('codex')
+    h.poller.refreshWanted()
+    await h.flush()
+    expect(h.statuses).toEqual([{ provider: 'codex', status: { kind: 'ok', retryAt: null } }])
+  })
+
+  it('reports not-signed-in with no retry time and keeps polling', async () => {
+    const h = setup()
+    h.results.set('cursor', () => ({ ok: false, reason: 'not-signed-in' }))
+    h.wanted.add('cursor')
+    h.poller.refreshWanted()
+    await h.flush()
+    expect(h.statuses).toEqual([{ provider: 'cursor', status: { kind: 'not-signed-in', retryAt: null } }])
+    await h.advance(POLL_INTERVAL_MS)
+    await h.flush()
+    expect(h.calls).toHaveLength(2)
+    expect(h.statuses.at(-1)?.status).toEqual({ kind: 'not-signed-in', retryAt: null })
+  })
+
+  it('reports unauthorized with no retry time and then goes quiet', async () => {
+    const h = setup()
+    h.results.set('kimi', () => ({ ok: false, reason: 'unauthorized' }))
+    h.wanted.add('kimi')
+    h.poller.refreshWanted()
+    await h.flush()
+    expect(h.statuses).toEqual([{ provider: 'kimi', status: { kind: 'unauthorized', retryAt: null } }])
+    await h.advance(POLL_INTERVAL_MS * 3)
+    await h.poller.pollNow('kimi')
+    await h.flush()
+    expect(h.calls).toHaveLength(1)
+    expect(h.statuses).toHaveLength(1)
+  })
+
+  it('reports rate-limited with the retry deadline the server asked for', async () => {
+    const h = setup()
+    h.results.set('grok', () => ({ ok: false, reason: 'rate-limited', retryAfterMs: 7_000 }))
+    h.wanted.add('grok')
+    const startedAt = Date.now()
+    h.poller.refreshWanted()
+    await h.flush()
+    expect(h.statuses).toEqual([
+      { provider: 'grok', status: { kind: 'rate-limited', retryAt: startedAt + 7_000 } }
+    ])
+  })
+
+  it('reports rate-limited with the ten-minute default and caps a hostile Retry-After at 24 hours', async () => {
+    const h = setup()
+    h.results.set('grok', () => ({ ok: false, reason: 'rate-limited' }))
+    h.wanted.add('grok')
+    const startedAt = Date.now()
+    h.poller.refreshWanted()
+    await h.flush()
+    expect(h.statuses.at(-1)?.status).toEqual({
+      kind: 'rate-limited',
+      retryAt: startedAt + RATE_LIMIT_DEFAULT_RETRY_MS
+    })
+
+    h.results.set('grok', () => ({ ok: false, reason: 'rate-limited', retryAfterMs: 48 * 60 * 60_000 }))
+    await h.advance(RATE_LIMIT_DEFAULT_RETRY_MS)
+    await h.flush()
+    const secondAt = Date.now()
+    expect(h.statuses.at(-1)?.status).toEqual({
+      kind: 'rate-limited',
+      retryAt: secondAt + MAX_RATE_LIMIT_RETRY_MS
+    })
+  })
+
+  it('reports unavailable with the backoff deadline, doubling on each consecutive failure', async () => {
+    const h = setup()
+    h.wanted.add('kimi')
+    h.poller.refreshWanted()
+    await h.flush()
+    expect(h.statuses.at(-1)?.status).toEqual({ kind: 'ok', retryAt: null })
+
+    h.results.set('kimi', () => ({ ok: false, reason: 'unavailable' }))
+    await h.advance(POLL_INTERVAL_MS)
+    await h.flush()
+    const firstAt = Date.now()
+    expect(h.statuses.at(-1)?.status).toEqual({ kind: 'unavailable', retryAt: firstAt + UNAVAILABLE_BASE_MS })
+
+    await h.advance(UNAVAILABLE_BASE_MS)
+    await h.flush()
+    const secondAt = Date.now()
+    expect(h.statuses.at(-1)?.status).toEqual({
+      kind: 'unavailable',
+      retryAt: secondAt + UNAVAILABLE_BASE_MS * 2
+    })
+  })
+
+  it('reports unavailable when the ingest throws', async () => {
+    const h = setup()
+    const boom = new Error('ingest failed')
+    h.config.ingestError = boom
+    h.wanted.add('codex')
+    const startedAt = Date.now()
+    h.poller.refreshWanted()
+    await h.flush()
+    expect(h.statuses).toEqual([
+      { provider: 'codex', status: { kind: 'unavailable', retryAt: startedAt + UNAVAILABLE_BASE_MS } }
+    ])
+  })
+
+  it('reports null when a provider leaves the wanted set', async () => {
+    const h = setup()
+    h.wanted.add('cursor')
+    h.poller.refreshWanted()
+    await h.flush()
+    expect(h.statuses.at(-1)?.status).toEqual({ kind: 'ok', retryAt: null })
+
+    h.wanted.delete('cursor')
+    h.poller.refreshWanted()
+    expect(h.statuses.at(-1)).toEqual({ provider: 'cursor', status: null })
+  })
+
+  it('a throwing status callback is logged and does not stop polling', async () => {
+    const h = setup()
+    const boom = new Error('status failed')
+    h.config.statusError = boom
+    h.wanted.add('codex')
+    h.poller.refreshWanted()
+    await h.flush()
+    expect(h.errors).toEqual([{ where: 'provider usage status codex', error: boom }])
+    expect(h.delays.at(-1)).toBe(POLL_INTERVAL_MS)
+    await h.advance(POLL_INTERVAL_MS)
+    await h.flush()
+    expect(h.calls).toHaveLength(2)
   })
 })

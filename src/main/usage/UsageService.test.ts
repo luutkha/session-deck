@@ -459,4 +459,124 @@ describe('UsageService', () => {
       expect(service.getState().accounts?.map((a) => a.provider)).toEqual(['claude', 'opencode-go'])
     })
   })
+
+  describe('agent status (the Settings explanation of each quota bar)', () => {
+    it('records a status stamped with the current time and emits once', () => {
+      service.setAgentStatus('codex', { kind: 'ok', retryAt: null })
+      expect(service.getState().agentStatus).toEqual([
+        { provider: 'codex', kind: 'ok', retryAt: null, updatedAt: 1000 }
+      ])
+      expect(service.getState().account).toBeNull()
+      expect(service.getState().accounts).toBeUndefined()
+      expect(service.getState().sessions).toEqual([])
+      expect(emitted).toHaveLength(1)
+    })
+
+    it('keeps a retry deadline and orders statuses by USAGE_PROVIDERS whichever order they arrive in', () => {
+      service.setAgentStatus('grok', { kind: 'rate-limited', retryAt: 60_000 })
+      service.setAgentStatus('kimi', { kind: 'unavailable', retryAt: 30_000 })
+      service.setAgentStatus('codex', { kind: 'ok', retryAt: null })
+      service.setAgentStatus('cursor', { kind: 'not-signed-in', retryAt: null })
+      const statuses = service.getState().agentStatus ?? []
+      expect(statuses.map((s) => s.provider)).toEqual([...POLLED])
+      expect(statuses[0]).toEqual({ provider: 'codex', kind: 'ok', retryAt: null, updatedAt: 1000 })
+      expect(statuses[3]).toEqual({ provider: 'grok', kind: 'rate-limited', retryAt: 60_000, updatedAt: 1000 })
+    })
+
+    it('an identical status neither emits nor replaces the entry or its time', () => {
+      service.setAgentStatus('codex', { kind: 'unauthorized', retryAt: null })
+      const beforeState = service.getState()
+      const beforeEntry = beforeState.agentStatus?.[0]
+      clock = 9000
+      service.setAgentStatus('codex', { kind: 'unauthorized', retryAt: null })
+      expect(emitted).toHaveLength(1)
+      expect(service.getState()).toBe(beforeState)
+      expect(service.getState().agentStatus?.[0]).toBe(beforeEntry)
+      expect(service.getState().agentStatus?.[0].updatedAt).toBe(1000)
+    })
+
+    it('emits and re-stamps when the kind or the retry deadline changes', () => {
+      service.setAgentStatus('codex', { kind: 'ok', retryAt: null })
+      clock = 2000
+      service.setAgentStatus('codex', { kind: 'rate-limited', retryAt: 5000 })
+      expect(emitted).toHaveLength(2)
+      expect(service.getState().agentStatus?.[0]).toEqual({
+        provider: 'codex',
+        kind: 'rate-limited',
+        retryAt: 5000,
+        updatedAt: 2000
+      })
+      clock = 3000
+      service.setAgentStatus('codex', { kind: 'rate-limited', retryAt: 6000 })
+      expect(emitted).toHaveLength(3)
+      expect(service.getState().agentStatus?.[0].retryAt).toBe(6000)
+      expect(service.getState().agentStatus?.[0].updatedAt).toBe(3000)
+    })
+
+    it('null removes that provider only; an absent one is a no-op; the last removal drops the list', () => {
+      service.setAgentStatus('codex', { kind: 'ok', retryAt: null })
+      service.setAgentStatus('kimi', { kind: 'unavailable', retryAt: 2000 })
+      clock = 2000
+      service.setAgentStatus('codex', null)
+      expect(service.getState().agentStatus?.map((s) => s.provider)).toEqual(['kimi'])
+      expect(emitted).toHaveLength(3)
+
+      service.setAgentStatus('codex', null)
+      expect(emitted).toHaveLength(3)
+
+      service.setAgentStatus('kimi', null)
+      expect(service.getState().agentStatus).toBeUndefined()
+      expect(service.getState().account).toBeNull()
+      expect(emitted).toHaveLength(4)
+    })
+
+    it('disabling agent usage clears every status at once and ignores statuses until re-enabled', () => {
+      service.setAgentStatus('codex', { kind: 'ok', retryAt: null })
+      service.setAgentStatus('cursor', { kind: 'not-signed-in', retryAt: null })
+      const before = emitted.length
+
+      service.setAgentUsageEnabled(false)
+      expect(emitted).toHaveLength(before + 1)
+      expect(service.getState().agentStatus).toBeUndefined()
+
+      service.setAgentStatus('codex', { kind: 'ok', retryAt: null })
+      service.setAgentStatus('cursor', null)
+      expect(emitted).toHaveLength(before + 1)
+      expect(service.getState().agentStatus).toBeUndefined()
+
+      service.setAgentUsageEnabled(true)
+      expect(emitted).toHaveLength(before + 1)
+      expect(service.getState().agentStatus).toBeUndefined()
+
+      service.setAgentStatus('codex', { kind: 'ok', retryAt: null })
+      expect(service.getState().agentStatus?.map((s) => s.provider)).toEqual(['codex'])
+      expect(emitted).toHaveLength(before + 2)
+    })
+
+    it('never changes the Claude account, the provider accounts or session entries', () => {
+      service.ingest('s1', { ...rateLimits(38, 34), cost: { total_cost_usd: 0.5 } })
+      service.ingest('s1', goPayload(7, 3, 1))
+      service.ingestProviderAccount('grok', providerWindows(1, 2, 3))
+      const claude = service.getState().account
+      const accounts = service.getState().accounts
+      const sessions = service.getState().sessions
+
+      service.setAgentStatus('grok', { kind: 'rate-limited', retryAt: 9000 })
+      expect(service.getState().account).toBe(claude)
+      expect(service.getState().accounts).toBe(accounts)
+      expect(service.getState().sessions).toBe(sessions)
+
+      service.setAgentStatus('grok', null)
+      expect(service.getState().account).toBe(claude)
+      expect(service.getState().accounts).toBe(accounts)
+      expect(service.getState().sessions).toBe(sessions)
+    })
+
+    it('a status-only change names no session in onChange', () => {
+      const changes: (string | undefined)[] = []
+      service.onChange((_state, sessionId) => changes.push(sessionId))
+      service.setAgentStatus('kimi', { kind: 'ok', retryAt: null })
+      expect(changes).toEqual([undefined])
+    })
+  })
 })

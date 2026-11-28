@@ -73,6 +73,10 @@ async function main() {
     const bar = await ev(`document.querySelector('[data-account="codex"]')?.innerText ?? null`)
     t.check('the status bar shows the Codex group', typeof bar === 'string' && /37/.test(bar), js(bar))
 
+    const status = async () => ((await ev('window.api.getUsage()')).agentStatus ?? []).find((x) => x.provider === 'codex') ?? null
+    const okStatus = await status()
+    t.check('Settings can explain the bar: Codex status is "ok"', !!okStatus && okStatus.kind === 'ok' && okStatus.retryAt === null, js(okStatus))
+
     // The manual Refresh button re-polls the agent bars too (it used to refresh Claude only).
     primaryPercent = 64
     const refreshResult = await ev('window.api.refreshUsage()')
@@ -96,6 +100,7 @@ async function main() {
     await ev(`window.api.closeSession(${js(made.id)})`)
     const gone = await waitFor(async () => (!(await accounts()).includes('codex') ? true : null), 15000, 400)
     t.check('closing the last Codex session removes the bar', !!gone, js(await accounts()))
+    t.check('and its status entry', (await status()) === null, js(await status()))
   } catch (error) {
     t.check('run completed without exception', false, String((error && error.stack) || error))
   } finally {

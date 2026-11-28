@@ -1,4 +1,4 @@
-import type { AccountUsage, SessionUsage, UsageProvider, UsageState, UsageWindow } from '../../shared/types'
+import type { AccountUsage, AgentUsageStatus, AgentUsageStatusKind, SessionUsage, UsageProvider, UsageState, UsageWindow } from '../../shared/types'
 import { USAGE_PROVIDERS } from '../../shared/types'
 import { parseStatusLine, type ParsedAccountWindows } from './statusLineParser'
 import type { PolledProvider, ProviderWindows } from './providers/providerUsageTypes'
@@ -30,6 +30,8 @@ export interface UsageService {
    * later ingests; enabling waits for the next ingest. Claude and OpenCode Go are never affected.
    */
   setAgentUsageEnabled(enabled: boolean): void
+  /** Records (or clears, with null) the last poll outcome of one polled provider, for Settings. Ignored while disabled. */
+  setAgentStatus(provider: PolledProvider, status: { readonly kind: AgentUsageStatusKind; readonly retryAt: number | null } | null): void
   /** Drops a session's entry (e.g. when the session is removed). */
   forget(sessionId: string): void
   getState(): UsageState
@@ -103,6 +105,7 @@ export function createUsageService(deps: UsageServiceDeps = {}): UsageService {
   let claude: AccountUsage | null = null
   let opencodeGo: AccountUsage | null = null
   const providerAccounts = new Map<PolledProvider, AccountUsage>()
+  const agentStatuses = new Map<PolledProvider, AgentUsageStatus>()
   let goEnabled = true
   let agentUsageEnabled = true
   const subscribers = new Set<(state: UsageState, sessionId?: string) => void>()
@@ -121,6 +124,12 @@ export function createUsageService(deps: UsageServiceDeps = {}): UsageService {
     return list.length === 0 ? undefined : list
   }
 
+  function sameStatuses(a: readonly AgentUsageStatus[] | undefined, b: readonly AgentUsageStatus[] | undefined): boolean {
+    if (a === b) return true
+    if (a === undefined || b === undefined || a.length !== b.length) return false
+    return a.every((entry, index) => entry === b[index])
+  }
+
   /** Element-wise identity: entries are only replaced when their windows change. */
   function sameAccounts(a: readonly AccountUsage[] | undefined, b: readonly AccountUsage[] | undefined): boolean {
     if (a === b) return true
@@ -128,13 +137,28 @@ export function createUsageService(deps: UsageServiceDeps = {}): UsageService {
     return a.every((entry, index) => entry === b[index])
   }
 
+  function displayStatuses(): readonly AgentUsageStatus[] | undefined {
+    const list = USAGE_PROVIDERS.flatMap((provider) => {
+      const status = provider === 'claude' || provider === 'opencode-go' ? undefined : agentStatuses.get(provider)
+      return status === undefined ? [] : [status]
+    })
+    return list.length === 0 ? undefined : list
+  }
+
   function commit(sessions: readonly SessionUsage[], changedSessionId?: string): void {
     const candidate = displayAccounts()
     const accounts = sameAccounts(candidate, state.accounts) ? state.accounts : candidate
-    if (claude === state.account && accounts === state.accounts && sessions === state.sessions) return
+    const statusCandidate = displayStatuses()
+    const statuses = sameStatuses(statusCandidate, state.agentStatus) ? state.agentStatus : statusCandidate
+    if (claude === state.account && accounts === state.accounts && statuses === state.agentStatus && sessions === state.sessions) return
     // Only a new session list means a session entry changed; account-only updates name no session.
     const changed = sessions !== state.sessions ? changedSessionId : undefined
-    state = accounts === undefined ? { account: claude, sessions } : { account: claude, accounts, sessions }
+    state = {
+      account: claude,
+      ...(accounts === undefined ? {} : { accounts }),
+      ...(statuses === undefined ? {} : { agentStatus: statuses }),
+      sessions
+    }
     for (const callback of subscribers) {
       callback(state, changed)
     }
@@ -196,11 +220,24 @@ export function createUsageService(deps: UsageServiceDeps = {}): UsageService {
     setAgentUsageEnabled(enabled: boolean): void {
       if (enabled === agentUsageEnabled) return
       agentUsageEnabled = enabled
-      if (!enabled && providerAccounts.size > 0) {
+      if (!enabled && (providerAccounts.size > 0 || agentStatuses.size > 0)) {
         // One commit for all four bars; Claude and Go keep their entries and the Go switch stays independent.
         providerAccounts.clear()
+        agentStatuses.clear()
         commit(state.sessions)
       }
+    },
+
+    setAgentStatus(provider, status): void {
+      if (!agentUsageEnabled) return
+      const previous = agentStatuses.get(provider)
+      if (status === null) {
+        if (agentStatuses.delete(provider)) commit(state.sessions)
+        return
+      }
+      if (previous !== undefined && previous.kind === status.kind && previous.retryAt === status.retryAt) return
+      agentStatuses.set(provider, { provider, kind: status.kind, retryAt: status.retryAt, updatedAt: now() })
+      commit(state.sessions)
     },
 
     forget(sessionId: string): void {

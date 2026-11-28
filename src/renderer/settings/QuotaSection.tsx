@@ -1,10 +1,12 @@
 import { useEffect, useState, type ReactElement } from 'react'
 import type {
+  AgentUsageStatus,
   AppSettings,
   QuotaCriticalAction,
   QuotaResetAction,
   QuotaSettings,
-  SettingsPatch
+  SettingsPatch,
+  UsageState
 } from '../../shared/types'
 import type { SessionActions } from '../state/useSessionStore'
 import { Input } from '@/components/ui/input'
@@ -13,6 +15,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Separator } from '@/components/ui/separator'
 import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/utils'
+import { agentStatusLines } from './agentStatusLogic'
 import {
   QUOTA_CRITICAL_MAX,
   QUOTA_CRITICAL_MIN,
@@ -128,6 +131,32 @@ export function QuotaSection({ settings, actions }: QuotaSectionProps): ReactEle
   const [warnText, setWarnText] = useState<string>(String(quota.warnAtPercent))
   const [criticalText, setCriticalText] = useState<string>(String(quota.criticalAtPercent))
   const [error, setError] = useState<string | null>(null)
+  const [agentStatus, setAgentStatus] = useState<readonly AgentUsageStatus[]>([])
+  const [nowMs, setNowMs] = useState<number>((): number => Date.now())
+
+  useEffect((): (() => void) => {
+    let active = true
+    const apply = (state: UsageState): void => {
+      if (active) setAgentStatus(state.agentStatus ?? [])
+    }
+    const unsubscribe = window.api.onUsage(apply)
+    void window.api
+      .getUsage()
+      .then(apply)
+      .catch((): void => {
+        // The list is a hint only; a failed read leaves it empty.
+      })
+    return (): void => {
+      active = false
+      unsubscribe()
+    }
+  }, [])
+
+  // Keep the "trying again in ..." text counting down.
+  useEffect((): (() => void) => {
+    const timer = window.setInterval((): void => setNowMs(Date.now()), 30_000)
+    return (): void => window.clearInterval(timer)
+  }, [])
 
   useEffect((): void => {
     setWarnText(String(quota.warnAtPercent))
@@ -135,6 +164,7 @@ export function QuotaSection({ settings, actions }: QuotaSectionProps): ReactEle
   }, [quota.warnAtPercent, quota.criticalAtPercent])
 
   const validation = validateQuotaThresholds(Number(warnText), Number(criticalText))
+  const agentLines = agentStatusLines(agentStatus, nowMs)
 
   async function applyPatch(patch: SettingsPatch): Promise<void> {
     setError(null)
@@ -288,6 +318,14 @@ export function QuotaSection({ settings, actions }: QuotaSectionProps): ReactEle
         computer and asks its provider for your plan allowance (read-only). The token is never stored or logged;
         without a sign-in no bar appears.
       </p>
+
+      {agentLines.length > 0 ? (
+        <ul data-testid="quota-agent-status" className="text-xs text-muted-foreground space-y-0.5">
+          {agentLines.map((line) => (
+            <li key={line.provider}>{line.text}</li>
+          ))}
+        </ul>
+      ) : null}
 
       {error !== null ? (
         <p role="alert" className="text-xs text-destructive">

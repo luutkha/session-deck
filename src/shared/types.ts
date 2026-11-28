@@ -594,11 +594,24 @@ export interface SessionUsage {
   readonly updatedAt: number
 }
 
+/** Why an agent's quota bar is (not) showing (Settings > Quota): the last poll's outcome. */
+export type AgentUsageStatusKind = 'ok' | 'not-signed-in' | 'unauthorized' | 'rate-limited' | 'unavailable'
+
+export interface AgentUsageStatus {
+  readonly provider: UsageProvider
+  readonly kind: AgentUsageStatusKind
+  /** When the next try is due (rate limit or backoff), epoch ms; null when not waiting for a retry. */
+  readonly retryAt: number | null
+  readonly updatedAt: number
+}
+
 export interface UsageState {
   /** The Claude account. Quota autopilot/toasts read exactly this (D30 stays Claude-only). */
   readonly account: AccountUsage | null
   /** Every provider with data, Claude first, for display only. Absent = legacy single account. */
   readonly accounts?: readonly AccountUsage[]
+  /** Last poll outcome of Codex, Cursor, Kimi and Grok while a session of that agent is open. Absent = none polled. */
+  readonly agentStatus?: readonly AgentUsageStatus[]
   readonly sessions: readonly SessionUsage[]
 }
 
