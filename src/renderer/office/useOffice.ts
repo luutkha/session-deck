@@ -27,6 +27,12 @@ export interface UseOfficeResult {
   readonly saveSettings: (settings: OfficeSettingsFile) => Promise<void>
   readonly submitTask: (title: string, description: string, repoId: string | null) => Promise<void>
   readonly taskAction: (taskId: string, action: OfficeTaskAction) => Promise<void>
+  /** D104: asks the Tech Lead to change the waiting plan. */
+  readonly planFeedback: (taskId: string, text: string) => Promise<void>
+  /** D104: clears the Office error banner. */
+  readonly dismissErrors: () => Promise<void>
+  /** D104: opens the Changes window of a developer's worktree. */
+  readonly viewChanges: (worktreeId: string) => Promise<void>
   /** D102: loads a completion report's markdown (main marks it read). Rejects after setting the banner error. */
   readonly readReport: (taskId: string) => Promise<string>
   readonly setDeveloperConfig: (
@@ -135,6 +141,24 @@ export function useOffice(): UseOfficeResult {
       run(() => window.api.officeTaskAction(taskId, action)),
     [run]
   )
+  const planFeedback = useCallback(
+    (taskId: string, text: string): Promise<void> =>
+      run(() => window.api.officePlanFeedback(taskId, text)),
+    [run]
+  )
+  const dismissErrors = useCallback(
+    (): Promise<void> => run(() => window.api.officeDismissErrors()),
+    [run]
+  )
+  // Opening a window does not change the snapshot, so it only needs the banner on failure.
+  const viewChanges = useCallback(async (worktreeId: string): Promise<void> => {
+    try {
+      await window.api.detachChanges(worktreeId)
+      if (mounted.current) setError(null)
+    } catch (err: unknown) {
+      if (mounted.current) setError(plainError(err))
+    }
+  }, [])
   const setDeveloperConfig = useCallback(
     (sessionId: string, config: OfficeDeveloperConfig | null): Promise<void> =>
       run(() => window.api.officeSetDeveloperConfig(sessionId, config)),
@@ -177,6 +201,9 @@ export function useOffice(): UseOfficeResult {
     saveSettings,
     submitTask,
     taskAction,
+    planFeedback,
+    dismissErrors,
+    viewChanges,
     readReport,
     setDeveloperConfig,
     addRepo,

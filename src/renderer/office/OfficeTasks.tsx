@@ -1,11 +1,26 @@
 // Office mode (D101): the task board. Columns come from officeLogic.groupTasks (every column present, newest first);
 // cancelled tasks are hidden behind a toggle so the board stays readable. D102: every card has a right-click menu
 // (retry, nudge, open, report, cancel), an origin chip and a report icon. D103: the card also shows which advisers the
-// Tech Lead consulted and the Tester's verdict.
+// Tech Lead consulted and the Tester's verdict. D104: badges (blocked, plan waiting, landed, cost, a hold without
+// questions), the details drawer, landing and reopening, and the plan approval block.
 
-import { useMemo, useState, type ReactElement } from 'react'
-import { Bell, ExternalLink, FileText, ListChecks, RotateCcw, XCircle } from 'lucide-react'
+import { Fragment, useMemo, useState, type ReactElement } from 'react'
+import {
+  Bell,
+  ExternalLink,
+  FileText,
+  GitCompare,
+  GitMerge,
+  Info,
+  ListChecks,
+  RotateCcw,
+  Undo2,
+  Unlock,
+  XCircle,
+  type LucideIcon
+} from 'lucide-react'
 import type {
+  OfficeQuestion,
   OfficeSessionView,
   OfficeTaskAction,
   OfficeTaskStatus,
@@ -32,7 +47,22 @@ import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/utils'
 import { useSharedNow } from '../state/useClock'
-import { consultedLabel, formatAgo, groupTasks, taskCounts, taskMenuState, taskOwnerSession } from './officeLogic'
+import { OfficePlanBlock } from './OfficePlanBlock'
+import { OfficeTaskDrawer } from './OfficeTaskDrawer'
+import {
+  RELEASE_HOLD_CONFIRM,
+  consultedLabel,
+  formatAgo,
+  groupTasks,
+  landConfirmText,
+  taskBadges,
+  taskCounts,
+  taskMenuItems,
+  taskOwnerSession,
+  type OfficeTaskBadgeId,
+  type OfficeTaskBadgeTone,
+  type OfficeTaskMenuItemId
+} from './officeLogic'
 
 /** Refresh the relative labels on the same 30 s cadence as the rest of the app. */
 const NOW_REFRESH_MS = 30_000
@@ -50,6 +80,55 @@ const STATUS_LABELS: Readonly<Record<OfficeTaskStatus, string>> = {
   cancelled: 'Cancelled'
 }
 
+/** The class each badge tone paints with (the same tones the rest of the Office screen uses). */
+const BADGE_TONES: Readonly<Record<OfficeTaskBadgeTone, string>> = {
+  muted: 'border-border/60 text-muted-foreground/80',
+  amber: 'border-[var(--attn-permission)]/50 text-[var(--attn-permission)]',
+  done: 'border-[var(--attn-done)]/50 text-[var(--attn-done)]'
+}
+
+/** What a badge's click runs: releasing a hold always asks first. */
+const ACTIONABLE_BADGES: ReadonlySet<OfficeTaskBadgeId> = new Set<OfficeTaskBadgeId>(['hold'])
+
+const MENU_ICONS: Readonly<Record<OfficeTaskMenuItemId, LucideIcon>> = {
+  retry: RotateCcw,
+  nudge: Bell,
+  open: ExternalLink,
+  report: FileText,
+  details: Info,
+  changes: GitCompare,
+  land: GitMerge,
+  reopen: Undo2,
+  release: Unlock,
+  cancel: XCircle
+}
+
+/** The confirmation the board shows before it changes a branch or ends a hold. */
+type ConfirmAction = 'cancel' | 'land' | 'release'
+
+interface TaskConfirm {
+  readonly task: OfficeTaskView
+  readonly action: ConfirmAction
+}
+
+const CONFIRM_TITLES: Readonly<Record<ConfirmAction, string>> = {
+  cancel: 'Cancel this task?',
+  land: 'Merge into base?',
+  release: 'Release the hold?'
+}
+
+const CONFIRM_LABELS: Readonly<Record<ConfirmAction, string>> = {
+  cancel: 'Cancel task',
+  land: 'Merge into base',
+  release: 'Release hold'
+}
+
+const KEEP_LABELS: Readonly<Record<ConfirmAction, string>> = {
+  cancel: 'Keep task',
+  land: 'Keep the branch',
+  release: 'Keep the hold'
+}
+
 function clipNote(note: string): string {
   if (note.length <= NOTE_CLIP) return note
   return `${note.slice(0, NOTE_CLIP - 1)}…`
@@ -63,10 +142,14 @@ interface TaskCardProps {
   readonly ownerSessionId: string | undefined
   /** D103: adviser role -> title, for the consulted chip (absent = upper-cased role ids). */
   readonly advisorTitles: Readonly<Record<string, string>> | undefined
+  readonly busy: boolean
   readonly onTaskAction: (taskId: string, action: OfficeTaskAction) => void
   readonly onOpenSession: (sessionId: string) => void
   readonly onViewReport: (taskId: string) => void
-  readonly onAskCancel: (task: OfficeTaskView) => void
+  readonly onViewChanges: (worktreeId: string) => void
+  readonly onOpenDetails: (taskId: string) => void
+  readonly onPlanFeedback: (taskId: string, text: string) => Promise<void>
+  readonly onAskConfirm: (task: OfficeTaskView, action: ConfirmAction) => void
 }
 
 function TaskCard(props: TaskCardProps): ReactElement {
@@ -77,26 +160,75 @@ function TaskCard(props: TaskCardProps): ReactElement {
     parentTitle,
     ownerSessionId,
     advisorTitles,
+    busy,
     onTaskAction,
     onOpenSession,
     onViewReport,
-    onAskCancel
+    onViewChanges,
+    onOpenDetails,
+    onPlanFeedback,
+    onAskConfirm
   } = props
   const note = task.notes.at(-1)?.trim() ?? ''
-  const menu = taskMenuState(task)
+  const menuItems = taskMenuItems(task, ownerSessionId)
+  const badges = taskBadges(task)
   const onHold = task.status === 'pending-question'
   const reportUnread = task.report !== undefined && !task.report.read
   const consulted = consultedLabel(task.consulted, advisorTitles)
-  const retryLabel =
-    task.lastStep !== undefined ? `Retry: ${task.lastStep.label}` : 'Retry current step'
+  const planWaiting = task.plan?.status === 'waiting'
+
+  function runMenu(id: OfficeTaskMenuItemId): void {
+    switch (id) {
+      case 'retry':
+        onTaskAction(task.id, 'retry')
+        return
+      case 'nudge':
+        onTaskAction(task.id, 'nudge')
+        return
+      case 'open':
+        if (ownerSessionId !== undefined) onOpenSession(ownerSessionId)
+        return
+      case 'report':
+        onViewReport(task.id)
+        return
+      case 'details':
+        onOpenDetails(task.id)
+        return
+      case 'changes':
+        if (task.worktreeId !== undefined) onViewChanges(task.worktreeId)
+        return
+      case 'land':
+        onAskConfirm(task, 'land')
+        return
+      case 'reopen':
+        onTaskAction(task.id, 'reopen')
+        return
+      case 'release':
+        onAskConfirm(task, 'release')
+        return
+      case 'cancel':
+        onAskConfirm(task, 'cancel')
+    }
+  }
 
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>
         <li
           data-office-task={task.id}
+          role="button"
+          tabIndex={0}
+          aria-label={`Task details: ${task.title}`}
+          onClick={(): void => onOpenDetails(task.id)}
+          onKeyDown={(event): void => {
+            if (event.key !== 'Enter' && event.key !== ' ') return
+            // Why: the card holds its own buttons; Space on one of them must not also open the drawer.
+            if (event.target !== event.currentTarget) return
+            event.preventDefault()
+            onOpenDetails(task.id)
+          }}
           className={cn(
-            'flex flex-col gap-1 rounded-md border bg-background/60 px-2 py-1.5',
+            'flex cursor-pointer flex-col gap-1 rounded-md border bg-background/60 px-2 py-1.5 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
             onHold
               ? 'border-[var(--attn-permission)]/50 bg-[var(--attn-permission)]/5'
               : 'border-border/60'
@@ -145,6 +277,44 @@ function TaskCard(props: TaskCardProps): ReactElement {
                 {task.test.verdict === 'pass' ? 'Tests pass' : 'Tests fail'}
               </Badge>
             ) : null}
+            {badges.map((badge): ReactElement => {
+              const classes = cn(
+                'h-4 shrink-0 px-1 text-[9px] font-medium leading-none',
+                BADGE_TONES[badge.tone]
+              )
+              if (ACTIONABLE_BADGES.has(badge.id)) {
+                return (
+                  <Badge
+                    key={badge.id}
+                    asChild
+                    variant="outline"
+                    data-office-task-badge={badge.id}
+                    className={cn(classes, 'cursor-pointer hover:bg-[var(--attn-permission)]/10')}
+                  >
+                    <button
+                      type="button"
+                      onClick={(event): void => {
+                        event.stopPropagation()
+                        onAskConfirm(task, 'release')
+                      }}
+                    >
+                      {badge.label}
+                    </button>
+                  </Badge>
+                )
+              }
+              return (
+                <Badge
+                  key={badge.id}
+                  variant="outline"
+                  data-office-task-badge={badge.id}
+                  className={cn(classes, badge.id === 'cost' && 'tabular-nums')}
+                  title={badge.title}
+                >
+                  {badge.label}
+                </Badge>
+              )
+            })}
             {parentTitle !== null ? (
               <span className="min-w-0 truncate" title={`Parent: ${parentTitle}`}>
                 parent: {parentTitle}
@@ -161,7 +331,10 @@ function TaskCard(props: TaskCardProps): ReactElement {
                 className="relative shrink-0 text-muted-foreground hover:text-foreground"
                 aria-label="View report"
                 title="View report"
-                onClick={(): void => onViewReport(task.id)}
+                onClick={(event): void => {
+                  event.stopPropagation()
+                  onViewReport(task.id)
+                }}
               >
                 <FileText className="size-3" aria-hidden="true" />
                 {reportUnread ? (
@@ -189,55 +362,42 @@ function TaskCard(props: TaskCardProps): ReactElement {
               {clipNote(note)}
             </p>
           ) : null}
+
+          {planWaiting ? (
+            <div
+              className="rounded-md border border-[var(--attn-permission)]/40 bg-background/40 p-1.5"
+              onClick={(event): void => event.stopPropagation()}
+            >
+              <OfficePlanBlock
+                task={task}
+                busy={busy}
+                compact
+                onApprove={(): void => onTaskAction(task.id, 'approve-plan')}
+                onFeedback={(text): Promise<void> => onPlanFeedback(task.id, text)}
+              />
+            </div>
+          ) : null}
         </li>
       </ContextMenuTrigger>
 
       <ContextMenuContent>
-        <ContextMenuItem
-          data-office-task-menu="retry"
-          disabled={!menu.canRetry}
-          onSelect={(): void => onTaskAction(task.id, 'retry')}
-        >
-          <RotateCcw aria-hidden="true" />
-          {retryLabel}
-        </ContextMenuItem>
-        <ContextMenuItem
-          data-office-task-menu="nudge"
-          disabled={!menu.canNudge}
-          onSelect={(): void => onTaskAction(task.id, 'nudge')}
-        >
-          <Bell aria-hidden="true" />
-          Nudge owner
-        </ContextMenuItem>
-        <ContextMenuItem
-          data-office-task-menu="open"
-          disabled={ownerSessionId === undefined}
-          onSelect={(): void => {
-            if (ownerSessionId !== undefined) onOpenSession(ownerSessionId)
-          }}
-        >
-          <ExternalLink aria-hidden="true" />
-          Open session
-        </ContextMenuItem>
-        {menu.hasReport ? (
-          <ContextMenuItem
-            data-office-task-menu="report"
-            onSelect={(): void => onViewReport(task.id)}
-          >
-            <FileText aria-hidden="true" />
-            View report
-          </ContextMenuItem>
-        ) : null}
-        <ContextMenuSeparator />
-        <ContextMenuItem
-          data-office-task-menu="cancel"
-          variant="destructive"
-          disabled={!menu.canCancel}
-          onSelect={(): void => onAskCancel(task)}
-        >
-          <XCircle aria-hidden="true" />
-          Cancel task
-        </ContextMenuItem>
+        {menuItems.map((item): ReactElement => {
+          const Icon = MENU_ICONS[item.id]
+          return (
+            <Fragment key={item.id}>
+              {item.id === 'changes' || item.id === 'cancel' ? <ContextMenuSeparator /> : null}
+              <ContextMenuItem
+                data-office-task-menu={item.id}
+                disabled={!item.enabled}
+                variant={item.destructive ? 'destructive' : 'default'}
+                onSelect={(): void => runMenu(item.id)}
+              >
+                <Icon aria-hidden="true" />
+                {item.label}
+              </ContextMenuItem>
+            </Fragment>
+          )
+        })}
       </ContextMenuContent>
     </ContextMenu>
   )
@@ -246,18 +406,38 @@ function TaskCard(props: TaskCardProps): ReactElement {
 export interface OfficeTasksProps {
   readonly tasks: readonly OfficeTaskView[]
   readonly developers: readonly OfficeSessionView[]
+  readonly questions: readonly OfficeQuestion[]
   readonly onTaskAction: (taskId: string, action: OfficeTaskAction) => void
   readonly onOpenSession: (sessionId: string) => void
   readonly onViewReport: (taskId: string) => void
+  readonly onViewChanges: (worktreeId: string) => void
+  readonly onPlanFeedback: (taskId: string, text: string) => Promise<void>
+  readonly busy: boolean
   readonly techLeadSessionId?: string
   /** D103: adviser role -> title for the consulted chip (absent = upper-cased role ids). */
   readonly advisorTitles?: Readonly<Record<string, string>>
+  /** D104: the test gate is on, so the land confirm warns about a test that did not pass. */
+  readonly testGateOn: boolean
 }
 
 export function OfficeTasks(props: OfficeTasksProps): ReactElement {
-  const { tasks, developers, onTaskAction, onOpenSession, onViewReport, techLeadSessionId, advisorTitles } = props
+  const {
+    tasks,
+    developers,
+    questions,
+    onTaskAction,
+    onOpenSession,
+    onViewReport,
+    onViewChanges,
+    onPlanFeedback,
+    busy,
+    techLeadSessionId,
+    advisorTitles,
+    testGateOn
+  } = props
   const [showCancelled, setShowCancelled] = useState<boolean>(false)
-  const [cancelTask, setCancelTask] = useState<OfficeTaskView | null>(null)
+  const [confirm, setConfirm] = useState<TaskConfirm | null>(null)
+  const [detailsTaskId, setDetailsTaskId] = useState<string | null>(null)
   const now = useSharedNow(NOW_REFRESH_MS)
   const columns = useMemo(() => groupTasks(tasks, showCancelled), [tasks, showCancelled])
   const counts = useMemo(() => taskCounts(tasks), [tasks])
@@ -271,6 +451,21 @@ export function OfficeTasks(props: OfficeTasksProps): ReactElement {
     for (const task of tasks) map.set(task.id, task.title)
     return map
   }, [tasks])
+  const detailsTask =
+    detailsTaskId !== null ? (tasks.find((task) => task.id === detailsTaskId) ?? null) : null
+
+  function askConfirm(task: OfficeTaskView, action: ConfirmAction): void {
+    setConfirm({ task, action })
+  }
+
+  const confirmDescription =
+    confirm === null
+      ? ''
+      : confirm.action === 'cancel'
+        ? `"${confirm.task.title}" stops here. The team will not work on it again.`
+        : confirm.action === 'land'
+          ? landConfirmText(confirm.task, testGateOn)
+          : RELEASE_HOLD_CONFIRM
 
   return (
     <section aria-labelledby="office-tasks-title" className="rounded-xl border border-border bg-card/20">
@@ -330,10 +525,14 @@ export function OfficeTasks(props: OfficeTasksProps): ReactElement {
                   }
                   ownerSessionId={taskOwnerSession(task, techLeadSessionId)}
                   advisorTitles={advisorTitles}
+                  busy={busy}
                   onTaskAction={onTaskAction}
                   onOpenSession={onOpenSession}
                   onViewReport={onViewReport}
-                  onAskCancel={setCancelTask}
+                  onViewChanges={onViewChanges}
+                  onOpenDetails={setDetailsTaskId}
+                  onPlanFeedback={onPlanFeedback}
+                  onAskConfirm={askConfirm}
                 />
               ))}
               {column.tasks.length === 0 ? (
@@ -346,41 +545,56 @@ export function OfficeTasks(props: OfficeTasksProps): ReactElement {
         ))}
       </div>
 
-      {/* Cancelling is irreversible for the team, so the menu item only opens this small confirmation. */}
+      {/* Cancelling is irreversible for the team, so the menu item only opens this small confirmation. Landing and
+          releasing a hold share it: both change something the team cannot simply undo from the card. */}
       <Dialog
-        open={cancelTask !== null}
+        open={confirm !== null}
         onOpenChange={(open): void => {
-          if (!open) setCancelTask(null)
+          if (!open) setConfirm(null)
         }}
       >
-        <DialogContent data-office-cancel-dialog="" className="sm:max-w-md">
+        <DialogContent
+          data-office-cancel-dialog=""
+          data-office-confirm={confirm?.action ?? 'none'}
+          className="sm:max-w-md"
+        >
           <DialogHeader>
-            <DialogTitle>Cancel this task?</DialogTitle>
-            <DialogDescription>
-              {cancelTask !== null
-                ? `"${cancelTask.title}" stops here. The team will not work on it again.`
-                : ''}
-            </DialogDescription>
+            <DialogTitle>{confirm !== null ? CONFIRM_TITLES[confirm.action] : ''}</DialogTitle>
+            <DialogDescription>{confirmDescription}</DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button type="button" variant="outline" size="sm" onClick={(): void => setCancelTask(null)}>
-              Keep task
+            <Button type="button" variant="outline" size="sm" onClick={(): void => setConfirm(null)}>
+              {confirm !== null ? KEEP_LABELS[confirm.action] : 'Close'}
             </Button>
             <Button
               type="button"
-              variant="destructive"
+              variant={confirm?.action === 'cancel' ? 'destructive' : 'default'}
               size="sm"
               onClick={(): void => {
-                if (cancelTask === null) return
-                onTaskAction(cancelTask.id, 'cancel')
-                setCancelTask(null)
+                if (confirm === null) return
+                onTaskAction(confirm.task.id, confirm.action)
+                setConfirm(null)
               }}
             >
-              Cancel task
+              {confirm !== null ? CONFIRM_LABELS[confirm.action] : ''}
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <OfficeTaskDrawer
+        task={detailsTask}
+        tasks={tasks}
+        questions={questions}
+        advisorTitles={advisorTitles}
+        busy={busy}
+        onOpenChange={(open): void => {
+          if (!open) setDetailsTaskId(null)
+        }}
+        onViewReport={onViewReport}
+        onTaskAction={onTaskAction}
+        onPlanFeedback={onPlanFeedback}
+      />
     </section>
   )
 }

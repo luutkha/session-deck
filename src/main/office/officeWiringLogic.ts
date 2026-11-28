@@ -7,6 +7,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises'
 import type { IncomingHttpHeaders } from 'node:http'
+import { networkInterfaces } from 'node:os'
 import { join, resolve, sep } from 'node:path'
 import { errorMessage, isRecord } from '../../shared/guards'
 import { createMcpHttpServer } from '../jarvis/mcpHttpServer'
@@ -19,6 +20,8 @@ import type {
   OfficeSettingsFile,
   OfficeTaskAction
 } from '../../shared/officeTypes'
+import { OFFICE_TASK_ACTIONS } from '../../shared/officeTypes'
+import { createNodeRemoteServer, type RemoteHandler, type RemoteServer } from './officeRemote'
 import { assertNonEmptyString } from '../app/ipcValidation'
 import {
   DEV_INSTRUCTIONS_MAX,
@@ -54,6 +57,12 @@ export interface OfficeWiringIo {
   setTimeout(callback: () => void, ms: number): ReturnType<typeof setTimeout>
   clearTimeout(timer: ReturnType<typeof setTimeout>): void
   startServer: StartServer
+  /** D104: the phone page's link token; injected so a test can make a token it can predict. */
+  randomBytes(count: number): Buffer
+  /** D104: the IPv4 addresses of this PC on its networks (loopback left out), one link per address. */
+  lanAddresses(): readonly string[]
+  /** D104: the phone page's HTTP server; tests inject a fake so no port ever opens. */
+  createRemoteServer: (handler: RemoteHandler) => RemoteServer
 }
 
 function isMissingFile(error: unknown): boolean {
@@ -111,7 +120,19 @@ export function createDefaultIo(appVersion: string): OfficeWiringIo {
       const server = createMcpHttpServer({ ...options, version: appVersion })
       const { port } = await server.start()
       return { port, stop: () => server.stop() }
-    }
+    },
+    randomBytes: (count) => randomBytes(count),
+    lanAddresses: () => {
+      const addresses: string[] = []
+      for (const list of Object.values(networkInterfaces())) {
+        for (const info of list ?? []) {
+          // IPv4 only (the page builds http links) and no loopback (a phone cannot reach it).
+          if (info.family === 'IPv4' && !info.internal) addresses.push(info.address)
+        }
+      }
+      return addresses
+    },
+    createRemoteServer: (handler) => createNodeRemoteServer(handler)
   }
 }
 
@@ -294,10 +315,11 @@ export function asAnswerInputs(raw: unknown): readonly OfficeAnswerInput[] {
   })
 }
 
-/** The IPC guard for a task action: exactly the three the Office screen offers. */
+/** The IPC guard for a task action: exactly the actions the Office screen offers (D104 adds reopen, release, approve-plan, land). */
 export function asTaskAction(raw: unknown): OfficeTaskAction {
-  if (raw === 'retry' || raw === 'nudge' || raw === 'cancel') return raw
-  throw new Error('Invalid task action: must be "retry", "nudge" or "cancel".')
+  const action = OFFICE_TASK_ACTIONS.find((candidate) => candidate === raw)
+  if (action !== undefined) return action
+  throw new Error(`Invalid task action: must be one of ${OFFICE_TASK_ACTIONS.map((item) => `"${item}"`).join(', ')}.`)
 }
 
 /** The desktop notice for new questions: one per change, naming the first one so the person knows what it is about. */
@@ -312,6 +334,45 @@ export function questionsNotice(questions: readonly OfficeQuestion[]): { readonl
 function clipText(text: string, max: number): string {
   const oneLine = text.replace(/\s+/g, ' ').trim()
   return oneLine.length > max ? `${oneLine.slice(0, max - 1)}\u2026` : oneLine
+}
+
+// ---- D104: the project memory (lessons of finished tasks) -------------------------------------------------------
+
+/** The memory file's name, in the Tech Lead's knowledge hub. */
+export const LESSONS_FILE = 'project-memory.md'
+/** The header above the lessons; the file is rewritten from the lessons, so the header is never duplicated. */
+export const LESSONS_HEADER = '# Project memory (lessons from finished tasks)'
+/** The newest lessons kept: enough history to matter, short enough to stay readable. */
+export const LESSONS_MAX = 200
+/** How many lessons a new task's brief carries (the newest), so the brief stays short. */
+export const LESSONS_IN_BRIEF = 15
+
+/** A lesson is one line: a newline in what the Tech Lead passed would break the list into two entries. */
+function oneLine(text: string): string {
+  return text.replace(/\s+/g, ' ').trim()
+}
+
+/** The lesson entries of the memory file, oldest first: every "- " line, without its marker. */
+export function parseLessons(fileText: string | null): readonly string[] {
+  if (fileText === null) return []
+  const lessons: string[] = []
+  for (const rawLine of fileText.split(/\r?\n/)) {
+    const line = rawLine.trim()
+    if (!line.startsWith('- ')) continue
+    const lesson = line.slice(2).trim()
+    if (lesson.length > 0) lessons.push(lesson)
+  }
+  return lessons
+}
+
+/**
+ * The whole memory file after appending one line per new lesson and keeping the newest `max`. It is rebuilt from the
+ * parsed lessons, so a hand-edited header or a stray line cannot duplicate itself or push a lesson out by accident.
+ */
+export function appendLessons(fileText: string | null, lines: readonly string[], max: number): string {
+  const added = lines.map(oneLine).filter((line) => line.length > 0)
+  const kept = [...parseLessons(fileText), ...added].slice(-Math.max(0, max))
+  return `${[LESSONS_HEADER, ...kept.map((lesson) => `- ${lesson}`)].join('\n')}\n`
 }
 
 /**

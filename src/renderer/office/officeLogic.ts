@@ -5,6 +5,7 @@ import type {
   OfficeAdvisorRole,
   OfficeKnowledgeEntry,
   OfficeQuestion,
+  OfficeRepoView,
   OfficeSettingsFile,
   OfficeTaskStatus,
   OfficeTaskView
@@ -160,6 +161,10 @@ const SETTINGS_MODEL_MAX = 80
 /** Characters Claude model names use: claude-sonnet-4-5, provider aliases, `[1m]` context tags. */
 const MODEL_PATTERN = /^[A-Za-z0-9._:[\]-]+$/
 
+/** D104: the phone page listens on a fixed port; these are the ranges a free port can come from. */
+const OFFICE_REMOTE_PORT_MIN = 1024
+const OFFICE_REMOTE_PORT_MAX = 65535
+
 /**
  * Null when the Office settings can be saved. Paths are capped so a pasted log line cannot become a "folder"; the
  * model is optional ('' = Claude's default) and limited to the characters model ids actually use. The model is
@@ -178,6 +183,10 @@ export function validateSettingsForm(form: OfficeSettingsFile): string | null {
   }
   if (model.length > 0 && !MODEL_PATTERN.test(model)) {
     return 'The model name may use letters, digits and . _ : [ ] - only.'
+  }
+  const port = form.remoteAnswers.port
+  if (!Number.isInteger(port) || port < OFFICE_REMOTE_PORT_MIN || port > OFFICE_REMOTE_PORT_MAX) {
+    return `The phone page port must be a whole number from ${String(OFFICE_REMOTE_PORT_MIN)} to ${String(OFFICE_REMOTE_PORT_MAX)}.`
   }
   return null
 }
@@ -228,22 +237,210 @@ export interface OfficeTaskMenuState {
   readonly canNudge: boolean
   readonly canCancel: boolean
   readonly hasReport: boolean
+  /** D104: the developer's worktree exists, so its Changes window can open. */
+  readonly canViewChanges: boolean
+  /** D104: review/done work with a worktree that was not merged yet. */
+  readonly canLand: boolean
+  /** D104: only a cancelled task goes back to the board. */
+  readonly canReopen: boolean
+  /** D104: only a task on hold can end its hold without answers. */
+  readonly canReleaseHold: boolean
 }
 
 /**
  * What the context menu of one task may do. A finished task has nothing to retry, nudge or cancel; a task waiting for
  * the real person is on hold, so retrying its step or nudging its owner would fight the question. A report is always
- * viewable once it exists.
+ * viewable once it exists. Landing needs a worktree, finished work and no merge yet; reopening is for cancelled tasks
+ * only and releasing a hold for the tasks on hold.
  */
 export function taskMenuState(task: OfficeTaskView): OfficeTaskMenuState {
   const finished = task.status === 'done' || task.status === 'cancelled'
   const onHold = task.status === 'pending-question'
+  const landed = task.landed !== undefined
   return {
     canRetry: task.lastStep !== undefined && !finished && !onHold,
     canNudge: !finished && !onHold,
     canCancel: !finished,
-    hasReport: task.report !== undefined
+    hasReport: task.report !== undefined,
+    canViewChanges: task.worktreeId !== undefined,
+    canLand:
+      task.worktreeId !== undefined &&
+      (task.status === 'review' || task.status === 'done') &&
+      !landed,
+    canReopen: task.status === 'cancelled',
+    canReleaseHold: onHold
   }
+}
+
+/** The items the card's context menu offers, in display order. Pure, so the enablement is unit-tested once. */
+export type OfficeTaskMenuItemId =
+  | 'retry'
+  | 'nudge'
+  | 'open'
+  | 'report'
+  | 'details'
+  | 'changes'
+  | 'land'
+  | 'reopen'
+  | 'release'
+  | 'cancel'
+
+export interface OfficeTaskMenuItem {
+  readonly id: OfficeTaskMenuItemId
+  readonly label: string
+  readonly enabled: boolean
+  /** Rendered in the destructive style (Cancel stays red even when disabled). */
+  readonly destructive: boolean
+}
+
+/**
+ * Builds the whole menu: the existing Retry, Nudge, Open, Report and Cancel, plus D104's Details, View changes, Merge
+ * into base (only where it applies), Reopen (cancelled only) and Release hold (on hold only). Items that never apply
+ * to a task are left out; items that apply but cannot run right now stay visible and disabled.
+ */
+export function taskMenuItems(
+  task: OfficeTaskView,
+  ownerSessionId: string | undefined
+): readonly OfficeTaskMenuItem[] {
+  const state = taskMenuState(task)
+  const items: OfficeTaskMenuItem[] = [
+    {
+      id: 'retry',
+      label: task.lastStep !== undefined ? `Retry: ${task.lastStep.label}` : 'Retry current step',
+      enabled: state.canRetry,
+      destructive: false
+    },
+    { id: 'nudge', label: 'Nudge owner', enabled: state.canNudge, destructive: false },
+    { id: 'open', label: 'Open session', enabled: ownerSessionId !== undefined, destructive: false },
+    { id: 'details', label: 'Details', enabled: true, destructive: false }
+  ]
+  if (state.hasReport) {
+    items.push({ id: 'report', label: 'View report', enabled: true, destructive: false })
+  }
+  items.push(
+    { id: 'changes', label: 'View changes', enabled: state.canViewChanges, destructive: false },
+    { id: 'land', label: 'Merge into base', enabled: state.canLand, destructive: false }
+  )
+  if (state.canReopen) items.push({ id: 'reopen', label: 'Reopen', enabled: true, destructive: false })
+  if (state.canReleaseHold) {
+    items.push({ id: 'release', label: 'Release hold', enabled: true, destructive: false })
+  }
+  items.push({ id: 'cancel', label: 'Cancel task', enabled: state.canCancel, destructive: true })
+  return items
+}
+
+/** D104: what "Merge into base" asks before it touches the branch. */
+export function landConfirmText(task: OfficeTaskView, testGateOn: boolean): string {
+  const base = `"${task.title}" is merged into its base branch from the developer's worktree. A dirty worktree is refused and a conflict is undone.`
+  if (!testGateOn || task.test?.verdict === 'pass') return base
+  return `${base} The test gate is on and the Tester has not passed this task.`
+}
+
+/** D104: the one sentence a released hold shows; the open questions are withdrawn. */
+export const RELEASE_HOLD_CONFIRM =
+  'The open questions are withdrawn and the Tech Lead decides without your answers.'
+
+/** D104: the longest accepted plan feedback (main caps the IPC payload at the same 4000 chars). */
+export const PLAN_FEEDBACK_MAX = 4000
+
+/**
+ * Null when "Ask for changes" can send. Measured trimmed, because blanks are not a request the Tech Lead can act on;
+ * the limit mirrors main's, so a text that looks valid is never rejected after the click.
+ */
+export function validatePlanFeedback(text: string): string | null {
+  const trimmed = text.trim()
+  if (trimmed.length === 0) return 'Say what the Tech Lead should change.'
+  if (trimmed.length > PLAN_FEEDBACK_MAX) {
+    return `Keep the feedback to ${String(PLAN_FEEDBACK_MAX)} characters or fewer.`
+  }
+  return null
+}
+
+/** The tone a task badge paints with (the classes live in the component, not here). */
+export type OfficeTaskBadgeTone = 'muted' | 'amber' | 'done'
+
+export type OfficeTaskBadgeId = 'blocked' | 'hold' | 'plan' | 'landed' | 'cost'
+
+export interface OfficeTaskBadge {
+  readonly id: OfficeTaskBadgeId
+  readonly label: string
+  readonly tone: OfficeTaskBadgeTone
+  /** Longer explanation for the tooltip, when the label alone is not enough. */
+  readonly title?: string
+  /** true: the badge itself runs the release action (with the confirm). */
+  readonly actionable?: boolean
+}
+
+/** `$1.23`: the money format every cost label uses (one helper so card and drawer never disagree). */
+export function formatCost(costUsd: number): string {
+  return `$${costUsd.toFixed(2)}`
+}
+
+/**
+ * D104: the extra badge lines a card shows, in reading order: blocked work, a hold without questions (clickable),
+ * a waiting plan, the landing and the cost. Only fields the task really has produce a badge, so an old task's card
+ * stays as small as before.
+ */
+export function taskBadges(task: OfficeTaskView): readonly OfficeTaskBadge[] {
+  const badges: OfficeTaskBadge[] = []
+  const blocked = task.blockedBy?.length ?? 0
+  if (blocked > 0) {
+    badges.push({ id: 'blocked', label: `Blocked by ${String(blocked)}`, tone: 'amber' })
+  }
+  if (task.holdWithoutQuestions === true) {
+    badges.push({
+      id: 'hold',
+      label: 'No open questions: release the hold',
+      tone: 'amber',
+      actionable: true
+    })
+  }
+  if (task.plan?.status === 'waiting') {
+    badges.push({ id: 'plan', label: 'Plan waiting', tone: 'amber' })
+  }
+  if (task.landed !== undefined) {
+    badges.push({ id: 'landed', label: 'Landed', tone: 'done' })
+  }
+  const cost = task.costUsd
+  if (cost !== undefined && Number.isFinite(cost)) {
+    badges.push({ id: 'cost', label: formatCost(cost), tone: 'muted', title: 'Developer turns on this task' })
+  }
+  return badges
+}
+
+/** One line of the details drawer's timeline. Notes have no time, hence the null. */
+export interface OfficeTimelineEntry {
+  readonly at: number | null
+  readonly text: string
+}
+
+/**
+ * D104: the task's timeline, oldest first. Main already sends events oldest first; sorting is a cheap guard against a
+ * hand-edited file. With no events (an older task) the notes are the timeline, in their stored order.
+ */
+export function taskTimeline(task: OfficeTaskView): readonly OfficeTimelineEntry[] {
+  const events = task.events
+  if (events !== undefined && events.length > 0) {
+    return [...events]
+      .sort((a, b) => a.at - b.at)
+      .map((event): OfficeTimelineEntry => ({ at: event.at, text: event.text }))
+  }
+  return task.notes.map((note): OfficeTimelineEntry => ({ at: null, text: note }))
+}
+
+/** A local time for a timeline line or an error ("14:05"); empty when the timestamp is unusable. */
+export function formatTime(at: number): string {
+  const date = new Date(at)
+  if (Number.isNaN(date.getTime())) return ''
+  return date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+}
+
+/**
+ * The repository the New task form starts with: the first one when any exists. `null` means the Office folder, so the
+ * form never guesses a repo for an office that has none.
+ */
+export function defaultRepoChoice(repos: readonly OfficeRepoView[]): string | null {
+  return repos[0]?.id ?? null
 }
 
 /** The statuses in which a developer owns the task; every other status is driven by the Tech Lead. */

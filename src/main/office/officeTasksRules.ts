@@ -1,7 +1,8 @@
-// Office mode (D101, D102, D103): the Office task store's pure rules. The Tech Lead owns one list of tasks and moves
-// each one through planning -> assigned -> in-progress -> review -> done; D102 adds where a task came from, its parent,
-// its repo, the hold state, its last step (Retry) and the completion report; D103 adds the advisers consulted for it and
-// the Tester's verdict. No IO here, only parsing the stored file, adding a task and patching one.
+// Office mode (D101, D102, D103, D104): the Office task store's pure rules. The Tech Lead owns one list of tasks and
+// moves each one through planning -> assigned -> in-progress -> review -> done; D102 adds where a task came from, its
+// parent, its repo, the hold state, its last step (Retry) and the completion report; D103 adds the advisers consulted
+// for it and the Tester's verdict; D104 adds the timeline, dependencies, the plan and the landing record. No IO here,
+// only parsing the stored file, adding a task and patching one.
 import { isRecord } from '../../shared/guards'
 import type {
   OfficeTask,
@@ -10,7 +11,10 @@ import type {
 } from './officeContract'
 import type {
   OfficeAdvisorRole,
+  OfficeTaskEvent,
+  OfficeTaskLanded,
   OfficeTaskOrigin,
+  OfficeTaskPlan,
   OfficeTaskReport,
   OfficeTaskStep,
   OfficeTaskStatus,
@@ -34,6 +38,15 @@ export const TASK_REPORT_SUMMARY_MAX = 500
 export const TASK_CONSULTED_MAX = 20
 /** D103: the Tester's verdict is evidence, not a report: a short paragraph is enough. */
 export const TASK_TEST_SUMMARY_MAX = 2000
+/** D104: the timeline is for the person, not an audit trail, so the newest lines survive. */
+export const TASK_EVENTS_MAX = 100
+export const TASK_EVENT_TEXT_MAX = 300
+/** D104: a plan may hold the Tech Lead's whole approach; the feedback is the person's short note. */
+export const TASK_PLAN_TEXT_MAX = 20000
+export const TASK_PLAN_FEEDBACK_MAX = 4000
+export const TASK_LANDED_MESSAGE_MAX = 500
+/** D104: a hand-edited file cannot make a task wait on an endless list (the tool refuses unknown ids anyway). */
+export const TASK_DEPENDS_MAX = 20
 
 export const TASK_STATUSES: readonly OfficeTaskStatus[] = [
   'planning',
@@ -52,6 +65,11 @@ export function isTaskStatus(value: unknown): value is OfficeTaskStatus {
 /** A task nobody works on any more: it may never go back to an active status. */
 function isFinishedTask(task: OfficeTask): boolean {
   return task.status === 'done' || task.status === 'cancelled'
+}
+
+/** A status a task can work in again: neither finished nor a hold (a hold needs a question to come back from). */
+function isActiveStatus(status: OfficeTaskStatus): boolean {
+  return status !== 'done' && status !== 'cancelled' && status !== 'pending-question'
 }
 
 /** D102: 'user' is the default, so an old file (no origin) is still the person's own work. */
@@ -121,6 +139,57 @@ function parseTest(value: unknown): OfficeTestResult | undefined {
   return { verdict: value.verdict, summary, at: value.at }
 }
 
+/** D104: the stored timeline, oldest first, newest TASK_EVENTS_MAX kept; broken lines are dropped one by one. */
+function parseEvents(value: unknown): readonly OfficeTaskEvent[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const events: OfficeTaskEvent[] = []
+  for (const entry of value) {
+    if (!isRecord(entry)) continue
+    if (typeof entry.at !== 'number' || !Number.isFinite(entry.at)) continue
+    if (typeof entry.text !== 'string') continue
+    const text = entry.text.trim().slice(0, TASK_EVENT_TEXT_MAX)
+    if (text.length === 0) continue
+    events.push({ at: entry.at, text })
+  }
+  return events.length > 0 ? events.slice(-TASK_EVENTS_MAX) : undefined
+}
+
+/** D104: the tasks this one waits on: stored ids, unique, never its own id; undefined when none is left. */
+function parseDependsOn(value: unknown, selfId: string): readonly string[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const ids: string[] = []
+  for (const entry of value) {
+    const id = parseId(entry)
+    if (id === undefined || id === selfId || ids.includes(id)) continue
+    ids.push(id)
+    if (ids.length === TASK_DEPENDS_MAX) break
+  }
+  return ids.length > 0 ? ids : undefined
+}
+
+/** D104: the stored plan, or undefined when any part is broken (a broken plan is dropped, the task stays). */
+function parsePlan(value: unknown): OfficeTaskPlan | undefined {
+  if (!isRecord(value)) return undefined
+  if (typeof value.text !== 'string') return undefined
+  const text = value.text.trim().slice(0, TASK_PLAN_TEXT_MAX)
+  if (text.length === 0) return undefined
+  if (typeof value.at !== 'number' || !Number.isFinite(value.at)) return undefined
+  if (value.status !== 'waiting' && value.status !== 'approved' && value.status !== 'changes-requested') return undefined
+  if (value.feedback !== undefined && value.feedback !== null && typeof value.feedback !== 'string') return undefined
+  const feedback = typeof value.feedback === 'string' ? value.feedback.trim().slice(0, TASK_PLAN_FEEDBACK_MAX) : ''
+  return { text, at: value.at, status: value.status, ...(feedback.length > 0 ? { feedback } : {}) }
+}
+
+/** D104: the stored merge record, or undefined when it is broken (the task itself stays). */
+function parseLanded(value: unknown): OfficeTaskLanded | undefined {
+  if (!isRecord(value)) return undefined
+  if (typeof value.message !== 'string') return undefined
+  const message = value.message.trim().slice(0, TASK_LANDED_MESSAGE_MAX)
+  if (message.length === 0) return undefined
+  if (typeof value.at !== 'number' || !Number.isFinite(value.at)) return undefined
+  return { at: value.at, message }
+}
+
 /** One parsed stored entry, or null when it is broken: a bad entry is dropped, never the whole file. */
 function parseTask(raw: unknown): OfficeTask | null {
   if (!isRecord(raw)) return null
@@ -157,9 +226,15 @@ function parseTask(raw: unknown): OfficeTask | null {
   const report = parseReport(raw.report)
   const consulted = parseConsulted(raw.consulted)
   const test = parseTest(raw.test)
+  // D104: the timeline, dependencies, plan and merge record are optional: an old file without them stays valid.
+  const taskId = id.trim()
+  const events = parseEvents(raw.events)
+  const dependsOn = parseDependsOn(raw.dependsOn, taskId)
+  const plan = parsePlan(raw.plan)
+  const landed = parseLanded(raw.landed)
 
   return {
-    id: id.trim(),
+    id: taskId,
     title: title.trim().slice(0, TASK_TITLE_MAX),
     description: description.trim().slice(0, TASK_DESCRIPTION_MAX),
     status,
@@ -174,7 +249,11 @@ function parseTask(raw: unknown): OfficeTask | null {
     ...(lastStep !== undefined ? { lastStep } : {}),
     ...(report !== undefined ? { report } : {}),
     ...(consulted !== undefined ? { consulted } : {}),
-    ...(test !== undefined ? { test } : {})
+    ...(test !== undefined ? { test } : {}),
+    ...(events !== undefined ? { events } : {}),
+    ...(dependsOn !== undefined ? { dependsOn } : {}),
+    ...(plan !== undefined ? { plan } : {}),
+    ...(landed !== undefined ? { landed } : {})
   }
 }
 
@@ -221,6 +300,9 @@ export function addTask(
   const description = typeof input.description === 'string' ? input.description : ''
   const parentId = parseId(input.parentId)
   const repoId = parseId(input.repoId)
+  const dependsOn = parseDependsOn(input.dependsOn, id)
+  // The tool path makes sub-tasks; the person's New task form passes 'user'.
+  const origin: OfficeTaskOrigin = input.origin === 'user' ? 'user' : 'techlead'
 
   const task: OfficeTask = {
     id,
@@ -230,10 +312,11 @@ export function addTask(
     notes: [],
     createdAt: now,
     updatedAt: now,
-    // The tool path makes sub-tasks; the person's New task form passes 'user'.
-    origin: input.origin === 'user' ? 'user' : 'techlead',
+    origin,
     ...(parentId !== undefined ? { parentId } : {}),
-    ...(repoId !== undefined ? { repoId } : {})
+    ...(repoId !== undefined ? { repoId } : {}),
+    events: [{ at: now, text: origin === 'user' ? 'Created by the user' : 'Created' }],
+    ...(dependsOn !== undefined ? { dependsOn } : {})
   }
 
   const next = [...list, task]
@@ -250,8 +333,9 @@ export function addTask(
 
 /**
  * Applies the Tech Lead's patch: status, developer session, hold state, last step, report, repo, one consulted adviser,
- * the Tester's verdict and/or one note. A finished task cannot be reopened (that would lose why it ended); a blank
- * developer session or repo clears it.
+ * the Tester's verdict, the plan, the landing record and/or one note. A finished task cannot change status; D104 adds
+ * reopening, which only works on a cancelled task and only with an active status. A blank developer session or repo
+ * clears it.
  */
 export function patchTask(
   list: readonly OfficeTask[],
@@ -262,11 +346,20 @@ export function patchTask(
   const current = list.find((task) => task.id === id)
   if (current === undefined) throw new Error(`No task with id ${id}.`)
 
-  if (patch.status !== undefined) {
-    if (!isTaskStatus(patch.status)) throw new Error(`Unknown task status ${String(patch.status)}.`)
-    if (isFinishedTask(current) && patch.status !== current.status) {
-      throw new Error(`Task ${current.id} is ${current.status} and cannot be reopened.`)
+  const reopening = patch.reopen === true
+  if (patch.status !== undefined && !isTaskStatus(patch.status)) {
+    throw new Error(`Unknown task status ${String(patch.status)}.`)
+  }
+  if (reopening) {
+    // D104: reopening is the one way back, and only for work the person cancelled by mistake.
+    if (current.status === 'done') throw new Error(`Task ${current.id} is done and cannot be reopened.`)
+    if (current.status !== 'cancelled') {
+      throw new Error(`Task ${current.id} is ${current.status}; only a cancelled task can be reopened.`)
     }
+    if (patch.status === undefined) throw new Error(`Reopening task ${current.id} needs the status to go back to.`)
+    if (!isActiveStatus(patch.status)) throw new Error(`Task ${current.id} cannot be reopened as ${patch.status}.`)
+  } else if (patch.status !== undefined && isFinishedTask(current) && patch.status !== current.status) {
+    throw new Error(`Task ${current.id} is ${current.status} and cannot be reopened.`)
   }
 
   const note = typeof patch.note === 'string' ? patch.note.trim().slice(0, TASK_NOTE_MAX) : ''
@@ -325,6 +418,31 @@ export function patchTask(
     if (test === undefined) throw new Error('A test result needs a verdict (pass or fail), a summary and a time.')
   }
 
+  let plan = current.plan
+  if (patch.plan !== undefined) {
+    plan = parsePlan(patch.plan)
+    if (plan === undefined) {
+      throw new Error('A task plan needs its text, a time and a status (waiting, approved or changes-requested).')
+    }
+  }
+
+  let landed = current.landed
+  if (patch.landed !== undefined) {
+    landed = parseLanded(patch.landed)
+    if (landed === undefined) throw new Error('A landing record needs the merge message and a time.')
+  }
+
+  // D104: the timeline records every status change and every note, so the drawer can tell the task's story.
+  const timeline = [...(current.events ?? [])]
+  if (status !== current.status) {
+    timeline.push({
+      at: now,
+      text: reopening ? `Reopened: cancelled → ${status}` : `Status: ${current.status} → ${status}`
+    })
+  }
+  if (note.length > 0) timeline.push({ at: now, text: note.slice(0, TASK_EVENT_TEXT_MAX) })
+  const events = timeline.slice(-TASK_EVENTS_MAX)
+
   const task: OfficeTask = {
     id: current.id,
     title: current.title,
@@ -341,9 +459,24 @@ export function patchTask(
     ...(lastStep !== undefined ? { lastStep } : {}),
     ...(report !== undefined ? { report } : {}),
     ...(consulted !== undefined && consulted.length > 0 ? { consulted } : {}),
-    ...(test !== undefined ? { test } : {})
+    ...(test !== undefined ? { test } : {}),
+    ...(events.length > 0 ? { events } : {}),
+    ...(current.dependsOn !== undefined ? { dependsOn: current.dependsOn } : {}),
+    ...(plan !== undefined ? { plan } : {}),
+    ...(landed !== undefined ? { landed } : {})
   }
   return { list: list.map((item) => (item.id === current.id ? task : item)), task }
+}
+
+/**
+ * D104: the dependencies that still block a task. A missing id blocks too: a task that disappeared must not silently
+ * unblock the work waiting on it.
+ */
+export function blockedBy(task: OfficeTask, list: readonly OfficeTask[]): readonly string[] {
+  return (task.dependsOn ?? []).filter((id) => {
+    const dependency = list.find((item) => item.id === id)
+    return dependency === undefined || dependency.status !== 'done'
+  })
 }
 
 /** The tasks a developer could pick up: everything not done or cancelled. */

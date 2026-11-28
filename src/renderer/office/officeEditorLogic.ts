@@ -293,6 +293,12 @@ export function setTestBeforeDone(settings: OfficeSettingsFile, on: boolean): Of
   return { ...settings, workflow: { ...settings.workflow, testBeforeDone: on } }
 }
 
+/** D104: the person approves the Tech Lead's plan before any developer is created or assigned. */
+export function setApprovePlan(settings: OfficeSettingsFile, on: boolean): OfficeSettingsFile {
+  if (settings.workflow.approvePlan === on) return settings
+  return { ...settings, workflow: { ...settings.workflow, approvePlan: on } }
+}
+
 /**
  * D103: one of the three ready-made workflows (Lean / Standard / Full). Kept as its own function so the screen never
  * reaches into the shared helper and a future preset field stays in one place.

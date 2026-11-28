@@ -11,7 +11,8 @@ import {
   answerQuestions,
   isTaskPending as hasOpenForTask,
   parseQuestions,
-  serializeQuestions
+  serializeQuestions,
+  withdrawForTask as withdrawForTaskRule
 } from './questionHubRules'
 
 export interface QuestionHubDeps {
@@ -41,6 +42,11 @@ export interface QuestionHub {
   answer(id: string, answer: string): Promise<OfficeQuestion>
   /** D102: structured answers in one write (all or nothing); returns the answered questions. */
   answerMany(answers: readonly OfficeAnswerInput[]): Promise<readonly OfficeQuestion[]>
+  /**
+   * D104: closes every open question of a task without an answer (the task was cancelled or the hold released) and
+   * resolves with the ones it closed; nothing changes when the task had no open question.
+   */
+  withdrawForTask(taskId: string, reason: string): Promise<readonly OfficeQuestion[]>
   isTaskPending(task: string): Promise<boolean>
 }
 
@@ -74,13 +80,15 @@ export function createQuestionHub(deps: QuestionHubDeps): QuestionHub {
   }
 
   function mutate<T>(
-    apply: (list: readonly OfficeQuestion[]) => { readonly list: readonly OfficeQuestion[]; readonly result: T }
+    apply: (list: readonly OfficeQuestion[]) => { readonly list: readonly OfficeQuestion[]; readonly result: T; readonly write?: boolean }
   ): Promise<T> {
     const run = writes.then(async (): Promise<T> => {
       // Read inside the chain: a raise() that waited must see the write of the raise() before it.
       const filePath = deps.getPath()
       const current = await load(filePath)
-      const { list, result } = apply(current)
+      const { list, result, write } = apply(current)
+      // A change that touched nothing (no open question for the task) must not rewrite the file or fire the UI.
+      if (write === false) return result
       await deps.mkdirFor(filePath)
       await deps.writeFile(filePath, serializeQuestions(list))
       deps.onChange(list)
@@ -121,6 +129,12 @@ export function createQuestionHub(deps: QuestionHubDeps): QuestionHub {
       mutate((list) => {
         const { list: next, questions } = answerQuestions(list, answers, deps.now())
         return { list: next, result: questions }
+      }),
+
+    withdrawForTask: (taskId, reason) =>
+      mutate((list) => {
+        const { list: next, withdrawn } = withdrawForTaskRule(list, taskId, reason, deps.now())
+        return { list: next, result: withdrawn, write: withdrawn.length > 0 }
       }),
 
     isTaskPending: async (task) => hasOpenForTask(await load(deps.getPath()), task)

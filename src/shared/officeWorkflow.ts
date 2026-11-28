@@ -7,6 +7,7 @@ import type {
   OfficeSettingsFile,
   OfficeWorkflow
 } from './officeTypes'
+import { OFFICE_REMOTE_DEFAULT_PORT } from './officeTypes'
 
 /** The routing the office shipped with (same keywords as officeRouting.ts), as editable rules. */
 export const DEFAULT_ROUTING: readonly OfficeRoutingRule[] = [
@@ -28,7 +29,8 @@ export const DEFAULT_WORKFLOW: OfficeWorkflow = {
   testBeforeDone: false,
   disabledRoles: [],
   routing: DEFAULT_ROUTING,
-  reviewer: ''
+  reviewer: '',
+  approvePlan: false
 }
 
 /** The D102 default intake: a v2 file that still holds exactly this was never chosen by the person (D103 migration). */
@@ -44,7 +46,8 @@ export const WORKFLOW_PRESETS: readonly { readonly id: OfficeWorkflowPreset; rea
 
 /**
  * D103: the workflow a preset stands for. Routing keywords and custom roles are kept (they are the person's own
- * words); a preset only switches advisers, the always-consult list, the test gate and the reviewer.
+ * words); a preset only switches advisers, the always-consult list, the test gate and the reviewer. D104: the plan
+ * approval switch is the person's own choice too, so presets keep it.
  */
 export function applyWorkflowPreset(workflow: OfficeWorkflow, preset: OfficeWorkflowPreset): OfficeWorkflow {
   switch (preset) {
@@ -85,7 +88,8 @@ export function defaultOfficeSettingsFile(): OfficeSettingsFile {
     customRoles: [],
     workflow: DEFAULT_WORKFLOW,
     repoIds: [],
-    reportSound: true
+    reportSound: true,
+    remoteAnswers: { enabled: false, port: OFFICE_REMOTE_DEFAULT_PORT }
   }
 }
 

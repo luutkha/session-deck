@@ -109,8 +109,8 @@ export function OfficeSetup({ settings, busy, onSave }: OfficeSetupProps): React
             </div>
             <p className="flex items-start gap-1.5 text-[11px] text-muted-foreground">
               <Sparkles className="mt-0.5 size-3 shrink-0" aria-hidden="true" />
-              A preset only switches advisers, the always-consult list, the test gate and the reviewer. Your routing
-              words and custom advisers stay.
+              A preset only switches advisers, the always-consult list, the test gate and the reviewer. Your plan
+              approval switch, routing words and custom advisers stay.
             </p>
           </div>
         </section>

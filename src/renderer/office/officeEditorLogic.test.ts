@@ -25,6 +25,7 @@ import {
   resetTemplate,
   roleCards,
   setAlwaysConsult,
+  setApprovePlan,
   setIntake,
   setReviewer,
   setRoutingKeywords,
@@ -152,7 +153,8 @@ describe('removeCustomRole', () => {
           { role: 'custom-qa', keywords: ['qa'] },
           { role: 'ba', keywords: ['scope'] }
         ],
-        reviewer: 'custom-qa'
+        reviewer: 'custom-qa',
+        approvePlan: false
       }
     })
 
@@ -253,7 +255,7 @@ describe('effectiveTemplate', () => {
 describe('toggleAdviser', () => {
   it('switches an adviser off and removes it from intake and reviewer', () => {
     const settings = makeSettings({
-      workflow: { intake: ['ba', 'sa'], testBeforeDone: false, disabledRoles: [], routing: [], reviewer: 'sa' }
+      workflow: { intake: ['ba', 'sa'], testBeforeDone: false, disabledRoles: [], routing: [], reviewer: 'sa', approvePlan: false }
     })
     const next = toggleAdviser(settings, 'sa', false)
     expect(next.workflow.disabledRoles).toEqual(['sa'])
@@ -278,7 +280,7 @@ describe('toggleAdviser', () => {
 
 describe('moveIntake', () => {
   const settings = makeSettings({
-    workflow: { intake: ['ba', 'sa', 'dba'], testBeforeDone: false, disabledRoles: [], routing: [], reviewer: '' }
+    workflow: { intake: ['ba', 'sa', 'dba'], testBeforeDone: false, disabledRoles: [], routing: [], reviewer: '', approvePlan: false }
   })
 
   it('moves a role up and down', () => {
@@ -309,7 +311,7 @@ describe('setRoutingKeywords', () => {
 
   it('replaces an existing rule in place', () => {
     const settings = makeSettings({
-      workflow: { intake: [], testBeforeDone: false, disabledRoles: [], routing: [{ role: 'ba', keywords: ['old'] }], reviewer: '' }
+      workflow: { intake: [], testBeforeDone: false, disabledRoles: [], routing: [{ role: 'ba', keywords: ['old'] }], reviewer: '', approvePlan: false }
     })
     const next = setRoutingKeywords(settings, 'ba', 'new')
     expect(next.workflow.routing).toEqual([{ role: 'ba', keywords: ['new'] }])
@@ -317,7 +319,7 @@ describe('setRoutingKeywords', () => {
 
   it('removes the rule when the field is empty', () => {
     const settings = makeSettings({
-      workflow: { intake: [], testBeforeDone: false, disabledRoles: [], routing: [{ role: 'ba', keywords: ['scope'] }], reviewer: '' }
+      workflow: { intake: [], testBeforeDone: false, disabledRoles: [], routing: [{ role: 'ba', keywords: ['scope'] }], reviewer: '', approvePlan: false }
     })
     const next = setRoutingKeywords(settings, 'ba', ' , ')
     expect(next.workflow.routing).toEqual([])
@@ -346,7 +348,7 @@ describe('D103: the Tester is a built-in adviser', () => {
 
   it('switches off like the other optional advisers and can be left out of the reviewer', () => {
     const settings = makeSettings({
-      workflow: { intake: [], testBeforeDone: true, disabledRoles: [], routing: [], reviewer: 'tester' }
+      workflow: { intake: [], testBeforeDone: true, disabledRoles: [], routing: [], reviewer: 'tester', approvePlan: false }
     })
     const off = toggleAdviser(settings, 'tester', false)
     expect(off.workflow.disabledRoles).toEqual(['tester'])
@@ -393,6 +395,21 @@ describe('setTestBeforeDone', () => {
   })
 })
 
+describe('setApprovePlan', () => {
+  it('turns plan approval on and off, and keeps the settings when unchanged', () => {
+    const on = setApprovePlan(makeSettings(), true)
+    expect(on.workflow.approvePlan).toBe(true)
+    expect(setApprovePlan(on, false).workflow.approvePlan).toBe(false)
+    expect(setApprovePlan(on, true)).toBe(on)
+  })
+
+  it('leaves the rest of the workflow alone', () => {
+    const settings = makeSettings()
+    expect(setApprovePlan(settings, true).workflow.intake).toEqual(settings.workflow.intake)
+    expect(setApprovePlan(settings, true).workflow.reviewer).toBe(settings.workflow.reviewer)
+  })
+})
+
 describe('workflow presets', () => {
   it('applies a preset to the settings and reads it back', () => {
     const lean = applyPreset(makeSettings(), 'lean')
@@ -409,6 +426,12 @@ describe('workflow presets', () => {
     expect(currentPreset(toggleAlwaysConsult(makeSettings(), 'sa'))).toBeUndefined()
   })
 
+  it('D104: preset matching ignores the plan approval switch', () => {
+    const lean = applyPreset(makeSettings(), 'lean')
+    expect(currentPreset(setApprovePlan(lean, true))).toBe('lean')
+    expect(currentPreset(setApprovePlan(lean, true))).toBe(currentPreset(lean))
+  })
+
   it('keeps the person\'s routing keywords and custom roles', () => {
     const settings = makeSettings({
       customRoles: [makeCustomRole('custom-qa', { title: 'QA' })],
@@ -417,7 +440,8 @@ describe('workflow presets', () => {
         testBeforeDone: true,
         disabledRoles: [],
         routing: [{ role: 'custom-qa', keywords: ['qa'] }],
-        reviewer: 'sa'
+        reviewer: 'sa',
+        approvePlan: false
       }
     })
     const lean = applyPreset(settings, 'lean')
@@ -495,7 +519,7 @@ describe('roleCards', () => {
     const settings = makeSettings({
       customRoles: [makeCustomRole('custom-qa', { title: 'QA', summary: 'Owns the test plan.' })],
       templates: { sa: { title: 'Architect' } },
-      workflow: { intake: [], testBeforeDone: false, disabledRoles: ['dba'], routing: [], reviewer: '' }
+      workflow: { intake: [], testBeforeDone: false, disabledRoles: ['dba'], routing: [], reviewer: '', approvePlan: false }
     })
     const cards = roleCards(settings)
     const byRole = new Map(cards.map((card) => [card.role, card]))

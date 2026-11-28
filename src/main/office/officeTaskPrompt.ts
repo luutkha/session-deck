@@ -31,6 +31,10 @@ export interface OfficeTaskPromptContext {
   readonly testerActive: boolean
   readonly reviewer?: OfficeTaskAdviser
   readonly repo?: { readonly id: string; readonly name: string; readonly path: string }
+  /** D104: the newest lessons of the project memory (oldest first), so a new task inherits what earlier ones learned. */
+  readonly lessons: readonly string[]
+  /** D104: workflow.approvePlan: the person approves the plan before any developer starts. */
+  readonly approvePlan: boolean
 }
 
 /** One adviser line: who it is, what it decides, and the topics that point at it. */
@@ -44,7 +48,7 @@ function adviserLine(adviser: OfficeTaskAdviserHint): string {
  *
  * The description is copied whole on purpose: it is the person's own words and the only place the Tech Lead sees
  * them (office_list_tasks shows just the title), so truncating it would silently lose the request. The fixed text
- * stays short so a normal task prompt fits well under 1800 characters.
+ * stays short so a normal task prompt fits well under 2300 characters.
  */
 export function buildTechLeadTaskPrompt(
   task: { id: string; title: string; description: string },
@@ -63,6 +67,11 @@ export function buildTechLeadTaskPrompt(
       ? 'No repository is set: developers work in the Office folder.'
       : `Repository: ${ctx.repo.name} at ${ctx.repo.path} (id ${ctx.repo.id}); create developers with repo_id so each gets its own worktree.`
   )
+  // D104: what earlier tasks learned (the project memory file) comes before the steps, as context for all of them.
+  if (ctx.lessons.length > 0) {
+    lines.push('', 'Project memory (lessons from earlier tasks):')
+    for (const lesson of ctx.lessons) lines.push(`- ${lesson}`)
+  }
   lines.push('', 'You own this task and the team. Steps:')
 
   let step = 1
@@ -81,8 +90,16 @@ export function buildTechLeadTaskPrompt(
     lines.push(`${step++}. Always consult first, in this order, with office_ask and task_id ${task.id}: ${names}.`)
   }
 
+  // D104: with plan approval on, no developer may start before the person has seen the plan.
+  if (ctx.approvePlan) {
+    lines.push(
+      `${step++}. Before you create or assign any developer, send your plan with office_submit_plan and wait for the person's decision.`
+    )
+  }
+
   lines.push(
     `${step++}. Write the solution, then split it into small developer tasks with office_create_task, parent_id ${task.id}; create and assign a developer per sub-task with office_create_developer and office_assign.`,
+    `${step++}. When a sub-task needs another one finished first, pass depends_on in office_create_task.`,
     `${step++}. If no role can answer a question, raise ALL the task's questions at once with office_raise_question (single, multi, confirm or text, with options and a recommendation). The task is then on hold: do not work on it until the office says the answers are in.`
   )
 
@@ -102,6 +119,7 @@ export function buildTechLeadTaskPrompt(
   }
 
   lines.push(
+    `${step++}. When you close this task, pass lessons (durable commands, conventions, gotchas) in office_set_task_status.`,
     `${step++}. Close this task with office_set_task_status done and a report: summary, what changed, branches/worktrees and files, tests, follow-ups.`
   )
   return lines.join('\n')

@@ -20,6 +20,7 @@ import { cn } from '@/lib/utils'
 import { OfficeRoutingHints } from './OfficeWorkflowEditor'
 import {
   effectiveTemplate,
+  setApprovePlan,
   setReviewer,
   setTestBeforeDone,
   toggleAlwaysConsult
@@ -141,7 +142,20 @@ export function OfficePipeline({ settings, onChange }: OfficePipelineProps): Rea
 
             <StepArrow />
 
-            <Step title="Tech Lead plans" hint="Writes the solution and splits the work." />
+            <Step title="Tech Lead plans" hint="Writes the solution and splits the work." className="w-56">
+              <span className="flex items-center gap-1.5">
+                <Switch
+                  id="office-approve-plan"
+                  checked={workflow.approvePlan}
+                  aria-label="Approve the plan before developers start"
+                  data-office-approve-plan=""
+                  onCheckedChange={(checked): void => onChange(setApprovePlan(settings, checked === true))}
+                />
+                <Label htmlFor="office-approve-plan" className="text-[10px] font-normal leading-snug">
+                  Approve the plan before developers start
+                </Label>
+              </span>
+            </Step>
 
             <StepArrow />
 

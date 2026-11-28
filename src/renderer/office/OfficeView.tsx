@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { cn } from '@/lib/utils'
 import { OfficeAdvisors } from './OfficeAdvisors'
+import { OfficeErrors } from './OfficeErrors'
 import { OfficeNewTask } from './OfficeNewTask'
 import { OfficeQuestions } from './OfficeQuestions'
 import { OfficeReportDialog } from './OfficeReportDialog'
@@ -45,6 +46,9 @@ export function OfficeView({ onOpenSession, worktrees }: OfficeViewProps): React
     saveSettings,
     submitTask,
     taskAction,
+    planFeedback,
+    dismissErrors,
+    viewChanges,
     readReport,
     setDeveloperConfig,
     addRepo,
@@ -124,6 +128,10 @@ export function OfficeView({ onOpenSession, worktrees }: OfficeViewProps): React
         </Button>
       </header>
 
+      {snapshot !== null ? (
+        <OfficeErrors errors={snapshot.errors} busy={busy} onDismiss={dismissErrors} />
+      ) : null}
+
       {error !== null ? (
         <div
           role="alert"
@@ -160,10 +168,20 @@ export function OfficeView({ onOpenSession, worktrees }: OfficeViewProps): React
               <OfficeTasks
                 tasks={snapshot.tasks}
                 developers={snapshot.developers}
+                questions={snapshot.questions}
                 techLeadSessionId={techLeadSessionId}
+                testGateOn={
+                  snapshot.settings.workflow.testBeforeDone &&
+                  !snapshot.settings.workflow.disabledRoles.includes('tester')
+                }
+                busy={busy}
                 onTaskAction={taskAction}
                 onOpenSession={onOpenSession}
                 onViewReport={setReportTaskId}
+                onViewChanges={(worktreeId): void => {
+                  void viewChanges(worktreeId)
+                }}
+                onPlanFeedback={planFeedback}
               />
 
               <OfficeAdvisors
@@ -182,6 +200,7 @@ export function OfficeView({ onOpenSession, worktrees }: OfficeViewProps): React
                 repos={snapshot.repos}
                 availableRepos={snapshot.availableRepos}
                 knowledge={snapshot.knowledge}
+                lessonsCount={snapshot.lessonsCount}
                 onBuildKnowledge={buildKnowledge}
                 busy={busy}
                 onAddRepo={addRepo}
@@ -215,6 +234,7 @@ export function OfficeView({ onOpenSession, worktrees }: OfficeViewProps): React
                         settings={snapshot.settings}
                         resolvedHubRoot={snapshot.resolvedHubRoot}
                         resolvedQuestionHubPath={snapshot.resolvedQuestionHubPath}
+                        remote={snapshot.remote}
                         busy={busy}
                         onSave={saveSettings}
                       />

@@ -36,6 +36,8 @@ export const IPC = {
   officeAddRepo: 'office:addRepo', // (folder) -> OfficeSnapshot: adds the git repo (Code mode list too) to the office repos (D102)
   officeRemoveRepo: 'office:removeRepo', // (repoId) -> OfficeSnapshot: removes it from the office repos only (D102)
   officeBuildKnowledge: 'office:buildKnowledge', // (folder) -> OfficeSnapshot: marks it building and asks Jarvis to scan it into every adviser's knowledge hub (D103)
+  officePlanFeedback: 'office:planFeedback', // (taskId, text <= 4000) -> OfficeSnapshot: the person asks the Tech Lead to change the waiting plan (D104)
+  officeDismissErrors: 'office:dismissErrors', // () -> OfficeSnapshot: clears the Office error banner (D104)
   jarvisUiReply: 'jarvis:uiReply', // (commandId, ok boolean, text <= 20000): the window's answer to an evJarvisUi (D55)
   sessionRename: 'session:rename',
   sessionSetStatus: 'session:setStatus',
@@ -224,6 +226,10 @@ export interface Api {
   officeRemoveRepo(repoId: string): Promise<OfficeSnapshot>
   /** D103 */
   officeBuildKnowledge(folder: string): Promise<OfficeSnapshot>
+  /** D104 */
+  officePlanFeedback(taskId: string, text: string): Promise<OfficeSnapshot>
+  /** D104 */
+  officeDismissErrors(): Promise<OfficeSnapshot>
   onOfficeChanged(cb: (snapshot: OfficeSnapshot) => void): () => void
   /** D52: finds text in the saved Claude conversations of SessionDeck's sessions (read-only). */
   searchConversations(query: string): Promise<ConversationSearchResult>

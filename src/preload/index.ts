@@ -276,6 +276,14 @@ const api: Api = {
     return ipcRenderer.invoke(IPC.officeBuildKnowledge, folder)
   },
 
+  officePlanFeedback(taskId: string, text: string): Promise<OfficeSnapshot> {
+    return ipcRenderer.invoke(IPC.officePlanFeedback, taskId, text)
+  },
+
+  officeDismissErrors(): Promise<OfficeSnapshot> {
+    return ipcRenderer.invoke(IPC.officeDismissErrors)
+  },
+
   onOfficeChanged(cb: (snapshot: OfficeSnapshot) => void): () => void {
     const handler = (_event: Electron.IpcRendererEvent, snapshot: OfficeSnapshot) => cb(snapshot)
     ipcRenderer.on(IPC.evOfficeChanged, handler)

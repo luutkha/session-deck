@@ -3,15 +3,20 @@ import type { OfficeTask, OfficeTaskStatus } from './officeContract'
 import {
   activeTasks,
   addTask,
+  blockedBy,
   isTaskStatus,
   parseTasks,
   patchTask,
   serializeTasks,
+  TASK_DEPENDS_MAX,
   TASK_DESCRIPTION_MAX,
   TASK_CONSULTED_MAX,
+  TASK_EVENTS_MAX,
+  TASK_EVENT_TEXT_MAX,
   TASK_ID_MAX,
   TASK_NOTE_MAX,
   TASK_NOTES_MAX,
+  TASK_PLAN_TEXT_MAX,
   TASK_TEST_SUMMARY_MAX,
   TASK_TITLE_MAX,
   TASKS_MAX
@@ -176,6 +181,55 @@ describe('parseTasks', () => {
     expect(third).toEqual(task({ id: 't3', consulted: ['ba'] }))
   })
 
+  it('D104: parses the timeline, the dependencies, the plan and the landing record, dropping broken ones', () => {
+    const [parsed, broken, third] = parseTasks(
+      file([
+        {
+          ...task({ id: 't1' }),
+          events: [
+            { at: 2, text: '  Started  ' },
+            { at: 'now', text: 'bad time' },
+            { at: 3, text: '   ' },
+            { at: 4, text: 7 },
+            null,
+            { at: 5, text: 'x'.repeat(TASK_EVENT_TEXT_MAX + 5) }
+          ],
+          dependsOn: [' t0 ', 't0', 't1', '', 3, ...Array.from({ length: TASK_DEPENDS_MAX + 5 }, (_, index) => `d${index}`)],
+          plan: {
+            text: `  ${'p'.repeat(TASK_PLAN_TEXT_MAX + 10)}  `,
+            at: 1,
+            status: 'changes-requested',
+            feedback: '  split it  '
+          },
+          landed: { at: 6, message: '  Merged office-ada into main.  ' }
+        },
+        { ...task({ id: 't2' }), plan: { text: '', at: 1, status: 'waiting' }, landed: { at: 6, message: '   ' } },
+        { ...task({ id: 't3' }), plan: { text: 'x', at: 1, status: 'done' }, landed: { at: 'now', message: 'x' } }
+      ])
+    )
+
+    expect(parsed.events).toEqual([{ at: 2, text: 'Started' }, { at: 5, text: 'x'.repeat(TASK_EVENT_TEXT_MAX) }])
+    expect(parsed.dependsOn).toHaveLength(TASK_DEPENDS_MAX)
+    expect(parsed.dependsOn?.slice(0, 2)).toEqual(['t0', 'd0'])
+    expect(parsed.dependsOn).not.toContain('t1')
+    expect(parsed.plan?.text).toHaveLength(TASK_PLAN_TEXT_MAX)
+    expect(parsed.plan).toMatchObject({ at: 1, status: 'changes-requested', feedback: 'split it' })
+    expect(parsed.landed).toEqual({ at: 6, message: 'Merged office-ada into main.' })
+
+    // A broken optional field is dropped; the task itself stays.
+    expect(broken).toEqual(task({ id: 't2' }))
+    expect(third).toEqual(task({ id: 't3' }))
+  })
+
+  it('D104: keeps the newest TASK_EVENTS_MAX timeline lines and no events field when there are none', () => {
+    const many = Array.from({ length: TASK_EVENTS_MAX + 5 }, (_, index) => ({ at: index, text: `event ${index}` }))
+    const [parsed, none] = parseTasks(file([{ ...task(), events: many }, { ...task({ id: 't2' }), events: [] }]))
+    expect(parsed.events).toHaveLength(TASK_EVENTS_MAX)
+    expect(parsed.events?.[0]).toEqual({ at: 5, text: 'event 5' })
+    expect(parsed.events?.[TASK_EVENTS_MAX - 1]).toEqual({ at: TASK_EVENTS_MAX + 4, text: `event ${TASK_EVENTS_MAX + 4}` })
+    expect(none.events).toBeUndefined()
+  })
+
   it('caps an oversized file at TASKS_MAX, dropping the oldest finished tasks and never an active one', () => {
     const tasks = [
       task({ id: 't0' }),
@@ -226,7 +280,8 @@ describe('addTask', () => {
       notes: [],
       createdAt: 99,
       updatedAt: 99,
-      origin: 'techlead'
+      origin: 'techlead',
+      events: [{ at: 99, text: 'Created' }]
     })
     expect(list).toEqual([existing[0], added])
     expect(existing).toHaveLength(1)
@@ -287,6 +342,28 @@ describe('addTask', () => {
     expect(blank.parentId).toBeUndefined()
     expect(blank.repoId).toBeUndefined()
   })
+
+  it('D104: records who created the task and the dependencies it was given', () => {
+    const { task: mine } = addTask([], { title: 'mine', description: '', origin: 'user' }, 't1', 5)
+    expect(mine.events).toEqual([{ at: 5, text: 'Created by the user' }])
+
+    const { task: lead } = addTask([], { title: 'lead', description: '' }, 't2', 6)
+    expect(lead.events).toEqual([{ at: 6, text: 'Created' }])
+    expect(lead.dependsOn).toBeUndefined()
+
+    const many = Array.from({ length: TASK_DEPENDS_MAX + 5 }, (_, index) => `d${index}`)
+    const { task: waiting } = addTask(
+      [],
+      { title: 'waiting', description: '', dependsOn: [' t0 ', 't0', '', 't1', ...many] },
+      't3',
+      7
+    )
+    expect(waiting.dependsOn).toHaveLength(TASK_DEPENDS_MAX)
+    expect(waiting.dependsOn?.slice(0, 3)).toEqual(['t0', 't1', 'd0'])
+
+    const { task: own } = addTask([], { title: 'own', description: '', dependsOn: ['own'] }, 'own', 8)
+    expect(own.dependsOn).toBeUndefined()
+  })
 })
 
 describe('patchTask', () => {
@@ -299,7 +376,17 @@ describe('patchTask', () => {
       42
     )
 
-    expect(patched).toEqual({ ...original, status: 'assigned', developerSession: 'dev-1', notes: ['picked up'], updatedAt: 42 })
+    expect(patched).toEqual({
+      ...original,
+      status: 'assigned',
+      developerSession: 'dev-1',
+      notes: ['picked up'],
+      updatedAt: 42,
+      events: [
+        { at: 42, text: 'Status: planning → assigned' },
+        { at: 42, text: 'picked up' }
+      ]
+    })
     expect(list).toEqual([patched])
     expect(original).toEqual(task())
   })
@@ -439,6 +526,62 @@ describe('patchTask', () => {
       patchTask(list, 't1', { test: { verdict: 'maybe', summary: 'x', at: 1 } as never }, 2)
     ).toThrow('test result')
     expect(list).toEqual([task()])
+  })
+
+  it('D104: adds a timeline line for each status change and each note, capped to the newest', () => {
+    const created = task({ events: [{ at: 1, text: 'Created' }] })
+    const { task: moved } = patchTask([created], 't1', { status: 'assigned', note: '  picked up  ' }, 2)
+    expect(moved.events).toEqual([
+      { at: 1, text: 'Created' },
+      { at: 2, text: 'Status: planning → assigned' },
+      { at: 2, text: 'picked up' }
+    ])
+
+    const { task: same } = patchTask([moved], 't1', { status: 'assigned' }, 3)
+    expect(same.events).toHaveLength(3)
+
+    const events = Array.from({ length: TASK_EVENTS_MAX }, (_, index) => ({ at: index, text: `event ${index}` }))
+    const { task: capped } = patchTask([task({ events })], 't1', { note: 'latest' }, 500)
+    expect(capped.events).toHaveLength(TASK_EVENTS_MAX)
+    expect(capped.events?.[0]).toEqual({ at: 1, text: 'event 1' })
+    expect(capped.events?.[TASK_EVENTS_MAX - 1]).toEqual({ at: 500, text: 'latest' })
+  })
+
+  it('D104: sets and validates the plan and the landing record', () => {
+    const { task: planned } = patchTask([task()], 't1', { plan: { text: '  Step 1  ', at: 4, status: 'waiting' } }, 5)
+    expect(planned.plan).toEqual({ text: 'Step 1', at: 4, status: 'waiting' })
+
+    const { task: landed } = patchTask([planned], 't1', { landed: { at: 6, message: ' Merged. ' } }, 7)
+    expect(landed.landed).toEqual({ at: 6, message: 'Merged.' })
+    expect(landed.plan).toEqual(planned.plan)
+
+    const list = [task()]
+    expect(() => patchTask(list, 't1', { plan: { text: '   ', at: 1, status: 'waiting' } }, 2)).toThrow('plan')
+    expect(() => patchTask(list, 't1', { landed: { at: 1, message: '' } }, 2)).toThrow('landing')
+    expect(list).toEqual([task()])
+  })
+
+  it('D104: reopens a cancelled task to an active status, and never a done one', () => {
+    const cancelled = task({ status: 'cancelled', events: [{ at: 1, text: 'Status: planning → cancelled' }] })
+    const { task: reopened } = patchTask([cancelled], 't1', { status: 'planning', reopen: true }, 9)
+    expect(reopened.status).toBe('planning')
+    expect(reopened.events?.slice(-1)).toEqual([{ at: 9, text: 'Reopened: cancelled → planning' }])
+
+    const done = task({ id: 't2', status: 'done' })
+    expect(() => patchTask([done], 't2', { status: 'planning', reopen: true }, 2)).toThrow('cannot be reopened')
+    expect(() => patchTask([task()], 't1', { status: 'planning', reopen: true }, 2)).toThrow('cancelled')
+    expect(() => patchTask([cancelled], 't1', { reopen: true }, 2)).toThrow('needs the status')
+    expect(() => patchTask([cancelled], 't1', { status: 'pending-question', reopen: true }, 2)).toThrow('reopened as')
+    expect(() => patchTask([cancelled], 't1', { status: 'done', reopen: true }, 2)).toThrow('reopened as')
+  })
+})
+
+describe('blockedBy', () => {
+  it('lists the dependencies that are not done, counting a missing one as blocking', () => {
+    const list = [task({ id: 'done', status: 'done' }), task({ id: 'working', status: 'in-progress' })]
+    expect(blockedBy(task({ id: 't1', dependsOn: ['done', 'working', 'missing'] }), list)).toEqual(['working', 'missing'])
+    expect(blockedBy(task({ dependsOn: ['done'] }), list)).toEqual([])
+    expect(blockedBy(task(), list)).toEqual([])
   })
 })
 

@@ -33,6 +33,8 @@ function context(overrides: Partial<OfficeTaskPromptContext> = {}): OfficeTaskPr
     alwaysConsult: [],
     testBeforeDone: false,
     testerActive: true,
+    lessons: [],
+    approvePlan: false,
     ...overrides
   }
 }
@@ -163,16 +165,58 @@ describe('buildTechLeadTaskPrompt', () => {
     expect(closeStep).toContain('follow-ups')
   })
 
-  it('stays under 1800 characters for a normal task with the full workflow', () => {
+  it('carries the newest lessons of the project memory as a section before the steps', () => {
+    const prompt = buildTechLeadTaskPrompt(
+      TASK,
+      context({ lessons: ['2026-11-01 [shop] Run npm test first.', '2026-11-02 [general] Keep commits small.'] })
+    )
+    expect(prompt).toContain('Project memory (lessons from earlier tasks):')
+    expect(prompt).toContain('- 2026-11-01 [shop] Run npm test first.')
+    expect(prompt).toContain('- 2026-11-02 [general] Keep commits small.')
+    // The context comes before the steps, oldest lesson first (newest last).
+    expect(prompt.indexOf('Run npm test first')).toBeLessThan(prompt.indexOf('You own this task and the team'))
+    expect(prompt.indexOf('Run npm test first')).toBeLessThan(prompt.indexOf('Keep commits small'))
+
+    const withoutLessons = buildTechLeadTaskPrompt(TASK, context())
+    expect(withoutLessons).not.toContain('Project memory')
+  })
+
+  it('asks for plan approval before any developer starts, only when the workflow is on', () => {
+    const waiting = buildTechLeadTaskPrompt(TASK, context({ approvePlan: true }))
+    const planStep = waiting.split('\n').find((line) => line.includes('office_submit_plan')) ?? ''
+    expect(planStep).toContain('Before you create or assign any developer')
+    expect(planStep).toContain("wait for the person's decision")
+    // The plan step comes before the split/assign step it gates.
+    expect(waiting.indexOf('office_submit_plan')).toBeLessThan(waiting.indexOf('Write the solution'))
+
+    expect(buildTechLeadTaskPrompt(TASK, context()).split('\n').some((line) => line.includes('office_submit_plan'))).toBe(
+      false
+    )
+  })
+
+  it('tells the Tech Lead about depends_on and the lessons to pass when closing', () => {
+    const prompt = buildTechLeadTaskPrompt(TASK, context())
+    const dependsLine = prompt.split('\n').find((line) => line.includes('depends_on')) ?? ''
+    expect(dependsLine).toContain('office_create_task')
+    expect(dependsLine).toContain('needs another one finished first')
+
+    const lessonsLine = prompt.split('\n').find((line) => line.includes('pass lessons')) ?? ''
+    expect(lessonsLine).toContain('office_set_task_status')
+    expect(lessonsLine).toContain('durable commands, conventions, gotchas')
+  })
+
+  it('stays under 2300 characters for a normal task with the full workflow and lessons', () => {
     const prompt = buildTechLeadTaskPrompt(
       TASK,
       context({
         alwaysConsult: [{ role: 'ba', title: 'Business Analyst' }],
         testBeforeDone: true,
         repo: { id: 'repo-7', name: 'SessionDeck', path: 'C:\\code\\session-deck' },
-        reviewer: { role: 'sa', title: 'Solution Architect' }
+        reviewer: { role: 'sa', title: 'Solution Architect' },
+        approvePlan: true,
+        lessons: ['2026-11-01 [SessionDeck] Run npx vitest run src/main/office before every commit.']
       })
     )
-    expect(prompt.length).toBeLessThan(1800)
+    expect(prompt.length).toBeLessThan(2300)
   })
 })

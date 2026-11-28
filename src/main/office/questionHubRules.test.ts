@@ -20,6 +20,7 @@ import {
   QUESTIONS_MAX,
   QUESTIONS_PER_BATCH_MAX,
   serializeQuestions,
+  withdrawForTask,
   type QuestionBatchDraft
 } from './questionHubRules'
 
@@ -68,6 +69,19 @@ describe('parseQuestions', () => {
       { ...question({ id: 'x14' }), context: 12 }
     ]
     expect(parseQuestions(file([...invalid, valid, answered]))).toEqual([valid, answered])
+  })
+
+  it('D104: keeps a withdrawn entry with its reason, and accepts one without an answer', () => {
+    const [parsed, bare, broken] = parseQuestions(
+      file([
+        question({ id: 'w1', status: 'withdrawn', answer: '  task cancelled  ', answeredAt: 9 }),
+        question({ id: 'w2', status: 'withdrawn' }),
+        { ...question({ id: 'w3', status: 'withdrawn' }), answer: 7, answeredAt: 'yesterday' }
+      ])
+    )
+    expect(parsed).toEqual(question({ id: 'w1', status: 'withdrawn', answer: 'task cancelled', answeredAt: 9 }))
+    expect(bare).toEqual(question({ id: 'w2', status: 'withdrawn' }))
+    expect(broken).toEqual(question({ id: 'w3', status: 'withdrawn' }))
   })
 
   it('trims and truncates every stored string to its maximum', () => {
@@ -146,12 +160,30 @@ describe('parseQuestions', () => {
     expect(open.answerData).toBeUndefined()
   })
 
-  it('keeps at most QUESTIONS_MAX entries, the newest ones', () => {
-    const many = Array.from({ length: QUESTIONS_MAX + 5 }, (_, index) => question({ id: `q${index}` }))
-    const parsed = parseQuestions(file(many))
+  it('D104: keeps at most QUESTIONS_MAX entries, dropping the oldest closed ones and never an open one', () => {
+    const closed = Array.from({ length: QUESTIONS_MAX + 5 }, (_, index) =>
+      question({ id: `q${index}`, status: 'answered', answer: 'yes', answeredAt: 2 })
+    )
+    const parsed = parseQuestions(file(closed))
     expect(parsed).toHaveLength(QUESTIONS_MAX)
     expect(parsed[0].id).toBe('q5')
     expect(parsed[parsed.length - 1].id).toBe(`q${QUESTIONS_MAX + 4}`)
+
+    const mixed = [
+      question({ id: 'old-open' }),
+      ...Array.from({ length: QUESTIONS_MAX }, (_, index) =>
+        question({ id: `c${index}`, status: 'answered', answer: 'yes', answeredAt: 2 })
+      ),
+      question({ id: 'new-open' })
+    ]
+    const kept = parseQuestions(file(mixed))
+    expect(kept).toHaveLength(QUESTIONS_MAX)
+    expect(kept.map((item) => item.id)).toContain('old-open')
+    expect(kept.map((item) => item.id)).toContain('new-open')
+    expect(kept[kept.length - 1].id).toBe('new-open')
+
+    const allOpen = Array.from({ length: QUESTIONS_MAX + 5 }, (_, index) => question({ id: `q${index}` }))
+    expect(parseQuestions(file(allOpen))).toHaveLength(QUESTIONS_MAX + 5)
   })
 })
 
@@ -204,6 +236,21 @@ describe('addQuestion', () => {
     expect(() => addQuestion([], { task: '   ', text: 'why?', askedBy: 'developer' }, 'q1', 0)).toThrow('task')
     expect(() => addQuestion([], { task: 'task', text: '  ', askedBy: 'developer' }, 'q1', 0)).toThrow('text')
     expect(() => addQuestion([], { task: 'task', text: 'why?', askedBy: 'ceo' as unknown as OfficeRole }, 'q1', 0)).toThrow('role')
+  })
+
+  it('D104: never prunes an open question when the list is at its cap', () => {
+    const open = Array.from({ length: QUESTIONS_MAX }, (_, index) => question({ id: `q${index}` }))
+    const { list: grown } = addQuestion(open, { task: 'task', askedBy: 'developer', text: 'new?' }, 'new', 9)
+    expect(grown).toHaveLength(QUESTIONS_MAX + 1)
+    expect(grown[grown.length - 1].id).toBe('new')
+
+    const closed = Array.from({ length: QUESTIONS_MAX }, (_, index) =>
+      question({ id: `q${index}`, status: 'answered', answer: 'yes', answeredAt: 2 })
+    )
+    const { list: trimmed } = addQuestion(closed, { task: 'task', askedBy: 'developer', text: 'new?' }, 'new', 9)
+    expect(trimmed).toHaveLength(QUESTIONS_MAX)
+    expect(trimmed.map((item) => item.id)).not.toContain('q0')
+    expect(trimmed[trimmed.length - 1].id).toBe('new')
   })
 })
 
@@ -330,6 +377,33 @@ describe('addQuestionBatch', () => {
     ])
     expect(list).toEqual([existing[0], ...questions])
     expect(existing).toHaveLength(1)
+  })
+
+  it('D104: keeps every open question when the list is at its cap', () => {
+    const open = Array.from({ length: QUESTIONS_MAX }, (_, index) => question({ id: `q${index}` }))
+    const { list: next } = addQuestionBatch(
+      open,
+      { task: 'task', askedBy: 'techlead', questions: [draft({ text: 'new?' })] },
+      ['new'],
+      'b',
+      9
+    )
+    expect(next).toHaveLength(QUESTIONS_MAX + 1)
+    expect(next[next.length - 1].id).toBe('new')
+
+    const closed = Array.from({ length: QUESTIONS_MAX }, (_, index) =>
+      question({ id: `q${index}`, status: 'answered', answer: 'yes', answeredAt: 2 })
+    )
+    const { list: trimmed } = addQuestionBatch(
+      closed,
+      { task: 'task', askedBy: 'techlead', questions: [draft({ text: 'new?' })] },
+      ['new'],
+      'b',
+      9
+    )
+    expect(trimmed).toHaveLength(QUESTIONS_MAX)
+    expect(trimmed.map((item) => item.id)).not.toContain('q0')
+    expect(trimmed[trimmed.length - 1].id).toBe('new')
   })
 
   it('refuses an empty batch, too many questions and a wrong number of ids', () => {
@@ -496,5 +570,30 @@ describe('answerQuestions', () => {
     )
     expect(questions[0].answerData?.text).toHaveLength(QUESTION_ANSWER_MAX)
     expect(questions[0].answer).toHaveLength(QUESTION_ANSWER_MAX)
+  })
+})
+
+describe('withdrawForTask', () => {
+  it('D104: closes every open question of the task with the reason, and keeps the others', () => {
+    const list = [
+      question({ id: 'q1', task: ' Build API ' }),
+      question({ id: 'q2', task: 'build api', status: 'answered', answer: 'yes', answeredAt: 2 }),
+      question({ id: 'q3', task: 'deploy' })
+    ]
+    const { list: next, withdrawn } = withdrawForTask(list, '  BUILD api  ', '  task cancelled  ', 9)
+
+    expect(withdrawn.map((item) => item.id)).toEqual(['q1'])
+    expect(withdrawn[0]).toMatchObject({ status: 'withdrawn', answer: 'task cancelled', answeredAt: 9 })
+    expect(next[1]).toBe(list[1])
+    expect(next[2]).toBe(list[2])
+    expect(openQuestions(next).map((item) => item.id)).toEqual(['q3'])
+    expect(list[0].status).toBe('open')
+  })
+
+  it('D104: withdraws nothing for a task with no open question', () => {
+    const list = [question({ id: 'q1', status: 'answered', answer: 'yes', answeredAt: 2 })]
+    const { list: next, withdrawn } = withdrawForTask(list, 'task 1', 'released', 5)
+    expect(withdrawn).toEqual([])
+    expect(next).toEqual(list)
   })
 })

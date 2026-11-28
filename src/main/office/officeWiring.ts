@@ -8,7 +8,9 @@ import type {
   OfficeAdvisorRole,
   OfficeAnswerInput,
   OfficeDeveloperConfig,
+  OfficeErrorEntry,
   OfficeQuestion,
+  OfficeRemoteView,
   OfficeRepoView,
   OfficeRole,
   OfficeSettingsFile,
@@ -17,9 +19,9 @@ import type {
   OfficeTaskStatus
 } from '../../shared/officeTypes'
 import { activeAdvisorRoles } from '../../shared/officeWorkflow'
-import type { RuntimeState, Session } from '../../shared/types'
+import type { MergeResult, RuntimeState, Session, TimelineTurn } from '../../shared/types'
 import { IPC } from '../../shared/ipc'
-import { errorMessage } from '../../shared/guards'
+import { errorMessage, isRecord } from '../../shared/guards'
 import { renderPrompt, resolveTemplate } from '../../shared/officeTemplates'
 import { assertNonEmptyString, MAX_PATH_LENGTH } from '../app/ipcValidation'
 import type { LaunchExtras } from '../app/startOptions'
@@ -41,8 +43,10 @@ import {
 } from './officeTaskPrompt'
 import { createOfficeTasks } from './officeTasks'
 import { createOfficeTools } from './officeTools'
+import { createOfficeRemote, newRemoteToken, type OfficeRemote } from './officeRemote'
 import { createQuestionHub } from './questionHub'
 import {
+  appendLessons,
   asAnswerInputs,
   asTaskAction,
   answeredQuestionsForTask,
@@ -51,8 +55,12 @@ import {
   createDefaultIo,
   createOfficeSettingsStore,
   findDeveloper,
+  LESSONS_FILE,
+  LESSONS_IN_BRIEF,
+  LESSONS_MAX,
   openQuestionsForTask,
   parseDevelopersFile,
+  parseLessons,
   plainError,
   questionsNotice,
   reportSummary,
@@ -72,6 +80,10 @@ const SNAPSHOT_THROTTLE_MS = 300
 const ASK_TIMEOUT_SECONDS = 300
 /** Mirrors officeConfigFile's repo cap: a 51st repo would be dropped by the next parse, so keep the newest 50 here. */
 const OFFICE_REPOS_MAX = 50
+/** D104: the banner shows the recent failures; older ones are noise once the person may have read them. */
+const ERRORS_MAX = 20
+/** D104: a token shorter than this is hand-edited or broken, so it is replaced like a missing one. */
+const REMOTE_TOKEN_MIN = 32
 /** A task in one of these states is owned by its developer, so a nudge goes to the person doing the work. */
 const DEVELOPER_OWNED_STATUSES: readonly OfficeTaskStatus[] = ['assigned', 'in-progress', 'review']
 
@@ -97,6 +109,10 @@ export interface OfficeWiringDeps {
   readonly createWorktree: (repoId: string, name: string) => Promise<{ readonly worktreeId: string; readonly path: string }>
   /** D103: gives Jarvis an instruction (opens/wakes it; queued behind a running turn). */
   readonly askJarvis: (message: string) => Promise<void>
+  /** D104: merges the developer's worktree branch into its base (Code mode's own merge, conflicts undone). */
+  readonly mergeWorktree: (worktreeId: string) => Promise<MergeResult>
+  /** D104: the timeline turns of a session, for the cost a task's developers spent on it. */
+  readonly turnsOf: (sessionId: string) => readonly TimelineTurn[]
   readonly onError: (where: string, error: unknown) => void
   readonly appVersion: string
 }
@@ -222,6 +238,8 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
   const reportsDir = io.join(officeDir, 'reports')
   const defaultHubRoot = io.join(officeDir, 'hubs')
   const workspaceDir = io.join(officeDir, 'workspace')
+  /** D104: the phone page's token, kept so a bookmarked link stays valid across restarts. */
+  const remotePath = io.join(officeDir, 'remote.json')
 
   const settingsStore = createOfficeSettingsStore({
     officeDir,
@@ -329,6 +347,15 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
   let asked = false
   let unsubscribe: (() => void) | null = null
   let pushTimer: ReturnType<typeof setTimeout> | null = null
+  /** D104: the Office failures the banner shows, newest first, until the person dismisses them. */
+  let errors: readonly OfficeErrorEntry[] = []
+
+  /** One failure reaches the log (onError) and the person's banner, and the screen updates at once. */
+  function reportError(where: string, error: unknown): void {
+    deps.onError(where, error)
+    errors = [{ id: io.newId(), at: io.now(), where, message: errorMessage(error) }, ...errors].slice(0, ERRORS_MAX)
+    pushNow()
+  }
 
   async function buildSnapshot(): Promise<OfficeSnapshot> {
     const settings = readSettings()
@@ -349,7 +376,12 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
       advisorRoles: advisorRoles(),
       developerConfigs: readDeveloperConfigs(),
       repos: officeRepos(),
-      availableRepos: availableRepos()
+      availableRepos: availableRepos(),
+      errors,
+      remote: remoteView(),
+      lessonsCount: readLessons().length,
+      turnsOf: deps.turnsOf,
+      now: io.now()
     })
   }
 
@@ -492,7 +524,7 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     createWorktree: deps.createWorktree,
     // D102: the folder of the worktree a developer was started in (Code mode's own record).
     worktreePath: (worktreeId) => deps.store.get().worktrees?.find((worktree) => worktree.id === worktreeId)?.path,
-    onError: (message) => deps.onError('office service', message)
+    onError: (message) => reportError('Start team', message)
   })
 
   // ---- D102: completion reports -----------------------------------------------------------------------------------
@@ -512,6 +544,114 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
   const saveReport = (taskId: string, markdown: string): Promise<void> => saveTaskReport(reportDeps, taskId, markdown)
 
   const readReport = (taskId: string): Promise<string> => readTaskReport(reportDeps, taskId)
+
+  // ---- D104: the project memory (lessons of finished tasks) --------------------------------------------------------
+  /** The memory file sits in the Tech Lead's hub; the hub folder is created when the first lesson is written. */
+  const lessonsPath = async (): Promise<string> =>
+    io.join(await knowledgeHub.ensure(template('techlead').hubFolder), LESSONS_FILE)
+
+  /** A sync read: the brief and the snapshot both need it whole, and the file stays small (newest 200 lines). */
+  const readLessons = (): readonly string[] => {
+    try {
+      return parseLessons(
+        io.readFileSync(io.join(knowledgeHub.hubPath(template('techlead').hubFolder), LESSONS_FILE))
+      )
+    } catch (error) {
+      deps.onError('office project memory', error)
+      return []
+    }
+  }
+
+  /** Writes are chained, so two tasks closed at once cannot lose each other's lessons. */
+  let lessonWrites: Promise<void> = Promise.resolve()
+
+  const saveLessons = (taskId: string, lessons: readonly string[]): Promise<void> => {
+    const run = lessonWrites.then(async () => {
+      const task = await officeTasks.get(taskId)
+      // The tag names the repo the task worked on, so a lesson reads as "about this project" or "general".
+      const repoName =
+        task?.repoId === undefined ? undefined : availableRepos().find((repo) => repo.id === task.repoId)?.name
+      const date = new Date(io.now()).toISOString().slice(0, 10)
+      const lines = lessons.map((lesson) => `${date} [${repoName ?? 'general'}] ${lesson}`)
+      const path = await lessonsPath()
+      const text = appendLessons(await io.readFile(path), lines, LESSONS_MAX)
+      await io.mkdir(dirname(path))
+      await io.writeFile(path, text)
+    })
+    lessonWrites = run.then(() => undefined, () => undefined)
+    return run
+  }
+
+  // ---- D104: the phone answers page --------------------------------------------------------------------------------
+  let remote: OfficeRemote | null = null
+  /** The port the page listens on; 0 = not running (view().enabled stays the truth after a failed start). */
+  let remotePort = 0
+
+  /** The link's token: read from office/remote.json, made and kept there when it is missing or broken. */
+  const readRemoteToken = (): string => {
+    let text: string | null = null
+    try {
+      text = io.readFileSync(remotePath)
+    } catch (error) {
+      deps.onError('office phone token', error)
+    }
+    if (text !== null) {
+      try {
+        const parsed: unknown = JSON.parse(text)
+        if (isRecord(parsed) && typeof parsed.token === 'string' && parsed.token.trim().length >= REMOTE_TOKEN_MIN) {
+          return parsed.token.trim()
+        }
+      } catch {
+        // Broken JSON is treated like a missing token: the new one below keeps the page working.
+      }
+    }
+    const token = newRemoteToken(io.randomBytes)
+    try {
+      io.mkdirSync(officeDir)
+      io.writeFileSync(remotePath, `${JSON.stringify({ token }, null, 2)}\n`)
+    } catch (error) {
+      // The page still works for this run; the next start makes a token again.
+      deps.onError('office phone token', error)
+    }
+    return token
+  }
+
+  const officeRemote = (): OfficeRemote => {
+    if (remote === null) {
+      remote = createOfficeRemote({
+        listOpen: async () => (await questionHub.list()).filter((question) => question.status === 'open'),
+        answer: applyAnswers,
+        taskTitle: (taskId) => knownTasks.find((task) => task.id === taskId)?.title,
+        token: readRemoteToken(),
+        addresses: io.lanAddresses,
+        createServer: io.createRemoteServer,
+        onError: (message) => reportError('Phone answers', message)
+      })
+    }
+    return remote
+  }
+
+  const remoteView = (): OfficeRemoteView => (remote === null ? { enabled: false, urls: [] } : remote.view())
+
+  /** The page follows the settings: start on its port, restart for a new port, stop when it is switched off. */
+  const reconcileRemote = async (): Promise<void> => {
+    const wanted = readSettings().remoteAnswers
+    if (!wanted.enabled) {
+      remotePort = 0
+      if (remote !== null) await remote.stop()
+      return
+    }
+    const current = officeRemote()
+    if (remotePort === wanted.port && current.view().enabled) return
+    await current.stop()
+    try {
+      await current.start(wanted.port)
+      remotePort = wanted.port
+    } catch {
+      // officeRemote already reported it through its onError (one banner line, not two).
+      remotePort = 0
+    }
+  }
 
   /**
    * D103: "Tech Lead decides". Every active adviser (except the Tech Lead itself) is a possible consult, with the
@@ -539,7 +679,10 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
       testBeforeDone: settings.workflow.testBeforeDone && testerActive,
       testerActive,
       ...(reviewer !== undefined ? { reviewer } : {}),
-      ...(repo !== undefined ? { repo } : {})
+      ...(repo !== undefined ? { repo } : {}),
+      // D104: the newest lessons only, so the brief stays a message and not a history.
+      lessons: readLessons().slice(-LESSONS_IN_BRIEF),
+      approvePlan: settings.workflow.approvePlan
     }
   }
 
@@ -565,12 +708,21 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
   }
 
   // ---- the tools the Office sessions call ------------------------------------------------------------------------
-  const toolDeps: OfficeToolDeps = {
-    tasks: officeTasks,
-    questions: questionHub,
-    template,
-    advisorRoles,
-    askRole: async (role, from, question) => {
+  /**
+   * D104: asks to one adviser run one at a time (a second question would land in the same turn), so two askers can
+   * never read each other's answer. The in-flight pairs also stop a deadlock: a role that is itself waiting on the
+   * caller is asked back only to be refused.
+   */
+  const askChains = new Map<OfficeAdvisorRole, Promise<unknown>>()
+  const asksInFlight: { readonly from: OfficeRole; readonly to: OfficeAdvisorRole }[] = []
+
+  const askRole = (role: OfficeAdvisorRole, from: OfficeRole, question: string): Promise<string> => {
+    if (asksInFlight.some((ask) => ask.from === role && ask.to === from)) {
+      return Promise.reject(new Error(`${role} is waiting for your answer; answer it without asking it back.`))
+    }
+    const inFlight = { from, to: role }
+    asksInFlight.push(inFlight)
+    const run = (askChains.get(role) ?? Promise.resolve()).then(async (): Promise<string> => {
       try {
         const session = await service.ensureAdvisor(role)
         const typed = await deps.runJarvisTool('send_prompt', {
@@ -580,14 +732,41 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
         })
         // A refused prompt (e.g. the folder-trust question) must fail now, not after waiting minutes for no answer.
         assertPromptTyped(session.name, typed)
-        await deps.runJarvisTool('wait_for_session', { session: session.id, timeout_seconds: ASK_TIMEOUT_SECONDS })
+        const waited = await deps.runJarvisTool('wait_for_session', {
+          session: session.id,
+          timeout_seconds: ASK_TIMEOUT_SECONDS
+        })
+        // D104: the waiter says "still working" when it gave up; the adviser's PREVIOUS answer must never pass for one.
+        if (/still working/i.test(waited)) {
+          throw new Error(`the adviser did not finish within ${ASK_TIMEOUT_SECONDS} s`)
+        }
         const answer = await deps.runJarvisTool('get_last_answer', { session: session.id })
         if (answer.trim() === '') throw new Error('the adviser gave no answer')
         return answer
       } catch (error) {
         throw new Error(`Office could not get an answer from ${role}: ${errorMessage(error)}`)
       }
+    })
+    askChains.set(role, run.then(() => undefined, () => undefined))
+    return run.finally(() => {
+      const index = asksInFlight.indexOf(inFlight)
+      if (index >= 0) asksInFlight.splice(index, 1)
+    })
+  }
+
+  const toolDeps: OfficeToolDeps = {
+    tasks: officeTasks,
+    questions: questionHub,
+    template,
+    advisorRoles,
+    askRole,
+    approvePlan: () => readSettings().workflow.approvePlan,
+    notifyPlan: (taskId) => {
+      const task = knownTasks.find((candidate) => candidate.id === taskId)
+      deps.notify('Office: plan to approve', task?.title ?? taskId)
+      deps.playSound('office-question')
     },
+    saveLessons,
     createDeveloper: async (input) => {
       const created = await service.createDeveloper(input)
       return { sessionId: created.id, name: created.name }
@@ -632,7 +811,7 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     },
     templateFor,
     launchOptionsFor,
-    onError: (message) => deps.onError('office MCP host', message)
+    onError: (message) => reportError('Office MCP server', message)
   })
 
   // ---- D102: answers, task actions, developers, repos -------------------------------------------------------------
@@ -640,12 +819,16 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
    * Puts a held task back where it was before the questions, and its parent too once nothing else waits on the parent.
    * A task that is not on hold is left alone (its state was changed by someone else in the meantime).
    */
-  const releaseTask = async (task: OfficeTask, questions: readonly OfficeQuestion[]): Promise<OfficeTask> => {
+  const releaseTask = async (
+    task: OfficeTask,
+    questions: readonly OfficeQuestion[],
+    note = 'All questions answered'
+  ): Promise<OfficeTask> => {
     if (task.status !== 'pending-question') return task
     const released = await officeTasks.update(task.id, {
       status: task.heldFrom ?? 'in-progress',
       heldFrom: null,
-      note: 'All questions answered'
+      note
     })
     if (task.parentId === undefined) return released
 
@@ -661,7 +844,7 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     await officeTasks.update(parent.id, {
       status: parent.heldFrom ?? 'in-progress',
       heldFrom: null,
-      note: 'All questions answered'
+      note
     })
     return released
   }
@@ -675,7 +858,7 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
       await sendStep(task.id, techLead, 'Answers to the Tech Lead', text)
     } catch (error) {
       // The answers are saved: a Tech Lead that cannot be reached is reported and noted, never thrown at the person.
-      deps.onError('office answers notification', error)
+      reportError('office answers notification', error)
       try {
         await officeTasks.update(task.id, { note: `Could not tell the Tech Lead the answers: ${errorMessage(error)}` })
       } catch (noteError) {
@@ -744,8 +927,27 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
   /** Cancel ends the task in the store first; telling the people working on it is best effort. */
   const cancelTask = async (task: OfficeTask): Promise<void> => {
     const cancelled = await officeTasks.update(task.id, { status: 'cancelled', note: 'Cancelled by the user' })
+
+    // D104: the questions of the task and of its sub-tasks asked about work nobody will do now; leaving them open
+    // would keep the person answering questions for a cancelled task.
+    const tasks = await officeTasks.list()
+    const questionTasks = [cancelled, ...tasks.filter((candidate) => candidate.parentId === cancelled.id)]
+    for (const questionTask of questionTasks) {
+      try {
+        await questionHub.withdrawForTask(questionTask.id, 'Withdrawn: the task was cancelled')
+      } catch (error) {
+        deps.onError('office cancel questions', error)
+      }
+    }
+
     const notices: { readonly sessionId: string; readonly text: string }[] = []
     if (cancelled.developerSession !== undefined) {
+      // D104: Esc interrupts the developer's running turn, so it stops working before it reads the notice.
+      try {
+        await deps.runJarvisTool('press_keys', { session: cancelled.developerSession, keys: ['esc'] })
+      } catch (error) {
+        deps.onError('office cancel stop', error)
+      }
       notices.push({
         sessionId: cancelled.developerSession,
         text: `[Office] Task ${cancelled.id} was cancelled by the user. Stop working on it.`
@@ -760,9 +962,148 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
         const result = await deps.runJarvisTool('send_prompt', { session: notice.sessionId, text: notice.text, when: 'auto' })
         assertPromptTyped(sessionNameOf(notice.sessionId), result)
       } catch (error) {
-        deps.onError('office cancel notice', error)
+        reportError('office cancel notice', error)
       }
     }
+  }
+
+  /** D104: a cancelled task goes back to planning and the Tech Lead gets the brief (or the sub-task) again. */
+  const reopenTask = async (task: OfficeTask): Promise<void> => {
+    if (task.status !== 'cancelled') {
+      throw new Error(`Task ${task.id} is ${task.status}; only a cancelled task can be reopened.`)
+    }
+    const techLead = sessionsApi.findAdvisor('techlead')?.id
+    if (techLead === undefined) throw new Error('The Tech Lead session could not be started.')
+    const reopened = await officeTasks.update(task.id, {
+      reopen: true,
+      status: 'planning',
+      note: 'Reopened by the user'
+    })
+    if (reopened.origin === 'user') {
+      await sendStep(
+        reopened.id,
+        techLead,
+        'Brief to the Tech Lead (reopened)',
+        `[Office] The user reopened task ${reopened.id}.\n\n${buildTechLeadTaskPrompt(reopened, promptContextFor(reopened))}`
+      )
+      return
+    }
+    await sendStep(
+      reopened.id,
+      techLead,
+      'Brief to the Tech Lead (reopened)',
+      `[Office] The user reopened task ${reopened.id} (${reopened.title}); plan it again.`
+    )
+  }
+
+  /** D104: ends a hold without answers: the open questions are withdrawn and the Tech Lead decides by itself. */
+  const releaseHold = async (task: OfficeTask): Promise<void> => {
+    if (task.status !== 'pending-question') {
+      throw new Error(`Task ${task.id} is ${task.status}; only a task on hold can be released.`)
+    }
+    const tasks = await officeTasks.list()
+    const children = tasks.filter((candidate) => candidate.parentId === task.id)
+    const withdrawn: OfficeQuestion[] = []
+    for (const questionTask of [task, ...children]) {
+      withdrawn.push(
+        ...(await questionHub.withdrawForTask(
+          questionTask.id,
+          'Withdrawn: the person released the hold without answering'
+        ))
+      )
+    }
+
+    // The hub was just written: re-read it, so the parent's release sees the withdrawals of its siblings.
+    const questions = await questionHub.list()
+    const released = await releaseTask(task, questions, 'Hold released by the user')
+
+    const techLead = sessionsApi.findAdvisor('techlead')?.id
+    if (techLead === undefined) return
+    const questionLines = withdrawn.map((question) => `- ${question.text}`).join('\n')
+    await sendStep(
+      released.id,
+      techLead,
+      'Hold released',
+      [
+        `[Office] The person released the hold on task ${released.id} without answering:`,
+        ...(questionLines.length > 0 ? [questionLines] : []),
+        '',
+        'Decide with your best assumption, say which assumption in the task notes and the report, and continue.'
+      ].join('\n')
+    )
+  }
+
+  /** D104: the person approves a waiting plan; the Tech Lead may now create and assign the developers. */
+  const approvePlanTask = async (task: OfficeTask): Promise<void> => {
+    const plan = task.plan
+    if (plan === undefined || plan.status !== 'waiting') {
+      throw new Error(`Task ${task.id} has no plan waiting for approval.`)
+    }
+    const techLead = sessionsApi.findAdvisor('techlead')?.id
+    if (techLead === undefined) throw new Error('The Tech Lead session could not be started.')
+    await officeTasks.update(task.id, { plan: { ...plan, status: 'approved' }, note: 'Plan approved by the user' })
+    await sendStep(
+      task.id,
+      techLead,
+      'Plan approved',
+      `[Office] The person approved your plan for task ${task.id}. Continue: create and assign the developers.`
+    )
+  }
+
+  /** D104: the person asks for changes; the Tech Lead revises the plan and submits it again. */
+  const requestPlanChanges = async (taskId: string, text: string): Promise<void> => {
+    const task = await officeTasks.get(taskId)
+    if (task === undefined) throw new Error(`No task with id ${taskId}.`)
+    const plan = task.plan
+    if (plan === undefined || plan.status !== 'waiting') {
+      throw new Error(`Task ${task.id} has no plan waiting for approval.`)
+    }
+    const techLead = sessionsApi.findAdvisor('techlead')?.id
+    if (techLead === undefined) throw new Error('The Tech Lead session could not be started.')
+    await officeTasks.update(task.id, {
+      plan: { ...plan, status: 'changes-requested', feedback: text },
+      note: 'Plan changes requested'
+    })
+    await sendStep(
+      task.id,
+      techLead,
+      'Plan changes',
+      `[Office] The person asks for changes to your plan for task ${task.id}:\n${text}\n\nRevise the plan and send it again with office_submit_plan.`
+    )
+  }
+
+  /** D104: merges the developer's branch into its base from the task card and records what happened. */
+  const landTask = async (task: OfficeTask): Promise<void> => {
+    const session =
+      task.developerSession === undefined
+        ? undefined
+        : deps.store.get().sessions.find((candidate) => candidate.id === task.developerSession)
+    const worktreeId = session?.worktreeId
+    if (worktreeId === undefined) throw new Error('This task has no developer worktree to merge.')
+    if (task.status !== 'review' && task.status !== 'done') {
+      throw new Error(`Task ${task.id} is ${task.status}; only work in review or done can be landed.`)
+    }
+    if (task.landed !== undefined) throw new Error(`Task ${task.id} was already landed: ${task.landed.message}`)
+
+    let result: MergeResult
+    try {
+      result = await deps.mergeWorktree(worktreeId)
+    } catch (error) {
+      // The merge itself failed (a dirty worktree, a git refusal): keep the reason on the task for the next reader.
+      await officeTasks.update(task.id, { note: `Land failed: ${errorMessage(error)}` })
+      throw error
+    }
+    if (result.merged) {
+      await officeTasks.update(task.id, {
+        landed: { at: io.now(), message: result.message },
+        note: `Landed: ${result.message}`
+      })
+      return
+    }
+    const conflicts = result.conflicts ?? []
+    const failure = conflicts.length > 0 ? `${result.message} Conflicts: ${conflicts.join(', ')}` : result.message
+    await officeTasks.update(task.id, { note: `Land failed: ${failure}` })
+    throw new Error(failure)
   }
 
   const taskAction = async (taskId: string, action: OfficeTaskAction): Promise<void> => {
@@ -775,6 +1116,10 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
       if (task.lastStep !== undefined) await officeTasks.update(task.id, { lastStep: task.lastStep })
       return
     }
+    if (action === 'reopen') return reopenTask(task)
+    if (action === 'release') return releaseHold(task)
+    if (action === 'approve-plan') return approvePlanTask(task)
+    if (action === 'land') return landTask(task)
     return cancelTask(task)
   }
 
@@ -905,6 +1250,8 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
         } catch (error) {
           deps.onError('office question hub', error)
         }
+        // D104: a person who left the phone page on expects it back after a restart.
+        await reconcileRemote()
         if (unsubscribe === null) unsubscribe = deps.store.subscribe(() => schedulePush())
       } catch (error) {
         // Office is an extra mode: a folder that cannot be made must never stop the app from opening.
@@ -916,7 +1263,16 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
       // Only Claude sessions can take the Office MCP config; an OpenCode session with a role (a leftover) starts plain.
       if (session.officeRole === undefined) return {}
       if ((session.agent ?? 'claude') !== 'claude') return {}
-      return { claudeArgs: host.launchArgsFor({ id: session.id, role: session.officeRole }) }
+      const claudeArgs = host.launchArgsFor({ id: session.id, role: session.officeRole })
+      // D104: an empty list means the host never started, so the session would run with none of the Office tools:
+      // it would look like an office session and silently not be one.
+      if (claudeArgs.length === 0) {
+        reportError(
+          'Office MCP server',
+          `${session.name} started without the Office tools: the Office MCP server is not running.`
+        )
+      }
+      return { claudeArgs }
     },
 
     registerIpc(): void {
@@ -1012,6 +1368,8 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
             asked = true
             try {
               await settingsStore.write(validateOfficeSettings(raw))
+              // D104: the phone page follows its own switch, so a save applies without an app restart.
+              await reconcileRemote()
               return await buildSnapshot()
             } catch (error) {
               return fail(error)
@@ -1030,6 +1388,34 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
               }
             }
           )
+          ipcMain.handle(
+            IPC.officePlanFeedback,
+            async (_event, rawTaskId: unknown, rawText: unknown): Promise<OfficeSnapshot> => {
+              asked = true
+              try {
+                const taskId = assertNonEmptyString(rawTaskId, 'task id')
+                // Trimmed before the rule, so a field of spaces is refused as empty instead of sent as a feedback.
+                const text = assertNonEmptyString(
+                  typeof rawText === 'string' ? rawText.trim() : rawText,
+                  'plan feedback',
+                  4000
+                )
+                await requestPlanChanges(taskId, text)
+                return await buildSnapshot()
+              } catch (error) {
+                return fail(error)
+              }
+            }
+          )
+          ipcMain.handle(IPC.officeDismissErrors, async (): Promise<OfficeSnapshot> => {
+            asked = true
+            try {
+              errors = []
+              return await buildSnapshot()
+            } catch (error) {
+              return fail(error)
+            }
+          })
           ipcMain.handle(IPC.officeReadReport, async (_event, rawTaskId: unknown): Promise<string> => {
             asked = true
             try {
@@ -1111,6 +1497,10 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
       if (pushTimer !== null) {
         io.clearTimeout(pushTimer)
         pushTimer = null
+      }
+      if (remote !== null) {
+        await remote.stop()
+        remotePort = 0
       }
       await host.stop()
     }

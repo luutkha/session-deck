@@ -6,7 +6,7 @@ import {
   validateOfficeSettings
 } from './officeConfigFile'
 import { DEFAULT_WORKFLOW } from '../../shared/officeWorkflow'
-import type { OfficeSettingsFile } from '../../shared/officeTypes'
+import { OFFICE_REMOTE_DEFAULT_PORT, type OfficeSettingsFile } from '../../shared/officeTypes'
 
 const base = defaultOfficeSettings()
 
@@ -25,6 +25,8 @@ describe('officeConfigFile', () => {
     expect(base.workflow).toEqual(DEFAULT_WORKFLOW)
     expect(base.repoIds).toEqual([])
     expect(base.reportSound).toBe(true)
+    expect(base.workflow.approvePlan).toBe(false)
+    expect(base.remoteAnswers).toEqual({ enabled: false, port: OFFICE_REMOTE_DEFAULT_PORT })
   })
 
   it('treats garbage, arrays and null as all defaults', () => {
@@ -90,8 +92,29 @@ describe('officeConfigFile', () => {
       testBeforeDone: false,
       disabledRoles: ['dba'],
       routing: [{ role: 'custom-qa', keywords: ['test'] }],
-      reviewer: ''
+      reviewer: '',
+      approvePlan: false
     })
+  })
+
+  it('D104: reads the plan switch, and an old file without it stays off', () => {
+    expect(parseOfficeSettings({ version: 3, workflow: { approvePlan: true } }).workflow.approvePlan).toBe(true)
+    expect(parseOfficeSettings({ version: 3, workflow: { approvePlan: 'yes' } }).workflow.approvePlan).toBe(false)
+    expect(parseOfficeSettings({ version: 2 }).workflow.approvePlan).toBe(false)
+    expect(parseOfficeSettings({ version: 1, hubRoot: '', questionHubPath: '', model: '' }).workflow.approvePlan).toBe(false)
+  })
+
+  it('D104: reads the phone page settings, falling back to off on the default port when broken', () => {
+    expect(parseOfficeSettings({ remoteAnswers: { enabled: true, port: 5050 } }).remoteAnswers).toEqual({ enabled: true, port: 5050 })
+    expect(parseOfficeSettings({ remoteAnswers: {} }).remoteAnswers).toEqual({ enabled: false, port: OFFICE_REMOTE_DEFAULT_PORT })
+    expect(parseOfficeSettings({ remoteAnswers: 'on' }).remoteAnswers).toEqual({ enabled: false, port: OFFICE_REMOTE_DEFAULT_PORT })
+    for (const port of [1023, 65536, 0, 47821.5, '47821', null, undefined]) {
+      expect(parseOfficeSettings({ remoteAnswers: { enabled: true, port } }).remoteAnswers).toEqual({
+        enabled: true,
+        port: OFFICE_REMOTE_DEFAULT_PORT
+      })
+    }
+    expect(parseOfficeSettings({}).remoteAnswers).toEqual({ enabled: false, port: OFFICE_REMOTE_DEFAULT_PORT })
   })
 
   it('D103: a pre-v3 file with the old default intake becomes "Tech Lead decides" and gains the Tester rule', () => {
@@ -123,11 +146,15 @@ describe('officeConfigFile', () => {
       hubRoot: 'C:\\hubs',
       model: 'claude-sonnet-4-5',
       customRoles: [{ id: 'custom-ux', title: 'UX', summary: '', systemPrompt: '', hubFolder: 'custom-ux', mayAsk: ['techlead'] }],
-      repoIds: ['r1']
+      repoIds: ['r1'],
+      workflow: { ...DEFAULT_WORKFLOW, approvePlan: true },
+      remoteAnswers: { enabled: true, port: 5050 }
     }
     const text = serializeOfficeSettings(settings)
     expect(text.endsWith('\n')).toBe(true)
     expect(text).toContain('"version": 3')
+    expect(text).toContain('"approvePlan": true')
+    expect(text).toContain('"remoteAnswers"')
     expect(parseOfficeSettings(JSON.parse(text))).toEqual(settings)
   })
 
@@ -149,5 +176,20 @@ describe('officeConfigFile', () => {
     expect(() => validateOfficeSettings(full({ developer: { model: 'bad model', extraInstructions: '' } }))).toThrow(/developer model/)
     expect(() => validateOfficeSettings(full({ customRoles: [{ id: 'qa', title: 'QA' }] }))).toThrow(/custom-qa/)
     expect(() => validateOfficeSettings(full({ reportSound: 'yes' }))).toThrow(/reportSound/)
+  })
+
+  it('D104: validate throws for a bad phone page setting, and accepts a good one', () => {
+    const saved = validateOfficeSettings(full({ remoteAnswers: { enabled: true, port: 5050 } }))
+    expect(saved.remoteAnswers).toEqual({ enabled: true, port: 5050 })
+    expect(validateOfficeSettings(full({ workflow: { ...DEFAULT_WORKFLOW, approvePlan: true } })).workflow.approvePlan).toBe(true)
+
+    expect(() => validateOfficeSettings(full({ remoteAnswers: { enabled: true, port: 80 } }))).toThrow(/port/)
+    expect(() => validateOfficeSettings(full({ remoteAnswers: { enabled: true, port: 70000 } }))).toThrow(/port/)
+    expect(() => validateOfficeSettings(full({ remoteAnswers: { enabled: true, port: 5050.5 } }))).toThrow(/port/)
+    expect(() => validateOfficeSettings(full({ remoteAnswers: { enabled: 'yes', port: 5050 } }))).toThrow(/enabled/)
+    expect(() => validateOfficeSettings(full({ remoteAnswers: 'on' }))).toThrow(/Remote answers/)
+    const withoutRemote = full()
+    delete withoutRemote.remoteAnswers
+    expect(() => validateOfficeSettings(withoutRemote)).toThrow(/missing: remoteAnswers/)
   })
 })

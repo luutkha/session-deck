@@ -1,11 +1,24 @@
 import { describe, expect, it } from 'vitest'
 import type { OfficeAdvisorRole, OfficeQuestion } from '../../shared/officeTypes'
 import { defaultOfficeSettingsFile } from '../../shared/officeWorkflow'
-import type { RuntimeState, Session } from '../../shared/types'
+import type { RuntimeState, Session, TimelineTurn } from '../../shared/types'
 import type { OfficeTask } from './officeContract'
 import { buildOfficeSnapshot, officeStateText, type OfficeSnapshotInput } from './officeSnapshot'
 
 const NOW = 1_000_000
+
+function turn(sessionId: string, startedAt: number, costUsd: number | null): TimelineTurn {
+  return {
+    id: `${sessionId}-${startedAt}`,
+    sessionId,
+    prompt: '',
+    startedAt,
+    endedAt: startedAt + 1,
+    end: 'finished',
+    costUsd,
+    neededYou: false
+  }
+}
 
 function session(partial: Partial<Session> & Pick<Session, 'id' | 'name'>): Session {
   return {
@@ -62,6 +75,11 @@ function input(overrides: Partial<OfficeSnapshotInput> = {}): OfficeSnapshotInpu
     templateTitle: (role) => TITLES[role] ?? role,
     advisorRoles: ADVISOR_ROLES,
     developerConfigs: new Map(),
+    errors: [],
+    remote: { enabled: false, urls: [] },
+    lessonsCount: 0,
+    turnsOf: () => [],
+    now: NOW,
     ...overrides
   }
 }
@@ -247,5 +265,130 @@ describe('buildOfficeSnapshot', () => {
     const withoutRepos = buildOfficeSnapshot(input())
     expect(withoutRepos.repos).toEqual([])
     expect(withoutRepos.availableRepos).toEqual([])
+  })
+
+  it('passes the timeline, dependencies, plan and landing through, and names what still blocks a task', () => {
+    const events = [
+      { at: 1, text: 'Created by the user' },
+      { at: 2, text: 'Plan sent for approval' }
+    ]
+    const plan = { text: '# Plan', at: 2, status: 'waiting' as const }
+    const landed = { at: 3, message: 'Merged office-ada into main.' }
+    const snapshot = buildOfficeSnapshot(
+      input({
+        tasks: [
+          task({ id: 'done-dep', updatedAt: 10, status: 'done' }),
+          task({
+            id: 'open-dep',
+            updatedAt: 20,
+            status: 'in-progress',
+            dependsOn: ['done-dep', 'open-dep-self', 'gone'],
+            events,
+            plan,
+            landed
+          })
+        ]
+      })
+    )
+    const view = snapshot.tasks[0]
+    expect(view).toMatchObject({ id: 'open-dep', events, dependsOn: ['done-dep', 'open-dep-self', 'gone'], plan, landed })
+    // Done is not blocking; a still active dependency and a missing one are.
+    expect(view.blockedBy).toEqual(['open-dep-self', 'gone'])
+    expect('blockedBy' in snapshot.tasks[1]).toBe(false)
+    expect('landed' in snapshot.tasks[1]).toBe(false)
+  })
+
+  it("shows the developer session's worktree on the task, when it has one", () => {
+    const snapshot = buildOfficeSnapshot(
+      input({
+        sessions: [
+          session({ id: 'dev-1', name: 'Ada', officeRole: 'developer', worktreeId: 'wt-9' }),
+          session({ id: 'dev-2', name: 'Grace', officeRole: 'developer' })
+        ],
+        tasks: [
+          task({ id: 'with-worktree', updatedAt: 10, developerSession: 'dev-1' }),
+          task({ id: 'no-worktree', updatedAt: 20, developerSession: 'dev-2' }),
+          task({ id: 'no-developer', updatedAt: 30 })
+        ]
+      })
+    )
+    const byId = new Map(snapshot.tasks.map((view) => [view.id, view]))
+    expect(byId.get('with-worktree')).toMatchObject({ worktreeId: 'wt-9' })
+    expect('worktreeId' in (byId.get('no-worktree') ?? {})).toBe(false)
+    expect('worktreeId' in (byId.get('no-developer') ?? {})).toBe(false)
+  })
+
+  it('flags a hold with no open question left, on the task or any of its sub-tasks', () => {
+    const snapshot = buildOfficeSnapshot(
+      input({
+        tasks: [
+          task({ id: 'T1', updatedAt: 10, status: 'pending-question' }),
+          task({ id: 'T2', updatedAt: 20, status: 'pending-question' }),
+          task({ id: 'T3', updatedAt: 30, status: 'pending-question' }),
+          task({ id: 'T4', updatedAt: 40, status: 'assigned' }),
+          task({ id: 'T2-child', updatedAt: 25, status: 'pending-question', parentId: 'T2' })
+        ],
+        questions: [
+          // An answered question no longer waits for anyone.
+          question({ id: 'q1', status: 'answered', createdAt: 1, task: 'T1', answer: 'Dark.' }),
+          // A question on a sub-task keeps the parent on hold.
+          question({ id: 'q2', status: 'open', createdAt: 2, task: 'T2-child' }),
+          question({ id: 'q3', status: 'withdrawn', createdAt: 3, task: 'T3' })
+        ]
+      })
+    )
+    const byId = new Map(snapshot.tasks.map((view) => [view.id, view]))
+    expect(byId.get('T1')?.holdWithoutQuestions).toBe(true)
+    expect(byId.get('T2')?.holdWithoutQuestions).toBeUndefined()
+    expect(byId.get('T3')?.holdWithoutQuestions).toBe(true)
+    expect(byId.get('T4')?.holdWithoutQuestions).toBeUndefined()
+    // The child's own hold still has its open question.
+    expect(byId.get('T2-child')?.holdWithoutQuestions).toBeUndefined()
+  })
+
+  it('adds up the developer turns inside the task lifetime, a user task including its sub-tasks', () => {
+    const turns = {
+      'dev-1': [
+        turn('dev-1', NOW - 1, 0.9),
+        turn('dev-1', NOW, 0.5),
+        turn('dev-1', NOW + 50, null),
+        turn('dev-1', NOW + 100, 0.25),
+        turn('dev-1', NOW + 600, 0.4)
+      ],
+      'dev-2': [turn('dev-2', NOW + 20, 0.25), turn('dev-2', NOW + 700, 5)],
+      'dev-3': [turn('dev-3', NOW + 30, 0.1)]
+    }
+    const snapshot = buildOfficeSnapshot(
+      input({
+        now: NOW + 500,
+        turnsOf: (id) => turns[id as keyof typeof turns] ?? [],
+        tasks: [
+          // Finished at updatedAt: the later turns of dev-1 and dev-2 are not this task's.
+          task({ id: 'user-task', updatedAt: NOW + 500, status: 'done', developerSession: 'dev-1' }),
+          task({ id: 'child-1', updatedAt: NOW + 400, parentId: 'user-task', developerSession: 'dev-2' }),
+          // The same developer twice must not count twice.
+          task({ id: 'child-2', updatedAt: NOW + 400, parentId: 'user-task', developerSession: 'dev-2' }),
+          // A sub-task of the Tech Lead counts its own developer only.
+          task({ id: 'techlead-task', updatedAt: NOW + 400, status: 'in-progress', origin: 'techlead', developerSession: 'dev-2' }),
+          task({ id: 'nobody', updatedAt: NOW + 400, status: 'in-progress' }),
+          task({ id: 'unknown-cost', updatedAt: NOW + 400, status: 'in-progress', developerSession: 'dev-4' })
+        ]
+      })
+    )
+    const byId = new Map(snapshot.tasks.map((view) => [view.id, view]))
+    // dev-1: 0.5 + 0.25; dev-2: 0.25 (once, and nothing after now).
+    expect(byId.get('user-task')?.costUsd).toBeCloseTo(1)
+    expect(byId.get('techlead-task')?.costUsd).toBeCloseTo(0.25)
+    expect(byId.get('nobody')?.costUsd).toBeUndefined()
+    expect(byId.get('unknown-cost')?.costUsd).toBeUndefined()
+  })
+
+  it('lists the Office errors, the phone page and the project memory count', () => {
+    const errors = [{ id: 'e1', at: 2, where: 'Start team', message: 'x' }]
+    const remote = { enabled: true, urls: ['http://192.168.1.5:47821/?t=tok'] }
+    const snapshot = buildOfficeSnapshot(input({ errors, remote, lessonsCount: 7 }))
+    expect(snapshot.errors).toEqual(errors)
+    expect(snapshot.remote).toEqual(remote)
+    expect(snapshot.lessonsCount).toBe(7)
   })
 })

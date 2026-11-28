@@ -5,9 +5,14 @@
 // task store and the Question hub, and the real person's answer is stored.
 // D103 adds: the Tester's own tools and the request/report flow, the test-before-done gate, Jarvis building every
 // adviser's knowledge from a folder, and the full Office setup screen (presets, role cards, always-consult pins).
+// D104 adds: plan approval, dependencies, the task timeline and its drawer, releasing a hold, cancel and reopen, landing
+// a developer's branch from the task card, the error banner, the phone answers page, the repo preselected in the New task
+// form and the project memory reaching the next brief.
 // Run: npx electron-vite build && node scripts/e2e-office.cjs   (screenshot: E2E_SHOT_DIR=<dir>)
 const fs = require('node:fs')
 const { execFileSync } = require('node:child_process')
+const http = require('node:http')
+const net = require('node:net')
 const os = require('node:os')
 const path = require('node:path')
 const { sleep, waitFor, makeChecker, launchApp } = require('./e2e-lib.cjs')
@@ -15,11 +20,54 @@ const { sleep, waitFor, makeChecker, launchApp } = require('./e2e-lib.cjs')
 const PORT = 9471
 const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=e2e', '-c', 'user.email=e2e@example.com', ...args], { cwd, encoding: 'utf8' }).trim()
 
+/** A request to the phone page as a phone makes it: no redirect followed, so the page's own status is what is read. */
+function httpCall(url, { method = 'GET', body } = {}) {
+  return new Promise((resolve, reject) => {
+    const headers = body === undefined ? {} : { 'content-type': 'application/x-www-form-urlencoded', 'content-length': Buffer.byteLength(body) }
+    const req = http.request(url, { method, headers, timeout: 45000 }, (res) => {
+      let text = ''
+      res.setEncoding('utf8')
+      res.on('data', (chunk) => { text += chunk })
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: text }))
+    })
+    req.on('timeout', () => req.destroy(new Error('the phone page did not answer')))
+    req.on('error', reject)
+    if (body !== undefined) req.write(body)
+    req.end()
+  })
+}
+
+/** A port nothing listens on any more: taken for a moment on 0, then released for the app to use. */
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer()
+    server.once('error', reject)
+    server.listen(0, '0.0.0.0', () => {
+      const { port } = server.address()
+      server.close(() => resolve(port))
+    })
+  })
+}
+
+/** A port this run holds, so the app's own start on it must fail (the error banner's real cause). */
+function holdPort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer()
+    server.once('error', reject)
+    server.listen(0, '0.0.0.0', () => {
+      resolve({ port: server.address().port, release: () => new Promise((done) => server.close(() => done())) })
+    })
+  })
+}
+
 /** A small git repo with one commit on main (D102: the office repo a developer gets a worktree of). */
 function makeRepo(root) {
   const repo = path.join(root, 'my-app')
   fs.mkdirSync(repo, { recursive: true })
   git(root, 'init', '-q', '-b', 'main', repo)
+  // The office's merge makes a merge commit, which needs a committer identity; some machines have no global one.
+  git(repo, 'config', 'user.email', 'e2e@example.com')
+  git(repo, 'config', 'user.name', 'e2e')
   fs.writeFileSync(path.join(repo, 'README.md'), 'hello\n')
   git(repo, 'add', '.')
   git(repo, 'commit', '-q', '-m', 'init')
@@ -553,6 +601,264 @@ async function main() {
     await click(`document.querySelector('[data-office-tab="team"]')`, 'Team tab')
     const teamShown = await waitFor(() => ev(`document.querySelector('[data-office-tab="team"]')?.getAttribute('aria-selected') === 'true' ? true : null`), 8000, 200)
     t.check('D103: the Team screen is back at the end', !!teamShown)
+
+    // ======================================================================== D104 (Office v4)
+    const office = () => ev('window.api.officeState()')
+    const norm = (value) => String(value ?? '').replace(/\s+/g, ' ').trim()
+    const squeeze = (value) => String(value ?? '').replace(/\s+/g, '')
+    /** What a session's terminal shows, even when the terminal wrapped the line (a long phrase survives the wrap). */
+    const replayHas = async (sessionId, phrase) => {
+      const replay = await replayOf(sessionId)
+      return norm(replay).includes(norm(phrase)) || squeeze(replay).includes(squeeze(phrase))
+    }
+    const taskByTitle = async (title) => (await office()).tasks.find((x) => x.title === title)
+    const questionSounds = () => ev(`window.__sounds.filter((s) => s.event === 'office-question').length`)
+    // The D103 developer with its own worktree (Linus was created by D103, so its folder-trust question is answered).
+    const d104Store = (await ev('window.api.getStore()')).data
+    const workDev = d104Store.sessions.find((s) => s.officeRole === 'developer' && s.name === 'Linus')
+    const workTree = workDev && (d104Store.worktrees || []).find((w) => w.id === workDev.worktreeId)
+
+    // ---------- plan approval: no developer before the person approves the plan
+    snap = await office()
+    snap = await ev(`window.api.officeSetSettings(${js({ ...snap.settings, workflow: { ...snap.settings.workflow, approvePlan: true } })})`)
+    t.check('D104: the plan approval switch can be turned on', snap.settings.workflow.approvePlan === true)
+    const planTaskMade = await call(byRole.techlead, 'office_create_task', {
+      title: 'Approve the plan first',
+      description: 'A task whose plan the person decides on before a developer starts.',
+      repo_id: officeRepo.id
+    })
+    const planTask = await waitFor(() => taskByTitle('Approve the plan first'), 10000, 250)
+    t.check('D104: the plan task exists', !!planTask, toolText(planTaskMade).slice(0, 200))
+    const planRefused = await call(byRole.techlead, 'office_create_developer', { name: 'PlanDev', task_id: planTask.id })
+    t.check('D104: office_create_developer is refused while the plan waits',
+      isError(planRefused) && /plan/i.test(toolText(planRefused)), toolText(planRefused).slice(0, 200))
+    const soundsBeforePlan = await questionSounds()
+    const planSent = await call(byRole.techlead, 'office_submit_plan', {
+      task_id: planTask.id,
+      plan: '1. Add the settings toggle.\n2. Cover it with a test.\n3. Update the docs.'
+    })
+    t.check('D104: office_submit_plan is accepted', !isError(planSent), toolText(planSent).slice(0, 250))
+    snap = await waitFor(async () => {
+      const state = await office()
+      return state.tasks.find((x) => x.id === planTask.id)?.plan?.status === 'waiting' ? state : null
+    }, 10000, 250)
+    t.check('D104: the plan waits for the person', snap?.tasks.find((x) => x.id === planTask.id)?.plan?.status === 'waiting')
+    const planSound = await waitFor(async () => ((await questionSounds()) > soundsBeforePlan ? true : null), 8000, 200)
+    t.check('D104: a waiting plan plays the Office question sound', !!planSound, `${soundsBeforePlan} -> ${await questionSounds()}`)
+    const feedback = await ev(`window.api.officePlanFeedback(${js(planTask.id)}, 'Smaller steps')`)
+    const askedChange = feedback.tasks.find((x) => x.id === planTask.id)?.plan
+    t.check('D104: plan feedback makes the plan changes-requested', askedChange?.status === 'changes-requested' && askedChange.feedback === 'Smaller steps', JSON.stringify(askedChange))
+    const feedbackTyped = await waitFor(async () => ((await replayHas(leadSession.id, 'Smaller steps')) ? true : null), 30000, 400)
+    t.check('D104: the Tech Lead receives the plan feedback', !!feedbackTyped)
+    const planSentAgain = await call(byRole.techlead, 'office_submit_plan', {
+      task_id: planTask.id,
+      plan: '1. Smaller steps: the settings toggle.\n2. A test for it.'
+    })
+    t.check('D104: the revised plan can be submitted again', !isError(planSentAgain), toolText(planSentAgain).slice(0, 250))
+    const planApproved = await ev(`window.api.officeTaskAction(${js(planTask.id)}, 'approve-plan')`)
+    t.check('D104: approve-plan makes the plan approved',
+      planApproved.tasks.find((x) => x.id === planTask.id)?.plan?.status === 'approved')
+    const approvedTold = await waitFor(async () => ((await replayHas(leadSession.id, 'approved your plan')) ? true : null), 30000, 400)
+    t.check('D104: the Tech Lead is told the plan was approved', !!approvedTold)
+    const planDevMade = await call(byRole.techlead, 'office_create_developer', { name: 'PlanDev', task_id: planTask.id })
+    t.check('D104: after approval office_create_developer with that task is accepted', !isError(planDevMade), toolText(planDevMade).slice(0, 250))
+    snap = await office()
+    snap = await ev(`window.api.officeSetSettings(${js({ ...snap.settings, workflow: { ...snap.settings.workflow, approvePlan: false } })})`)
+    t.check('D104: the plan approval switch can be turned off again', snap.settings.workflow.approvePlan === false)
+
+    // ---------- dependencies: B cannot start before A is done
+    const madeA = await call(byRole.techlead, 'office_create_task', { title: 'Task A: schema first', description: 'The database schema the API needs.' })
+    const taskA = await waitFor(() => taskByTitle('Task A: schema first'), 10000, 250)
+    const madeB = await call(byRole.techlead, 'office_create_task', {
+      title: 'Task B: the API after it',
+      description: 'Depends on the schema.',
+      depends_on: [taskA.id]
+    })
+    const taskB = await waitFor(() => taskByTitle('Task B: the API after it'), 10000, 250)
+    t.check('D104: a task can name the task it depends on', !isError(madeA) && !isError(madeB) && !!taskA && !!taskB, toolText(madeB).slice(0, 200))
+    t.check('D104: the dependency shows as blockedBy', (taskB?.blockedBy ?? []).includes(taskA.id), JSON.stringify(taskB?.blockedBy))
+    const blockedAssign = await call(byRole.techlead, 'office_assign', { task_id: taskB.id, developer: 'Linus' })
+    t.check('D104: office_assign refuses a blocked task', isError(blockedAssign) && /blocked/i.test(toolText(blockedAssign)), toolText(blockedAssign).slice(0, 200))
+    const closedA = await call(byRole.techlead, 'office_set_task_status', { task_id: taskA.id, status: 'done' })
+    t.check('D104: a sub-task closes without a report', !isError(closedA), toolText(closedA).slice(0, 200))
+    const assignAfterA = await call(byRole.techlead, 'office_assign', { task_id: taskB.id, developer: 'Linus' })
+    t.check('D104: once A is done B can be assigned', !isError(assignAfterA) && !/blocked/i.test(toolText(assignAfterA)), toolText(assignAfterA).slice(0, 200))
+
+    // ---------- the task timeline, and the details drawer that shows it
+    snap = await office()
+    const taskBEvents = snap.tasks.find((x) => x.id === taskB.id)?.events ?? []
+    t.check("D104: the timeline has 'Created' and a 'Status:' line",
+      taskBEvents.some((e) => /^Created/.test(e.text)) && taskBEvents.some((e) => /^Status:/.test(e.text)),
+      JSON.stringify(taskBEvents.map((e) => e.text)))
+    await click(`document.querySelector('[data-office-task=${js(taskB.id)}]')`, 'task B card')
+    const drawerText = await waitFor(() => ev(`(() => {
+      const drawer = document.querySelector('[data-office-task-drawer]')
+      if (!drawer) return null
+      const timeline = drawer.querySelector('[data-office-drawer-timeline]')
+      return timeline && /Created/.test(timeline.innerText) && /Status:/.test(timeline.innerText) ? timeline.innerText : null
+    })()`), 8000, 200)
+    t.check('D104: clicking a card opens the details drawer with its timeline', !!drawerText, String(drawerText ?? '').slice(0, 160))
+    await app.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+    await app.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+    const drawerClosed = await waitFor(() => ev(`!document.querySelector('[data-office-task-drawer]')`), 8000, 200)
+    t.check('D104: the details drawer closes', drawerClosed === true)
+
+    // ---------- release a hold without answers
+    await call(byRole.techlead, 'office_create_task', { title: 'Task C: release the hold', description: 'Someone must decide, and the person passes.' })
+    const taskC = await waitFor(() => taskByTitle('Task C: release the hold'), 10000, 250)
+    const raisedC = await call(byRole.techlead, 'office_raise_question', {
+      task_id: taskC.id,
+      question: 'Which colour is the accent?',
+      context: 'Asked the BA: the brand colour is the person\'s own call.'
+    })
+    const questionC = (await office()).questions.find((q) => q.task === taskC.id && q.status === 'open')
+    const heldC = (await office()).tasks.find((x) => x.id === taskC.id)
+    t.check('D104: a raised question puts the task on hold',
+      !isError(raisedC) && !!questionC && heldC?.status === 'pending-question', `${heldC?.status} ${toolText(raisedC).slice(0, 120)}`)
+    const releasedC = await ev(`window.api.officeTaskAction(${js(taskC.id)}, 'release')`)
+    const taskCAfter = releasedC.tasks.find((x) => x.id === taskC.id)
+    const questionCAfter = releasedC.questions.find((q) => q.id === questionC?.id)
+    t.check('D104: release puts the task back to its earlier status', taskCAfter?.status === 'planning', taskCAfter?.status)
+    t.check('D104: release withdraws the open question', questionCAfter?.status === 'withdrawn', questionCAfter?.status)
+    const releasedTold = await waitFor(async () => ((await replayHas(leadSession.id, 'released the hold')) ? true : null), 30000, 400)
+    t.check('D104: the Tech Lead is told the hold was released', !!releasedTold)
+
+    // ---------- cancel withdraws the questions, and a cancelled task can be reopened
+    await call(byRole.techlead, 'office_create_task', { title: 'Task D: cancel and reopen', description: 'Cancelled by mistake.' })
+    const taskD = await waitFor(() => taskByTitle('Task D: cancel and reopen'), 10000, 250)
+    await call(byRole.techlead, 'office_raise_question', {
+      task_id: taskD.id,
+      question: 'Do we still want this?',
+      context: 'The whole team asked; only the person can decide.'
+    })
+    const questionD = (await office()).questions.find((q) => q.task === taskD.id && q.status === 'open')
+    const cancelledD = await ev(`window.api.officeTaskAction(${js(taskD.id)}, 'cancel')`)
+    const cancelledTask = cancelledD.tasks.find((x) => x.id === taskD.id)
+    const questionDAfter = cancelledD.questions.find((q) => q.id === questionD?.id)
+    t.check('D104: cancelling a held task withdraws its question',
+      cancelledTask?.status === 'cancelled' && questionDAfter?.status === 'withdrawn', `${cancelledTask?.status} / ${questionDAfter?.status}`)
+    const reopenedD = await ev(`window.api.officeTaskAction(${js(taskD.id)}, 'reopen')`)
+    t.check('D104: reopen puts a cancelled task back in planning',
+      reopenedD.tasks.find((x) => x.id === taskD.id)?.status === 'planning', reopenedD.tasks.find((x) => x.id === taskD.id)?.status)
+
+    // ---------- land: the developer's branch merged into its base from the task card
+    await call(byRole.techlead, 'office_create_task', { title: 'Task E: land the work', description: 'A commit the merge must bring.', repo_id: officeRepo.id })
+    const taskE = await waitFor(() => taskByTitle('Task E: land the work'), 10000, 250)
+    const assignE = await call(byRole.techlead, 'office_assign', { task_id: taskE.id, developer: 'Linus' })
+    const assignedE = (await office()).tasks.find((x) => x.id === taskE.id)
+    t.check('D104: the land task is assigned to the developer that has a worktree',
+      !isError(assignE) && !!workTree && !!assignedE?.worktreeId && assignedE.worktreeId === workDev.worktreeId, `${assignedE?.worktreeId}`)
+    fs.writeFileSync(path.join(workTree.path, 'LANDED.md'), 'the landing note\n')
+    git(workTree.path, 'add', 'LANDED.md')
+    git(workTree.path, 'commit', '-q', '-m', 'Add the landing note')
+    const reviewE = await call(byRole.techlead, 'office_set_task_status', { task_id: taskE.id, status: 'review' })
+    t.check('D104: the finished work goes to review', !isError(reviewE), toolText(reviewE).slice(0, 200))
+    const landedE = await ev(`window.api.officeTaskAction(${js(taskE.id)}, 'land')`)
+    const landedTask = landedE.tasks.find((x) => x.id === taskE.id)
+    t.check('D104: land merges the developer branch and records it', !!landedTask?.landed, landedTask?.landed?.message)
+    const baseLog = git(repo, 'log', '--format=%s', 'main').split('\n')
+    t.check('D104: the base branch contains the committed file',
+      fs.existsSync(path.join(repo, 'LANDED.md')) && baseLog.includes('Add the landing note'), baseLog.slice(0, 3).join(' | '))
+
+    // ---------- the error banner: a real failure the person sees until dismissed
+    const occupied = await holdPort()
+    snap = await office()
+    const withTakenPort = await ev(`window.api.officeSetSettings(${js({ ...snap.settings, remoteAnswers: { enabled: true, port: occupied.port } })})`)
+    t.check('D104: a phone page that cannot start is an error on the Office screen', withTakenPort.errors.length >= 1,
+      withTakenPort.errors.map((e) => `${e.where}: ${e.message}`).join(' | ').slice(0, 300))
+    const errorBanner = await waitFor(() => ev(`!!document.querySelector('[data-office-errors]')`), 8000, 200)
+    t.check('D104: the error banner shows', !!errorBanner)
+    await click(`document.querySelector('[data-office-dismiss-errors]')`, 'Dismiss errors')
+    const bannerGone = await waitFor(() => ev(`!document.querySelector('[data-office-errors]')`), 8000, 200)
+    t.check('D104: dismissing clears the banner', bannerGone === true)
+    const dismissed = await ev('window.api.officeDismissErrors()')
+    t.check('D104: officeDismissErrors returns a snapshot with no errors', dismissed.errors.length === 0, String(dismissed.errors.length))
+    await occupied.release()
+
+    // ---------- the phone answers page
+    await call(byRole.techlead, 'office_create_task', { title: 'Task F: the phone question', description: 'Answered from a phone.' })
+    const taskF = await waitFor(() => taskByTitle('Task F: the phone question'), 10000, 250)
+    await call(byRole.techlead, 'office_raise_question', {
+      task_id: taskF.id,
+      question: 'Which accent colour for the phone page?',
+      context: 'Asked the BA; the colour is the person\'s choice.'
+    })
+    const questionF = (await office()).questions.find((q) => q.task === taskF.id && q.status === 'open')
+    t.check('D104: the phone question is open', !!questionF)
+    const phonePort = await freePort()
+    snap = await office()
+    const remoteOn = await ev(`window.api.officeSetSettings(${js({ ...snap.settings, remoteAnswers: { enabled: true, port: phonePort } })})`)
+    t.check('D104: the phone page starts and shows its links', remoteOn.remote.enabled === true && remoteOn.remote.urls.length > 0,
+      JSON.stringify(remoteOn.remote).slice(0, 255))
+    const token = new URL(remoteOn.remote.urls[0]).searchParams.get('t')
+    const page = await httpCall(`http://127.0.0.1:${phonePort}/?t=${encodeURIComponent(String(token))}`)
+    t.check('D104: the phone page lists the open question',
+      page.status === 200 && page.body.includes('Which accent colour for the phone page?'), `${page.status} ${page.body.slice(0, 120)}`)
+    const wrongToken = await httpCall(`http://127.0.0.1:${phonePort}/?t=not-the-token`)
+    t.check('D104: the phone page refuses a wrong token', wrongToken.status === 403, String(wrongToken.status))
+    const answerBody = new URLSearchParams({ t: String(token), [`q.${questionF.id}.text`]: 'Deep blue' }).toString()
+    const posted = await httpCall(`http://127.0.0.1:${phonePort}/answer`, { method: 'POST', body: answerBody })
+    const answeredF = await waitFor(async () => {
+      const state = await office()
+      return state.questions.find((q) => q.id === questionF.id)?.status === 'answered' ? state : null
+    }, 10000, 300)
+    t.check('D104: an answer posted from the phone answers the question',
+      (posted.status === 303 || posted.status === 200) && (answeredF?.questions.find((q) => q.id === questionF.id)?.answer ?? '').includes('Deep blue'),
+      `${posted.status} / ${answeredF?.questions.find((q) => q.id === questionF.id)?.answer ?? ''}`)
+    snap = await office()
+    const remoteOff = await ev(`window.api.officeSetSettings(${js({ ...snap.settings, remoteAnswers: { enabled: false, port: phonePort } })})`)
+    t.check('D104: turning the phone page off leaves no links', remoteOff.remote.enabled === false && remoteOff.remote.urls.length === 0,
+      JSON.stringify(remoteOff.remote).slice(0, 200))
+
+    // ---------- the New task form starts on the first office repo
+    const repoShown = await waitFor(() => ev(`(() => {
+      const trigger = document.querySelector('[data-office-task-repo]')
+      if (!trigger) return null
+      const shown = trigger.innerText.trim()
+      return shown.length > 0 ? shown : null
+    })()`), 8000, 200)
+    t.check('D104: the New task form preselects the first repo', repoShown === officeRepo.name, `${String(repoShown)} vs ${officeRepo.name}`)
+
+    // ---------- project memory: lessons of a closed user task reach the next brief
+    snap = await office()
+    const lessonsBefore = snap.lessonsCount
+    await typeInto('[data-office-task-title]', 'Write the release notes')
+    await typeInto('[data-office-task-description]', 'A short summary of this release.')
+    await waitFor(() => ev(`(() => { const b = document.querySelector('[data-office-task-send]'); return b && !b.disabled ? true : null })()`), 8000, 200)
+    await click(`document.querySelector('[data-office-task-send]')`, 'Send the release notes task')
+    const userTask = await waitFor(() => taskByTitle('Write the release notes'), 20000, 400)
+    t.check('D104: the form sends a user task', !!userTask && userTask.origin === 'user', userTask?.origin)
+    const closedUserTask = await call(byRole.techlead, 'office_set_task_status', {
+      task_id: userTask.id,
+      status: 'done',
+      report: '# Release notes\n\nWritten, read through and checked.',
+      lessons: ['Run npm test before done']
+    })
+    t.check('D104: closing a user task saves its lessons', !isError(closedUserTask), toolText(closedUserTask).slice(0, 250))
+    snap = await waitFor(async () => {
+      const state = await office()
+      return state.lessonsCount > lessonsBefore ? state : null
+    }, 10000, 250)
+    t.check('D104: the project memory holds the lesson', (snap?.lessonsCount ?? 0) >= 1, String(snap?.lessonsCount))
+    // The first send is done only when the form has cleared itself; typing earlier lands in a form that is reset after.
+    await waitFor(() => ev(`(() => {
+      const title = document.querySelector('[data-office-task-title]')
+      return title && !title.disabled && title.value === '' ? true : null
+    })()`), 30000, 250)
+    await typeInto('[data-office-task-title]', 'Check the lessons reach the brief')
+    await typeInto('[data-office-task-description]', 'Any small change; the memory should come along.')
+    await waitFor(() => ev(`(() => { const b = document.querySelector('[data-office-task-send]'); return b && !b.disabled ? true : null })()`), 8000, 200)
+    await click(`document.querySelector('[data-office-task-send]')`, 'Send the second task')
+    // The brief reaches the Tech Lead typed into its terminal, or (while its turn is open) in its prompt queue.
+    const briefWithLesson = await waitFor(async () => {
+      if (await replayHas(leadSession.id, 'Run npm test before done')) return 'terminal'
+      const queued = (await ev('window.api.getStore()')).data.sessions.find((s) => s.id === leadSession.id)?.queue ?? []
+      return queued.some((item) => item.text.includes('Run npm test before done')) ? 'queue' : null
+    }, 70000, 500)
+    const secondTask = await taskByTitle('Check the lessons reach the brief')
+    const leadTail = briefWithLesson ? '' : norm(await replayOf(leadSession.id)).slice(-600)
+    t.check('D104: the next brief tells the Tech Lead the lesson', !!briefWithLesson,
+      String(briefWithLesson ?? `not delivered; task ${secondTask ? secondTask.status + ' ' + JSON.stringify(secondTask.notes) : 'missing'}; lead tail: ${leadTail}`))
 
     // ---------- screenshot
     if (process.env.E2E_SHOT_DIR) {

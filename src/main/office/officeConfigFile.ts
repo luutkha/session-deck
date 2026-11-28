@@ -7,6 +7,7 @@ import type {
   OfficeAdvisorRole,
   OfficeCustomRole,
   OfficeDeveloperConfig,
+  OfficeRemoteAnswersSettings,
   OfficeRole,
   OfficeRoutingRule,
   OfficeSettingsFile,
@@ -16,6 +17,7 @@ import type {
 } from '../../shared/officeTypes'
 import {
   CUSTOM_ROLES_MAX,
+  OFFICE_REMOTE_DEFAULT_PORT,
   OFFICE_ROLES,
   OPTIONAL_ADVISOR_ROLES,
   isAdvisorRole,
@@ -46,6 +48,9 @@ const KEYWORDS_MAX = 40
 const KEYWORD_MAX = 40
 const REPOS_MAX = 50
 const ID_MAX = 100
+/** D104: the phone page listens on 1024..65535 (below that needs admin rights on Windows). */
+const REMOTE_PORT_MIN = 1024
+const REMOTE_PORT_MAX = 65535
 
 /** The fields of the file, in one place so the parser, the validator and the error text cannot drift. */
 const SETTINGS_KEYS = [
@@ -57,7 +62,8 @@ const SETTINGS_KEYS = [
   'customRoles',
   'workflow',
   'repoIds',
-  'reportSound'
+  'reportSound',
+  'remoteAnswers'
 ] as const
 
 export function defaultOfficeSettings(): OfficeSettingsFile {
@@ -184,7 +190,9 @@ export function parseWorkflow(value: unknown): OfficeWorkflow {
     : DEFAULT_WORKFLOW.routing
   const reviewer = isAdvisorRole(value.reviewer) ? value.reviewer : ''
   const testBeforeDone = typeof value.testBeforeDone === 'boolean' ? value.testBeforeDone : DEFAULT_WORKFLOW.testBeforeDone
-  return { intake, testBeforeDone, disabledRoles, routing, reviewer }
+  // D104: the plan approval switch is off for every file written before it existed.
+  const approvePlan = typeof value.approvePlan === 'boolean' ? value.approvePlan : DEFAULT_WORKFLOW.approvePlan
+  return { intake, testBeforeDone, disabledRoles, routing, reviewer, approvePlan }
 }
 
 /**
@@ -216,6 +224,20 @@ function parseRepoIds(value: unknown): readonly string[] {
   ].slice(0, REPOS_MAX)
 }
 
+/** D104: a port the phone page may listen on; anything else falls back to the fixed default so a bookmark keeps working. */
+function isRemotePort(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= REMOTE_PORT_MIN && value <= REMOTE_PORT_MAX
+}
+
+/** D104: the phone page settings; absent or broken means off on the default port. */
+export function parseRemoteAnswers(value: unknown): OfficeRemoteAnswersSettings {
+  if (!isRecord(value)) return { enabled: false, port: OFFICE_REMOTE_DEFAULT_PORT }
+  return {
+    enabled: typeof value.enabled === 'boolean' ? value.enabled : false,
+    port: isRemotePort(value.port) ? value.port : OFFICE_REMOTE_DEFAULT_PORT
+  }
+}
+
 /** The parsed config.json. Never throws: a garbled file means "all defaults", not a broken Office. */
 export function parseOfficeSettings(raw: unknown, options: { readonly migrate: boolean } = { migrate: true }): OfficeSettingsFile {
   if (!isRecord(raw)) return defaultOfficeSettings()
@@ -238,10 +260,12 @@ export function parseOfficeSettings(raw: unknown, options: { readonly migrate: b
       testBeforeDone: workflow.testBeforeDone,
       disabledRoles: workflow.disabledRoles,
       routing: workflow.routing.filter((rule) => exists(rule.role)),
-      reviewer: workflow.reviewer !== '' && exists(workflow.reviewer) ? workflow.reviewer : ''
+      reviewer: workflow.reviewer !== '' && exists(workflow.reviewer) ? workflow.reviewer : '',
+      approvePlan: workflow.approvePlan
     },
     repoIds: parseRepoIds(raw.repoIds),
-    reportSound: typeof raw.reportSound === 'boolean' ? raw.reportSound : true
+    reportSound: typeof raw.reportSound === 'boolean' ? raw.reportSound : true,
+    remoteAnswers: parseRemoteAnswers(raw.remoteAnswers)
   }
 }
 
@@ -302,6 +326,12 @@ export function validateOfficeSettings(raw: unknown): OfficeSettingsFile {
   if (!isRecord(raw.workflow)) throw new Error('The workflow must be an object.')
   if (!Array.isArray(raw.repoIds)) throw new Error('Repos must be a list of repo ids.')
   if (typeof raw.reportSound !== 'boolean') throw new Error('reportSound must be true or false.')
+  // D104: a bad phone page setting would leave the port open on the wrong address, so it is refused, not clamped.
+  if (!isRecord(raw.remoteAnswers)) throw new Error('Remote answers settings must be an object.')
+  if (typeof raw.remoteAnswers.enabled !== 'boolean') throw new Error('remoteAnswers.enabled must be true or false.')
+  if (!isRemotePort(raw.remoteAnswers.port)) {
+    throw new Error(`The remote answers port must be a whole number from ${REMOTE_PORT_MIN} to ${REMOTE_PORT_MAX}.`)
+  }
 
   return parseOfficeSettings(raw, { migrate: false })
 }

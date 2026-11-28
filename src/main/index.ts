@@ -759,6 +759,9 @@ if (!gotTheLock) {
         const worktree = await code.createBareWorktree(repoId, name)
         return { worktreeId: worktree.id, path: worktree.path }
       },
+      // `code` is created below; Land runs only when the person asks for it, long after startup.
+      mergeWorktree: (id) => code.git.merge(id),
+      turnsOf: (id) => features.timeline.get(id),
       askJarvis: (message) => jarvis.ask(message)
     })
     officeRef = office

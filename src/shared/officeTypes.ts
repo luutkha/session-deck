@@ -97,6 +97,11 @@ export interface OfficeWorkflow {
   readonly routing: readonly OfficeRoutingRule[]
   /** An adviser that must review a task before the Tech Lead closes it; '' = none. */
   readonly reviewer: OfficeAdvisorRole | ''
+  /**
+   * D104: the person approves the Tech Lead's plan (office_submit_plan) before any developer is created or assigned
+   * for the task. Default off; absent in older files = off.
+   */
+  readonly approvePlan: boolean
 }
 
 /** D102: how developers run (Claude only). The per-developer override has the same shape. */
@@ -119,7 +124,8 @@ export interface OfficeConfig {
   readonly customRoles?: readonly OfficeCustomRole[]
 }
 
-export type OfficeQuestionStatus = 'open' | 'answered'
+/** D104: 'withdrawn' = closed without an answer (the task was cancelled or the person released the hold). */
+export type OfficeQuestionStatus = 'open' | 'answered' | 'withdrawn'
 
 /** D102: how a question is answered. */
 export type OfficeQuestionKind = 'single' | 'multi' | 'text' | 'confirm'
@@ -197,7 +203,38 @@ export interface OfficeTaskReport {
   readonly read: boolean
 }
 
-export type OfficeTaskAction = 'retry' | 'nudge' | 'cancel'
+/**
+ * D102: retry, nudge, cancel. D104: reopen (a cancelled task goes back to planning and the Tech Lead is told), release
+ * (end a hold: open questions are withdrawn and the Tech Lead decides without them), approve-plan (the person approves
+ * the waiting plan), land (merge the developer's worktree branch into its base).
+ */
+export type OfficeTaskAction = 'retry' | 'nudge' | 'cancel' | 'reopen' | 'release' | 'approve-plan' | 'land'
+export const OFFICE_TASK_ACTIONS: readonly OfficeTaskAction[] = ['retry', 'nudge', 'cancel', 'reopen', 'release', 'approve-plan', 'land']
+
+/** D104: one line of a task's timeline (created, every status change, every note), oldest first. */
+export interface OfficeTaskEvent {
+  readonly at: number
+  readonly text: string
+}
+
+/** D104: the Tech Lead's plan waiting for (or given) the person's approval. */
+export type OfficeTaskPlanStatus = 'waiting' | 'approved' | 'changes-requested'
+
+export interface OfficeTaskPlan {
+  /** Markdown: the approach, the sub-tasks, the files, the advisers' notes. */
+  readonly text: string
+  readonly at: number
+  readonly status: OfficeTaskPlanStatus
+  /** What the person asked to change (status 'changes-requested'). */
+  readonly feedback?: string
+}
+
+/** D104: the developer's branch was merged into its base from the task card. */
+export interface OfficeTaskLanded {
+  readonly at: number
+  /** The merge result in plain words ("Merged office-ada into main."). */
+  readonly message: string
+}
 
 /** D103: the Tester's latest verdict on a task (office_test_report). */
 export interface OfficeTestResult {
@@ -239,6 +276,25 @@ export interface OfficeTaskView {
   readonly consulted?: readonly OfficeAdvisorRole[]
   /** D103: the Tester's latest verdict. */
   readonly test?: OfficeTestResult
+  /** D104: the task's timeline, oldest first (capped). */
+  readonly events?: readonly OfficeTaskEvent[]
+  /** D104: ids of tasks that must be done before this one can be assigned. */
+  readonly dependsOn?: readonly string[]
+  /** D104: the dependencies not done yet (ids); absent or empty = ready. */
+  readonly blockedBy?: readonly string[]
+  /** D104: the plan the person approves (workflow.approvePlan). */
+  readonly plan?: OfficeTaskPlan
+  /** D104: merged into the base branch. */
+  readonly landed?: OfficeTaskLanded
+  /**
+   * D104: what the developer sessions spent on this task (and its sub-tasks, for a user task) in USD, from the
+   * timeline's turns inside the task's lifetime. Advisers are shared and not counted. Absent = unknown.
+   */
+  readonly costUsd?: number
+  /** D104: the developer's worktree (for View changes / Land), when the task has a developer in a worktree. */
+  readonly worktreeId?: string
+  /** D104: on hold but no open question is left for it (the person can only Release it). */
+  readonly holdWithoutQuestions?: boolean
 }
 
 export interface OfficeSessionView {
@@ -269,6 +325,35 @@ export interface OfficeSettingsFile {
   readonly repoIds: readonly string[]
   /** D102: play a sound when a completion report arrives (questions always play one). */
   readonly reportSound: boolean
+  /** D104: answer Question hub questions from a phone on the same network (off by default). */
+  readonly remoteAnswers: OfficeRemoteAnswersSettings
+}
+
+/** D104: the phone page. A token in the link guards it; the port is fixed so a bookmark keeps working. */
+export interface OfficeRemoteAnswersSettings {
+  readonly enabled: boolean
+  /** 1024..65535. */
+  readonly port: number
+}
+
+export const OFFICE_REMOTE_DEFAULT_PORT = 47821
+
+/** D104: what the Office screen shows of the phone page. */
+export interface OfficeRemoteView {
+  readonly enabled: boolean
+  /** One link per local network address, token included; empty while off or not started. */
+  readonly urls: readonly string[]
+  /** Why it is not running (port taken, ...). */
+  readonly error?: string
+}
+
+/** D104: an Office failure the person must see (an adviser that did not start, the MCP server, a lost notice). */
+export interface OfficeErrorEntry {
+  readonly id: string
+  readonly at: number
+  /** Where it happened, in plain words ("Start team", "Office MCP server"). */
+  readonly where: string
+  readonly message: string
 }
 
 export interface OfficeRepoView {
@@ -296,4 +381,10 @@ export interface OfficeSnapshot {
   readonly availableRepos: readonly OfficeRepoView[]
   /** D103: knowledge builds, newest first (one entry per folder). */
   readonly knowledge: readonly OfficeKnowledgeEntry[]
+  /** D104: recent Office failures, newest first (max 20), until the person dismisses them. */
+  readonly errors: readonly OfficeErrorEntry[]
+  /** D104: the phone page. */
+  readonly remote: OfficeRemoteView
+  /** D104: how many lessons the project memory holds (Tech Lead hub). */
+  readonly lessonsCount: number
 }

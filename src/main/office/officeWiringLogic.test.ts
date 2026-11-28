@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import type { OfficeQuestion } from '../../shared/officeTypes'
 import {
+  appendLessons,
   asAnswerInputs,
   asTaskAction,
   assertPromptTyped,
   buildAnswersMessage,
   openQuestionsForTask,
   parseDevelopersFile,
+  parseLessons,
   questionsNotice,
   reportSummary,
   serializeDevelopersFile,
@@ -141,11 +143,51 @@ describe('asAnswerInputs', () => {
 })
 
 describe('asTaskAction', () => {
-  it('accepts the three actions and refuses anything else', () => {
-    expect(asTaskAction('retry')).toBe('retry')
-    expect(asTaskAction('nudge')).toBe('nudge')
-    expect(asTaskAction('cancel')).toBe('cancel')
+  it('accepts every action the screen offers and refuses anything else', () => {
+    for (const action of ['retry', 'nudge', 'cancel', 'reopen', 'release', 'approve-plan', 'land'] as const) {
+      expect(asTaskAction(action)).toBe(action)
+    }
     expect(() => asTaskAction('delete')).toThrow(/retry/)
+    expect(() => asTaskAction(42)).toThrow(/task action/)
+  })
+})
+
+describe('appendLessons / parseLessons', () => {
+  it('writes a new file with the header and one "- " line per lesson', () => {
+    const text = appendLessons(null, ['2026-11-29 [shop] Run the tests first.'], 200)
+    expect(text).toBe('# Project memory (lessons from finished tasks)\n- 2026-11-29 [shop] Run the tests first.\n')
+    expect(parseLessons(text)).toEqual(['2026-11-29 [shop] Run the tests first.'])
+  })
+
+  it('appends to the lessons of an existing file and reads them oldest first', () => {
+    const first = appendLessons(null, ['first'], 200)
+    const second = appendLessons(first, ['second'], 200)
+    expect(parseLessons(second)).toEqual(['first', 'second'])
+  })
+
+  it('keeps one line per lesson and drops blank ones', () => {
+    const text = appendLessons(null, ['  a\nlesson  with\nlines ', '   '], 200)
+    expect(parseLessons(text)).toEqual(['a lesson with lines'])
+  })
+
+  it('keeps only the newest lessons and never duplicates the header', () => {
+    const text = appendLessons(null, ['one', 'two', 'three'], 2)
+    expect(text.split('\n').filter((line) => line.startsWith('# '))).toHaveLength(1)
+    expect(parseLessons(text)).toEqual(['two', 'three'])
+  })
+
+  it('rebuilds the file from its lessons, so a hand edit cannot add a second header', () => {
+    const handEdited = '# My own header\n- old lesson\n\nsome stray note\n- another lesson\n'
+    const text = appendLessons(handEdited, ['new lesson'], 200)
+    expect(text).toBe(
+      '# Project memory (lessons from finished tasks)\n- old lesson\n- another lesson\n- new lesson\n'
+    )
+  })
+
+  it('reads a missing or empty file as no lessons, and ignores lines that are not lessons', () => {
+    expect(parseLessons(null)).toEqual([])
+    expect(parseLessons('')).toEqual([])
+    expect(parseLessons('# Header\n\nplain text\n* not a lesson\n- real one\n')).toEqual(['real one'])
   })
 })
 

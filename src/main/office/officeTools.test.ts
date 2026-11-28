@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_OFFICE_TEMPLATES } from '../../shared/officeTemplates'
-import type { OfficeAdvisorRole, OfficeQuestion, OfficeRole, OfficeRoleTemplate, OfficeTestResult } from '../../shared/officeTypes'
+import type { OfficeAdvisorRole, OfficeQuestion, OfficeRole, OfficeRoleTemplate, OfficeTaskPlan, OfficeTestResult } from '../../shared/officeTypes'
 import { isBuiltinRole } from '../../shared/officeTypes'
 import type {
   OfficeCreateDeveloperInput,
@@ -33,6 +33,10 @@ interface SetupOptions {
   readonly testerOff?: string
   /** Simulates a closed Tech Lead session: the verdict still stands, but the step cannot be typed. */
   readonly sendStepFails?: boolean
+  /** D104: the workflow asks the person to approve the plan before developers start. */
+  readonly approvePlan?: boolean
+  /** D104: simulates project memory that cannot be written: saveLessons rejects with this message. */
+  readonly saveLessonsFails?: string
 }
 
 function setup(role: OfficeRole, options: SetupOptions = {}) {
@@ -51,6 +55,8 @@ function setup(role: OfficeRole, options: SetupOptions = {}) {
   const asks: { readonly role: string; readonly from: string; readonly question: string }[] = []
   const createdDevelopers: OfficeCreateDeveloperInput[] = []
   const logs: { readonly tool: string; readonly detail: string }[] = []
+  const planNotices: string[] = []
+  const savedLessons: { readonly taskId: string; readonly lessons: readonly string[] }[] = []
   const sessionId = options.sessionId ?? (role === 'developer' ? 'dev-1' : `${role}-1`)
   let techLead = options.techLeadSession === undefined ? 'lead-1' : options.techLeadSession ?? undefined
   const repos = options.repos ?? []
@@ -77,7 +83,8 @@ function setup(role: OfficeRole, options: SetupOptions = {}) {
         updatedAt: clock,
         origin: input.origin ?? 'user',
         ...(input.parentId !== undefined ? { parentId: input.parentId } : {}),
-        ...(input.repoId !== undefined ? { repoId: input.repoId } : {})
+        ...(input.repoId !== undefined ? { repoId: input.repoId } : {}),
+        ...(input.dependsOn !== undefined ? { dependsOn: input.dependsOn } : {})
       }
       tasks.push(task)
       return task
@@ -101,6 +108,7 @@ function setup(role: OfficeRole, options: SetupOptions = {}) {
         ...(patch.repoId !== undefined ? { repoId: patch.repoId } : {}),
         ...(consulted !== undefined ? { consulted } : {}),
         ...(patch.test !== undefined ? { test: patch.test } : {}),
+        ...(patch.plan !== undefined ? { plan: patch.plan } : {}),
         updatedAt: ++clock
       }
       tasks[index] = updated
@@ -179,6 +187,14 @@ function setup(role: OfficeRole, options: SetupOptions = {}) {
     tasks: taskStore,
     questions: questionHub,
     template,
+    approvePlan: () => options.approvePlan === true,
+    notifyPlan: (taskId) => {
+      planNotices.push(taskId)
+    },
+    saveLessons: async (taskId, lessons) => {
+      if (options.saveLessonsFails !== undefined) throw new Error(options.saveLessonsFails)
+      savedLessons.push({ taskId, lessons })
+    },
     advisorRoles: () => options.advisorRoles ?? ['ba', 'sa', 'techlead', 'dba'],
     askRole: async (advisorRole, from, question) => {
       asks.push({ role: advisorRole, from, question })
@@ -238,6 +254,8 @@ function setup(role: OfficeRole, options: SetupOptions = {}) {
     readonly notes?: readonly string[]
     readonly consulted?: readonly OfficeAdvisorRole[]
     readonly test?: OfficeTestResult
+    readonly dependsOn?: readonly string[]
+    readonly plan?: OfficeTaskPlan
   }): OfficeTask => {
     const task: OfficeTask = {
       id: input.id,
@@ -252,7 +270,9 @@ function setup(role: OfficeRole, options: SetupOptions = {}) {
       ...(input.parentId !== undefined ? { parentId: input.parentId } : {}),
       ...(input.repoId !== undefined ? { repoId: input.repoId } : {}),
       ...(input.consulted !== undefined ? { consulted: input.consulted } : {}),
-      ...(input.test !== undefined ? { test: input.test } : {})
+      ...(input.test !== undefined ? { test: input.test } : {}),
+      ...(input.dependsOn !== undefined ? { dependsOn: input.dependsOn } : {}),
+      ...(input.plan !== undefined ? { plan: input.plan } : {})
     }
     tasks.push(task)
     return task
@@ -270,6 +290,8 @@ function setup(role: OfficeRole, options: SetupOptions = {}) {
     asks,
     createdDevelopers,
     logs,
+    planNotices,
+    savedLessons,
     sessionId,
     addTask,
     testerRequests: () => testerRequests,
@@ -316,7 +338,8 @@ describe('createOfficeTools tool lists', () => {
         'office_raise_question',
         'office_request_test',
         'office_resume_task',
-        'office_set_task_status'
+        'office_set_task_status',
+        'office_submit_plan'
       ].sort()
     )
   })
@@ -521,6 +544,22 @@ describe('office_list_tasks', () => {
       '- t1: planning, "Build API", tested fail\n- t2: planning, "Build API"'
     )
   })
+
+  it('shows the unfinished dependencies and the plan status', async () => {
+    const { run, addTask } = setup('ba')
+    addTask({ id: 't0', title: 'Setup', status: 'done' })
+    addTask({
+      id: 't1',
+      title: 'Build API',
+      dependsOn: ['t0', 't2'],
+      plan: { text: 'The plan.', at: 1, status: 'waiting' }
+    })
+    addTask({ id: 't2', title: 'Database', status: 'in-progress' })
+
+    expect(await run('office_list_tasks')).toBe(
+      '- t0: done, "Setup"\n- t1: planning, "Build API", blocked by t2, plan: waiting\n- t2: in-progress, "Database"'
+    )
+  })
 })
 
 describe('office_report', () => {
@@ -707,6 +746,76 @@ describe('office_assign', () => {
       "No single developer matches 'Ghost'."
     )
     expect(tasks[0].status).toBe('planning')
+  })
+
+  it('refuses to assign a task blocked by unfinished dependencies', async () => {
+    const { run, addTask, addDeveloper, tasks, steps } = setup('techlead')
+    addTask({ id: 't1', dependsOn: ['t0', 't2'] })
+    addTask({ id: 't0', status: 'done' })
+    addTask({ id: 't2', status: 'review' })
+    addDeveloper({ sessionId: 'dev-1', name: 'Alice', state: 'idle' })
+
+    await expect(run('office_assign', { task_id: 't1', developer: 'Alice' })).rejects.toThrow(
+      'Task t1 is blocked by t2: finish those first.'
+    )
+    expect(tasks[0].status).toBe('planning')
+    expect(steps).toEqual([])
+  })
+
+  it('assigns a task whose dependencies are all done', async () => {
+    const { run, addTask, addDeveloper, tasks } = setup('techlead')
+    addTask({ id: 't1', dependsOn: ['t0'] })
+    addTask({ id: 't0', status: 'done' })
+    addDeveloper({ sessionId: 'dev-1', name: 'Alice', state: 'idle' })
+
+    await run('office_assign', { task_id: 't1', developer: 'Alice' })
+
+    expect(tasks[0].status).toBe('assigned')
+  })
+
+  it('refuses to assign while the plan has not been approved, when plan approval is on', async () => {
+    const { run, addTask, addDeveloper, tasks, steps } = setup('techlead', { approvePlan: true })
+    addTask({ id: 't1' })
+    addDeveloper({ sessionId: 'dev-1', name: 'Alice', state: 'idle' })
+
+    await expect(run('office_assign', { task_id: 't1', developer: 'Alice' })).rejects.toThrow(
+      "Task t1 waits for the person's approval of the plan: send it with office_submit_plan and wait."
+    )
+    expect(tasks[0].status).toBe('planning')
+    expect(steps).toEqual([])
+  })
+
+  it('assigns without an approved plan when plan approval is off', async () => {
+    const { run, addTask, addDeveloper, tasks } = setup('techlead')
+    addTask({ id: 't1' })
+    addDeveloper({ sessionId: 'dev-1', name: 'Alice', state: 'idle' })
+
+    await run('office_assign', { task_id: 't1', developer: 'Alice' })
+
+    expect(tasks[0].status).toBe('assigned')
+  })
+
+  it('refuses a sub-task when neither it nor its parent has an approved plan', async () => {
+    const { run, addTask, addDeveloper, tasks } = setup('techlead', { approvePlan: true })
+    addTask({ id: 'p1', origin: 'user', plan: { text: 'Parent plan.', at: 1, status: 'waiting' } })
+    addTask({ id: 't1', parentId: 'p1' })
+    addDeveloper({ sessionId: 'dev-1', name: 'Alice', state: 'idle' })
+
+    await expect(run('office_assign', { task_id: 't1', developer: 'Alice' })).rejects.toThrow(
+      "Task t1 waits for the person's approval of the plan"
+    )
+    expect(tasks[1].status).toBe('planning')
+  })
+
+  it('assigns a sub-task with no plan of its own once the parent plan is approved', async () => {
+    const { run, addTask, addDeveloper, tasks } = setup('techlead', { approvePlan: true })
+    addTask({ id: 'p1', origin: 'user', plan: { text: 'Parent plan.', at: 1, status: 'approved' } })
+    addTask({ id: 't1', parentId: 'p1' })
+    addDeveloper({ sessionId: 'dev-1', name: 'Alice', state: 'idle' })
+
+    await run('office_assign', { task_id: 't1', developer: 'Alice' })
+
+    expect(tasks[1].status).toBe('assigned')
   })
 })
 
@@ -944,6 +1053,30 @@ describe('tech lead task and developer tools', () => {
     expect(tasks).toEqual([])
   })
 
+  it('records the dependencies and says how many are not done', async () => {
+    const { run, addTask, tasks } = setup('techlead')
+    addTask({ id: 'd0', status: 'done' })
+    addTask({ id: 'd1', status: 'in-progress' })
+
+    const answer = await run('office_create_task', {
+      title: 'Sub',
+      description: 'Do it.',
+      depends_on: ['d0', 'd1', 'd1']
+    })
+
+    expect(answer).toBe('Created task t1 (planning); blocked by 1: d1.')
+    expect(tasks[2].dependsOn).toEqual(['d0', 'd1'])
+  })
+
+  it('rejects a depends_on id that names no task', async () => {
+    const { run, tasks } = setup('techlead')
+
+    await expect(
+      run('office_create_task', { title: 'Sub', description: 'Do it.', depends_on: ['t9'] })
+    ).rejects.toThrow('Unknown task id t9 in depends_on.')
+    expect(tasks).toEqual([])
+  })
+
   it('creates a developer with an optional cwd and returns its session', async () => {
     const { run, createdDevelopers } = setup('techlead')
     const answer = await run('office_create_developer', { name: 'Bob', cwd: 'C:\\work' })
@@ -1026,6 +1159,23 @@ describe('tech lead task and developer tools', () => {
     expect(createdDevelopers).toEqual([])
   })
 
+  it('requires task_id and an approved plan while plan approval is on', async () => {
+    const { run, addTask, createdDevelopers } = setup('techlead', { approvePlan: true })
+    addTask({ id: 't1' })
+
+    await expect(run('office_create_developer', { name: 'Bob' })).rejects.toThrow(
+      '"task_id" is required while the person approves plans'
+    )
+    await expect(run('office_create_developer', { name: 'Bob', task_id: 't1' })).rejects.toThrow(
+      "Task t1 waits for the person's approval of the plan"
+    )
+    expect(createdDevelopers).toEqual([])
+
+    addTask({ id: 't2', plan: { text: 'Plan.', at: 1, status: 'approved' } })
+    await run('office_create_developer', { name: 'Bob', task_id: 't2' })
+    expect(createdDevelopers).toHaveLength(1)
+  })
+
   it('lists repos with id, name and path, or says there are none', async () => {
     const empty = setup('techlead')
     expect(await empty.run('office_list_repos')).toBe('No repos.')
@@ -1062,6 +1212,49 @@ describe('tech lead task and developer tools', () => {
     await expect(run('office_set_task_status', { task_id: 't1', status: 'pending-question' })).rejects.toThrow(
       '"status" must be one of planning, assigned, in-progress, review, done, cancelled.'
     )
+  })
+})
+
+describe('office_submit_plan', () => {
+  it('records the plan, notes it and tells the person while it waits', async () => {
+    const { run, addTask, tasks, planNotices, logs } = setup('techlead', { approvePlan: true })
+    addTask({ id: 't1' })
+
+    const answer = await run('office_submit_plan', { task_id: 't1', plan: '# Plan\n\nDo it.' })
+
+    expect(answer).toContain('Stop here and wait')
+    expect(tasks[0].plan).toMatchObject({ text: '# Plan\n\nDo it.', status: 'waiting', at: expect.any(Number) })
+    expect(tasks[0].notes).toEqual(['Plan sent for approval'])
+    expect(planNotices).toEqual(['t1'])
+    expect(logs.map((entry) => entry.tool)).toEqual(['office_submit_plan'])
+  })
+
+  it('records the plan but says no approval is needed when the switch is off', async () => {
+    const { run, addTask, tasks, planNotices } = setup('techlead')
+    addTask({ id: 't1' })
+
+    const answer = await run('office_submit_plan', { task_id: 't1', plan: 'The plan.' })
+
+    expect(answer).toBe('Plan recorded for task t1. No approval is needed in this workflow; you may continue.')
+    expect(tasks[0].plan).toMatchObject({ text: 'The plan.', status: 'approved' })
+    expect(tasks[0].notes).toEqual(['Plan recorded'])
+    expect(planNotices).toEqual([])
+  })
+
+  it('refuses a finished task and an oversized plan', async () => {
+    const { run, addTask, tasks, planNotices } = setup('techlead', { approvePlan: true })
+    addTask({ id: 't1', status: 'done' })
+    addTask({ id: 't2' })
+
+    await expect(run('office_submit_plan', { task_id: 't1', plan: 'Late.' })).rejects.toThrow(
+      'Task t1 is done and cannot take a plan.'
+    )
+    await expect(run('office_submit_plan', { task_id: 't2', plan: 'x'.repeat(20001) })).rejects.toThrow(
+      '"plan" must be at most 20000 characters.'
+    )
+    expect(tasks[0].plan).toBeUndefined()
+    expect(tasks[1].plan).toBeUndefined()
+    expect(planNotices).toEqual([])
   })
 })
 
@@ -1198,6 +1391,61 @@ describe('office_set_task_status reports and reviews', () => {
     await deps.questions.raise({ task: 'p1', askedBy: 'techlead', text: 'Which port?' })
 
     await expect(run('office_set_task_status', { task_id: 't1', status: 'done' })).rejects.toThrow('on hold')
+  })
+
+  it('saves the lessons of a finished task and drops the blank ones', async () => {
+    const { run, addTask, tasks, savedLessons } = setup('techlead')
+    addTask({ id: 't1' })
+
+    const answer = await run('office_set_task_status', {
+      task_id: 't1',
+      status: 'done',
+      lessons: [' Use pnpm. ', '', '   ', 'Run the tests in the office folder.']
+    })
+
+    expect(answer).toBe('Task t1 is now done.')
+    expect(tasks[0].status).toBe('done')
+    expect(savedLessons).toEqual([
+      { taskId: 't1', lessons: ['Use pnpm.', 'Run the tests in the office folder.'] }
+    ])
+  })
+
+  it('does not save lessons when the task is not being closed', async () => {
+    const { run, addTask, savedLessons } = setup('techlead')
+    addTask({ id: 't1' })
+
+    await run('office_set_task_status', { task_id: 't1', status: 'in-progress', lessons: ['A lesson.'] })
+
+    expect(savedLessons).toEqual([])
+  })
+
+  it('closes the task even when the lessons cannot be saved', async () => {
+    const { run, addTask, tasks, savedLessons } = setup('techlead', { saveLessonsFails: 'disk full' })
+    addTask({ id: 't1' })
+
+    const answer = await run('office_set_task_status', { task_id: 't1', status: 'done', lessons: ['A lesson.'] })
+
+    expect(answer).toBe('Task t1 is now done. (lessons not saved: disk full)')
+    expect(tasks[0].status).toBe('done')
+    expect(savedLessons).toEqual([])
+  })
+
+  it('rejects too many lessons or one over the length cap', async () => {
+    const { run, addTask, tasks, savedLessons } = setup('techlead')
+    addTask({ id: 't1' })
+
+    await expect(
+      run('office_set_task_status', {
+        task_id: 't1',
+        status: 'done',
+        lessons: Array.from({ length: 11 }, () => 'A lesson.')
+      })
+    ).rejects.toThrow('"lessons" must have at most 10 entries.')
+    await expect(
+      run('office_set_task_status', { task_id: 't1', status: 'done', lessons: ['x'.repeat(301)] })
+    ).rejects.toThrow('Each lesson must be at most 300 characters.')
+    expect(tasks[0].status).toBe('planning')
+    expect(savedLessons).toEqual([])
   })
 })
 

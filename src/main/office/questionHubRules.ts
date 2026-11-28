@@ -1,6 +1,7 @@
-// Office mode (D101, D102): the Question hub's pure rules. A question no office role could answer goes to the real
-// person, and its task stays pending until they answer; D102 raises them in structured batches (single, multi, text,
-// yes/no) and answers them all at once. No IO here: parsing the stored file, adding and answering questions.
+// Office mode (D101, D102, D104): the Question hub's pure rules. A question no office role could answer goes to the
+// real person, and its task stays pending until they answer; D102 raises them in structured batches (single, multi,
+// text, yes/no) and answers them all at once; D104 withdraws them when the task closes and never prunes an open one. No
+// IO here: parsing the stored file, adding, answering and withdrawing questions.
 import {
   OFFICE_QUESTION_KINDS,
   isOfficeRole,
@@ -117,7 +118,7 @@ function parseQuestion(raw: unknown): OfficeQuestion | null {
   if (!isOfficeRole(askedBy)) return null
   if (typeof text !== 'string' || text.trim().length === 0) return null
   if (typeof createdAt !== 'number' || !Number.isFinite(createdAt)) return null
-  if (status !== 'open' && status !== 'answered') return null
+  if (status !== 'open' && status !== 'answered' && status !== 'withdrawn') return null
   if (context !== undefined && context !== null && typeof context !== 'string') return null
 
   // D102 fields are optional: an unknown kind means an old (or hand-edited) entry, which reads as text.
@@ -146,6 +147,18 @@ function parseQuestion(raw: unknown): OfficeQuestion | null {
     return { ...base, status: 'open' }
   }
 
+  if (status === 'withdrawn') {
+    // D104: closed without an answer; the reason (a short text) stays when it is there, the entry never disappears.
+    const reason = typeof answer === 'string' ? answer.trim().slice(0, QUESTION_ANSWER_MAX) : ''
+    const closedAt = typeof answeredAt === 'number' && Number.isFinite(answeredAt) ? answeredAt : undefined
+    return {
+      ...base,
+      status: 'withdrawn',
+      ...(reason.length > 0 ? { answer: reason } : {}),
+      ...(closedAt !== undefined ? { answeredAt: closedAt } : {})
+    }
+  }
+
   if (typeof answer !== 'string' || answer.trim().length === 0) return null
   if (answeredAt !== undefined && answeredAt !== null && (typeof answeredAt !== 'number' || !Number.isFinite(answeredAt))) {
     return null
@@ -161,15 +174,35 @@ function parseQuestion(raw: unknown): OfficeQuestion | null {
 }
 
 /**
+ * D104: trims an oversized list to QUESTIONS_MAX without ever dropping an open question. Closed questions go first,
+ * oldest first; only a file where every question is still open grows past the cap (an unanswered question is never
+ * lost, even if it costs a little room).
+ */
+function capQuestions(questions: readonly OfficeQuestion[]): readonly OfficeQuestion[] {
+  if (questions.length <= QUESTIONS_MAX) return questions
+  const next = [...questions]
+  let excess = next.length - QUESTIONS_MAX
+  for (let index = 0; index < next.length && excess > 0; ) {
+    if (next[index].status === 'open') {
+      index += 1
+      continue
+    }
+    next.splice(index, 1)
+    excess -= 1
+  }
+  return next
+}
+
+/**
  * The parsed JSON of the Question hub file (`{ version: 1, questions: [...] }`). Anything else is empty; broken
- * entries are dropped one by one. The newest QUESTIONS_MAX are kept (new questions are appended).
+ * entries are dropped one by one. The newest QUESTIONS_MAX are kept, but open questions are never pruned.
  */
 export function parseQuestions(raw: unknown): readonly OfficeQuestion[] {
   if (!isRecord(raw) || raw.version !== 1 || !Array.isArray(raw.questions)) return []
   const questions = raw.questions
     .map(parseQuestion)
     .filter((question): question is OfficeQuestion => question !== null)
-  return questions.slice(-QUESTIONS_MAX)
+  return capQuestions(questions)
 }
 
 /** The file text: versioned, readable, with a trailing newline so the file ends like every other one here. */
@@ -199,7 +232,7 @@ export function addQuestion(
     status: 'open',
     createdAt: now
   }
-  return { list: [...list, question], question }
+  return { list: capQuestions([...list, question]), question }
 }
 
 /** Why a batch draft cannot be raised, as a person would say it; null when it is fine. */
@@ -327,7 +360,7 @@ export function addQuestionBatch(
     })
   })
 
-  return { list: [...list, ...questions], questions }
+  return { list: capQuestions([...list, ...questions]), questions }
 }
 
 /** The readable text of a structured answer: the option labels, then the free text after a dash. */
@@ -437,6 +470,28 @@ export function answerQuestion(
     answeredAt: now
   }
   return { list: list.map((item) => (item.id === id ? question : item)), question }
+}
+
+/**
+ * D104: closes every open question of one task without an answer: the task was cancelled or its hold was released, so
+ * the person no longer has to answer. The reason is kept as the answer text so the drawer can say why it closed.
+ */
+export function withdrawForTask(
+  list: readonly OfficeQuestion[],
+  taskId: string,
+  reason: string,
+  now: number
+): { readonly list: readonly OfficeQuestion[]; readonly withdrawn: OfficeQuestion[] } {
+  const wanted = taskId.trim().toLowerCase()
+  const answer = reason.trim().slice(0, QUESTION_ANSWER_MAX)
+  const withdrawn: OfficeQuestion[] = []
+  const next = list.map((question) => {
+    if (question.status !== 'open' || question.task.trim().toLowerCase() !== wanted) return question
+    const closed: OfficeQuestion = { ...question, status: 'withdrawn', answer, answeredAt: now }
+    withdrawn.push(closed)
+    return closed
+  })
+  return { list: next, withdrawn }
 }
 
 export function openQuestions(list: readonly OfficeQuestion[]): readonly OfficeQuestion[] {

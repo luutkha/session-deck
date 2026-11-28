@@ -8,7 +8,10 @@ import type {
   OfficeQuestionOption,
   OfficeRole,
   OfficeRoleTemplate,
+  OfficeTaskEvent,
+  OfficeTaskLanded,
   OfficeTaskOrigin,
+  OfficeTaskPlan,
   OfficeTaskReport,
   OfficeTaskStatus,
   OfficeTaskStep,
@@ -48,6 +51,14 @@ export interface OfficeTask {
   readonly consulted?: readonly OfficeAdvisorRole[]
   /** D103: the Tester's latest verdict. */
   readonly test?: OfficeTestResult
+  /** D104: created, status changes and notes with their time, oldest first, capped (TASK_EVENTS_MAX). */
+  readonly events?: readonly OfficeTaskEvent[]
+  /** D104: task ids that must be done before this one may be assigned. */
+  readonly dependsOn?: readonly string[]
+  /** D104: the plan waiting for / given the person's approval. */
+  readonly plan?: OfficeTaskPlan
+  /** D104: merged into the base branch from the task card. */
+  readonly landed?: OfficeTaskLanded
 }
 
 export interface OfficeTaskCreateInput {
@@ -57,6 +68,8 @@ export interface OfficeTaskCreateInput {
   readonly origin?: OfficeTaskOrigin
   readonly parentId?: string
   readonly repoId?: string
+  /** D104: ids of existing tasks that must be done first (unknown ids are refused by the tool, not the store). */
+  readonly dependsOn?: readonly string[]
 }
 
 export interface OfficeTaskPatch {
@@ -71,6 +84,15 @@ export interface OfficeTaskPatch {
   /** D103: appended to `consulted` when not already in it. */
   readonly consulted?: OfficeAdvisorRole
   readonly test?: OfficeTestResult
+  /** D104 */
+  readonly plan?: OfficeTaskPlan
+  /** D104 */
+  readonly landed?: OfficeTaskLanded
+  /**
+   * D104: the only way a finished task changes status again: a 'cancelled' task goes back to `status` (which must be
+   * given and active). A 'done' task is never reopened.
+   */
+  readonly reopen?: true
 }
 
 export interface OfficeTaskStore {
@@ -108,6 +130,12 @@ export interface OfficeDeveloperInfo {
 export interface OfficeToolDeps {
   readonly tasks: OfficeTaskStore
   readonly questions: Pick<QuestionHub, 'raise' | 'raiseBatch' | 'isTaskPending' | 'list'>
+  /** D104: the workflow asks the person to approve the plan before developers start. */
+  readonly approvePlan: () => boolean
+  /** D104: tells the person a plan waits for approval (notice + the question sound). */
+  readonly notifyPlan: (taskId: string) => void
+  /** D104: appends lessons of a finished task to the project memory (Tech Lead hub). */
+  readonly saveLessons: (taskId: string, lessons: readonly string[]) => Promise<void>
   readonly template: (role: OfficeRole) => OfficeRoleTemplate
   /** D102: the advisers that exist now (Tech Lead, enabled built-ins, custom roles). */
   readonly advisorRoles: () => readonly OfficeAdvisorRole[]

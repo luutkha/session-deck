@@ -32,6 +32,12 @@ const REPORT_MARKDOWN_MAX = 20000
 /** A parent in one of these states needs no hold: it is finished or already waiting for the person. */
 const PARENT_HOLD_SKIP: readonly OfficeTaskStatus[] = ['done', 'cancelled', 'pending-question']
 
+/** D104: the plan is markdown; the cap keeps a runaway model from filling the task file. */
+const PLAN_MARKDOWN_MAX = 20000
+/** D104: durable lessons are short lines, a few of them, not a second report. */
+const LESSON_MAX = 300
+const LESSONS_MAX = 10
+
 /**
  * The closing sentence of every assignment. It is the only place a developer learns how to talk to the office, so it
  * names both tools and forbids going to the user.
@@ -114,11 +120,70 @@ function testVerdictArg(args: Readonly<Record<string, unknown>>): TestVerdict {
   return verdict as TestVerdict
 }
 
+/** D104: every dependency must exist, else the task could never be assigned and the Tech Lead would not know why. */
+async function dependsOnArg(
+  args: Readonly<Record<string, unknown>>,
+  deps: OfficeToolDeps
+): Promise<readonly string[] | undefined> {
+  const raw = args.depends_on
+  if (raw === undefined || raw === null) return undefined
+  if (!Array.isArray(raw)) throw new Error('"depends_on" must be a list of task ids.')
+  if (raw.length === 0) return undefined
+  const known = await deps.tasks.list()
+  const ids: string[] = []
+  for (const item of raw) {
+    if (typeof item !== 'string' || item.trim().length === 0) {
+      throw new Error('"depends_on" must be a list of task ids.')
+    }
+    const id = item.trim()
+    if (!known.some((task) => task.id === id)) throw new Error(`Unknown task id ${id} in depends_on.`)
+    if (!ids.includes(id)) ids.push(id)
+  }
+  return ids
+}
+
+/** D104: short durable lessons; blanks are noise and are dropped. */
+function lessonsArg(args: Readonly<Record<string, unknown>>): readonly string[] {
+  const raw = args.lessons
+  if (raw === undefined || raw === null) return []
+  if (!Array.isArray(raw)) throw new Error('"lessons" must be a list of short strings.')
+  if (raw.length > LESSONS_MAX) throw new Error(`"lessons" must have at most ${LESSONS_MAX} entries.`)
+  const lessons: string[] = []
+  for (const item of raw) {
+    if (typeof item !== 'string') throw new Error('"lessons" must be a list of short strings.')
+    const lesson = item.trim()
+    if (lesson.length === 0) continue
+    if (lesson.length > LESSON_MAX) throw new Error(`Each lesson must be at most ${LESSON_MAX} characters.`)
+    lessons.push(lesson)
+  }
+  return lessons
+}
+
 /** Reads the task first so a failed tool call gives the model one plain message instead of a store/format mix. */
 async function requireTask(deps: OfficeToolDeps, taskId: string): Promise<OfficeTask> {
   const task = await deps.tasks.get(taskId)
   if (task === undefined) throw new Error(`No task with id ${taskId}.`)
   return task
+}
+
+/**
+ * D104: the dependencies not done yet. A missing id counts as blocking too, so a task deleted by hand cannot unblock
+ * work by accident.
+ */
+function blockedBy(task: OfficeTask, list: readonly OfficeTask[]): readonly string[] {
+  if (task.dependsOn === undefined || task.dependsOn.length === 0) return []
+  return task.dependsOn.filter((id) => list.find((candidate) => candidate.id === id)?.status !== 'done')
+}
+
+/**
+ * D104: with plan approval on, the work needs a plan the person approved: the task's own, or its parent's (the Tech Lead
+ * plans the user task once and then splits it into sub-tasks that carry no plan of their own).
+ */
+async function needsPlanApproval(deps: OfficeToolDeps, task: OfficeTask): Promise<boolean> {
+  if (task.plan?.status === 'approved') return false
+  if (task.parentId === undefined) return true
+  const parent = await deps.tasks.get(task.parentId)
+  return parent?.plan?.status !== 'approved'
 }
 
 /** The developer's display name when it is known, else its session id: the line must still identify who works on it. */
@@ -147,11 +212,19 @@ function repoIdsText(repos: readonly { readonly id: string }[]): string {
   return repos.length === 0 ? 'there are no repos' : repos.map((repo) => repo.id).join(', ')
 }
 
-function taskLine(names: ReadonlyMap<string, string>, task: OfficeTask, onHold: boolean): string {
+function taskLine(
+  names: ReadonlyMap<string, string>,
+  task: OfficeTask,
+  onHold: boolean,
+  blocked: readonly string[]
+): string {
   const parts = [`- ${task.id}: ${task.status}, "${clip(task.title, LIST_TITLE_MAX)}"`]
   if (task.parentId !== undefined) parts.push(`parent ${task.parentId}`)
   if (onHold) parts.push('on hold')
+  // D104: the person can see why a task cannot start yet, without opening it.
+  if (blocked.length > 0) parts.push(`blocked by ${blocked.join(', ')}`)
   if (task.developerSession !== undefined) parts.push(`developer ${developerNameOf(names, task.developerSession)}`)
+  if (task.plan !== undefined) parts.push(`plan: ${task.plan.status}`)
   // D103: the person can see whether the work was tested and who the Tech Lead asked, without opening the task.
   if (task.test !== undefined) parts.push(`tested ${task.test.verdict}`)
   if (task.consulted !== undefined && task.consulted.length > 0) parts.push(`consulted: ${task.consulted.join(', ')}`)
@@ -322,7 +395,9 @@ function listTasksTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
       if (tasks.length === 0) return 'No tasks.'
       const names = new Map(deps.listDevelopers().map((developer) => [developer.sessionId, developer.name]))
       const lines: string[] = []
-      for (const task of tasks) lines.push(taskLine(names, task, await taskIsOnHold(deps, task)))
+      for (const task of tasks) {
+        lines.push(taskLine(names, task, await taskIsOnHold(deps, task), blockedBy(task, tasks)))
+      }
       return lines.join('\n')
     }
   }
@@ -375,13 +450,18 @@ function createTaskTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
   return {
     name: 'office_create_task',
     description:
-      'Creates a developer task with a title and a description (goal, acceptance criteria, files or area it touches). It starts in "planning"; assign it with office_assign when a developer is ready. Optionally name the parent task this sub-task belongs to and the repo it is about (the parent\'s repo is used by default). Returns the new task id.',
+      'Creates a developer task with a title and a description (goal, acceptance criteria, files or area it touches). It starts in "planning"; assign it with office_assign when a developer is ready. Optionally name the parent task this sub-task belongs to, the repo it is about (the parent\'s repo is used by default) and the tasks it depends on; it cannot be assigned until those are done. Returns the new task id.',
     inputSchema: schema(
       {
         title: { type: 'string', description: 'Short task title.' },
         description: { type: 'string', description: 'What to build, its acceptance criteria and what it touches.' },
         parent_id: { type: 'string', description: 'The user task this sub-task belongs to (optional).' },
-        repo_id: { type: 'string', description: 'The repo id the task is about (optional; defaults to the parent\'s repo).' }
+        repo_id: { type: 'string', description: 'The repo id the task is about (optional; defaults to the parent\'s repo).' },
+        depends_on: {
+          type: 'array',
+          description: 'Task ids that must be done before this one may be assigned (optional).',
+          items: { type: 'string' }
+        }
       },
       ['title', 'description']
     ),
@@ -390,6 +470,7 @@ function createTaskTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
       const description = text(args, 'description').trim()
       const parentId = optionalText(args, 'parent_id')?.trim()
       const requestedRepoId = optionalText(args, 'repo_id')?.trim()
+      const dependsOn = await dependsOnArg(args, deps)
       const parent = parentId === undefined ? undefined : await requireTask(deps, parentId)
 
       let repoId = requestedRepoId
@@ -403,10 +484,14 @@ function createTaskTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
         description,
         origin: 'techlead',
         ...(parentId !== undefined ? { parentId } : {}),
-        ...(repoId !== undefined ? { repoId } : {})
+        ...(repoId !== undefined ? { repoId } : {}),
+        ...(dependsOn !== undefined ? { dependsOn } : {})
       })
       deps.log('office_create_task', `${caller.role} created ${task.id}: ${clip(title, LOG_TEXT_MAX)}`)
-      return `Created task ${task.id} (${task.status}).`
+      const blocked = blockedBy(task, await deps.tasks.list())
+      return blocked.length === 0
+        ? `Created task ${task.id} (${task.status}).`
+        : `Created task ${task.id} (${task.status}); blocked by ${blocked.length}: ${blocked.join(', ')}.`
     }
   }
 }
@@ -415,12 +500,15 @@ function createDeveloperTool(caller: OfficeCaller, deps: OfficeToolDeps): McpToo
   return {
     name: 'office_create_developer',
     description:
-      'Creates a developer session (a Claude Code session that implements tasks). Give a repo id (or a task id whose repo is known) and it gets its own NEW worktree of that repo on its own branch; give a worktree id to run it in an existing worktree instead (that wins), or a cwd for its folder. Returns the session id; use office_assign to give it a task.',
+      'Creates a developer session (a Claude Code session that implements tasks). Give a repo id (or a task id whose repo is known) and it gets its own NEW worktree of that repo on its own branch; give a worktree id to run it in an existing worktree instead (that wins), or a cwd for its folder. With plan approval on, name the task with task_id and it must have the person\'s approved plan first (office_submit_plan). Returns the session id; use office_assign to give it a task.',
     inputSchema: schema(
       {
         name: { type: 'string', description: 'Name for the developer, e.g. "Alice".' },
         repo_id: { type: 'string', description: 'Repo to branch a new worktree from (optional; defaults to the task\'s repo, else the only repo).' },
-        task_id: { type: 'string', description: 'The task it will work on, when its repo should be used (optional).' },
+        task_id: {
+          type: 'string',
+          description: 'The task it will work on, when its repo should be used; required while plan approval is on (optional otherwise).'
+        },
         worktree_id: { type: 'string', description: 'Existing worktree the developer works in (optional; wins over repo_id).' },
         cwd: { type: 'string', description: 'Folder the developer starts in (optional).' }
       },
@@ -431,7 +519,11 @@ function createDeveloperTool(caller: OfficeCaller, deps: OfficeToolDeps): McpToo
       const worktreeId = optionalText(args, 'worktree_id')?.trim()
       const cwd = optionalText(args, 'cwd')?.trim()
       const taskId = optionalText(args, 'task_id')?.trim()
+      const approvePlan = deps.approvePlan()
       const repos = deps.repos()
+      if (approvePlan && taskId === undefined) {
+        throw new Error('"task_id" is required while the person approves plans: send the plan with office_submit_plan and wait.')
+      }
 
       let repoId = optionalText(args, 'repo_id')?.trim()
       if (repoId !== undefined && !repos.some((repo) => repo.id === repoId)) {
@@ -439,6 +531,11 @@ function createDeveloperTool(caller: OfficeCaller, deps: OfficeToolDeps): McpToo
       }
       if (taskId !== undefined) {
         const task = await requireTask(deps, taskId)
+        if (approvePlan && (await needsPlanApproval(deps, task))) {
+          throw new Error(
+            `Task ${task.id} waits for the person's approval of the plan: send it with office_submit_plan and wait.`
+          )
+        }
         if (repoId === undefined) repoId = task.repoId
       }
       // One repo is not a choice: a developer must still be able to start without the Tech Lead naming it.
@@ -499,7 +596,7 @@ function assignTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
   return {
     name: 'office_assign',
     description:
-      'Assigns a task to a developer by name or session id and sends it the full brief: task id, title, description and your instructions, plus how to report back. The task must not be on hold for an answer from the real person, and neither may its parent; answer that with the Question hub first. Fails when the name matches no single developer.',
+      'Assigns a task to a developer by name or session id and sends it the full brief: task id, title, description and your instructions, plus how to report back. The task must not be on hold for an answer from the real person, and neither may its parent; answer that with the Question hub first. It must not be blocked by unfinished tasks, and with plan approval on the person must have approved its plan (and its parent\'s) first. Fails when the name matches no single developer.',
     inputSchema: schema(
       {
         task_id: { type: 'string', description: 'The task id to assign.' },
@@ -519,6 +616,15 @@ function assignTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
       // The hub may have been given either the task id or its title when the question was raised, so check both.
       if (await taskIsOnHold(deps, task)) {
         throw new Error(`Task ${task.id} is pending the real person's answer; resume it with office_resume_task before assigning it.`)
+      }
+      const blocked = blockedBy(task, await deps.tasks.list())
+      if (blocked.length > 0) {
+        throw new Error(`Task ${task.id} is blocked by ${blocked.join(', ')}: finish those first.`)
+      }
+      if (deps.approvePlan() && (await needsPlanApproval(deps, task))) {
+        throw new Error(
+          `Task ${task.id} waits for the person's approval of the plan: send it with office_submit_plan and wait.`
+        )
       }
 
       const updated = await deps.tasks.update(task.id, { status: 'assigned', developerSession: developer.sessionId })
@@ -629,7 +735,7 @@ function testReportTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
 function setTaskStatusTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
   return {
     name: 'office_set_task_status',
-    description: `Sets a task's status directly (${TASK_STATUSES.join(', ')}) and optionally adds a note. Closing a task the user submitted ("done") needs a report (markdown: summary, what changed, branches/worktrees and files, tests run, follow-ups) and, when the workflow names a reviewer, a note starting "Reviewed by <role>: ". When the workflow requires a test before done, a task a developer worked on also needs a passing Tester verdict (office_request_test). While the task is on hold for the real person's answers only "cancelled" can be set. "pending-question" cannot be set by hand; raise a question instead.`,
+    description: `Sets a task's status directly (${TASK_STATUSES.join(', ')}) and optionally adds a note. Closing a task the user submitted ("done") needs a report (markdown: summary, what changed, branches/worktrees and files, tests run, follow-ups) and, when the workflow names a reviewer, a note starting "Reviewed by <role>: ". When the workflow requires a test before done, a task a developer worked on also needs a passing Tester verdict (office_request_test). When closing, pass lessons (up to ${LESSONS_MAX} short lines of ${LESSON_MAX} characters): durable commands, conventions and gotchas for future tasks, saved to the project memory. While the task is on hold for the real person's answers only "cancelled" can be set. "pending-question" cannot be set by hand; raise a question instead.`,
     inputSchema: schema(
       {
         task_id: { type: 'string', description: 'The task id.' },
@@ -638,6 +744,12 @@ function setTaskStatusTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool 
         report: {
           type: 'string',
           description: 'Completion report for a task the user submitted (required with "done"): markdown with the summary, what changed, branches/worktrees and files, tests run and follow-ups (optional otherwise).'
+        },
+        lessons: {
+          type: 'array',
+          maxItems: LESSONS_MAX,
+          description: `Durable lessons for future tasks when closing (optional): commands, conventions, gotchas. Up to ${LESSONS_MAX}, ${LESSON_MAX} characters each.`,
+          items: { type: 'string' }
         }
       },
       ['task_id', 'status']
@@ -647,6 +759,7 @@ function setTaskStatusTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool 
       const status = taskStatusArg(args)
       const note = optionalText(args, 'note')?.trim()
       const report = optionalText(args, 'report')?.trim()
+      const lessons = lessonsArg(args)
       const task = await requireTask(deps, taskId)
 
       // Cancel stays possible on hold: the person may decide the work is no longer wanted before answering.
@@ -686,8 +799,17 @@ function setTaskStatusTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool 
       if (status === 'done' && task.origin === 'user' && report !== undefined) {
         await deps.saveReport(task.id, report)
       }
+      // D104: the close stands even when the project memory cannot be written; the Tech Lead is told what was lost.
+      let lessonsNote = ''
+      if (status === 'done' && lessons.length > 0) {
+        try {
+          await deps.saveLessons(task.id, lessons)
+        } catch (error) {
+          lessonsNote = ` (lessons not saved: ${error instanceof Error ? error.message : String(error)})`
+        }
+      }
       deps.log('office_set_task_status', `${caller.role} set ${task.id} to ${status}`)
-      return `Task ${updated.id} is now ${updated.status}.`
+      return `Task ${updated.id} is now ${updated.status}.${lessonsNote}`
     }
   }
 }
@@ -778,6 +900,47 @@ function raiseQuestionTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool 
   }
 }
 
+function submitPlanTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
+  return {
+    name: 'office_submit_plan',
+    description: `Sends your plan for a task to the real person for approval before any developer is created or assigned for it (the workflow's plan approval). Pass markdown: the approach, the sub-tasks with the files each touches, the advisers you consulted and their notes, and the risks (up to ${PLAN_MARKDOWN_MAX} characters). The task waits while the person approves the plan or asks for changes; office_create_developer and office_assign refuse it until then. Call it once the plan is ready, then stop and wait.`,
+    inputSchema: schema(
+      {
+        task_id: { type: 'string', description: 'The task the plan is for.' },
+        plan: {
+          type: 'string',
+          description: `The plan in markdown: the approach, the sub-tasks with their files, the advisers consulted and their notes, the risks. Up to ${PLAN_MARKDOWN_MAX} characters.`
+        }
+      },
+      ['task_id', 'plan']
+    ),
+    run: async (args) => {
+      const taskId = text(args, 'task_id').trim()
+      const plan = text(args, 'plan').trim()
+      if (plan.length > PLAN_MARKDOWN_MAX) {
+        throw new Error(`"plan" must be at most ${PLAN_MARKDOWN_MAX} characters.`)
+      }
+      const task = await requireTask(deps, taskId)
+      if (task.status === 'done' || task.status === 'cancelled') {
+        throw new Error(`Task ${task.id} is ${task.status} and cannot take a plan.`)
+      }
+
+      const approvePlan = deps.approvePlan()
+      await deps.tasks.update(task.id, {
+        // Without the approval switch nobody decides, so the plan must not sit "waiting" on the person's screen.
+        plan: { text: plan, at: Date.now(), status: approvePlan ? 'waiting' : 'approved' },
+        note: approvePlan ? 'Plan sent for approval' : 'Plan recorded'
+      })
+      // D102: only a plan the person must decide on is worth a notice and the question sound.
+      if (approvePlan) deps.notifyPlan(task.id)
+      deps.log('office_submit_plan', `${caller.role} sent the plan for ${task.id}`)
+      return approvePlan
+        ? `Plan recorded for task ${task.id}; the office sent it to the person for approval. Stop here and wait: the office will send you their decision.`
+        : `Plan recorded for task ${task.id}. No approval is needed in this workflow; you may continue.`
+    }
+  }
+}
+
 function listQuestionsTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
   return {
     name: 'office_list_questions',
@@ -847,6 +1010,7 @@ export function createOfficeTools(caller: OfficeCaller, deps: OfficeToolDeps): r
       listTasksTool(caller, deps),
       createTaskTool(caller, deps),
       createDeveloperTool(caller, deps),
+      submitPlanTool(caller, deps),
       listReposTool(caller, deps),
       listDevelopersTool(caller, deps),
       assignTool(caller, deps),

@@ -16,18 +16,13 @@ import {
   SelectValue
 } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
-import { validateTaskForm } from './officeLogic'
+import { defaultRepoChoice, validateTaskForm } from './officeLogic'
 
 /** Main caps the IPC payload at the same limits, so these fields never send a text main would reject after the wait. */
 const TITLE_MAX = 120
 const DESCRIPTION_MAX = 8000
 /** The Radix Select cannot hold '' as an item value, so "no repository" gets a sentinel. */
 const NO_REPO = '__no-repo__'
-
-/** With exactly one office repo there is nothing to choose: use it. Otherwise the task starts without one. */
-function defaultRepoChoice(repos: readonly OfficeRepoView[]): string {
-  return repos.length === 1 && repos[0] !== undefined ? repos[0].id : NO_REPO
-}
 
 export interface OfficeNewTaskProps {
   readonly repos: readonly OfficeRepoView[]
@@ -38,14 +33,14 @@ export interface OfficeNewTaskProps {
 export function OfficeNewTask({ repos, busy, onSubmit }: OfficeNewTaskProps): ReactElement {
   const [title, setTitle] = useState<string>('')
   const [description, setDescription] = useState<string>('')
-  const [repoChoice, setRepoChoice] = useState<string>(() => defaultRepoChoice(repos))
+  const [repoChoice, setRepoChoice] = useState<string>(() => defaultRepoChoice(repos) ?? NO_REPO)
 
   // Follow a changed repo list (a repo added or removed elsewhere) without resetting a choice on every snapshot push.
   const repoSig = repos.map((repo) => repo.id).join('|')
   useEffect((): void => {
     setRepoChoice((current) => {
       if (current !== NO_REPO && repos.some((repo) => repo.id === current)) return current
-      return defaultRepoChoice(repos)
+      return defaultRepoChoice(repos) ?? NO_REPO
     })
     // Why: repoSig is the value that changes when the available repos change; applying `repos` itself would re-run on
     // every push (a new array each time) and overwrite the person's explicit "No repository" choice.
@@ -138,6 +133,11 @@ export function OfficeNewTask({ repos, busy, onSubmit }: OfficeNewTaskProps): Re
           <p className="text-[11px] text-muted-foreground">
             The developer gets its own branch and worktree of this repository.
           </p>
+          {repoChoice === NO_REPO && repos.length > 0 ? (
+            <p role="status" data-office-no-repo-warning="" className="text-[11px] text-[var(--attn-permission)]">
+              Developers will share one folder with no branch; pick a repository for code work.
+            </p>
+          ) : null}
         </div>
 
         <div className="flex flex-col gap-1">

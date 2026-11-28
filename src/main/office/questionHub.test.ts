@@ -238,4 +238,44 @@ describe('createQuestionHub', () => {
     expect(raised.status).toBe('open')
     expect(await svc.list()).toEqual([raised])
   })
+
+  it('D104: withdraws a task’s open questions in one write and clears its pending state', async () => {
+    const { svc, files, changes, setClock } = hub()
+    const [first, second] = await svc.raiseBatch({
+      task: 'Build API',
+      askedBy: 'techlead',
+      questions: [
+        { text: 'Which port?', kind: 'text' },
+        { text: 'Ship today?', kind: 'confirm' }
+      ]
+    })
+    const other = await svc.raise({ task: 'other', askedBy: 'developer', text: 'keep me?' })
+    expect(await svc.isTaskPending('Build API')).toBe(true)
+
+    setClock(2000)
+    const withdrawn = await svc.withdrawForTask(' build api ', '  task cancelled  ')
+    expect(withdrawn.map((question) => question.id)).toEqual([first.id, second.id])
+    expect(withdrawn.every((question) => question.status === 'withdrawn' && question.answer === 'task cancelled')).toBe(true)
+    expect(withdrawn.every((question) => question.answeredAt === 2000)).toBe(true)
+    expect(await svc.isTaskPending('Build API')).toBe(false)
+    expect(changes).toHaveLength(3)
+    expect(files.size).toBe(1)
+
+    const stored = parseQuestions(JSON.parse(files.get(FILE_A) ?? 'null'))
+    expect(stored.map((question) => question.status)).toEqual(['withdrawn', 'withdrawn', 'open'])
+    expect(stored[2]).toEqual(other)
+  })
+
+  it('D104: writes nothing when the task has no open question', async () => {
+    const { svc, changes, writes, errors } = hub()
+    const raised = await svc.raise({ task: 'task', askedBy: 'developer', text: 'why?' })
+    await svc.answer(raised.id, 'because')
+    const before = writes.length
+
+    await expect(svc.withdrawForTask('task', 'released')).resolves.toEqual([])
+    expect(writes).toHaveLength(before)
+    expect(changes).toHaveLength(2)
+    expect(errors).toEqual([])
+    expect((await svc.list())[0].status).toBe('answered')
+  })
 })

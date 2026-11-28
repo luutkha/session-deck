@@ -4,11 +4,12 @@
 // the draft only while the form is clean, so a background snapshot cannot wipe what the person is typing.
 
 import { useEffect, useRef, useState, type FormEvent, type ReactElement } from 'react'
-import type { OfficeSettingsFile } from '../../shared/officeTypes'
+import type { OfficeRemoteView, OfficeSettingsFile } from '../../shared/officeTypes'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
+import { OfficeRemoteCard } from './OfficeRemoteCard'
 import { editorProblems } from './officeEditorLogic'
 import { validateSettingsForm } from './officeLogic'
 
@@ -16,6 +17,8 @@ export interface OfficeSettingsFormProps {
   readonly settings: OfficeSettingsFile
   readonly resolvedHubRoot: string
   readonly resolvedQuestionHubPath: string
+  /** D104: the phone page main runs now (its links and error). */
+  readonly remote: OfficeRemoteView
   readonly busy: boolean
   readonly onSave: (settings: OfficeSettingsFile) => Promise<void>
 }
@@ -29,7 +32,7 @@ function sameSettings(left: OfficeSettingsFile, right: OfficeSettingsFile): bool
 }
 
 export function OfficeSettingsForm(props: OfficeSettingsFormProps): ReactElement {
-  const { settings, resolvedHubRoot, resolvedQuestionHubPath, busy, onSave } = props
+  const { settings, resolvedHubRoot, resolvedQuestionHubPath, remote, busy, onSave } = props
   const [draft, setDraft] = useState<OfficeSettingsFile>(settings)
   // The settings the draft was last synced with. Comparing the draft to this (not to the incoming push) is what tells
   // "the person changed nothing" apart from "main pushed a new settings while there are unsaved edits".
@@ -128,6 +131,12 @@ export function OfficeSettingsForm(props: OfficeSettingsFormProps): ReactElement
             Play a sound when a task report arrives
           </Label>
         </div>
+
+        <OfficeRemoteCard
+          settings={draft.remoteAnswers}
+          remote={remote}
+          onChange={(next): void => setDraft({ ...draft, remoteAnswers: next })}
+        />
       </div>
 
       <div className="flex flex-col gap-2 border-t border-border/60 px-3 py-2">

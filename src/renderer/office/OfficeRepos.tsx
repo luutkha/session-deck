@@ -24,6 +24,8 @@ export interface OfficeReposProps {
   readonly availableRepos: readonly OfficeRepoView[]
   /** D103: every knowledge build, newest first (OfficeSnapshot.knowledge). */
   readonly knowledge: readonly OfficeKnowledgeEntry[]
+  /** D104: how many lessons the project memory holds (OfficeSnapshot.lessonsCount). */
+  readonly lessonsCount: number
   readonly busy: boolean
   readonly onAddRepo: (folder: string) => Promise<void>
   readonly onRemoveRepo: (repoId: string) => Promise<void>
@@ -69,7 +71,7 @@ function KnowledgeState({
 }
 
 export function OfficeRepos(props: OfficeReposProps): ReactElement {
-  const { repos, availableRepos, knowledge, busy, onAddRepo, onRemoveRepo, onBuildKnowledge } = props
+  const { repos, availableRepos, knowledge, lessonsCount, busy, onAddRepo, onRemoveRepo, onBuildKnowledge } = props
   // '' is the empty choice: Radix shows the placeholder then and no item may have an empty value.
   const [reuseChoice, setReuseChoice] = useState<string>('')
   const now = useSharedNow(NOW_REFRESH_MS)
@@ -222,6 +224,11 @@ export function OfficeRepos(props: OfficeReposProps): ReactElement {
         <p className="text-[11px] text-muted-foreground">
           Jarvis scans the repository and writes notes for every adviser into its knowledge hub. Your own notes in
           each hub&apos;s manual/ folder are kept.
+        </p>
+
+        {/* D104: the Tech Lead's project memory, beside the knowledge builds it comes from. */}
+        <p data-office-lessons="" className="text-[11px] text-muted-foreground">
+          Project memory: {lessonsCount} {lessonsCount === 1 ? 'lesson' : 'lessons'}
         </p>
       </div>
     </section>
