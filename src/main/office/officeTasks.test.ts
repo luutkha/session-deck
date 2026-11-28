@@ -6,14 +6,22 @@ import { parseTasks } from './officeTasksRules'
 const FILE_A = 'C:\\data\\office-tasks.json'
 const FILE_B = 'D:\\other\\office-tasks.json'
 
-function store(initial: Record<string, string> = {}, failRead = false) {
+interface StoreOptions {
+  readonly failRead?: boolean
+  /** What the backup dep returns: a copy path, or null when the copy failed. */
+  readonly backup?: string | null
+}
+
+function store(initial: Record<string, string> = {}, options: StoreOptions = {}) {
   const files = new Map<string, string>(Object.entries(initial))
   let path = FILE_A
   let clock = 1000
   let counter = 0
+  let failRead = options.failRead ?? false
   const errors: string[] = []
   const changes: (readonly OfficeTask[])[] = []
   const mkdirs: string[] = []
+  const backups: string[] = []
 
   const svc = createOfficeTasks({
     getPath: () => path,
@@ -34,6 +42,10 @@ function store(initial: Record<string, string> = {}, failRead = false) {
     },
     onChange: (tasks) => {
       changes.push(tasks)
+    },
+    backup: async (filePath) => {
+      backups.push(filePath)
+      return options.backup === undefined ? `${filePath}.broken-20261129-130509.json` : options.backup
     }
   })
 
@@ -43,11 +55,15 @@ function store(initial: Record<string, string> = {}, failRead = false) {
     errors,
     changes,
     mkdirs,
+    backups,
     setPath: (next: string) => {
       path = next
     },
     setClock: (next: number) => {
       clock = next
+    },
+    setFailRead: (next: boolean) => {
+      failRead = next
     }
   }
 }
@@ -189,11 +205,13 @@ describe('createOfficeTasks', () => {
     expect(parseTasks(JSON.parse(files.get(FILE_B) ?? 'null')).map((task) => task.title)).toEqual(['on B'])
   })
 
-  it('treats broken JSON as empty, reports it, and recovers on the next change', async () => {
-    const { svc, errors, changes } = store({ [FILE_A]: '{ not json' })
+  it('D105: copies a broken file aside, reports it, and recovers on the next change', async () => {
+    const { svc, errors, changes, backups } = store({ [FILE_A]: '{ not json' })
     expect(await svc.list()).toEqual([])
+    expect(backups).toEqual([FILE_A])
     expect(errors).toHaveLength(1)
-    expect(errors[0]).toContain('not valid JSON')
+    expect(errors[0]).toContain('unreadable')
+    expect(errors[0]).toContain('a copy was saved to C:\\data\\office-tasks.json.broken-20261129-130509.json')
     expect(changes).toEqual([])
 
     const created = await svc.create({ title: 'task', description: '' })
@@ -201,18 +219,54 @@ describe('createOfficeTasks', () => {
     expect(changes).toHaveLength(1)
   })
 
-  it('treats an unexpected file shape as empty and reports it', async () => {
-    const { svc, errors } = store({ [FILE_A]: JSON.stringify({ version: 2, tasks: [] }) })
+  it('D105: copies a replaced file aside and reports it', async () => {
+    const { svc, errors, backups } = store({ [FILE_A]: JSON.stringify({ version: 2, tasks: [] }) })
     expect(await svc.list()).toEqual([])
+    expect(backups).toEqual([FILE_A])
     expect(errors).toHaveLength(1)
-    expect(errors[0]).toContain('unexpected shape')
+    expect(errors[0]).toContain('unreadable')
+    expect(errors[0]).toContain('Starting empty')
   })
 
-  it('reports an unreadable file and still lists empty', async () => {
-    const { svc, errors } = store({}, true)
+  it('D105: reports a copy that could not be kept', async () => {
+    const { svc, errors } = store({ [FILE_A]: '{ not json' }, { backup: null })
+    expect(await svc.list()).toEqual([])
+    expect(errors[0]).toContain('could not be copied')
+  })
+
+  it('reports an unreadable file and still lists empty, but a change never writes over it', async () => {
+    const { svc, errors, files, changes, setFailRead } = store({}, { failRead: true })
     expect(await svc.list()).toEqual([])
     expect(errors).toHaveLength(1)
     expect(errors[0]).toContain('could not be read')
+
+    // A transient read error must not turn into an empty file: the change fails and nothing is written.
+    await expect(svc.create({ title: 'task', description: '' })).rejects.toThrow('could not be read')
+    await expect(svc.update('t1', { status: 'done' })).rejects.toThrow('could not be read')
+    expect(files.size).toBe(0)
+    expect(changes).toEqual([])
+
+    // Once the file can be read again, the store works.
+    setFailRead(false)
+    const created = await svc.create({ title: 'task', description: '' })
+    expect(created.status).toBe('planning')
+  })
+
+  it('D105: creates a backlog task with its priority, then pauses and resumes it through the file', async () => {
+    const { svc, files, setClock } = store()
+    const created = await svc.create({ title: 'Later', description: '', backlog: true, priority: 2 })
+    expect(created).toMatchObject({ status: 'backlog', priority: 2, events: [{ at: 1000, text: 'Added to the backlog' }] })
+
+    setClock(2000)
+    const paused = await svc.update(created.id, { paused: { reason: 'restart', at: 1100 } })
+    expect(paused).toMatchObject({ paused: { reason: 'restart', at: 1100 }, updatedAt: 2000 })
+    expect(paused.events?.slice(-1)).toEqual([{ at: 2000, text: 'Paused: restart' }])
+    expect(parseTasks(JSON.parse(files.get(FILE_A) ?? 'null'))).toEqual([paused])
+
+    setClock(3000)
+    const started = await svc.update(created.id, { status: 'planning', paused: null })
+    expect(started).toMatchObject({ status: 'planning' })
+    expect(started.paused).toBeUndefined()
   })
 
   it('rejects a blank title without writing, then accepts the next one', async () => {

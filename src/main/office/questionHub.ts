@@ -1,6 +1,7 @@
 // Office mode (D101): the Question hub service. Questions for the real person live in one JSON file under
 // <userData> (or the configured path); every change is read-modify-write and serialized so concurrent raises do not
-// lose one. A broken or unreadable file is empty and reported, never fatal.
+// lose one. D105: a broken file is copied aside and reported before the hub starts empty; a file that cannot be read
+// stops the change instead, so a transient read error never writes an empty list over open questions.
 import type { OfficeAnswerInput, OfficeQuestion, OfficeRole } from '../../shared/officeTypes'
 import type { OfficeQuestionDraft } from './officeContract'
 import { errorMessage, isRecord } from '../../shared/guards'
@@ -27,6 +28,14 @@ export interface QuestionHubDeps {
   readonly onError: (message: string) => void
   /** Fires after every successful change (feeds a UI event). */
   readonly onChange: (questions: readonly OfficeQuestion[]) => void
+  /** D105: copies an unreadable file aside; null when there was nothing to copy. Absent = no copy is kept. */
+  readonly backup?: (path: string) => Promise<string | null>
+}
+
+/** A load result: `readable` is false only when reading itself threw, which a change must never turn into a write. */
+interface LoadedQuestions {
+  readonly questions: readonly OfficeQuestion[]
+  readonly readable: boolean
 }
 
 export interface QuestionHub {
@@ -54,29 +63,46 @@ export function createQuestionHub(deps: QuestionHubDeps): QuestionHub {
   /** The tail of the write chain; mutations run one after another so each reads the previous one's file. */
   let writes: Promise<void> = Promise.resolve()
 
-  async function load(filePath: string): Promise<readonly OfficeQuestion[]> {
+  /** Keeps a copy of a file the hub cannot use, so the person can recover it after the hub starts empty. */
+  async function reportUnreadable(filePath: string): Promise<void> {
+    let backupPath: string | null = null
+    if (deps.backup !== undefined) {
+      try {
+        backupPath = await deps.backup(filePath)
+      } catch {
+        // A copy that fails is reported like a missing one; the hub still starts empty rather than not at all.
+      }
+    }
+    deps.onError(
+      backupPath === null
+        ? 'Question hub file was unreadable; it could not be copied. Starting empty.'
+        : `Question hub file was unreadable; a copy was saved to ${backupPath}. Starting empty.`
+    )
+  }
+
+  async function load(filePath: string): Promise<LoadedQuestions> {
     let text: string | null
     try {
       text = await deps.readFile(filePath)
     } catch (error) {
       deps.onError(`Question hub file could not be read: ${errorMessage(error)}`)
-      return []
+      return { questions: [], readable: false }
     }
-    if (text === null) return []
+    if (text === null) return { questions: [], readable: true }
 
     let parsed: unknown
     try {
       parsed = JSON.parse(text)
-    } catch (error) {
-      deps.onError(`Question hub file is not valid JSON: ${errorMessage(error)}`)
-      return []
+    } catch {
+      await reportUnreadable(filePath)
+      return { questions: [], readable: true }
     }
     // parseQuestions also accepts only this shape; checking here lets the person see that the file was replaced.
     if (!isRecord(parsed) || parsed.version !== 1 || !Array.isArray(parsed.questions)) {
-      deps.onError('Question hub file has an unexpected shape; starting empty.')
-      return []
+      await reportUnreadable(filePath)
+      return { questions: [], readable: true }
     }
-    return parseQuestions(parsed)
+    return { questions: parseQuestions(parsed), readable: true }
   }
 
   function mutate<T>(
@@ -85,8 +111,10 @@ export function createQuestionHub(deps: QuestionHubDeps): QuestionHub {
     const run = writes.then(async (): Promise<T> => {
       // Read inside the chain: a raise() that waited must see the write of the raise() before it.
       const filePath = deps.getPath()
-      const current = await load(filePath)
-      const { list, result, write } = apply(current)
+      const loaded = await load(filePath)
+      // A read that failed says nothing about the file's content: writing now would withdraw every open question.
+      if (!loaded.readable) throw new Error('Question hub file could not be read; nothing was changed.')
+      const { list, result, write } = apply(loaded.questions)
       // A change that touched nothing (no open question for the task) must not rewrite the file or fire the UI.
       if (write === false) return result
       await deps.mkdirFor(filePath)
@@ -103,7 +131,7 @@ export function createQuestionHub(deps: QuestionHubDeps): QuestionHub {
   }
 
   return {
-    list: () => load(deps.getPath()),
+    list: async () => (await load(deps.getPath())).questions,
 
     raise: (input) =>
       mutate((list) => {
@@ -137,6 +165,6 @@ export function createQuestionHub(deps: QuestionHubDeps): QuestionHub {
         return { list: next, result: withdrawn, write: withdrawn.length > 0 }
       }),
 
-    isTaskPending: async (task) => hasOpenForTask(await load(deps.getPath()), task)
+    isTaskPending: async (task) => hasOpenForTask((await load(deps.getPath())).questions, task)
   }
 }

@@ -11,10 +11,12 @@ import type {
   OfficeSessionView,
   OfficeSettingsFile,
   OfficeSnapshot,
+  OfficeTaskTemplate,
   OfficeTaskView
 } from '../../shared/officeTypes'
 import type { RuntimeState, Session, TimelineTurn } from '../../shared/types'
 import type { OfficeTask, OfficeTaskStatus } from './officeContract'
+import { daySpend, localDayStart, taskSpend } from './officeBudget'
 import { blockedBy } from './officeTasksRules'
 import { openQuestionsForTask } from './officeWiringLogic'
 
@@ -48,6 +50,10 @@ export interface OfficeSnapshotInput {
   readonly remote: OfficeRemoteView
   /** D104: how many lessons the project memory holds. */
   readonly lessonsCount: number
+  /** D105: saved task templates (the New task form's "From template"). */
+  readonly templates?: readonly OfficeTaskTemplate[]
+  /** D105: the developers Clean up may close now (no active task, nothing left to land). */
+  readonly cleanableDeveloperIds?: readonly string[]
   /** D104: the timeline turns of a session (cost per task); [] when the session has none. */
   readonly turnsOf: (sessionId: string) => readonly TimelineTurn[]
   /** D104: "now" ends the lifetime of a task that is still active. */
@@ -94,6 +100,7 @@ interface TaskViewContext {
   readonly tasks: readonly OfficeTask[]
   readonly questions: readonly OfficeQuestion[]
   readonly sessions: readonly Session[]
+  readonly settings: OfficeSettingsFile
   readonly turnsOf: (sessionId: string) => readonly TimelineTurn[]
   readonly now: number
 }
@@ -110,33 +117,14 @@ function holdWithoutQuestions(task: OfficeTask, ctx: TaskViewContext): boolean {
 }
 
 /**
- * D104: what the developer sessions spent on the task, from the timeline turns that started inside its lifetime. A
- * user task counts its sub-tasks' developers too (they do its work); advisers are shared and never counted.
- * Undefined = no developer session or no known cost, so the card shows nothing rather than $0.00.
+ * D105: the effective spend cap of a task: its own (or the settings' per-task cap), and for a sub-task its parent's,
+ * since one user task's cap covers its sub-tasks too. Absent when no cap is set (0 = off).
  */
-function taskCost(task: OfficeTask, ctx: TaskViewContext): number | undefined {
-  const sessionIds = new Set<string>()
-  if (task.developerSession !== undefined) sessionIds.add(task.developerSession)
-  if (task.origin === 'user') {
-    for (const child of ctx.tasks) {
-      if (child.parentId === task.id && child.developerSession !== undefined) sessionIds.add(child.developerSession)
-    }
-  }
-  if (sessionIds.size === 0) return undefined
-
-  // A finished task's lifetime stops at its last change; an active one is still spending.
-  const end = INACTIVE_TASK_STATUSES.includes(task.status) ? task.updatedAt : ctx.now
-  let total = 0
-  let known = false
-  for (const sessionId of sessionIds) {
-    for (const turn of ctx.turnsOf(sessionId)) {
-      if (turn.costUsd === null || !Number.isFinite(turn.costUsd)) continue
-      if (turn.startedAt < task.createdAt || turn.startedAt > end) continue
-      total += turn.costUsd
-      known = true
-    }
-  }
-  return known ? total : undefined
+function budgetCap(task: OfficeTask, ctx: TaskViewContext): number | undefined {
+  const owner = task.parentId === undefined ? task : ctx.tasks.find((candidate) => candidate.id === task.parentId)
+  if (owner === undefined) return undefined
+  const cap = owner.budgetUsd ?? ctx.settings.budget.perTaskUsd
+  return cap > 0 ? cap : undefined
 }
 
 function taskView(task: OfficeTask, ctx: TaskViewContext): OfficeTaskView {
@@ -145,7 +133,9 @@ function taskView(task: OfficeTask, ctx: TaskViewContext): OfficeTaskView {
     task.developerSession === undefined
       ? undefined
       : ctx.sessions.find((session) => session.id === task.developerSession)?.worktreeId
-  const costUsd = taskCost(task, ctx)
+  // D105: one cost rule for the card, the budget check and Jarvis (officeBudget.taskSpend).
+  const costUsd = taskSpend(task, ctx.tasks, ctx.turnsOf, ctx.now)
+  const capUsd = budgetCap(task, ctx)
   return {
     id: task.id,
     title: task.title,
@@ -172,7 +162,15 @@ function taskView(task: OfficeTask, ctx: TaskViewContext): OfficeTaskView {
     ...(task.landed !== undefined ? { landed: task.landed } : {}),
     ...(holdWithoutQuestions(task, ctx) ? { holdWithoutQuestions: true } : {}),
     ...(worktreeId !== undefined ? { worktreeId } : {}),
-    ...(costUsd !== undefined ? { costUsd } : {})
+    ...(costUsd !== undefined ? { costUsd } : {}),
+    // D105: the pause, the priority, the imported issue, the review mark, the cap and the stale test.
+    ...(task.paused !== undefined ? { paused: task.paused } : {}),
+    ...(task.priority !== undefined ? { priority: task.priority } : {}),
+    ...(task.issue !== undefined ? { issue: task.issue } : {}),
+    ...(task.reviewed !== undefined ? { reviewed: task.reviewed } : {}),
+    ...(task.budgetUsd !== undefined ? { budgetUsd: task.budgetUsd } : {}),
+    ...(capUsd !== undefined ? { budgetCapUsd: capUsd } : {}),
+    ...(task.testStale === true ? { testStale: true } : {})
   }
 }
 
@@ -183,10 +181,12 @@ function questionOrder(question: OfficeQuestion): number {
 
 export function buildOfficeSnapshot(input: OfficeSnapshotInput): OfficeSnapshot {
   const developers = input.sessions.filter((session) => session.officeRole === 'developer')
+  const cleanable = new Set(input.cleanableDeveloperIds ?? [])
   const taskContext: TaskViewContext = {
     tasks: input.tasks,
     questions: input.questions,
     sessions: input.sessions,
+    settings: input.settings,
     turnsOf: input.turnsOf,
     now: input.now
   }
@@ -214,7 +214,9 @@ export function buildOfficeSnapshot(input: OfficeSnapshotInput): OfficeSnapshot 
         ...sessionView(session, input.runtimeOf(session.id), activeTaskIdFor(input.tasks, session.id)),
         // D102: the card shows the overrides and the worktree its own branch lives in, when there are any.
         ...(config !== undefined ? { config } : {}),
-        ...(session.worktreeId !== undefined ? { worktreeId: session.worktreeId } : {})
+        ...(session.worktreeId !== undefined ? { worktreeId: session.worktreeId } : {}),
+        // D105: nothing left to do: the card offers Clean up.
+        ...(cleanable.has(session.id) ? { cleanable: true } : {})
       }
     }),
     tasks: [...input.tasks]
@@ -231,6 +233,9 @@ export function buildOfficeSnapshot(input: OfficeSnapshotInput): OfficeSnapshot 
     knowledge: [...(input.knowledge ?? [])].sort((a, b) => b.startedAt - a.startedAt),
     errors: input.errors,
     remote: input.remote,
-    lessonsCount: input.lessonsCount
+    lessonsCount: input.lessonsCount,
+    templates: input.templates ?? [],
+    // D105: what the developers spent today (the local day), the same rule the budget check uses.
+    todayCostUsd: daySpend(input.tasks, input.turnsOf, localDayStart(input.now), input.now)
   }
 }

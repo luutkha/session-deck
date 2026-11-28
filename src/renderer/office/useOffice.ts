@@ -3,11 +3,15 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type {
+  OfficeAdvisorRole,
   OfficeAnswerInput,
   OfficeDeveloperConfig,
+  OfficeReleaseNotes,
   OfficeSettingsFile,
   OfficeSnapshot,
-  OfficeTaskAction
+  OfficeSubmitOptions,
+  OfficeTaskAction,
+  OfficeTaskPriority
 } from '../../shared/officeTypes'
 import { errorMessage } from '../../shared/guards'
 
@@ -25,8 +29,30 @@ export interface UseOfficeResult {
   readonly answerQuestion: (id: string, answer: string) => Promise<void>
   readonly submitAnswers: (answers: readonly OfficeAnswerInput[]) => Promise<void>
   readonly saveSettings: (settings: OfficeSettingsFile) => Promise<void>
-  readonly submitTask: (title: string, description: string, repoId: string | null) => Promise<void>
+  /** D105: options.backlog saves the task instead of sending it, and options.priority orders the backlog. */
+  readonly submitTask: (
+    title: string,
+    description: string,
+    repoId: string | null,
+    options?: OfficeSubmitOptions
+  ) => Promise<void>
   readonly taskAction: (taskId: string, action: OfficeTaskAction) => Promise<void>
+  /** D105: the backlog card's priority picker. */
+  readonly setTaskPriority: (taskId: string, priority: OfficeTaskPriority) => Promise<void>
+  /** D105: saves a task as a template the New task form offers. */
+  readonly saveTemplate: (taskId: string) => Promise<void>
+  readonly deleteTemplate: (templateId: string) => Promise<void>
+  /**
+   * D105: builds the release notes of a range from the completion reports. Rejects after setting the banner error (the
+   * dialog shows it too), like readReport.
+   */
+  readonly releaseNotes: (days: number) => Promise<OfficeReleaseNotes>
+  /** D105: turns the repo's open GitHub issues into backlog tasks. */
+  readonly importIssues: (repoId: string) => Promise<void>
+  /** D105: the adviser starts a new conversation (its knowledge hub stays). */
+  readonly freshAdvisor: (role: OfficeAdvisorRole) => Promise<void>
+  /** D105: closes a cleanable developer and forgets its worktree. */
+  readonly cleanupDeveloper: (sessionId: string) => Promise<void>
   /** D104: asks the Tech Lead to change the waiting plan. */
   readonly planFeedback: (taskId: string, text: string) => Promise<void>
   /** D104: clears the Office error banner. */
@@ -132,13 +158,47 @@ export function useOffice(): UseOfficeResult {
     [run]
   )
   const submitTask = useCallback(
-    (title: string, description: string, repoId: string | null): Promise<void> =>
-      run(() => window.api.officeSubmitTask(title, description, repoId)),
+    (
+      title: string,
+      description: string,
+      repoId: string | null,
+      options?: OfficeSubmitOptions
+    ): Promise<void> =>
+      run(() =>
+        options === undefined
+          ? window.api.officeSubmitTask(title, description, repoId)
+          : window.api.officeSubmitTask(title, description, repoId, options)
+      ),
     [run]
   )
   const taskAction = useCallback(
     (taskId: string, action: OfficeTaskAction): Promise<void> =>
       run(() => window.api.officeTaskAction(taskId, action)),
+    [run]
+  )
+  const setTaskPriority = useCallback(
+    (taskId: string, priority: OfficeTaskPriority): Promise<void> =>
+      run(() => window.api.officeSetTaskPriority(taskId, priority)),
+    [run]
+  )
+  const saveTemplate = useCallback(
+    (taskId: string): Promise<void> => run(() => window.api.officeSaveTemplate(taskId)),
+    [run]
+  )
+  const deleteTemplate = useCallback(
+    (templateId: string): Promise<void> => run(() => window.api.officeDeleteTemplate(templateId)),
+    [run]
+  )
+  const importIssues = useCallback(
+    (repoId: string): Promise<void> => run(() => window.api.officeImportIssues(repoId)),
+    [run]
+  )
+  const freshAdvisor = useCallback(
+    (role: OfficeAdvisorRole): Promise<void> => run(() => window.api.officeFreshAdvisor(role)),
+    [run]
+  )
+  const cleanupDeveloper = useCallback(
+    (sessionId: string): Promise<void> => run(() => window.api.officeCleanupDeveloper(sessionId)),
     [run]
   )
   const planFeedback = useCallback(
@@ -190,6 +250,18 @@ export function useOffice(): UseOfficeResult {
     }
   }, [])
 
+  // Release notes are a read for the screen too (main saves the file): no busy flag, the dialog shows its own loading.
+  const releaseNotes = useCallback(async (days: number): Promise<OfficeReleaseNotes> => {
+    try {
+      const notes = await window.api.officeReleaseNotes(days)
+      if (mounted.current) setError(null)
+      return notes
+    } catch (err: unknown) {
+      if (mounted.current) setError(plainError(err))
+      throw err
+    }
+  }, [])
+
   return {
     snapshot,
     error,
@@ -201,6 +273,13 @@ export function useOffice(): UseOfficeResult {
     saveSettings,
     submitTask,
     taskAction,
+    setTaskPriority,
+    saveTemplate,
+    deleteTemplate,
+    releaseNotes,
+    importIssues,
+    freshAdvisor,
+    cleanupDeveloper,
     planFeedback,
     dismissErrors,
     viewChanges,

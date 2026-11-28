@@ -48,7 +48,7 @@ function adviserLine(adviser: OfficeTaskAdviserHint): string {
  *
  * The description is copied whole on purpose: it is the person's own words and the only place the Tech Lead sees
  * them (office_list_tasks shows just the title), so truncating it would silently lose the request. The fixed text
- * stays short so a normal task prompt fits well under 2300 characters.
+ * stays short so a normal task prompt fits well under 2400 characters.
  */
 export function buildTechLeadTaskPrompt(
   task: { id: string; title: string; description: string },
@@ -120,7 +120,9 @@ export function buildTechLeadTaskPrompt(
 
   lines.push(
     `${step++}. When you close this task, pass lessons (durable commands, conventions, gotchas) in office_set_task_status.`,
-    `${step++}. Close this task with office_set_task_status done and a report: summary, what changed, branches/worktrees and files, tests, follow-ups.`
+    `${step++}. Close this task with office_set_task_status done and a report: summary, what changed, branches/worktrees and files, tests, follow-ups.`,
+    '',
+    'A task can be paused by the person (restart, quota, budget); stop when the office says so.'
   )
   return lines.join('\n')
 }

@@ -1,7 +1,17 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { Api } from '../shared/ipc'
 import { IPC } from '../shared/ipc'
-import type { OfficeAnswerInput, OfficeDeveloperConfig, OfficeSettingsFile, OfficeSnapshot, OfficeTaskAction } from '../shared/officeTypes'
+import type {
+  OfficeAdvisorRole,
+  OfficeAnswerInput,
+  OfficeDeveloperConfig,
+  OfficeReleaseNotes,
+  OfficeSettingsFile,
+  OfficeSnapshot,
+  OfficeSubmitOptions,
+  OfficeTaskAction,
+  OfficeTaskPriority
+} from '../shared/officeTypes'
 import type {
   BranchStatus,
   CommitInput,
@@ -244,8 +254,8 @@ const api: Api = {
     return ipcRenderer.invoke(IPC.officeAnswerQuestions, answers)
   },
 
-  officeSubmitTask(title: string, description: string, repoId?: string | null): Promise<OfficeSnapshot> {
-    return ipcRenderer.invoke(IPC.officeSubmitTask, title, description, repoId ?? null)
+  officeSubmitTask(title: string, description: string, repoId?: string | null, options?: OfficeSubmitOptions): Promise<OfficeSnapshot> {
+    return ipcRenderer.invoke(IPC.officeSubmitTask, title, description, repoId ?? null, options ?? null)
   },
 
   officeSetSettings(settings: OfficeSettingsFile): Promise<OfficeSnapshot> {
@@ -282,6 +292,34 @@ const api: Api = {
 
   officeDismissErrors(): Promise<OfficeSnapshot> {
     return ipcRenderer.invoke(IPC.officeDismissErrors)
+  },
+
+  officeSaveTemplate(taskId: string): Promise<OfficeSnapshot> {
+    return ipcRenderer.invoke(IPC.officeSaveTemplate, taskId)
+  },
+
+  officeDeleteTemplate(templateId: string): Promise<OfficeSnapshot> {
+    return ipcRenderer.invoke(IPC.officeDeleteTemplate, templateId)
+  },
+
+  officeReleaseNotes(days: number): Promise<OfficeReleaseNotes> {
+    return ipcRenderer.invoke(IPC.officeReleaseNotes, days)
+  },
+
+  officeImportIssues(repoId: string): Promise<OfficeSnapshot> {
+    return ipcRenderer.invoke(IPC.officeImportIssues, repoId)
+  },
+
+  officeFreshAdvisor(role: OfficeAdvisorRole): Promise<OfficeSnapshot> {
+    return ipcRenderer.invoke(IPC.officeFreshAdvisor, role)
+  },
+
+  officeCleanupDeveloper(sessionId: string): Promise<OfficeSnapshot> {
+    return ipcRenderer.invoke(IPC.officeCleanupDeveloper, sessionId)
+  },
+
+  officeSetTaskPriority(taskId: string, priority: OfficeTaskPriority): Promise<OfficeSnapshot> {
+    return ipcRenderer.invoke(IPC.officeSetTaskPriority, taskId, priority)
   },
 
   onOfficeChanged(cb: (snapshot: OfficeSnapshot) => void): () => void {

@@ -3,7 +3,7 @@
 // they work in the Office folder. D102: every developer has a Settings dialog for its own model and instructions.
 
 import { useEffect, useState, type FormEvent, type ReactElement } from 'react'
-import { Settings2, UserPlus, Users } from 'lucide-react'
+import { RotateCcw, Settings2, Trash2, UserPlus, Users } from 'lucide-react'
 import type {
   OfficeAdvisorRole,
   OfficeDeveloperConfig,
@@ -16,8 +16,17 @@ import {
   ContextMenu,
   ContextMenuContent,
   ContextMenuItem,
+  ContextMenuSeparator,
   ContextMenuTrigger
 } from '@/components/ui/context-menu'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle
+} from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import {
   Select,
@@ -52,6 +61,17 @@ const NO_REPO = '__no-repo__'
 function defaultRepoChoice(repos: readonly OfficeRepoView[]): string {
   return repos.length === 1 && repos[0] !== undefined ? repos[0].id : NO_REPO
 }
+
+/** D105: what the two confirmations promise. */
+const FRESH_ADVISOR_CONFIRM =
+  'The adviser forgets this conversation; its knowledge hub and the project memory stay.'
+const CLEANUP_DEVELOPER_CONFIRM =
+  'Closes the developer and removes its worktree from the list; the folder and branch stay on disk.'
+
+/** The confirmation one adviser or developer card asks for before it changes the session. */
+type CardConfirm =
+  | { readonly kind: 'fresh'; readonly role: OfficeAdvisorRole; readonly title: string }
+  | { readonly kind: 'cleanup'; readonly sessionId: string; readonly title: string }
 
 function StateDot({ state }: { readonly state: string }): ReactElement {
   const tone = stateTone(state)
@@ -88,6 +108,10 @@ export interface OfficeAdvisorsProps {
     sessionId: string,
     config: OfficeDeveloperConfig | null
   ) => Promise<void>
+  /** D105: the adviser starts a new conversation (its knowledge hub stays). */
+  readonly onFreshAdvisor: (role: OfficeAdvisorRole) => Promise<void>
+  /** D105: closes a cleanable developer and forgets its worktree. */
+  readonly onCleanupDeveloper: (sessionId: string) => Promise<void>
 }
 
 export function OfficeAdvisors(props: OfficeAdvisorsProps): ReactElement {
@@ -100,13 +124,17 @@ export function OfficeAdvisors(props: OfficeAdvisorsProps): ReactElement {
     busy,
     onOpenSession,
     onCreateDeveloper,
-    onSetDeveloperConfig
+    onSetDeveloperConfig,
+    onFreshAdvisor,
+    onCleanupDeveloper
   } = props
   const [name, setName] = useState<string>('')
   const [worktreeChoice, setWorktreeChoice] = useState<string>(NO_WORKTREE)
   const [repoChoice, setRepoChoice] = useState<string>(() => defaultRepoChoice(repos))
   // The developer whose settings dialog is open.
   const [settingsFor, setSettingsFor] = useState<OfficeSessionView | null>(null)
+  // The adviser or developer waiting for its confirmation.
+  const [confirm, setConfirm] = useState<CardConfirm | null>(null)
   // Developer count when the form was submitted: the list growing past it means the Add worked, so the name clears.
   // A failed add leaves the text where it was instead of making the user retype it.
   const [submittedAt, setSubmittedAt] = useState<number | null>(null)
@@ -147,6 +175,16 @@ export function OfficeAdvisors(props: OfficeAdvisorsProps): ReactElement {
     setSubmittedAt(countBefore)
   }
 
+  function runConfirm(): void {
+    if (confirm === null) return
+    if (confirm.kind === 'fresh') {
+      void onFreshAdvisor(confirm.role)
+    } else {
+      void onCleanupDeveloper(confirm.sessionId)
+    }
+    setConfirm(null)
+  }
+
   return (
     <div className="flex flex-col gap-4">
       <section
@@ -169,37 +207,67 @@ export function OfficeAdvisors(props: OfficeAdvisorsProps): ReactElement {
           {advisors.map((advisor) => {
             const session = advisor.session
             return (
-              <li
-                key={advisor.role}
-                data-office-advisor={advisor.role}
-                className="flex flex-col gap-2 rounded-lg border border-border bg-card/40 p-2.5"
-              >
-                <div className="flex min-w-0 items-center gap-2">
-                  <StateDot state={session?.state ?? 'not started'} />
-                  <span className="min-w-0 flex-1 truncate text-[13px] font-medium tracking-tight">
-                    {advisor.title}
-                  </span>
-                </div>
-                {session !== undefined ? (
-                  <div className="flex min-w-0 items-center gap-2 text-[11px] text-muted-foreground">
-                    <span className="min-w-0 flex-1 truncate" title={session.name}>
-                      {session.name}
-                    </span>
-                    <span className="shrink-0">{session.state}</span>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="xs"
-                      className="shrink-0"
-                      onClick={(): void => onOpenSession(session.sessionId)}
-                    >
-                      Open
-                    </Button>
-                  </div>
-                ) : (
-                  <p className="text-[11px] italic text-muted-foreground/60">Not started</p>
-                )}
-              </li>
+              <ContextMenu key={advisor.role}>
+                <ContextMenuTrigger asChild>
+                  <li
+                    data-office-advisor={advisor.role}
+                    className="flex flex-col gap-2 rounded-lg border border-border bg-card/40 p-2.5"
+                  >
+                    <div className="flex min-w-0 items-center gap-2">
+                      <StateDot state={session?.state ?? 'not started'} />
+                      <span className="min-w-0 flex-1 truncate text-[13px] font-medium tracking-tight">
+                        {advisor.title}
+                      </span>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-xs"
+                        data-office-advisor-fresh={advisor.role}
+                        className="shrink-0 text-muted-foreground hover:text-foreground"
+                        aria-label={`Start a fresh conversation with ${advisor.title}`}
+                        title="Start a fresh conversation"
+                        disabled={busy}
+                        onClick={(): void =>
+                          setConfirm({ kind: 'fresh', role: advisor.role, title: advisor.title })
+                        }
+                      >
+                        <RotateCcw className="size-3" aria-hidden="true" />
+                      </Button>
+                    </div>
+                    {session !== undefined ? (
+                      <div className="flex min-w-0 items-center gap-2 text-[11px] text-muted-foreground">
+                        <span className="min-w-0 flex-1 truncate" title={session.name}>
+                          {session.name}
+                        </span>
+                        <span className="shrink-0">{session.state}</span>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="xs"
+                          className="shrink-0"
+                          onClick={(): void => onOpenSession(session.sessionId)}
+                        >
+                          Open
+                        </Button>
+                      </div>
+                    ) : (
+                      <p className="text-[11px] italic text-muted-foreground/60">Not started</p>
+                    )}
+                  </li>
+                </ContextMenuTrigger>
+                <ContextMenuContent>
+                  <ContextMenuItem
+                    data-office-advisor-menu="fresh"
+                    disabled={busy}
+                    onSelect={(): void =>
+                      setConfirm({ kind: 'fresh', role: advisor.role, title: advisor.title })
+                    }
+                  >
+                    <RotateCcw aria-hidden="true" />
+                    Start a fresh conversation
+                  </ContextMenuItem>
+                </ContextMenuContent>
+              </ContextMenu>
             )
           })}
         </ul>
@@ -283,7 +351,35 @@ export function OfficeAdvisors(props: OfficeAdvisorsProps): ReactElement {
                         >
                           Open
                         </Button>
+                        {developer.cleanable === true ? (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="xs"
+                            data-office-dev-cleanup={developer.sessionId}
+                            className="shrink-0 text-muted-foreground hover:text-foreground"
+                            disabled={busy}
+                            onClick={(): void =>
+                              setConfirm({
+                                kind: 'cleanup',
+                                sessionId: developer.sessionId,
+                                title: developer.name
+                              })
+                            }
+                          >
+                            <Trash2 aria-hidden="true" />
+                            Clean up
+                          </Button>
+                        ) : null}
                       </div>
+                      {developer.cleanable === true ? (
+                        <p
+                          data-office-dev-cleanable={developer.sessionId}
+                          className="text-[10px] leading-snug text-muted-foreground/70"
+                        >
+                          Finished, can be cleaned up
+                        </p>
+                      ) : null}
                     </li>
                   </ContextMenuTrigger>
                   <ContextMenuContent>
@@ -294,6 +390,25 @@ export function OfficeAdvisors(props: OfficeAdvisorsProps): ReactElement {
                       <Settings2 aria-hidden="true" />
                       Edit settings
                     </ContextMenuItem>
+                    {developer.cleanable === true ? (
+                      <>
+                        <ContextMenuSeparator />
+                        <ContextMenuItem
+                          data-office-dev-menu="cleanup"
+                          disabled={busy}
+                          onSelect={(): void =>
+                            setConfirm({
+                              kind: 'cleanup',
+                              sessionId: developer.sessionId,
+                              title: developer.name
+                            })
+                          }
+                        >
+                          <Trash2 aria-hidden="true" />
+                          Clean up
+                        </ContextMenuItem>
+                      </>
+                    ) : null}
                   </ContextMenuContent>
                 </ContextMenu>
               ))}
@@ -384,6 +499,44 @@ export function OfficeAdvisors(props: OfficeAdvisorsProps): ReactElement {
         }}
         onSave={onSetDeveloperConfig}
       />
+
+      {/* D105: both menu items change a session the person may still be reading, so each asks once. */}
+      <Dialog
+        open={confirm !== null}
+        onOpenChange={(open): void => {
+          if (!open) setConfirm(null)
+        }}
+      >
+        <DialogContent
+          data-office-card-confirm={confirm?.kind ?? 'none'}
+          className="sm:max-w-md"
+        >
+          <DialogHeader>
+            <DialogTitle>
+              {confirm === null
+                ? ''
+                : confirm.kind === 'fresh'
+                  ? `Start a fresh conversation with ${confirm.title}?`
+                  : `Clean up ${confirm.title}?`}
+            </DialogTitle>
+            <DialogDescription>
+              {confirm === null
+                ? ''
+                : confirm.kind === 'fresh'
+                  ? FRESH_ADVISOR_CONFIRM
+                  : CLEANUP_DEVELOPER_CONFIRM}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button type="button" variant="outline" size="sm" onClick={(): void => setConfirm(null)}>
+              Keep it
+            </Button>
+            <Button type="button" size="sm" onClick={runConfirm}>
+              {confirm?.kind === 'fresh' ? 'Start fresh' : 'Clean up'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

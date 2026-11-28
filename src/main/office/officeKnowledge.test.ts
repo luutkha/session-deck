@@ -18,13 +18,15 @@ function entry(overrides: Partial<OfficeKnowledgeEntry> = {}): OfficeKnowledgeEn
   return { folder: 'C:\\work\\app', status: 'ready', startedAt: 100, ...overrides }
 }
 
-function store(initial: Record<string, string> = {}, failRead = false) {
+function store(initial: Record<string, string> = {}, options: { failRead?: boolean; backup?: string | null } = {}) {
   const files = new Map<string, string>(Object.entries(initial))
   let clock = 1000
+  let failRead = options.failRead ?? false
   const errors: string[] = []
   const changes: (readonly OfficeKnowledgeEntry[])[] = []
   const writes: string[] = []
   const mkdirs: string[] = []
+  const backups: string[] = []
 
   const svc = createKnowledgeStore({
     getPath: () => FILE,
@@ -45,6 +47,10 @@ function store(initial: Record<string, string> = {}, failRead = false) {
     },
     onChange: (entries) => {
       changes.push(entries)
+    },
+    backup: async (filePath) => {
+      backups.push(filePath)
+      return options.backup === undefined ? `${filePath}.broken-20261129-130509.json` : options.backup
     }
   })
 
@@ -55,6 +61,10 @@ function store(initial: Record<string, string> = {}, failRead = false) {
     changes,
     writes,
     mkdirs,
+    backups,
+    setFailRead: (next: boolean) => {
+      failRead = next
+    },
     setClock: (next: number) => {
       clock = next
     }
@@ -229,16 +239,33 @@ describe('createKnowledgeStore', () => {
     expect(list.at(-1)?.folder).toBe('C:\\p54')
   })
 
-  it('reports an unreadable file and starts empty', async () => {
-    const { svc, errors } = store({}, true)
+  it('reports an unreadable file and starts empty, but a change never writes over it', async () => {
+    const { svc, errors, files, writes, setFailRead } = store({}, { failRead: true })
     expect(await svc.list()).toEqual([])
     expect(errors[0]).toContain('could not be read')
+
+    await expect(svc.start('C:\\work\\app')).rejects.toThrow('could not be read')
+    await expect(svc.finish('C:\\work\\app', 'done')).rejects.toThrow('could not be read')
+    expect(files.size).toBe(0)
+    expect(writes).toEqual([])
+
+    setFailRead(false)
+    expect((await svc.start('C:\\work\\app')).status).toBe('building')
   })
 
-  it('reports a replaced file and starts empty', async () => {
-    const { svc, errors } = store({ [FILE]: JSON.stringify({ hello: 'world' }) })
+  it('D105: copies a replaced file aside and reports it', async () => {
+    const { svc, errors, backups } = store({ [FILE]: JSON.stringify({ hello: 'world' }) })
     expect(await svc.list()).toEqual([])
-    expect(errors[0]).toContain('unexpected shape')
+    expect(backups).toEqual([FILE])
+    expect(errors[0]).toContain('unreadable')
+    expect(errors[0]).toContain(`a copy was saved to ${FILE}.broken-20261129-130509.json`)
+  })
+
+  it('D105: reports a copy that could not be kept and starts empty all the same', async () => {
+    const { svc, errors } = store({ [FILE]: '{ not json' }, { backup: null })
+    expect(await svc.list()).toEqual([])
+    expect(errors[0]).toContain('could not be copied')
+    expect(errors[0]).toContain('Starting empty')
   })
 })
 

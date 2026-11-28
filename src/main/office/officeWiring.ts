@@ -10,15 +10,20 @@ import type {
   OfficeDeveloperConfig,
   OfficeErrorEntry,
   OfficeQuestion,
+  OfficeReleaseNotes,
   OfficeRemoteView,
   OfficeRepoView,
   OfficeRole,
   OfficeSettingsFile,
   OfficeSnapshot,
+  OfficeSubmitOptions,
   OfficeTaskAction,
-  OfficeTaskStatus
+  OfficeTaskPriority,
+  OfficeTaskStatus,
+  OfficeTaskTemplate
 } from '../../shared/officeTypes'
 import { activeAdvisorRoles } from '../../shared/officeWorkflow'
+import { isAdvisorRole } from '../../shared/officeTypes'
 import type { MergeResult, RuntimeState, Session, TimelineTurn } from '../../shared/types'
 import { IPC } from '../../shared/ipc'
 import { errorMessage, isRecord } from '../../shared/guards'
@@ -28,13 +33,32 @@ import type { LaunchExtras } from '../app/startOptions'
 import type { SessionController } from '../app/sessionController'
 import type { SessionStore } from '../store/SessionStore'
 import { validateOfficeSettings } from './officeConfigFile'
-import type { OfficeKnowledgeApi, OfficeTask, OfficeTaskStore, OfficeToolDeps, OfficeSessionsApi } from './officeContract'
+import type {
+  OfficeJarvisApi,
+  OfficeKnowledgeApi,
+  OfficeTask,
+  OfficeTaskStore,
+  OfficeToolDeps,
+  OfficeSessionsApi
+} from './officeContract'
 import { createKnowledgeHub } from './knowledgeHub'
 import { buildKnowledgeInstruction, createKnowledgeStore, KNOWLEDGE_FOLDER_MAX, type KnowledgeTarget } from './officeKnowledge'
 import { officeFileId, type OfficeRoleBrief } from './officeLaunch'
 import { createOfficeMcpHost, type OfficeLaunchOptions } from './officeMcpHost'
 import { createOfficeService } from './officeService'
 import { activeTaskIdFor, buildOfficeSnapshot, officeStateText } from './officeSnapshot'
+import { budgetBreaches, localDayStart, taskSpend, type BudgetBreach } from './officeBudget'
+import { GH_ISSUE_LIST_ARGS, parseGhIssues, planIssueImport } from './officeIssues'
+import {
+  activeTaskOfSession,
+  cleanableDevelopers,
+  tasksPausedForQuota,
+  tasksToPauseOnStart,
+  testsStaleAfterLanding,
+  type SessionActivity
+} from './officeRecovery'
+import { buildReleaseNotes, type ReleaseNoteTask } from './officeReleaseNotes'
+import { backupBroken } from './safeFile'
 import {
   buildTechLeadTaskPrompt,
   type OfficeTaskAdviser,
@@ -48,7 +72,10 @@ import { createQuestionHub } from './questionHub'
 import {
   appendLessons,
   asAnswerInputs,
+  asReleaseDays,
+  asSubmitOptions,
   asTaskAction,
+  asTaskPriority,
   answeredQuestionsForTask,
   assertPromptTyped,
   buildAnswersMessage,
@@ -61,12 +88,15 @@ import {
   openQuestionsForTask,
   parseDevelopersFile,
   parseLessons,
+  parseTaskTemplates,
   plainError,
   questionsNotice,
   reportSummary,
   resolvedHubRoot,
   resolvedQuestionPath,
   serializeDevelopersFile,
+  serializeTaskTemplates,
+  TEMPLATES_MAX,
   validateDeveloperConfig,
   type OfficeWiringIo
 } from './officeWiringLogic'
@@ -93,6 +123,16 @@ function sameFolder(a: string, b: string): boolean {
   return key(a) === key(b)
 }
 
+/** D105: how often the Office checks the spend against its caps (the person sees a pause within half a minute). */
+const BUDGET_CHECK_MS = 30_000
+
+/** D105: the release notes folder's date, in local time, so it reads like the notes themselves. */
+function localDate(at: number): string {
+  const date = new Date(at)
+  const pad = (value: number): string => String(value).padStart(2, '0')
+  return `${String(date.getFullYear())}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+}
+
 export interface OfficeWiringDeps {
   readonly userDataDir: string
   readonly store: SessionStore
@@ -111,6 +151,14 @@ export interface OfficeWiringDeps {
   readonly askJarvis: (message: string) => Promise<void>
   /** D104: merges the developer's worktree branch into its base (Code mode's own merge, conflicts undone). */
   readonly mergeWorktree: (worktreeId: string) => Promise<MergeResult>
+  /** D105: closes a clean developer's worktree sessions and forgets the worktree; the folder and branch stay. */
+  readonly removeWorktree: (worktreeId: string) => void
+  /** D105: closes a clean developer that works without a worktree. */
+  readonly closeSession: (id: string) => void
+  /** D105: forgets an adviser's session (a fresh conversation starts from the same hub and project memory). */
+  readonly removeSession: (id: string) => void
+  /** D105: runs the GitHub CLI and resolves with its stdout (rejects when gh fails or is not installed). */
+  readonly runGh: (cwd: string, args: readonly string[]) => Promise<string>
   /** D104: the timeline turns of a session, for the cost a task's developers spent on it. */
   readonly turnsOf: (sessionId: string) => readonly TimelineTurn[]
   readonly onError: (where: string, error: unknown) => void
@@ -124,8 +172,14 @@ export interface OfficeWiring {
   snapshot(): Promise<OfficeSnapshot>
   /** The real person sends a task to the Office team (IPC.officeSubmitTask); stored in 'planning', handed to the Tech Lead. */
   submitTask(input: OfficeSubmitTaskInput): Promise<OfficeSnapshot>
+  /** D105: a Claude turn was cut off by the usage limit: its task is paused (and an adviser ask says why it failed). */
+  onUsageLimit(sessionId: string): void
+  /** D105: the 5-hour window reset: every task paused for quota continues, in order. */
+  onQuotaReset(): void
   /** D103: what Jarvis's office_build_knowledge / office_knowledge_done tools call. */
   readonly knowledge: OfficeKnowledgeApi
+  /** D105: what Jarvis's office_submit_task / office_list_tasks / office_task_action / office_*_question tools call. */
+  readonly jarvis: OfficeJarvisApi
   stop(): Promise<void>
 }
 
@@ -134,40 +188,35 @@ export interface OfficeSubmitTaskInput {
   readonly description: string
   /** D102: the office repo the task is about (an id from settings.repoIds). */
   readonly repoId?: string
+  /** D105: the New task form's extras (backlog, priority). */
+  readonly options?: OfficeSubmitOptions
 }
 
 /** What handing a task to the Tech Lead needs; injected so the body is testable without Electron or a real store. */
-export interface OfficeSubmitTaskDeps {
+export interface OfficeSubmitTaskDeps extends OfficeBriefDeps {
   /** Starts (or revives) every adviser; the service reports its own failures, so this only has to resolve. */
   readonly ensureAdvisors: () => Promise<unknown>
   readonly tasks: Pick<OfficeTaskStore, 'create' | 'update'>
+}
+
+/** D105: the brief + send + failure note, shared by a new task and a backlog task the person starts. */
+export interface OfficeBriefDeps {
+  readonly tasks: Pick<OfficeTaskStore, 'update'>
   /** The Tech Lead's main session id, if one exists after the advisers were ensured. */
   readonly findTechLead: () => string | undefined
   /** The brief for a stored task, built from the workflow (who to consult, the reviewer, the repo). */
   readonly brief: (task: OfficeTask) => string
   /** D102: sends a step and records it as the task's last step (Retry sends it again). */
   readonly sendStep: (taskId: string, sessionId: string, label: string, text: string) => Promise<void>
-  readonly snapshot: () => Promise<OfficeSnapshot>
 }
 
 /**
- * Stores the person's task and hands it to the Tech Lead.
+ * Sends a stored task's brief to the Tech Lead and records it as the task's last step.
  *
- * It stays 'planning' (the Tech Lead splits it itself; 'assigned' would mean a developer already owns it) and gets a
- * note so the task log shows where it went. A failed send is not hidden: the task keeps a note saying so and the
- * person gets an error, because a task the Tech Lead never saw must not look delivered.
+ * A failed send is not hidden: the task keeps a note saying so and the caller (or the person) gets an error, because a
+ * task the Tech Lead never saw must not look delivered.
  */
-export async function submitTaskToTechLead(
-  deps: OfficeSubmitTaskDeps,
-  input: OfficeSubmitTaskInput
-): Promise<OfficeSnapshot> {
-  await deps.ensureAdvisors()
-  const task = await deps.tasks.create({
-    title: input.title,
-    description: input.description,
-    origin: 'user',
-    ...(input.repoId !== undefined ? { repoId: input.repoId } : {})
-  })
+export async function sendBriefToTechLead(deps: OfficeBriefDeps, task: OfficeTask): Promise<void> {
   const techLead = deps.findTechLead()
   if (techLead === undefined) throw new Error('The Tech Lead session could not be started.')
   await deps.tasks.update(task.id, { note: 'Sent to the Tech Lead' })
@@ -177,7 +226,27 @@ export async function submitTaskToTechLead(
     await deps.tasks.update(task.id, { note: `Could not reach the Tech Lead: ${errorMessage(error)}` })
     throw new Error(`Could not send the task to the Tech Lead: ${errorMessage(error)}`)
   }
-  return deps.snapshot()
+}
+
+/**
+ * Stores the person's task and hands it to the Tech Lead.
+ *
+ * It stays 'planning' (the Tech Lead splits it itself; 'assigned' would mean a developer already owns it) and gets a
+ * note so the task log shows where it went.
+ */
+export async function submitTaskToTechLead(
+  deps: OfficeSubmitTaskDeps,
+  input: OfficeSubmitTaskInput
+): Promise<OfficeTask> {
+  await deps.ensureAdvisors()
+  const task = await deps.tasks.create({
+    title: input.title,
+    description: input.description,
+    origin: 'user',
+    ...(input.repoId !== undefined ? { repoId: input.repoId } : {})
+  })
+  await sendBriefToTechLead(deps, task)
+  return task
 }
 
 /** What saving and reading a completion report needs; injected so the file rule is tested without Electron. */
@@ -235,7 +304,9 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
   const questionsPath = io.join(officeDir, 'questions.json')
   const developersPath = io.join(officeDir, 'developers.json')
   const knowledgePath = io.join(officeDir, 'knowledge.json')
+  const templatesPath = io.join(officeDir, 'templates.json')
   const reportsDir = io.join(officeDir, 'reports')
+  const releaseNotesDir = io.join(officeDir, 'release-notes')
   const defaultHubRoot = io.join(officeDir, 'hubs')
   const workspaceDir = io.join(officeDir, 'workspace')
   /** D104: the phone page's token, kept so a bookmarked link stays valid across restarts. */
@@ -302,6 +373,32 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     return run
   }
 
+  // ---- D105: saved task templates (<userData>/office/templates.json) ------------------------------------------------
+  /** Parsed on every use, like the settings: a template saved now is on the next snapshot. A broken file is empty. */
+  const readTemplates = (): readonly OfficeTaskTemplate[] => {
+    try {
+      const text = io.readFileSync(templatesPath)
+      return text === null ? [] : parseTaskTemplates(JSON.parse(text))
+    } catch (error) {
+      deps.onError('office templates', error)
+      return []
+    }
+  }
+
+  /** Writes are chained, so two quick saves cannot interleave their file writes. */
+  let templateWrites: Promise<void> = Promise.resolve()
+  const writeTemplates = (templates: readonly OfficeTaskTemplate[]): Promise<void> => {
+    const text = serializeTaskTemplates(templates)
+    const run = templateWrites.then(async () => {
+      await io.mkdir(officeDir)
+      await io.writeFile(templatesPath, text)
+      // Templates live outside the task store, so nothing else would tell the window about the change.
+      pushNow()
+    })
+    templateWrites = run.catch(() => undefined)
+    return run
+  }
+
   /**
    * D102: how one session starts. A developer gets its own model and extra instructions (its own override, then the
    * Developer settings, then the Office model); an adviser gets the Office model and may read the office repos.
@@ -350,6 +447,16 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
   /** D104: the Office failures the banner shows, newest first, until the person dismisses them. */
   let errors: readonly OfficeErrorEntry[] = []
 
+  /** The open developers as the cleanup rule sees them (its own settings decide how live they are). */
+  const developerSessions = (): readonly { readonly sessionId: string; readonly worktreeId?: string }[] =>
+    deps.store
+      .get()
+      .sessions.filter((session) => session.officeRole === 'developer' && session.closedAt === undefined)
+      .map((session) => ({
+        sessionId: session.id,
+        ...(session.worktreeId !== undefined ? { worktreeId: session.worktreeId } : {})
+      }))
+
   /** One failure reaches the log (onError) and the person's banner, and the screen updates at once. */
   function reportError(where: string, error: unknown): void {
     deps.onError(where, error)
@@ -380,6 +487,8 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
       errors,
       remote: remoteView(),
       lessonsCount: readLessons().length,
+      templates: readTemplates(),
+      cleanableDeveloperIds: cleanableDevelopers(tasks, developerSessions()),
       turnsOf: deps.turnsOf,
       now: io.now()
     })
@@ -412,10 +521,14 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     mkdirFor,
     now: io.now,
     newId: io.newId,
-    onError: (message) => deps.onError('office tasks', message),
+    // D105: a file the office cannot use is copied aside, and the person sees why in the banner.
+    backup: (path) => backupBroken(path, io.now()),
+    onError: (message) => reportError('Office files', message),
     onChange: (tasks) => {
       knownTasks = tasks
       pushNow()
+      // D105: a developer with nothing left to do is closed as soon as the change makes it cleanable.
+      void autoCleanup(tasks).catch((error: unknown) => reportError('Office cleanup', error))
     }
   })
 
@@ -426,7 +539,9 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     writeFile: (path, data) => io.writeFile(path, data),
     mkdirFor,
     now: io.now,
-    onError: (message) => deps.onError('office knowledge', message),
+    // D105: the same safe-file rule as the task store.
+    backup: (path) => backupBroken(path, io.now()),
+    onError: (message) => reportError('Office files', message),
     onChange: () => pushNow()
   })
 
@@ -437,7 +552,8 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     mkdirFor,
     now: io.now,
     newId: io.newId,
-    onError: (message) => deps.onError('office question hub', message),
+    backup: (path) => backupBroken(path, io.now()),
+    onError: (message) => reportError('Office files', message),
     onChange: (questions) => {
       // D102: a raise cannot be wrapped (the tools own that call), so a question id we did not see open is the new one.
       // ONE notice and one sound per change, even when the Tech Lead raised a whole batch: a card is one event.
@@ -686,26 +802,56 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     }
   }
 
-  /** The one path for "send a task to the team": the IPC handler and OfficeWiring.submitTask both use it. */
-  const submitTask = (input: OfficeSubmitTaskInput): Promise<OfficeSnapshot> => {
+  /** The brief + send path for a stored task, shared by a new task, a started backlog task and a reopened one. */
+  const briefDeps: OfficeBriefDeps = {
+    tasks: officeTasks,
+    findTechLead: () => sessionsApi.findAdvisor('techlead')?.id,
+    brief: (task) => buildTechLeadTaskPrompt(task, promptContextFor(task)),
+    sendStep
+  }
+
+  /**
+   * The one path for "send a task to the team": the IPC handler and OfficeWiring.submitTask both use it. D105: a
+   * backlog task is only stored, so nothing is spent on it before the person presses Start.
+   */
+  const submitTaskWithId = async (
+    input: OfficeSubmitTaskInput
+  ): Promise<{ readonly task: OfficeTask; readonly snapshot: OfficeSnapshot }> => {
     const repoId = input.repoId?.trim()
     const wanted = repoId !== undefined && repoId.length > 0 ? repoId : undefined
     // Checked before the task exists: a task pointing at a repo the office does not have would mislead the Tech Lead.
     if (wanted !== undefined && !officeRepos().some((repo) => repo.id === wanted)) {
-      return Promise.reject(new Error('That repository is not one of the office repos.'))
+      throw new Error('That repository is not one of the office repos.')
     }
-    return submitTaskToTechLead(
+    const options = input.options ?? {}
+    if (options.backlog === true) {
+      // A backlog task must not start the team or spend anything: it waits for the person's Start.
+      const task = await officeTasks.create({
+        title: input.title,
+        description: input.description,
+        origin: 'user',
+        backlog: true,
+        ...(wanted !== undefined ? { repoId: wanted } : {}),
+        ...(options.priority !== undefined ? { priority: options.priority } : {})
+      })
+      return { task, snapshot: await buildSnapshot() }
+    }
+    const task = await submitTaskToTechLead(
+      { ...briefDeps, tasks: officeTasks, ensureAdvisors: () => service.ensureAllAdvisors() },
       {
-        ensureAdvisors: () => service.ensureAllAdvisors(),
-        tasks: officeTasks,
-        findTechLead: () => sessionsApi.findAdvisor('techlead')?.id,
-        brief: (task) => buildTechLeadTaskPrompt(task, promptContextFor(task)),
-        sendStep,
-        snapshot: () => buildSnapshot()
-      },
-      { title: input.title, description: input.description, ...(wanted !== undefined ? { repoId: wanted } : {}) }
+        title: input.title,
+        description: input.description,
+        ...(wanted !== undefined ? { repoId: wanted } : {}),
+        ...(options.priority !== undefined ? { priority: options.priority } : {})
+      }
     )
+    // A priority is not part of the brief, so it is patched after the task exists (the store validates it).
+    if (options.priority !== undefined) await officeTasks.update(task.id, { priority: options.priority })
+    return { task, snapshot: await buildSnapshot() }
   }
+
+  const submitTask = async (input: OfficeSubmitTaskInput): Promise<OfficeSnapshot> =>
+    (await submitTaskWithId(input)).snapshot
 
   // ---- the tools the Office sessions call ------------------------------------------------------------------------
   /**
@@ -715,6 +861,8 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
    */
   const askChains = new Map<OfficeAdvisorRole, Promise<unknown>>()
   const asksInFlight: { readonly from: OfficeRole; readonly to: OfficeAdvisorRole }[] = []
+  /** D105: the sessions Claude's usage limit stopped, so an ask stuck on one says why instead of "did not finish". */
+  const limitedSessions = new Set<string>()
 
   const askRole = (role: OfficeAdvisorRole, from: OfficeRole, question: string): Promise<string> => {
     if (asksInFlight.some((ask) => ask.from === role && ask.to === from)) {
@@ -723,8 +871,10 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     const inFlight = { from, to: role }
     asksInFlight.push(inFlight)
     const run = (askChains.get(role) ?? Promise.resolve()).then(async (): Promise<string> => {
+      let askedSessionId: string | undefined
       try {
         const session = await service.ensureAdvisor(role)
+        askedSessionId = session.id
         const typed = await deps.runJarvisTool('send_prompt', {
           session: session.id,
           text: `[Office] ${template(from).title} asks: ${question}\n\nAnswer concisely.`,
@@ -744,7 +894,12 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
         if (answer.trim() === '') throw new Error('the adviser gave no answer')
         return answer
       } catch (error) {
-        throw new Error(`Office could not get an answer from ${role}: ${errorMessage(error)}`)
+        // D105: a turn cut by the usage limit is not a slow adviser: saying so lets the person wait for the reset.
+        const detail =
+          askedSessionId !== undefined && limitedSessions.has(askedSessionId)
+            ? "the adviser hit Claude's usage limit"
+            : errorMessage(error)
+        throw new Error(`Office could not get an answer from ${role}: ${detail}`)
       }
     })
     askChains.set(role, run.then(() => undefined, () => undefined))
@@ -883,20 +1038,82 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     }
   }
 
-  /** Retry re-sends the task's last step to the same session, after waking it if the app restarted since. */
-  const retryTask = async (task: OfficeTask): Promise<void> => {
+  /** D105: resends the task's last step to the same session, after waking it if the app restarted since. */
+  const resendLastStep = async (task: OfficeTask): Promise<void> => {
     const step = task.lastStep
     if (step === undefined) throw new Error('Nothing to retry yet for this task.')
+    sessionsApi.revive(step.sessionId)
+    await sendStep(task.id, step.sessionId, step.label, `[Office] Retry of the last step: ${step.prompt}`)
+    // sendStep records what it typed; keep the original step so a second Retry resends the step, not its retry.
+    await officeTasks.update(task.id, { lastStep: step })
+  }
+
+  /** Retry re-sends the task's last step. */
+  const retryTask = async (task: OfficeTask): Promise<void> => {
+    if (task.lastStep === undefined) throw new Error('Nothing to retry yet for this task.')
     if (task.status === 'pending-question') {
       throw new Error(`Task ${task.id} is waiting for the real person's answers; retry it once they have answered.`)
     }
     if (task.status === 'done' || task.status === 'cancelled') {
       throw new Error(`Task ${task.id} is ${task.status}; there is nothing to retry.`)
     }
-    sessionsApi.revive(step.sessionId)
-    await sendStep(task.id, step.sessionId, step.label, `[Office] Retry of the last step: ${step.prompt}`)
-    // sendStep records what it typed; keep the original step so a second Retry resends the step, not its retry.
-    await officeTasks.update(task.id, { lastStep: step })
+    await resendLastStep(task)
+  }
+
+  /** D105: which budget breach paused a task in this run ('task' or 'day'); Continue needs it to raise a cap or the day. */
+  const budgetPauses = new Map<string, 'task' | 'day'>()
+  /** D105: the local day whose cap the person already continued past, so the day check does not pause again today. */
+  let dayOverride: number | null = null
+
+  /**
+   * D105: a paused task goes back to work: its pause is cleared, a budget pause is given room (one more per-task cap, or
+   * the rest of the day) and its last step is resent, so the session that stopped carries on where it was.
+   */
+  const continueTask = async (task: OfficeTask): Promise<void> => {
+    const paused = task.paused
+    if (paused === undefined) throw new Error(`Task ${task.id} is not paused.`)
+    // Checked before the pause is cleared: a task with nothing to resend must not look active again.
+    if (task.lastStep === undefined) throw new Error('Nothing to resume yet for this task.')
+    const pauseKind = budgetPauses.get(task.id)
+    budgetPauses.delete(task.id)
+    const perTaskUsd = readSettings().budget.perTaskUsd
+    let budgetUsd: number | undefined
+    if (paused.reason === 'budget' && pauseKind === 'day') {
+      // A day pause is not this task's fault: the rest of today is allowed, and the day check skips today.
+      dayOverride = localDayStart(io.now())
+    } else if (paused.reason === 'budget') {
+      const cap = task.budgetUsd ?? perTaskUsd
+      if (cap > 0 && perTaskUsd > 0) {
+        const spent = taskSpend(task, await officeTasks.list(), deps.turnsOf, io.now()) ?? 0
+        budgetUsd = spent + perTaskUsd
+      }
+    }
+    await officeTasks.update(task.id, {
+      paused: null,
+      note: 'Continued by the user',
+      ...(budgetUsd !== undefined ? { budgetUsd } : {})
+    })
+    await resendLastStep(task)
+  }
+
+  /** D105: Start sends a backlog task to the Tech Lead with the same brief a new task gets. */
+  const startBacklogTask = async (task: OfficeTask): Promise<void> => {
+    if (task.status !== 'backlog') {
+      throw new Error(`Task ${task.id} is ${task.status}; only a backlog task can be started.`)
+    }
+    await service.ensureAllAdvisors()
+    const started = await officeTasks.update(task.id, { status: 'planning', note: 'Started by the user' })
+    await sendBriefToTechLead(briefDeps, started)
+  }
+
+  /** D105: the person read the changes (workflow.reviewBeforeLand); only a developer's worktree has changes to read. */
+  const markReviewedTask = async (task: OfficeTask): Promise<void> => {
+    const session =
+      task.developerSession === undefined
+        ? undefined
+        : deps.store.get().sessions.find((candidate) => candidate.id === task.developerSession)
+    if (session?.worktreeId === undefined) throw new Error('This task has no developer worktree to review.')
+    await officeTasks.update(task.id, { reviewed: { at: io.now() }, note: 'Changes reviewed by the user' })
   }
 
   /** A nudge asks the developer who owns the work how far it is; otherwise the Tech Lead, who can unblock anything. */
@@ -1072,7 +1289,63 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     )
   }
 
+  /** D105: merges of one repo run one at a time, so a second land never sees the first one half done. */
+  const landQueues = new Map<string, Promise<void>>()
+
+  const serialLand = (key: string, run: () => Promise<void>): Promise<void> => {
+    const previous = landQueues.get(key) ?? Promise.resolve()
+    const next = previous.then(run, run)
+    landQueues.set(
+      key,
+      next.then(
+        () => undefined,
+        () => undefined
+      )
+    )
+    return next
+  }
+
   /** D104: merges the developer's branch into its base from the task card and records what happened. */
+  const landTaskOnce = async (task: OfficeTask, worktreeId: string): Promise<void> => {
+    if (task.landed !== undefined) throw new Error(`Task ${task.id} was already landed: ${task.landed.message}`)
+    // D105: the person may want to read the changes before anything reaches the base branch.
+    if (readSettings().workflow.reviewBeforeLand && task.reviewed === undefined) {
+      throw new Error('Mark the changes reviewed before merging.')
+    }
+
+    let result: MergeResult
+    try {
+      result = await deps.mergeWorktree(worktreeId)
+    } catch (error) {
+      // The merge itself failed (a dirty worktree, a git refusal): keep the reason on the task for the next reader.
+      await officeTasks.update(task.id, { note: `Land failed: ${errorMessage(error)}` })
+      throw error
+    }
+    if (!result.merged) {
+      const conflicts = result.conflicts ?? []
+      const failure = conflicts.length > 0 ? `${result.message} Conflicts: ${conflicts.join(', ')}` : result.message
+      await officeTasks.update(task.id, { note: `Land failed: ${failure}` })
+      throw new Error(failure)
+    }
+    const landed = await officeTasks.update(task.id, {
+      landed: { at: io.now(), message: result.message },
+      note: `Landed: ${result.message}`
+    })
+
+    // D105: the other open tasks of the same repo passed their test on an older base now: ask the Tester again.
+    const tasks = await officeTasks.list()
+    for (const id of testsStaleAfterLanding(tasks, landed)) {
+      try {
+        await officeTasks.update(id, {
+          testStale: true,
+          note: 'Test again: another branch was merged into the base'
+        })
+      } catch (error) {
+        deps.onError('office stale test', error)
+      }
+    }
+  }
+
   const landTask = async (task: OfficeTask): Promise<void> => {
     const session =
       task.developerSession === undefined
@@ -1084,26 +1357,10 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
       throw new Error(`Task ${task.id} is ${task.status}; only work in review or done can be landed.`)
     }
     if (task.landed !== undefined) throw new Error(`Task ${task.id} was already landed: ${task.landed.message}`)
-
-    let result: MergeResult
-    try {
-      result = await deps.mergeWorktree(worktreeId)
-    } catch (error) {
-      // The merge itself failed (a dirty worktree, a git refusal): keep the reason on the task for the next reader.
-      await officeTasks.update(task.id, { note: `Land failed: ${errorMessage(error)}` })
-      throw error
-    }
-    if (result.merged) {
-      await officeTasks.update(task.id, {
-        landed: { at: io.now(), message: result.message },
-        note: `Landed: ${result.message}`
-      })
-      return
-    }
-    const conflicts = result.conflicts ?? []
-    const failure = conflicts.length > 0 ? `${result.message} Conflicts: ${conflicts.join(', ')}` : result.message
-    await officeTasks.update(task.id, { note: `Land failed: ${failure}` })
-    throw new Error(failure)
+    const worktree = deps.store.get().worktrees?.find((candidate) => candidate.id === worktreeId)
+    // One queue per repo (a worktree without a repo queues by its own folder), so parallel developers land in turn.
+    const key = worktree?.repoId ?? worktree?.path ?? worktreeId
+    return serialLand(key, () => landTaskOnce(task, worktreeId))
   }
 
   const taskAction = async (taskId: string, action: OfficeTaskAction): Promise<void> => {
@@ -1120,6 +1377,9 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     if (action === 'release') return releaseHold(task)
     if (action === 'approve-plan') return approvePlanTask(task)
     if (action === 'land') return landTask(task)
+    if (action === 'continue') return continueTask(task)
+    if (action === 'start') return startBacklogTask(task)
+    if (action === 'mark-reviewed') return markReviewedTask(task)
     return cancelTask(task)
   }
 
@@ -1148,6 +1408,145 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
         deps.onError('office developer restart', error)
       }
     }
+  }
+
+  /** D105: a cleaned developer leaves no per-developer override behind (its next session starts from the settings). */
+  const forgetDeveloperOverride = async (sessionId: string): Promise<void> => {
+    const developers = new Map(readDeveloperConfigs())
+    if (!developers.has(sessionId)) return
+    developers.delete(sessionId)
+    await writeDeveloperConfigs(developers)
+  }
+
+  /** D105: the developers cleaned up in this run, so a task change cannot clean the same card twice. */
+  const cleanedDevelopers = new Set<string>()
+
+  /** Closes a clean developer: its worktree's sessions go (folder and branch stay), or just the session. */
+  const cleanupDeveloperNow = async (sessionId: string): Promise<void> => {
+    const session = deps.store.get().sessions.find((candidate) => candidate.id === sessionId)
+    await forgetDeveloperOverride(sessionId)
+    // Removing (not closing) the session takes the card away; the files it wrote in its folder stay on disk.
+    if (session?.worktreeId !== undefined) deps.removeWorktree(session.worktreeId)
+    else deps.removeSession(sessionId)
+    cleanedDevelopers.add(sessionId)
+  }
+
+  /** D105: the Clean up button; only a developer the cleanup rule lists may go, so active work is never closed. */
+  const cleanupDeveloper = async (sessionId: string): Promise<void> => {
+    const tasks = await officeTasks.list()
+    if (!cleanableDevelopers(tasks, developerSessions()).includes(sessionId)) {
+      throw new Error(
+        'This developer still has work: finish or cancel its tasks, and merge its done work first.'
+      )
+    }
+    await cleanupDeveloperNow(sessionId)
+  }
+
+  /** D105: with the setting on, a change that leaves a developer with nothing to do closes it straight away. */
+  async function autoCleanup(tasks: readonly OfficeTask[]): Promise<void> {
+    if (!readSettings().cleanupDevelopers) return
+    for (const sessionId of cleanableDevelopers(tasks, developerSessions())) {
+      if (cleanedDevelopers.has(sessionId)) continue
+      try {
+        await cleanupDeveloperNow(sessionId)
+      } catch (error) {
+        reportError('Office cleanup', error)
+      }
+    }
+  }
+
+  /**
+   * D105: starts the adviser's conversation over: its session is forgotten and a new one is created from the same
+   * knowledge hub (and the project memory, which lives in the Tech Lead's hub). No task is touched.
+   */
+  const freshAdvisor = async (role: OfficeAdvisorRole): Promise<void> => {
+    if (!advisorRoles().includes(role)) throw new Error('That role is not an active adviser.')
+    const current = sessionsApi.findAdvisor(role)?.id
+    if (current !== undefined) deps.removeSession(current)
+    await service.ensureAdvisor(role)
+  }
+
+  // ---- D105: saved templates, release notes, GitHub issues ----------------------------------------------------------
+  const saveTemplate = async (taskId: string): Promise<void> => {
+    const task = await officeTasks.get(taskId)
+    if (task === undefined) throw new Error(`No task with id ${taskId}.`)
+    const template: OfficeTaskTemplate = {
+      id: io.newId(),
+      title: task.title,
+      description: task.description,
+      ...(task.repoId !== undefined ? { repoId: task.repoId } : {}),
+      ...(task.priority !== undefined ? { priority: task.priority } : {})
+    }
+    // The newest 50 win: templates are a shortcut list, not a history.
+    await writeTemplates([...readTemplates(), template].slice(-TEMPLATES_MAX))
+  }
+
+  const deleteTemplate = async (templateId: string): Promise<void> => {
+    const templates = readTemplates()
+    if (!templates.some((template) => template.id === templateId)) return
+    await writeTemplates(templates.filter((template) => template.id !== templateId))
+  }
+
+  /** D105: release notes from the reports of the tasks finished in the last `days`, saved under office/release-notes. */
+  const releaseNotes = async (days: number): Promise<OfficeReleaseNotes> => {
+    const now = io.now()
+    const from = now - days * 24 * 60 * 60 * 1000
+    const tasks = await officeTasks.list()
+    const repos = officeRepos()
+    const noted: ReleaseNoteTask[] = []
+    for (const task of tasks) {
+      if (task.status !== 'done' || task.report === undefined) continue
+      if (task.updatedAt < from || task.updatedAt > now) continue
+      // Read the file directly: building notes must not mark the person's inbox as read.
+      const text = await io.readFile(io.join(reportsDir, `${officeFileId(task.id)}.md`))
+      const repoName = task.repoId === undefined ? undefined : repos.find((repo) => repo.id === task.repoId)?.name
+      noted.push({
+        id: task.id,
+        title: task.title,
+        ...(repoName !== undefined ? { repoName } : {}),
+        doneAt: task.updatedAt,
+        report: text ?? task.report.summary
+      })
+    }
+    const markdown = buildReleaseNotes({ tasks: noted, from, to: now })
+    const path = io.join(releaseNotesDir, `${localDate(now)}-${days}d.md`)
+    await io.mkdir(releaseNotesDir)
+    await io.writeFile(path, markdown)
+    return { markdown, path, taskCount: noted.length }
+  }
+
+  /**
+   * D105: the open GitHub issues of an office repo become backlog tasks; a re-import updates the tasks still in the
+   * backlog and never duplicates one. gh's own failure is one plain sentence for the person.
+   */
+  const importIssues = async (repoId: string): Promise<void> => {
+    const repo = officeRepos().find((candidate) => candidate.id === repoId)
+    if (repo === undefined) throw new Error('That repository is not one of the office repos.')
+    let stdout: string
+    try {
+      stdout = await deps.runGh(repo.path, GH_ISSUE_LIST_ARGS)
+    } catch {
+      throw new Error('GitHub CLI is not set up')
+    }
+    const plan = planIssueImport(await officeTasks.list(), parseGhIssues(stdout), repoId)
+    for (const issue of plan.create) {
+      await officeTasks.create({
+        title: issue.title,
+        description: issue.description,
+        origin: 'user',
+        backlog: true,
+        repoId,
+        issue: issue.issue
+      })
+    }
+    for (const change of plan.update) {
+      await officeTasks.update(change.taskId, { title: change.title, description: change.description })
+    }
+  }
+
+  /** D105: sets one task's priority (0..3); the store keeps the task and adds no note (a sort key, not an event). */
+  const setTaskPriority = async (taskId: string, priority: OfficeTaskPriority): Promise<void> => {
+    await officeTasks.update(taskId, { priority })
   }
 
   /** D102: adds the repo to SessionDeck's list (Code mode sees it too) and then to the office repos. */
@@ -1230,6 +1629,233 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     finishBuild: (folder, summary) => finishKnowledgeBuild(folder, summary)
   }
 
+  // ---- D105: budget caps and Claude's usage limit ---------------------------------------------------------------
+  /** A task in one of these is spending (or would be): a pause can only stop active work. */
+  const PAUSABLE_STATUSES: readonly OfficeTaskStatus[] = [
+    'planning',
+    'assigned',
+    'in-progress',
+    'pending-question',
+    'review'
+  ]
+
+  /** The task and its active sub-tasks with their breach: one user task's work is paused as a whole. */
+  async function pauseForBudget(breaches: readonly BudgetBreach[], tasks: readonly OfficeTask[]): Promise<void> {
+    const byId = new Map(tasks.map((task) => [task.id, task]))
+    const now = io.now()
+    const paused = new Map<string, BudgetBreach>()
+    for (const breach of breaches) {
+      const task = byId.get(breach.taskId)
+      if (task === undefined) continue
+      for (const candidate of [task, ...tasks.filter((entry) => entry.parentId === task.id)]) {
+        if (!PAUSABLE_STATUSES.includes(candidate.status)) continue
+        // A paused task waits for the person already: pausing it again would only rewrite the same card.
+        if (candidate.paused !== undefined) continue
+        paused.set(candidate.id, breach)
+      }
+    }
+    if (paused.size === 0) return
+
+    for (const [id, breach] of paused) {
+      budgetPauses.set(id, breach.reason)
+      try {
+        await officeTasks.update(id, {
+          paused: { reason: 'budget', at: now },
+          note: 'Paused: the budget was reached'
+        })
+      } catch (error) {
+        reportError('Office budget', error)
+      }
+    }
+
+    // Stop the developers before they notice the pause: the same Esc Cancel uses.
+    const sessions = new Set<string>()
+    for (const id of paused.keys()) {
+      const developerSession = byId.get(id)?.developerSession
+      if (developerSession !== undefined) sessions.add(developerSession)
+    }
+    for (const sessionId of sessions) {
+      try {
+        await deps.runJarvisTool('press_keys', { session: sessionId, keys: ['esc'] })
+      } catch (error) {
+        deps.onError('office budget stop', error)
+      }
+    }
+
+    const announced = new Set<string>()
+    for (const breach of breaches) {
+      if (announced.has(breach.taskId)) continue
+      announced.add(breach.taskId)
+      const title = byId.get(breach.taskId)?.title ?? breach.taskId
+      deps.notify(
+        'Office: budget reached',
+        `${title} — $${breach.spent.toFixed(2)} / $${breach.cap.toFixed(2)}`
+      )
+      deps.playSound('office-question')
+    }
+  }
+
+  /** D105: one budget check, on its timer; a task paused by it is never paused twice (the helper skips paused tasks). */
+  async function checkBudget(): Promise<void> {
+    const now = io.now()
+    const dayStart = localDayStart(now)
+    const tasks = await officeTasks.list()
+    const breaches = budgetBreaches({
+      tasks,
+      budget: readSettings().budget,
+      turnsOf: deps.turnsOf,
+      now,
+      dayStart
+    })
+    // The person continued past today's cap: the rest of this local day is allowed, the next day checks again.
+    const allowed = breaches.filter((breach) => !(breach.reason === 'day' && dayOverride === dayStart))
+    if (allowed.length === 0) return
+    await pauseForBudget(allowed, tasks)
+  }
+
+  let budgetTimer: ReturnType<typeof setTimeout> | null = null
+  let budgetRunning = false
+
+  const scheduleBudgetCheck = (): void => {
+    budgetTimer = io.setTimeout(() => {
+      budgetTimer = null
+      void checkBudget()
+        .catch((error: unknown) => deps.onError('office budget', error))
+        .finally(() => {
+          if (budgetRunning) scheduleBudgetCheck()
+        })
+    }, BUDGET_CHECK_MS)
+  }
+
+  /** The task a developer session works on now, paused because Claude's usage limit cut its turn. */
+  const pauseForQuota = async (sessionId: string): Promise<void> => {
+    const task = activeTaskOfSession(await officeTasks.list(), sessionId)
+    if (task === undefined || task.paused !== undefined) return
+    await officeTasks.update(task.id, {
+      paused: { reason: 'quota', at: io.now() },
+      note: "Paused: Claude's usage limit"
+    })
+  }
+
+  /** D105: the 5-hour window reset: the tasks it stopped continue, in order; a failure is reported, never thrown. */
+  const continueQuotaTasks = async (): Promise<void> => {
+    limitedSessions.clear()
+    for (const id of tasksPausedForQuota(await officeTasks.list())) {
+      const task = await officeTasks.get(id)
+      if (task === undefined) continue
+      try {
+        await continueTask(task)
+      } catch (error) {
+        reportError('Office quota continue', error)
+      }
+    }
+  }
+
+  /** What a session was doing when the app closed: a running turn is still working, a gone session is missing. */
+  const activityOf = (sessionId: string): SessionActivity => {
+    const session = deps.store.get().sessions.find((candidate) => candidate.id === sessionId)
+    if (session === undefined) return 'missing'
+    return deps.getRuntime(sessionId)?.activity === 'working' ? 'working' : 'idle'
+  }
+
+  /** D105: on start, a task whose owner is not working is paused; Continue resends its last step. Once per app run. */
+  let recovered = false
+  const pauseLostTasks = async (): Promise<void> => {
+    for (const id of tasksToPauseOnStart(knownTasks, activityOf)) {
+      try {
+        await officeTasks.update(id, {
+          paused: { reason: 'restart', at: io.now() },
+          note: 'Paused: the app restarted'
+        })
+      } catch (error) {
+        reportError('Office restart', error)
+      }
+    }
+  }
+
+  /**
+   * D105: what Jarvis's Office tools call. Jarvis names a task by id or exact title and a repo by id or name, because a
+   * model cannot be expected to remember opaque ids; every refusal is one plain sentence.
+   */
+  const jarvisApi: OfficeJarvisApi = {
+    async submitTask(input) {
+      const wanted = input.repo?.trim() ?? ''
+      let repoId: string | undefined
+      if (wanted.length > 0) {
+        const repo = officeRepos().find(
+          (candidate) => candidate.id === wanted || candidate.name.trim().toLowerCase() === wanted.toLowerCase()
+        )
+        if (repo === undefined) throw new Error('That repository is not one of the office repos.')
+        repoId = repo.id
+      }
+      const { task } = await submitTaskWithId({
+        title: input.title.trim(),
+        description: input.description.trim(),
+        ...(repoId !== undefined ? { repoId } : {}),
+        ...(input.backlog === true ? { options: { backlog: true } } : {})
+      })
+      return input.backlog === true
+        ? `Task ${task.id} is in the backlog.`
+        : `Task ${task.id} was sent to the Tech Lead.`
+    },
+
+    async listTasks(includeFinished) {
+      const tasks = await officeTasks.list()
+      const shown = tasks.filter(
+        (task) => includeFinished || (task.status !== 'done' && task.status !== 'cancelled')
+      )
+      if (shown.length === 0) return 'No tasks.'
+      return [...shown]
+        .sort((left, right) => right.updatedAt - left.updatedAt)
+        .map((task) => {
+          const badges: string[] = []
+          if (task.paused !== undefined) badges.push(`paused: ${task.paused.reason}`)
+          if (task.status === 'backlog') badges.push('backlog')
+          if (task.priority !== undefined) badges.push(`priority ${String(task.priority)}`)
+          const cost = taskSpend(task, tasks, deps.turnsOf, io.now())
+          if (cost !== undefined) badges.push(`$${cost.toFixed(2)}`)
+          return `${task.id} [${task.status}] ${task.title}${badges.length > 0 ? ` — ${badges.join(', ')}` : ''}`
+        })
+        .join('\n')
+    },
+
+    async taskAction(reference, action) {
+      const wanted = reference.trim()
+      const tasks = await officeTasks.list()
+      let matches = tasks.filter((task) => task.id === wanted)
+      if (matches.length === 0) {
+        matches = tasks.filter((task) => task.title.trim().toLowerCase() === wanted.toLowerCase())
+      }
+      if (matches.length === 0) throw new Error(`No task with the id or exact title "${wanted}".`)
+      if (matches.length > 1) throw new Error(`More than one task is titled "${wanted}"; give its id instead.`)
+      const task = matches[0]
+      await taskAction(task.id, action)
+      return `Task ${task.id}: ${action} done.`
+    },
+
+    async listQuestions() {
+      const open = (await questionHub.list()).filter((question) => question.status === 'open')
+      if (open.length === 0) return 'No open questions.'
+      return open
+        .map((question) => {
+          const options = (question.options ?? []).map((option) => `${option.id}: ${option.label}`).join(' | ')
+          const recommended =
+            question.recommended !== undefined && question.recommended !== ''
+              ? ` (recommended: ${question.recommended})`
+              : ''
+          return `${question.id} [${question.kind ?? 'text'}] ${question.text}${
+            options.length > 0 ? ` — options: ${options}` : ''
+          }${recommended}`
+        })
+        .join('\n')
+    },
+
+    async answerQuestion(questionId, selected, text) {
+      await applyAnswers([{ questionId, selected, text }])
+      return `Answer saved for question ${questionId}.`
+    }
+  }
+
   // ---- lifecycle -------------------------------------------------------------------------------------------------
   return {
     async start(): Promise<void> {
@@ -1253,6 +1879,16 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
         // D104: a person who left the phone page on expects it back after a restart.
         await reconcileRemote()
         if (unsubscribe === null) unsubscribe = deps.store.subscribe(() => schedulePush())
+        // D105: once per app run, the work nobody is doing any more is paused (a step to resend), then the budget timer
+        // starts watching the spend.
+        if (!recovered) {
+          recovered = true
+          await pauseLostTasks()
+        }
+        if (!budgetRunning) {
+          budgetRunning = true
+          scheduleBudgetCheck()
+        }
       } catch (error) {
         // Office is an extra mode: a folder that cannot be made must never stop the app from opening.
         deps.onError('office start', error)
@@ -1351,14 +1987,27 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
           })
           ipcMain.handle(
             IPC.officeSubmitTask,
-            async (_event, rawTitle: unknown, rawDescription: unknown, rawRepoId: unknown): Promise<OfficeSnapshot> => {
+            async (
+              _event,
+              rawTitle: unknown,
+              rawDescription: unknown,
+              rawRepoId: unknown,
+              rawOptions: unknown
+            ): Promise<OfficeSnapshot> => {
               asked = true
               try {
                 const title = assertNonEmptyString(rawTitle, 'task title', 120)
                 const description = assertNonEmptyString(rawDescription, 'task description', 8000)
                 const repoId =
                   rawRepoId === null || rawRepoId === undefined ? undefined : assertNonEmptyString(rawRepoId, 'repo id')
-                return await submitTask({ title, description, ...(repoId !== undefined ? { repoId } : {}) })
+                // D105: the New task form's extras (backlog + priority), validated before the task exists.
+                const options = asSubmitOptions(rawOptions)
+                return await submitTask({
+                  title,
+                  description,
+                  ...(repoId !== undefined ? { repoId } : {}),
+                  ...(Object.keys(options).length > 0 ? { options } : {})
+                })
               } catch (error) {
                 return fail(error)
               }
@@ -1471,6 +2120,77 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
               return fail(error)
             }
           })
+          // D105: the feature channels of v5 (backlog priority, templates, notes, issues, fresh adviser, cleanup).
+          ipcMain.handle(
+            IPC.officeSetTaskPriority,
+            async (_event, rawTaskId: unknown, rawPriority: unknown): Promise<OfficeSnapshot> => {
+              asked = true
+              try {
+                const taskId = assertNonEmptyString(rawTaskId, 'task id')
+                await setTaskPriority(taskId, asTaskPriority(rawPriority))
+                return await buildSnapshot()
+              } catch (error) {
+                return fail(error)
+              }
+            }
+          )
+          ipcMain.handle(IPC.officeSaveTemplate, async (_event, rawTaskId: unknown): Promise<OfficeSnapshot> => {
+            asked = true
+            try {
+              await saveTemplate(assertNonEmptyString(rawTaskId, 'task id'))
+              return await buildSnapshot()
+            } catch (error) {
+              return fail(error)
+            }
+          })
+          ipcMain.handle(IPC.officeDeleteTemplate, async (_event, rawTemplateId: unknown): Promise<OfficeSnapshot> => {
+            asked = true
+            try {
+              await deleteTemplate(assertNonEmptyString(rawTemplateId, 'template id'))
+              return await buildSnapshot()
+            } catch (error) {
+              return fail(error)
+            }
+          })
+          ipcMain.handle(IPC.officeReleaseNotes, async (_event, rawDays: unknown): Promise<OfficeReleaseNotes> => {
+            asked = true
+            try {
+              return await releaseNotes(asReleaseDays(rawDays))
+            } catch (error) {
+              return fail(error)
+            }
+          })
+          ipcMain.handle(IPC.officeImportIssues, async (_event, rawRepoId: unknown): Promise<OfficeSnapshot> => {
+            asked = true
+            try {
+              await importIssues(assertNonEmptyString(rawRepoId, 'repo id'))
+              return await buildSnapshot()
+            } catch (error) {
+              return fail(error)
+            }
+          })
+          ipcMain.handle(IPC.officeFreshAdvisor, async (_event, rawRole: unknown): Promise<OfficeSnapshot> => {
+            asked = true
+            try {
+              const role = typeof rawRole === 'string' ? rawRole.trim() : rawRole
+              if (!isAdvisorRole(role)) throw new Error('That role is not an active adviser.')
+              await freshAdvisor(role)
+              return await buildSnapshot()
+            } catch (error) {
+              // A fresh conversation that could not start is the person's business: the banner keeps it after the toast.
+              reportError('Fresh adviser', error)
+              return fail(error)
+            }
+          })
+          ipcMain.handle(IPC.officeCleanupDeveloper, async (_event, rawSessionId: unknown): Promise<OfficeSnapshot> => {
+            asked = true
+            try {
+              await cleanupDeveloper(assertNonEmptyString(rawSessionId, 'session id'))
+              return await buildSnapshot()
+            } catch (error) {
+              return fail(error)
+            }
+          })
         })
         .catch((error: unknown) => deps.onError('office IPC', error))
     },
@@ -1486,8 +2206,21 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
       return submitTask(input)
     },
 
+    // D105: Claude's usage limit and the window reset; the controller and the quota autopilot call these.
+    onUsageLimit(sessionId: string): void {
+      limitedSessions.add(sessionId)
+      void pauseForQuota(sessionId).catch((error: unknown) => reportError('Office quota', error))
+    },
+
+    onQuotaReset(): void {
+      void continueQuotaTasks().catch((error: unknown) => reportError('Office quota reset', error))
+    },
+
     // D103: Jarvis builds every adviser's knowledge hub from a folder (office_knowledge.ts holds the rules).
     knowledge: knowledgeApi,
+
+    // D105: Jarvis runs the team through these (officeJarvisTools.ts holds the schemas).
+    jarvis: jarvisApi,
 
     async stop(): Promise<void> {
       if (unsubscribe !== null) {
@@ -1497,6 +2230,11 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
       if (pushTimer !== null) {
         io.clearTimeout(pushTimer)
         pushTimer = null
+      }
+      budgetRunning = false
+      if (budgetTimer !== null) {
+        io.clearTimeout(budgetTimer)
+        budgetTimer = null
       }
       if (remote !== null) {
         await remote.stop()

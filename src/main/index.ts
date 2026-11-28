@@ -520,7 +520,11 @@ if (!gotTheLock) {
         sendToWindow(IPC.evPtyData, id, data, seq)
       },
       userDataDir: userData,
-      onUsageLimit: (id) => features.onUsageLimit(id),
+      onUsageLimit: (id) => {
+        features.onUsageLimit(id)
+        // D105: a turn cut by the usage limit also pauses its Office task (and explains a stuck adviser ask).
+        officeRef?.onUsageLimit(id)
+      },
       // Only Jarvis (D53) and the Office roles (D101) get extra arguments; both are created below, before any session can start.
       launchExtras: (session) => (session.officeRole !== undefined ? office.launchExtrasFor(session) : jarvis.launchExtrasFor(session))
     })
@@ -606,8 +610,8 @@ if (!gotTheLock) {
       userDataDir: userData,
       store,
       controller,
-      // D103: Office is created right after Jarvis; its knowledge API is looked up when a Jarvis tool runs.
-      office: () => officeRef?.knowledge,
+      // D103/D105: Office is created right after Jarvis; its knowledge and team APIs are looked up when a tool runs.
+      office: () => (officeRef === null ? undefined : { ...officeRef.knowledge, ...officeRef.jarvis }),
       tools: {
         getRuntime: (id) => runtime.get(id),
         store,
@@ -761,6 +765,18 @@ if (!gotTheLock) {
       },
       // `code` is created below; Land runs only when the person asks for it, long after startup.
       mergeWorktree: (id) => code.git.merge(id),
+      // D105: Clean up stops the worktree's sessions and forgets it (the folder and branch stay on disk).
+      removeWorktree: (id) => code.removeWorktree(id),
+      closeSession: (id) => controller.closeSession(id),
+      removeSession: (id) => controller.removeSession(id),
+      // D105: gh issue list for the issue import; an e2e run can answer with a file instead of the network.
+      runGh: async (cwd, args) => {
+        const e2eFile = process.env.SESSIONDECK_E2E_GH_ISSUES_FILE
+        if (e2eFile !== undefined && e2eFile !== '') return readFile(e2eFile, 'utf-8')
+        const result = await runGh(args, cwd)
+        if (result.code !== 0) throw new Error(result.stderr.trim() || 'gh failed')
+        return result.stdout
+      },
       turnsOf: (id) => features.timeline.get(id),
       askJarvis: (message) => jarvis.ask(message)
     })
@@ -783,7 +799,14 @@ if (!gotTheLock) {
       getSettings: () => store.getSettings().quota,
       markersFile: quotaMarkersFilePath(userData),
       now: () => Date.now(),
-      autopilot: features.autopilot
+      // D105: a 5-hour reset continues the Office tasks Claude's usage limit paused. The hook still goes through the
+      // autopilot itself, and only the 5-hour window's reset pauses Office work (the weekly one does not cut a turn).
+      autopilot: {
+        onAlert: (alert) => {
+          if (alert.kind === 'reset' && alert.window === 'fiveHour') officeRef?.onQuotaReset()
+          return features.autopilot.onAlert(alert)
+        }
+      }
     })
 
     // Sessions saved without a Claude conversation id get one now, so they start fresh instead of resuming a random id.

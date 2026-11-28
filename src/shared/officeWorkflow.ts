@@ -30,7 +30,8 @@ export const DEFAULT_WORKFLOW: OfficeWorkflow = {
   disabledRoles: [],
   routing: DEFAULT_ROUTING,
   reviewer: '',
-  approvePlan: false
+  approvePlan: false,
+  reviewBeforeLand: false
 }
 
 /** The D102 default intake: a v2 file that still holds exactly this was never chosen by the person (D103 migration). */
@@ -89,7 +90,9 @@ export function defaultOfficeSettingsFile(): OfficeSettingsFile {
     workflow: DEFAULT_WORKFLOW,
     repoIds: [],
     reportSound: true,
-    remoteAnswers: { enabled: false, port: OFFICE_REMOTE_DEFAULT_PORT }
+    remoteAnswers: { enabled: false, port: OFFICE_REMOTE_DEFAULT_PORT },
+    budget: { perTaskUsd: 0, perDayUsd: 0 },
+    cleanupDevelopers: true
   }
 }
 

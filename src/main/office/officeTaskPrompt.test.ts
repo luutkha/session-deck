@@ -205,7 +205,7 @@ describe('buildTechLeadTaskPrompt', () => {
     expect(lessonsLine).toContain('durable commands, conventions, gotchas')
   })
 
-  it('stays under 2300 characters for a normal task with the full workflow and lessons', () => {
+  it('stays under 2400 characters for a normal task with the full workflow and lessons', () => {
     const prompt = buildTechLeadTaskPrompt(
       TASK,
       context({
@@ -217,6 +217,6 @@ describe('buildTechLeadTaskPrompt', () => {
         lessons: ['2026-11-01 [SessionDeck] Run npx vitest run src/main/office before every commit.']
       })
     )
-    expect(prompt.length).toBeLessThan(2300)
+    expect(prompt.length).toBeLessThan(2400)
   })
 })

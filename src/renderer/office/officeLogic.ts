@@ -7,7 +7,11 @@ import type {
   OfficeQuestion,
   OfficeRepoView,
   OfficeSettingsFile,
+  OfficeTaskPauseReason,
+  OfficeTaskPaused,
+  OfficeTaskPriority,
   OfficeTaskStatus,
+  OfficeTaskTemplate,
   OfficeTaskView
 } from '../../shared/officeTypes'
 
@@ -24,9 +28,11 @@ export interface OfficeTaskGroup extends OfficeTaskColumnDef {
 
 /**
  * The board, left to right. `cancelled` is deliberately not here: cancelled work is hidden until the user asks for
- * it, so a long board is never cluttered by abandoned tasks.
+ * it, so a long board is never cluttered by abandoned tasks. D105: the backlog comes first, because saved work is
+ * what the person picks from next.
  */
 export const TASK_COLUMNS: readonly OfficeTaskColumnDef[] = [
+  { status: 'backlog', label: 'Backlog' },
   { status: 'planning', label: 'Planning' },
   { status: 'assigned', label: 'Assigned' },
   { status: 'in-progress', label: 'In progress' },
@@ -53,9 +59,20 @@ function newestFirst(a: OfficeTaskView, b: OfficeTaskView): number {
   return b.updatedAt - a.updatedAt || a.id.localeCompare(b.id)
 }
 
+/** D105: the backlog is worked off by priority (high first), newest first within one priority. */
+function backlogFirst(a: OfficeTaskView, b: OfficeTaskView): number {
+  return (b.priority ?? 0) - (a.priority ?? 0) || newestFirst(a, b)
+}
+
+/** The order of one column: the backlog by priority, every other column newest first. */
+function columnOrder(status: OfficeTaskStatus): (a: OfficeTaskView, b: OfficeTaskView) => number {
+  return status === 'backlog' ? backlogFirst : newestFirst
+}
+
 /**
- * Groups tasks into the board columns: every column is present even when empty, tasks are newest first and
- * cancelled tasks appear in their own trailing column only when `showCancelled` is true. Pure: never mutates input.
+ * Groups tasks into the board columns: every column is present even when empty, tasks are newest first (the backlog
+ * by priority first) and cancelled tasks appear in their own trailing column only when `showCancelled` is true. Pure:
+ * never mutates input.
  */
 export function groupTasks(
   tasks: readonly OfficeTaskView[],
@@ -75,7 +92,7 @@ export function groupTasks(
     (column): OfficeTaskGroup => ({
       status: column.status,
       label: column.label,
-      tasks: [...(byStatus.get(column.status) ?? [])].sort(newestFirst)
+      tasks: [...(byStatus.get(column.status) ?? [])].sort(columnOrder(column.status))
     })
   )
 
@@ -165,10 +182,21 @@ const MODEL_PATTERN = /^[A-Za-z0-9._:[\]-]+$/
 const OFFICE_REMOTE_PORT_MIN = 1024
 const OFFICE_REMOTE_PORT_MAX = 65535
 
+/** D105: the most a budget input accepts (a typo cannot turn a cap into a fortune). */
+export const OFFICE_BUDGET_MAX_USD = 10000
+
+/** Why a budget field is refused, or null. 0 = off, decimals are allowed (a cap of 2.50 USD is a real choice). */
+function budgetProblem(value: number, label: string): string | null {
+  if (!Number.isFinite(value) || value < 0 || value > OFFICE_BUDGET_MAX_USD) {
+    return `The ${label} must be a number from 0 to ${String(OFFICE_BUDGET_MAX_USD)} USD (0 = none).`
+  }
+  return null
+}
+
 /**
  * Null when the Office settings can be saved. Paths are capped so a pasted log line cannot become a "folder"; the
  * model is optional ('' = Claude's default) and limited to the characters model ids actually use. The model is
- * validated trimmed: surrounding blanks are not a reason to block Save.
+ * validated trimmed: surrounding blanks are not a reason to block Save. D105: both budgets stay in 0..10000 USD.
  */
 export function validateSettingsForm(form: OfficeSettingsFile): string | null {
   if (form.hubRoot.length > SETTINGS_PATH_MAX) {
@@ -188,6 +216,10 @@ export function validateSettingsForm(form: OfficeSettingsFile): string | null {
   if (!Number.isInteger(port) || port < OFFICE_REMOTE_PORT_MIN || port > OFFICE_REMOTE_PORT_MAX) {
     return `The phone page port must be a whole number from ${String(OFFICE_REMOTE_PORT_MIN)} to ${String(OFFICE_REMOTE_PORT_MAX)}.`
   }
+  const taskBudgetProblem = budgetProblem(form.budget.perTaskUsd, 'budget per task')
+  if (taskBudgetProblem !== null) return taskBudgetProblem
+  const dayBudgetProblem = budgetProblem(form.budget.perDayUsd, 'budget per day')
+  if (dayBudgetProblem !== null) return dayBudgetProblem
   return null
 }
 
@@ -245,18 +277,35 @@ export interface OfficeTaskMenuState {
   readonly canReopen: boolean
   /** D104: only a task on hold can end its hold without answers. */
   readonly canReleaseHold: boolean
+  /** D105: a paused task resumes by sending its last step again. */
+  readonly canContinue: boolean
+  /** D105: only a backlog task starts. */
+  readonly canStart: boolean
+  /** D105: the changes can be marked reviewed once there is a worktree and no review yet. */
+  readonly canMarkReviewed: boolean
+}
+
+/** The workflow switches that decide what the menu may do. */
+export interface OfficeTaskMenuOptions {
+  /** D105: Merge into base waits until the person marked the changes reviewed. */
+  readonly reviewBeforeLand?: boolean
 }
 
 /**
  * What the context menu of one task may do. A finished task has nothing to retry, nudge or cancel; a task waiting for
  * the real person is on hold, so retrying its step or nudging its owner would fight the question. A report is always
  * viewable once it exists. Landing needs a worktree, finished work and no merge yet; reopening is for cancelled tasks
- * only and releasing a hold for the tasks on hold.
+ * only and releasing a hold for the tasks on hold. D105: a paused task continues, a backlog task starts, and a review
+ * gate holds landing back until the changes were marked reviewed.
  */
-export function taskMenuState(task: OfficeTaskView): OfficeTaskMenuState {
+export function taskMenuState(
+  task: OfficeTaskView,
+  options: OfficeTaskMenuOptions = {}
+): OfficeTaskMenuState {
   const finished = task.status === 'done' || task.status === 'cancelled'
   const onHold = task.status === 'pending-question'
   const landed = task.landed !== undefined
+  const reviewGate = options.reviewBeforeLand === true && task.reviewed === undefined
   return {
     canRetry: task.lastStep !== undefined && !finished && !onHold,
     canNudge: !finished && !onHold,
@@ -266,9 +315,13 @@ export function taskMenuState(task: OfficeTaskView): OfficeTaskMenuState {
     canLand:
       task.worktreeId !== undefined &&
       (task.status === 'review' || task.status === 'done') &&
-      !landed,
+      !landed &&
+      !reviewGate,
     canReopen: task.status === 'cancelled',
-    canReleaseHold: onHold
+    canReleaseHold: onHold,
+    canContinue: task.paused !== undefined && !finished,
+    canStart: task.status === 'backlog',
+    canMarkReviewed: task.worktreeId !== undefined && task.reviewed === undefined
   }
 }
 
@@ -277,10 +330,14 @@ export type OfficeTaskMenuItemId =
   | 'retry'
   | 'nudge'
   | 'open'
-  | 'report'
   | 'details'
+  | 'continue'
+  | 'start'
+  | 'report'
   | 'changes'
   | 'land'
+  | 'reviewed'
+  | 'template'
   | 'reopen'
   | 'release'
   | 'cancel'
@@ -291,18 +348,25 @@ export interface OfficeTaskMenuItem {
   readonly enabled: boolean
   /** Rendered in the destructive style (Cancel stays red even when disabled). */
   readonly destructive: boolean
+  /** Why the item is disabled, shown as its tooltip (D105: the review gate). */
+  readonly hint?: string
 }
 
+/** D105: what a disabled Merge into base says while the review gate holds it. */
+export const REVIEW_GATE_HINT = 'Mark the changes reviewed first'
+
 /**
- * Builds the whole menu: the existing Retry, Nudge, Open, Report and Cancel, plus D104's Details, View changes, Merge
- * into base (only where it applies), Reopen (cancelled only) and Release hold (on hold only). Items that never apply
- * to a task are left out; items that apply but cannot run right now stay visible and disabled.
+ * Builds the whole menu: Retry, Nudge, Open, Report and Cancel, plus D104's Details, View changes, Merge into base
+ * (only where it applies), Reopen (cancelled only) and Release hold (on hold only), and D105's Continue (paused only),
+ * Start (backlog only), Mark changes reviewed and Save as template. Items that never apply to a task are left out;
+ * items that apply but cannot run right now stay visible and disabled.
  */
 export function taskMenuItems(
   task: OfficeTaskView,
-  ownerSessionId: string | undefined
+  ownerSessionId: string | undefined,
+  options: OfficeTaskMenuOptions = {}
 ): readonly OfficeTaskMenuItem[] {
-  const state = taskMenuState(task)
+  const state = taskMenuState(task, options)
   const items: OfficeTaskMenuItem[] = [
     {
       id: 'retry',
@@ -314,13 +378,34 @@ export function taskMenuItems(
     { id: 'open', label: 'Open session', enabled: ownerSessionId !== undefined, destructive: false },
     { id: 'details', label: 'Details', enabled: true, destructive: false }
   ]
+  if (task.paused !== undefined) {
+    items.push({ id: 'continue', label: 'Continue', enabled: state.canContinue, destructive: false })
+  }
+  if (task.status === 'backlog') {
+    items.push({ id: 'start', label: 'Start task', enabled: state.canStart, destructive: false })
+  }
   if (state.hasReport) {
     items.push({ id: 'report', label: 'View report', enabled: true, destructive: false })
   }
+  const landHint =
+    options.reviewBeforeLand === true && task.reviewed === undefined ? REVIEW_GATE_HINT : undefined
   items.push(
     { id: 'changes', label: 'View changes', enabled: state.canViewChanges, destructive: false },
-    { id: 'land', label: 'Merge into base', enabled: state.canLand, destructive: false }
+    {
+      id: 'land',
+      label: 'Merge into base',
+      enabled: state.canLand,
+      destructive: false,
+      ...(landHint !== undefined ? { hint: landHint } : {})
+    },
+    {
+      id: 'reviewed',
+      label: 'Mark changes reviewed',
+      enabled: state.canMarkReviewed,
+      destructive: false
+    }
   )
+  items.push({ id: 'template', label: 'Save as template', enabled: true, destructive: false })
   if (state.canReopen) items.push({ id: 'reopen', label: 'Reopen', enabled: true, destructive: false })
   if (state.canReleaseHold) {
     items.push({ id: 'release', label: 'Release hold', enabled: true, destructive: false })
@@ -334,6 +419,69 @@ export function landConfirmText(task: OfficeTaskView, testGateOn: boolean): stri
   const base = `"${task.title}" is merged into its base branch from the developer's worktree. A dirty worktree is refused and a conflict is undone.`
   if (!testGateOn || task.test?.verdict === 'pass') return base
   return `${base} The test gate is on and the Tester has not passed this task.`
+}
+
+/** D105: what "Continue" asks before it resumes a paused task. A budget pause spends more, so it says so. */
+export function continueConfirmText(task: OfficeTaskView): string {
+  const base = `"${task.title}" continues where it stopped: its last step is sent again.`
+  if (task.paused?.reason !== 'budget') return base
+  return `${base} Continue raises this task's budget by one more per-task budget.`
+}
+
+/** D105: the one line a paused task shows. */
+export const PAUSE_LABELS: Readonly<Record<OfficeTaskPauseReason, string>> = {
+  restart: 'Paused: app restart',
+  quota: 'Paused: quota limit',
+  budget: 'Paused: budget reached'
+}
+
+/** D105: the badge line of a paused task. */
+export function pausedLabel(paused: OfficeTaskPaused): string {
+  return PAUSE_LABELS[paused.reason]
+}
+
+/** D105: what one priority is called in the picker and on the badge. 0 has no badge, so it is not offered here. */
+export const PRIORITY_LABELS: Readonly<Record<OfficeTaskPriority, string>> = {
+  0: 'None',
+  1: 'Low',
+  2: 'Normal',
+  3: 'High'
+}
+
+/** The label of a priority 1..3 (the badge); null for 0 so the card stays small. */
+export function priorityLabel(priority: OfficeTaskPriority | undefined): string | null {
+  if (priority === undefined || priority === 0) return null
+  return PRIORITY_LABELS[priority]
+}
+
+/** A Radix Select hands back a string; turn it into the 0..3 the IPC takes without trusting the text. */
+export function toPriority(value: string): OfficeTaskPriority {
+  if (value === '3') return 3
+  if (value === '2') return 2
+  if (value === '1') return 1
+  return 0
+}
+
+/** D105: what "From template" fills into the New task form (the repo only when it still exists). */
+export interface OfficeTaskFormValues {
+  readonly title: string
+  readonly description: string
+  readonly repoId: string | null
+  readonly priority: OfficeTaskPriority
+}
+
+export function applyTemplate(
+  template: OfficeTaskTemplate,
+  repoIds: readonly string[]
+): OfficeTaskFormValues {
+  const repoId =
+    template.repoId !== undefined && repoIds.includes(template.repoId) ? template.repoId : null
+  return {
+    title: template.title,
+    description: template.description,
+    repoId,
+    priority: template.priority ?? 0
+  }
 }
 
 /** D104: the one sentence a released hold shows; the open questions are withdrawn. */
@@ -359,7 +507,17 @@ export function validatePlanFeedback(text: string): string | null {
 /** The tone a task badge paints with (the classes live in the component, not here). */
 export type OfficeTaskBadgeTone = 'muted' | 'amber' | 'done'
 
-export type OfficeTaskBadgeId = 'blocked' | 'hold' | 'plan' | 'landed' | 'cost'
+export type OfficeTaskBadgeId =
+  | 'paused'
+  | 'blocked'
+  | 'hold'
+  | 'plan'
+  | 'stale'
+  | 'reviewed'
+  | 'priority'
+  | 'landed'
+  | 'issue'
+  | 'cost'
 
 export interface OfficeTaskBadge {
   readonly id: OfficeTaskBadgeId
@@ -369,6 +527,8 @@ export interface OfficeTaskBadge {
   readonly title?: string
   /** true: the badge itself runs the release action (with the confirm). */
   readonly actionable?: boolean
+  /** D105: an issue badge opens this address through the app's link pipeline. */
+  readonly href?: string
 }
 
 /** `$1.23`: the money format every cost label uses (one helper so card and drawer never disagree). */
@@ -377,12 +537,31 @@ export function formatCost(costUsd: number): string {
 }
 
 /**
- * D104: the extra badge lines a card shows, in reading order: blocked work, a hold without questions (clickable),
- * a waiting plan, the landing and the cost. Only fields the task really has produce a badge, so an old task's card
- * stays as small as before.
+ * D105: the card's cost, with the cap when the task has one: `$1.20 / $5.00`. A cap of 0 (or an unusable one) is no
+ * cap, so the card keeps the plain cost.
+ */
+export function costText(costUsd: number, capUsd: number | undefined): string {
+  const cost = formatCost(costUsd)
+  if (capUsd === undefined || !Number.isFinite(capUsd) || capUsd <= 0) return cost
+  return `${cost} / ${formatCost(capUsd)}`
+}
+
+/** D105: the Tasks header's spend line; the day cap is only shown when one is set. */
+export function todayCostText(todayUsd: number, perDayUsd: number): string {
+  const base = `Today ${formatCost(todayUsd)}`
+  return perDayUsd > 0 ? `${base} / ${formatCost(perDayUsd)}` : base
+}
+
+/**
+ * D104/D105: the extra badge lines a card shows, in reading order: a pause, blocked work, a hold without questions
+ * (clickable), a waiting plan, a stale test, the person's review, the priority, the landing, the issue and the cost.
+ * Only fields the task really has produce a badge, so an old task's card stays as small as before.
  */
 export function taskBadges(task: OfficeTaskView): readonly OfficeTaskBadge[] {
   const badges: OfficeTaskBadge[] = []
+  if (task.paused !== undefined) {
+    badges.push({ id: 'paused', label: pausedLabel(task.paused), tone: 'amber' })
+  }
   const blocked = task.blockedBy?.length ?? 0
   if (blocked > 0) {
     badges.push({ id: 'blocked', label: `Blocked by ${String(blocked)}`, tone: 'amber' })
@@ -398,12 +577,41 @@ export function taskBadges(task: OfficeTaskView): readonly OfficeTaskBadge[] {
   if (task.plan?.status === 'waiting') {
     badges.push({ id: 'plan', label: 'Plan waiting', tone: 'amber' })
   }
+  if (task.testStale === true) {
+    badges.push({
+      id: 'stale',
+      label: 'Test again',
+      tone: 'amber',
+      title: 'Another branch landed in this repo after the Tester passed this task'
+    })
+  }
+  if (task.reviewed !== undefined) {
+    badges.push({ id: 'reviewed', label: 'Reviewed', tone: 'done' })
+  }
+  const priority = priorityLabel(task.priority)
+  if (priority !== null) {
+    badges.push({ id: 'priority', label: priority, tone: task.priority === 3 ? 'amber' : 'muted' })
+  }
   if (task.landed !== undefined) {
     badges.push({ id: 'landed', label: 'Landed', tone: 'done' })
   }
+  if (task.issue !== undefined) {
+    badges.push({
+      id: 'issue',
+      label: `#${String(task.issue.number)}`,
+      tone: 'muted',
+      title: task.issue.url,
+      href: task.issue.url
+    })
+  }
   const cost = task.costUsd
   if (cost !== undefined && Number.isFinite(cost)) {
-    badges.push({ id: 'cost', label: formatCost(cost), tone: 'muted', title: 'Developer turns on this task' })
+    badges.push({
+      id: 'cost',
+      label: costText(cost, task.budgetCapUsd),
+      tone: 'muted',
+      title: 'Developer turns on this task'
+    })
   }
   return badges
 }

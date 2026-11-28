@@ -142,6 +142,29 @@ async function main() {
   for (const dir of [binDir, argsDir]) fs.mkdirSync(dir)
   writeFakeClaude(binDir, argsDir)
   process.env.PATH = binDir + path.delimiter + process.env.PATH
+  // D105: the built app reads this file instead of running gh, so the issue import works without the network. launchApp
+  // spawns the app with this process's environment, so setting it here (before the launch) is what the app sees.
+  const ghIssuesFile = path.join(root, 'gh-issues.json')
+  fs.writeFileSync(
+    ghIssuesFile,
+    JSON.stringify([
+      {
+        number: 7,
+        title: 'Crash on empty CSV',
+        body: 'Steps: export a report with no rows and the app crashes.',
+        url: 'https://github.com/example/app/issues/7',
+        labels: [{ name: 'bug' }]
+      },
+      {
+        number: 9,
+        title: 'Export loses the totals row',
+        body: 'The exported CSV has no totals row at the end.',
+        url: 'https://github.com/example/app/issues/9',
+        labels: [{ name: 'enhancement' }]
+      }
+    ])
+  )
+  process.env.SESSIONDECK_E2E_GH_ISSUES_FILE = ghIssuesFile
   const js = (value) => JSON.stringify(value)
 
   try {
@@ -859,6 +882,210 @@ async function main() {
     const leadTail = briefWithLesson ? '' : norm(await replayOf(leadSession.id)).slice(-600)
     t.check('D104: the next brief tells the Tech Lead the lesson', !!briefWithLesson,
       String(briefWithLesson ?? `not delivered; task ${secondTask ? secondTask.status + ' ' + JSON.stringify(secondTask.notes) : 'missing'}; lead tail: ${leadTail}`))
+
+    // ======================================================================== D105 (Office v5)
+    /** An IPC call that must fail: its message, so the check reads why instead of ending the suite. */
+    const refused = async (expression) => ev(`${expression}.then(() => 'resolved', (e) => String((e && e.message) || e))`)
+
+    // ---------- backlog: saved for later, and only the person's Start sends it to the Tech Lead
+    const backlogTitle = 'Backlog: trim duplicate CSV rows'
+    const backlogMade = await ev(`window.api.officeSubmitTask(${js(backlogTitle)}, 'Drop repeated rows before the export.', ${js(officeRepo.id)}, { backlog: true, priority: 3 })`)
+    const backlogTask = backlogMade.tasks.find((x) => x.title === backlogTitle)
+    t.check('D105: a backlog task is saved with status backlog and priority 3',
+      !!backlogTask && backlogTask.status === 'backlog' && backlogTask.priority === 3,
+      JSON.stringify({ status: backlogTask?.status, priority: backlogTask?.priority }))
+    await sleep(2500)
+    t.check('D105: saving to the backlog types nothing into the Tech Lead',
+      !(await replayHas(leadSession.id, backlogTitle)))
+    const backlogShown = await waitFor(() => ev(`(() => {
+      const column = document.querySelector('[data-office-column="backlog"]')
+      const card = document.querySelector('[data-office-column="backlog"] [data-office-task=${js(backlogTask.id)}]')
+      return column && card ? column.innerText : null
+    })()`), 8000, 200)
+    t.check('D105: the board shows a Backlog column with the task',
+      !!backlogShown && /Backlog/.test(backlogShown) && backlogShown.includes(backlogTitle), String(backlogShown ?? '').slice(0, 160))
+    const assignBacklog = await call(byRole.techlead, 'office_assign', { task_id: backlogTask.id, developer: 'Linus' })
+    t.check('D105: office_assign refuses a backlog task',
+      isError(assignBacklog) && /backlog/i.test(toolText(assignBacklog)), toolText(assignBacklog).slice(0, 200))
+    const prioritySet = await ev(`window.api.officeSetTaskPriority(${js(backlogTask.id)}, 1)`)
+    t.check('D105: officeSetTaskPriority works', prioritySet.tasks.find((x) => x.id === backlogTask.id)?.priority === 1)
+    const backlogStarted = await ev(`window.api.officeTaskAction(${js(backlogTask.id)}, 'start')`)
+    t.check('D105: Start puts a backlog task into planning',
+      backlogStarted.tasks.find((x) => x.id === backlogTask.id)?.status === 'planning',
+      backlogStarted.tasks.find((x) => x.id === backlogTask.id)?.status)
+    const backlogBrief = await waitFor(async () => ((await replayHas(leadSession.id, backlogTitle)) ? true : null), 70000, 500)
+    t.check('D105: the Tech Lead receives the started task brief', !!backlogBrief)
+
+    // ---------- templates: save one, see it in the form, delete it
+    const savedTemplate = await ev(`window.api.officeSaveTemplate(${js(backlogTask.id)})`)
+    const template = savedTemplate.templates.find((x) => x.title === backlogTitle)
+    t.check('D105: officeSaveTemplate adds the task to snapshot.templates', !!template, JSON.stringify(savedTemplate.templates).slice(0, 200))
+    // Saving a template writes its own file (no task change), and the window reads the form's templates from a pushed
+    // snapshot; a task update is the push (the card's own Save as template goes through the window's hook).
+    await ev(`window.api.officeSetTaskPriority(${js(backlogTask.id)}, 2)`)
+    const templateChoice = await waitFor(() => ev(`!!document.querySelector('[data-office-task-template]')`), 8000, 200)
+    t.check('D105: the New task form shows a template choice', !!templateChoice)
+    const deletedTemplate = template === undefined ? null : await ev(`window.api.officeDeleteTemplate(${js(template.id)})`)
+    t.check('D105: officeDeleteTemplate removes the template',
+      !!deletedTemplate && !deletedTemplate.templates.some((x) => x.id === template.id))
+
+    // ---------- review before merge, and a stale test after that merge
+    const reviewTitle = 'Task G: review before land'
+    await call(byRole.techlead, 'office_create_task', { title: reviewTitle, description: 'A commit the person must review first.', repo_id: officeRepo.id })
+    const reviewTask = await waitFor(() => taskByTitle(reviewTitle), 10000, 250)
+    const staleTitle = 'Task H: test stale after land'
+    await call(byRole.techlead, 'office_create_task', { title: staleTitle, description: 'Its passing test is checked after another merge.', repo_id: officeRepo.id })
+    const staleTask = await waitFor(() => taskByTitle(staleTitle), 10000, 250)
+    t.check('D105: the review and stale-test tasks exist', !!reviewTask && !!staleTask)
+    const assignReview = await call(byRole.techlead, 'office_assign', { task_id: reviewTask.id, developer: 'Linus' })
+    const staleReport = await call(byRole.tester, 'office_test_report', { task_id: staleTask.id, verdict: 'pass', summary: 'npm test: 42 passing on the open task.' })
+    t.check('D105: the review task is assigned and the other open task has a passing test',
+      !isError(assignReview) && !isError(staleReport), JSON.stringify({ assignReview, staleReport }).slice(0, 300))
+    fs.writeFileSync(path.join(workTree.path, 'REVIEWED.md'), 'the reviewed change\n')
+    git(workTree.path, 'add', 'REVIEWED.md')
+    git(workTree.path, 'commit', '-q', '-m', 'Add the reviewed change')
+    const toReview = await call(byRole.techlead, 'office_set_task_status', { task_id: reviewTask.id, status: 'review' })
+    t.check('D105: the review task goes to review', !isError(toReview), toolText(toReview).slice(0, 200))
+    snap = await office()
+    snap = await ev(`window.api.officeSetSettings(${js({ ...snap.settings, workflow: { ...snap.settings.workflow, reviewBeforeLand: true } })})`)
+    t.check('D105: the review-before-merge switch can be turned on', snap.settings.workflow.reviewBeforeLand === true)
+    const landBeforeReview = await refused(`window.api.officeTaskAction(${js(reviewTask.id)}, 'land')`)
+    t.check('D105: Land is refused until the changes are marked reviewed',
+      /reviewed/i.test(landBeforeReview), landBeforeReview.slice(0, 200))
+    const markedReviewed = await ev(`window.api.officeTaskAction(${js(reviewTask.id)}, 'mark-reviewed')`)
+    t.check('D105: mark-reviewed records the review',
+      markedReviewed.tasks.find((x) => x.id === reviewTask.id)?.reviewed !== undefined)
+    const landedReview = await ev(`window.api.officeTaskAction(${js(reviewTask.id)}, 'land')`)
+    t.check('D105: Land succeeds after the review',
+      landedReview.tasks.find((x) => x.id === reviewTask.id)?.landed !== undefined,
+      landedReview.tasks.find((x) => x.id === reviewTask.id)?.landed?.message)
+    const staleAfterLand = await waitFor(async () => {
+      const state = await office()
+      return state.tasks.find((x) => x.id === staleTask.id)?.testStale === true ? state : null
+    }, 10000, 250)
+    t.check('D105: the other open task of the repo has its passing test marked stale', !!staleAfterLand)
+    snap = await office()
+    snap = await ev(`window.api.officeSetSettings(${js({ ...snap.settings, workflow: { ...snap.settings.workflow, reviewBeforeLand: false } })})`)
+    t.check('D105: the review-before-merge switch can be turned off again', snap.settings.workflow.reviewBeforeLand === false)
+
+    // ---------- budget: the cap is shown; a cost (when the fake claude reports one) pauses the task
+    snap = await office()
+    const budgetOn = await ev(`window.api.officeSetSettings(${js({ ...snap.settings, budget: { perTaskUsd: 0.01, perDayUsd: 0 } })})`)
+    t.check('D105: the budget settings save (perTaskUsd 0.01, perDayUsd 0)',
+      budgetOn.settings.budget.perTaskUsd === 0.01 && budgetOn.settings.budget.perDayUsd === 0)
+    const costTask = budgetOn.tasks.find((x) => x.costUsd !== undefined)
+    if (costTask === undefined) {
+      const capped = budgetOn.tasks.find((x) => x.parentId === undefined && x.budgetCapUsd === 0.01)
+      t.check('D105: no task has a cost, so a root task shows budgetCapUsd 0.01',
+        !!capped, JSON.stringify(budgetOn.tasks.filter((x) => x.parentId === undefined).map((x) => [x.title, x.budgetCapUsd])).slice(0, 300))
+    } else {
+      const pausedForBudget = await waitFor(async () => {
+        const state = await office()
+        return state.tasks.find((x) => x.paused?.reason === 'budget') ?? null
+      }, 45000, 1000)
+      t.check('D105: a task over its budget is paused for budget', !!pausedForBudget, pausedForBudget?.title)
+      if (pausedForBudget) {
+        const continuedBudget = await ev(`window.api.officeTaskAction(${js(pausedForBudget.id)}, 'continue')`)
+        const afterContinue = continuedBudget.tasks.find((x) => x.id === pausedForBudget.id)
+        t.check('D105: Continue clears the budget pause and raises the cap',
+          afterContinue?.paused === undefined && (afterContinue?.budgetUsd ?? 0) > 0.01,
+          JSON.stringify({ paused: afterContinue?.paused, budgetUsd: afterContinue?.budgetUsd }))
+      }
+    }
+    snap = await office()
+    snap = await ev(`window.api.officeSetSettings(${js({ ...snap.settings, budget: { perTaskUsd: 0, perDayUsd: 0 } })})`)
+    t.check('D105: the budget is reset to off', snap.settings.budget.perTaskUsd === 0 && snap.settings.budget.perDayUsd === 0)
+
+    // ---------- Continue is only for a paused task
+    const continueNotPaused = await refused(`window.api.officeTaskAction(${js(backlogTask.id)}, 'continue')`)
+    t.check('D105: Continue on a task that is not paused is refused',
+      /not paused/i.test(continueNotPaused), continueNotPaused.slice(0, 200))
+
+    // ---------- GitHub issues become backlog tasks, without duplicates
+    const imported = await ev(`window.api.officeImportIssues(${js(officeRepo.id)})`)
+    const issueTasks = imported.tasks.filter((x) => x.repoId === officeRepo.id && x.issue !== undefined)
+    const issueNumbers = issueTasks.map((x) => x.issue.number).sort((a, b) => a - b)
+    t.check('D105: importing issues makes 2 backlog tasks with #7 and #9',
+      issueTasks.length === 2 && issueNumbers.join(',') === '7,9', issueNumbers.join(','))
+    t.check('D105: the imported tasks are in the backlog', issueTasks.every((x) => x.status === 'backlog'))
+    const importedAgain = await ev(`window.api.officeImportIssues(${js(officeRepo.id)})`)
+    const issueTasksAgain = importedAgain.tasks.filter((x) => x.repoId === officeRepo.id && x.issue !== undefined)
+    t.check('D105: a second import creates no duplicates', issueTasksAgain.length === 2, String(issueTasksAgain.length))
+    const issue7 = issueTasksAgain.find((x) => x.issue.number === 7)
+    const issueCard = await waitFor(() => ev(`(() => {
+      const card = document.querySelector('[data-office-task=${js(issue7?.id)}]')
+      return card && card.innerText.includes('#7') ? card.innerText : null
+    })()`), 8000, 200)
+    t.check('D105: the imported card shows #7', !!issueCard)
+
+    // ---------- release notes from the reports of tasks closed earlier in this run
+    const releaseNotes = await ev(`window.api.officeReleaseNotes(30)`)
+    t.check('D105: release notes include a task closed with a report earlier in the run',
+      typeof releaseNotes.markdown === 'string' && releaseNotes.markdown.includes('Add dark mode'), String(releaseNotes.markdown).slice(0, 200))
+    t.check('D105: the release notes file exists',
+      typeof releaseNotes.path === 'string' && fs.existsSync(releaseNotes.path), String(releaseNotes.path))
+
+    // ---------- a fresh adviser: a new session, the old one gone
+    const baBefore = (await office()).advisors.find((x) => x.role === 'ba')?.session?.sessionId
+    const freshBa = await ev(`window.api.officeFreshAdvisor('ba')`)
+    const baAfter = freshBa.advisors.find((x) => x.role === 'ba')?.session?.sessionId
+    t.check('D105: a fresh adviser gets a NEW session id',
+      !!baBefore && !!baAfter && baBefore !== baAfter, `${String(baBefore)} -> ${String(baAfter)}`)
+    const baOldGone = baBefore !== undefined && !(await ev('window.api.getStore()')).data.sessions.some((x) => x.id === baBefore)
+    t.check('D105: the old adviser session is gone from the store', baOldGone)
+
+    // ---------- cleanup: automatic while on, then manual with the switch off
+    const tempName = 'Temp Cleanup'
+    // A worktree developer: the automatic cleanup forgets its worktree and its session, the case the rule is named for.
+    const tempCreated = await ev(`window.api.officeCreateDeveloper(${js(tempName)}, null, ${js(officeRepo.id)})`)
+    const tempDev = tempCreated.developers.find((x) => x.name === tempName)
+    await call(byRole.techlead, 'office_create_task', { title: 'Temp: cancelled work', description: 'Created only to check cleanup.' })
+    const tempTask = await waitFor(() => taskByTitle('Temp: cancelled work'), 10000, 250)
+    if (tempDev !== undefined) {
+      await waitRunning(tempDev.sessionId)
+      await waitReady(tempDev.sessionId)
+    }
+    const tempAssigned = tempDev === undefined ? null : await call(byRole.techlead, 'office_assign', { task_id: tempTask.id, developer: tempName })
+    t.check('D105: the temp developer has its task', !!tempAssigned && !isError(tempAssigned), toolText(tempAssigned).slice(0, 200))
+    await ev(`window.api.officeTaskAction(${js(tempTask.id)}, 'cancel')`)
+    const tempGone = tempDev === undefined ? false : await waitFor(async () => !(await office()).developers.some((x) => x.sessionId === tempDev.sessionId), 15000, 300)
+    t.check('D105: with automatic cleanup on (the default) the idle developer is already gone', tempGone === true)
+    snap = await office()
+    snap = await ev(`window.api.officeSetSettings(${js({ ...snap.settings, cleanupDevelopers: false })})`)
+    t.check('D105: the automatic cleanup switch can be turned off', snap.settings.cleanupDevelopers === false)
+    const soloName = 'Solo Cleanup'
+    const soloCreated = await ev(`window.api.officeCreateDeveloper(${js(soloName)}, null, null)`)
+    const soloDev = soloCreated.developers.find((x) => x.name === soloName)
+    await call(byRole.techlead, 'office_create_task', { title: 'Solo: cancelled work', description: 'Becomes cleanable once cancelled.' })
+    const soloTask = await waitFor(() => taskByTitle('Solo: cancelled work'), 10000, 250)
+    if (soloDev !== undefined) {
+      await waitRunning(soloDev.sessionId)
+      await waitReady(soloDev.sessionId)
+    }
+    const soloAssigned = soloDev === undefined ? null : await call(byRole.techlead, 'office_assign', { task_id: soloTask.id, developer: soloName })
+    t.check('D105: the new developer has its task', !!soloAssigned && !isError(soloAssigned), toolText(soloAssigned).slice(0, 200))
+    await ev(`window.api.officeTaskAction(${js(soloTask.id)}, 'cancel')`)
+    const soloCleanable = soloDev === undefined ? null : await waitFor(async () => (await office()).developers.find((x) => x.sessionId === soloDev.sessionId && x.cleanable === true) ?? null, 15000, 300)
+    t.check('D105: with cleanup off, a developer with only cancelled work is cleanable', !!soloCleanable)
+    const cleanedSolo = soloDev === undefined ? null : await ev(`window.api.officeCleanupDeveloper(${js(soloDev.sessionId)})`)
+    const leftoverSolo = cleanedSolo?.developers.find((x) => x.sessionId === soloDev?.sessionId)
+    t.check('D105: officeCleanupDeveloper removes it from snapshot.developers',
+      !!cleanedSolo && leftoverSolo === undefined,
+      leftoverSolo === undefined ? '' : `still listed: ${JSON.stringify(leftoverSolo)}`)
+    const refusedCleanup = await refused(`window.api.officeCleanupDeveloper(${js(workDev.id)})`)
+    t.check('D105: a developer with an active task is refused with "still has work"',
+      /still has work/i.test(refusedCleanup), refusedCleanup.slice(0, 240))
+
+    // ---------- safe files: the task file is whole JSON and no temp file is left behind
+    const officeDir = path.join(app.userData, 'office')
+    let tasksJsonValid = false
+    try {
+      JSON.parse(fs.readFileSync(path.join(officeDir, 'tasks.json'), 'utf8'))
+      tasksJsonValid = true
+    } catch { /* the check fails with the evidence below */ }
+    t.check('D105: office/tasks.json is valid JSON after all of the above', tasksJsonValid)
+    const taskTemps = fs.readdirSync(officeDir).filter((f) => f.startsWith('tasks.json.tmp-'))
+    t.check('D105: no tasks.json temp file is left in office/', taskTemps.length === 0, taskTemps.join(','))
 
     // ---------- screenshot
     if (process.env.E2E_SHOT_DIR) {

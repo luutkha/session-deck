@@ -299,6 +299,34 @@ export function setApprovePlan(settings: OfficeSettingsFile, on: boolean): Offic
   return { ...settings, workflow: { ...settings.workflow, approvePlan: on } }
 }
 
+/** D105: Merge into base waits until the person marked the changes reviewed. */
+export function setReviewBeforeLand(settings: OfficeSettingsFile, on: boolean): OfficeSettingsFile {
+  if (settings.workflow.reviewBeforeLand === on) return settings
+  return { ...settings, workflow: { ...settings.workflow, reviewBeforeLand: on } }
+}
+
+/** A change to one or both spend caps; the other value is kept. */
+export interface OfficeBudgetPatch {
+  readonly perTaskUsd?: number
+  readonly perDayUsd?: number
+}
+
+/** D105: sets the spend caps (0 = none). The form validates the range before it lets Save through. */
+export function setBudgets(settings: OfficeSettingsFile, patch: OfficeBudgetPatch): OfficeSettingsFile {
+  const perTaskUsd = patch.perTaskUsd ?? settings.budget.perTaskUsd
+  const perDayUsd = patch.perDayUsd ?? settings.budget.perDayUsd
+  if (perTaskUsd === settings.budget.perTaskUsd && perDayUsd === settings.budget.perDayUsd) {
+    return settings
+  }
+  return { ...settings, budget: { perTaskUsd, perDayUsd } }
+}
+
+/** D105: closes a developer once it is cleanable (the folder and branch stay on disk). */
+export function setCleanupDevelopers(settings: OfficeSettingsFile, on: boolean): OfficeSettingsFile {
+  if (settings.cleanupDevelopers === on) return settings
+  return { ...settings, cleanupDevelopers: on }
+}
+
 /**
  * D103: one of the three ready-made workflows (Lean / Standard / Full). Kept as its own function so the screen never
  * reaches into the shared helper and a future preset field stays in one place.

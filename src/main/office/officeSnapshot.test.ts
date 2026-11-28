@@ -391,4 +391,77 @@ describe('buildOfficeSnapshot', () => {
     expect(snapshot.remote).toEqual(remote)
     expect(snapshot.lessonsCount).toBe(7)
   })
+
+  it('passes the D105 task fields through and shows the effective spend cap', () => {
+    const settings = { ...defaultOfficeSettingsFile(), budget: { perTaskUsd: 0.5, perDayUsd: 0 } }
+    const issue = { number: 12, url: 'https://github.com/o/r/issues/12' }
+    const snapshot = buildOfficeSnapshot(
+      input({
+        settings,
+        tasks: [
+          task({
+            id: 'root',
+            updatedAt: 20,
+            paused: { reason: 'budget', at: 5 },
+            priority: 2,
+            issue,
+            reviewed: { at: 6 },
+            budgetUsd: 2,
+            testStale: true
+          }),
+          // A sub-task has no cap of its own: its parent's cap covers it.
+          task({ id: 'child', updatedAt: 10, parentId: 'root', status: 'assigned' }),
+          // No cap anywhere: absent, not 0.
+          task({ id: 'uncapped', updatedAt: 5, priority: 0 })
+        ]
+      })
+    )
+    const byId = new Map(snapshot.tasks.map((view) => [view.id, view]))
+    expect(byId.get('root')).toMatchObject({
+      paused: { reason: 'budget', at: 5 },
+      priority: 2,
+      issue,
+      reviewed: { at: 6 },
+      budgetUsd: 2,
+      budgetCapUsd: 2,
+      testStale: true
+    })
+    expect(byId.get('child')?.budgetCapUsd).toBe(2)
+    // The settings' per-task cap fills in when the task has no own cap.
+    const plain = buildOfficeSnapshot(input({ settings, tasks: [task({ id: 'plain', updatedAt: 1 })] }))
+    expect(plain.tasks[0]?.budgetCapUsd).toBe(0.5)
+    expect(byId.get('uncapped')?.budgetCapUsd).toBe(0.5)
+    expect(byId.get('uncapped')?.priority).toBe(0)
+    expect('paused' in (byId.get('uncapped') ?? {})).toBe(false)
+    // No cap anywhere (0 = off): absent, not 0.
+    const noCaps = buildOfficeSnapshot(
+      input({ settings: defaultOfficeSettingsFile(), tasks: [task({ id: 'free', updatedAt: 1 })] })
+    )
+    expect('budgetCapUsd' in (noCaps.tasks[0] ?? {})).toBe(false)
+  })
+
+  it('adds up the developers spend of the local day', () => {
+    const snapshot = buildOfficeSnapshot(
+      input({
+        tasks: [task({ id: 't', updatedAt: 10, developerSession: 'dev-1' })],
+        turnsOf: (id) => (id === 'dev-1' ? [turn('dev-1', NOW - 1_000, 0.25), turn('dev-1', NOW, 0.5)] : []),
+        now: NOW
+      })
+    )
+    expect(snapshot.todayCostUsd).toBeCloseTo(0.75)
+  })
+
+  it('marks a developer the cleanup rule may close and passes the templates through', () => {
+    const templates = [{ id: 'tpl-1', title: 'Dark mode', description: '', priority: 2 as const }]
+    const snapshot = buildOfficeSnapshot(
+      input({
+        sessions: [session({ id: 'dev-1', name: 'Ada', officeRole: 'developer' })],
+        cleanableDeveloperIds: ['dev-1'],
+        templates
+      })
+    )
+    expect(snapshot.developers[0]?.cleanable).toBe(true)
+    expect(snapshot.templates).toEqual(templates)
+    expect(buildOfficeSnapshot(input()).templates).toEqual([])
+  })
 })

@@ -2,18 +2,23 @@
 // cancelled tasks are hidden behind a toggle so the board stays readable. D102: every card has a right-click menu
 // (retry, nudge, open, report, cancel), an origin chip and a report icon. D103: the card also shows which advisers the
 // Tech Lead consulted and the Tester's verdict. D104: badges (blocked, plan waiting, landed, cost, a hold without
-// questions), the details drawer, landing and reopening, and the plan approval block.
+// questions), the details drawer, landing and reopening, and the plan approval block. D105: the backlog column with
+// Start and a priority picker, Continue for a paused task, the review gate, templates and the day's spend.
 
 import { Fragment, useMemo, useState, type ReactElement } from 'react'
 import {
   Bell,
+  CheckCheck,
   ExternalLink,
   FileText,
   GitCompare,
   GitMerge,
   Info,
   ListChecks,
+  Play,
+  PlayCircle,
   RotateCcw,
+  Save,
   Undo2,
   Unlock,
   XCircle,
@@ -23,6 +28,7 @@ import type {
   OfficeQuestion,
   OfficeSessionView,
   OfficeTaskAction,
+  OfficeTaskPriority,
   OfficeTaskStatus,
   OfficeTaskView
 } from '../../shared/officeTypes'
@@ -44,14 +50,23 @@ import {
   DialogTitle
 } from '@/components/ui/dialog'
 import { Label } from '@/components/ui/label'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue
+} from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/utils'
 import { useSharedNow } from '../state/useClock'
 import { OfficePlanBlock } from './OfficePlanBlock'
 import { OfficeTaskDrawer } from './OfficeTaskDrawer'
 import {
+  PRIORITY_LABELS,
   RELEASE_HOLD_CONFIRM,
   consultedLabel,
+  continueConfirmText,
   formatAgo,
   groupTasks,
   landConfirmText,
@@ -59,6 +74,8 @@ import {
   taskCounts,
   taskMenuItems,
   taskOwnerSession,
+  toPriority,
+  todayCostText,
   type OfficeTaskBadgeId,
   type OfficeTaskBadgeTone,
   type OfficeTaskMenuItemId
@@ -68,9 +85,12 @@ import {
 const NOW_REFRESH_MS = 30_000
 /** Longest note excerpt a card shows before "…". */
 const NOTE_CLIP = 80
+/** The priority choices the backlog card offers, in the order the picker shows them. */
+const PRIORITIES: readonly OfficeTaskPriority[] = [0, 1, 2, 3]
 
 /** The status word shown on a card, including the column that is normally hidden. */
 const STATUS_LABELS: Readonly<Record<OfficeTaskStatus, string>> = {
+  backlog: 'Backlog',
   planning: 'Planning',
   assigned: 'Assigned',
   'in-progress': 'In progress',
@@ -96,15 +116,19 @@ const MENU_ICONS: Readonly<Record<OfficeTaskMenuItemId, LucideIcon>> = {
   open: ExternalLink,
   report: FileText,
   details: Info,
+  continue: Play,
+  start: PlayCircle,
   changes: GitCompare,
   land: GitMerge,
+  reviewed: CheckCheck,
+  template: Save,
   reopen: Undo2,
   release: Unlock,
   cancel: XCircle
 }
 
-/** The confirmation the board shows before it changes a branch or ends a hold. */
-type ConfirmAction = 'cancel' | 'land' | 'release'
+/** The confirmation the board shows before it changes a branch, ends a hold or spends more budget. */
+type ConfirmAction = 'cancel' | 'land' | 'release' | 'continue'
 
 interface TaskConfirm {
   readonly task: OfficeTaskView
@@ -114,19 +138,22 @@ interface TaskConfirm {
 const CONFIRM_TITLES: Readonly<Record<ConfirmAction, string>> = {
   cancel: 'Cancel this task?',
   land: 'Merge into base?',
-  release: 'Release the hold?'
+  release: 'Release the hold?',
+  continue: 'Continue this task?'
 }
 
 const CONFIRM_LABELS: Readonly<Record<ConfirmAction, string>> = {
   cancel: 'Cancel task',
   land: 'Merge into base',
-  release: 'Release hold'
+  release: 'Release hold',
+  continue: 'Continue'
 }
 
 const KEEP_LABELS: Readonly<Record<ConfirmAction, string>> = {
   cancel: 'Keep task',
   land: 'Keep the branch',
-  release: 'Keep the hold'
+  release: 'Keep the hold',
+  continue: 'Keep it paused'
 }
 
 function clipNote(note: string): string {
@@ -143,7 +170,11 @@ interface TaskCardProps {
   /** D103: adviser role -> title, for the consulted chip (absent = upper-cased role ids). */
   readonly advisorTitles: Readonly<Record<string, string>> | undefined
   readonly busy: boolean
+  /** D105: Merge into base waits for "Mark changes reviewed" while the workflow says so. */
+  readonly reviewBeforeLand: boolean
   readonly onTaskAction: (taskId: string, action: OfficeTaskAction) => void
+  readonly onSetPriority: (taskId: string, priority: OfficeTaskPriority) => void
+  readonly onSaveTemplate: (taskId: string) => void
   readonly onOpenSession: (sessionId: string) => void
   readonly onViewReport: (taskId: string) => void
   readonly onViewChanges: (worktreeId: string) => void
@@ -161,7 +192,10 @@ function TaskCard(props: TaskCardProps): ReactElement {
     ownerSessionId,
     advisorTitles,
     busy,
+    reviewBeforeLand,
     onTaskAction,
+    onSetPriority,
+    onSaveTemplate,
     onOpenSession,
     onViewReport,
     onViewChanges,
@@ -170,9 +204,10 @@ function TaskCard(props: TaskCardProps): ReactElement {
     onAskConfirm
   } = props
   const note = task.notes.at(-1)?.trim() ?? ''
-  const menuItems = taskMenuItems(task, ownerSessionId)
+  const menuItems = taskMenuItems(task, ownerSessionId, { reviewBeforeLand })
   const badges = taskBadges(task)
   const onHold = task.status === 'pending-question'
+  const backlog = task.status === 'backlog'
   const reportUnread = task.report !== undefined && !task.report.read
   const consulted = consultedLabel(task.consulted, advisorTitles)
   const planWaiting = task.plan?.status === 'waiting'
@@ -194,11 +229,23 @@ function TaskCard(props: TaskCardProps): ReactElement {
       case 'details':
         onOpenDetails(task.id)
         return
+      case 'continue':
+        onAskConfirm(task, 'continue')
+        return
+      case 'start':
+        onTaskAction(task.id, 'start')
+        return
       case 'changes':
         if (task.worktreeId !== undefined) onViewChanges(task.worktreeId)
         return
       case 'land':
         onAskConfirm(task, 'land')
+        return
+      case 'reviewed':
+        onTaskAction(task.id, 'mark-reviewed')
+        return
+      case 'template':
+        onSaveTemplate(task.id)
         return
       case 'reopen':
         onTaskAction(task.id, 'reopen')
@@ -243,6 +290,46 @@ function TaskCard(props: TaskCardProps): ReactElement {
               {STATUS_LABELS[task.status]}
             </Badge>
           </div>
+
+          {backlog ? (
+            <div
+              className="flex items-center gap-1.5"
+              // Why: the card opens the drawer on click; its controls must not.
+              onClick={(event): void => event.stopPropagation()}
+            >
+              <Select
+                value={String(task.priority ?? 0)}
+                onValueChange={(value: string): void => onSetPriority(task.id, toPriority(value))}
+                disabled={busy}
+              >
+                <SelectTrigger
+                  size="sm"
+                  data-office-task-priority-picker={task.id}
+                  aria-label={`Priority of ${task.title}`}
+                  className="h-6 w-24 text-[10px]"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent position="popper">
+                  {PRIORITIES.map((value) => (
+                    <SelectItem key={value} value={String(value)} className="text-xs">
+                      {PRIORITY_LABELS[value]}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Button
+                type="button"
+                size="xs"
+                data-office-task-start={task.id}
+                disabled={busy}
+                onClick={(): void => onTaskAction(task.id, 'start')}
+              >
+                <PlayCircle aria-hidden="true" />
+                Start
+              </Button>
+            </div>
+          ) : null}
 
           <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-muted-foreground/80">
             <Badge
@@ -303,6 +390,31 @@ function TaskCard(props: TaskCardProps): ReactElement {
                   </Badge>
                 )
               }
+              const href = badge.href
+              if (href !== undefined && ownerSessionId !== undefined) {
+                return (
+                  <Badge
+                    key={badge.id}
+                    asChild
+                    variant="outline"
+                    data-office-task-badge={badge.id}
+                    className={cn(classes, 'cursor-pointer hover:bg-accent/40')}
+                    title={badge.title}
+                  >
+                    <a
+                      href={href}
+                      // Main re-resolves the URL (D12); the owner session is only the context it needs.
+                      onClick={(event): void => {
+                        event.preventDefault()
+                        event.stopPropagation()
+                        void window.api.openLink(ownerSessionId, href, false)
+                      }}
+                    >
+                      {badge.label}
+                    </a>
+                  </Badge>
+                )
+              }
               return (
                 <Badge
                   key={badge.id}
@@ -351,6 +463,25 @@ function TaskCard(props: TaskCardProps): ReactElement {
             </span>
           </div>
 
+          {task.paused !== undefined ? (
+            <div
+              className="flex items-center gap-1.5"
+              onClick={(event): void => event.stopPropagation()}
+            >
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                data-office-task-continue={task.id}
+                disabled={busy}
+                onClick={(): void => onAskConfirm(task, 'continue')}
+              >
+                <Play aria-hidden="true" />
+                Continue
+              </Button>
+            </div>
+          ) : null}
+
           {developerName !== null ? (
             <div className="min-w-0 text-[10px] text-muted-foreground/80">
               <span className="truncate">Dev: {developerName}</span>
@@ -385,15 +516,22 @@ function TaskCard(props: TaskCardProps): ReactElement {
           const Icon = MENU_ICONS[item.id]
           return (
             <Fragment key={item.id}>
-              {item.id === 'changes' || item.id === 'cancel' ? <ContextMenuSeparator /> : null}
+              {item.id === 'changes' || item.id === 'template' || item.id === 'cancel' ? (
+                <ContextMenuSeparator />
+              ) : null}
               <ContextMenuItem
                 data-office-task-menu={item.id}
                 disabled={!item.enabled}
                 variant={item.destructive ? 'destructive' : 'default'}
+                title={item.hint}
                 onSelect={(): void => runMenu(item.id)}
               >
                 <Icon aria-hidden="true" />
                 {item.label}
+                {/* A disabled Radix item takes no hover, so the reason stays visible as text. */}
+                {item.hint !== undefined ? (
+                  <span className="ml-auto pl-2 text-[10px] text-muted-foreground">{item.hint}</span>
+                ) : null}
               </ContextMenuItem>
             </Fragment>
           )
@@ -408,6 +546,10 @@ export interface OfficeTasksProps {
   readonly developers: readonly OfficeSessionView[]
   readonly questions: readonly OfficeQuestion[]
   readonly onTaskAction: (taskId: string, action: OfficeTaskAction) => void
+  /** D105: the backlog card's priority picker. */
+  readonly onSetPriority: (taskId: string, priority: OfficeTaskPriority) => void
+  /** D105: "Save as template" in the card's menu. */
+  readonly onSaveTemplate: (taskId: string) => void
   readonly onOpenSession: (sessionId: string) => void
   readonly onViewReport: (taskId: string) => void
   readonly onViewChanges: (worktreeId: string) => void
@@ -418,6 +560,12 @@ export interface OfficeTasksProps {
   readonly advisorTitles?: Readonly<Record<string, string>>
   /** D104: the test gate is on, so the land confirm warns about a test that did not pass. */
   readonly testGateOn: boolean
+  /** D105: the workflow asks the person to review the changes before they merge. */
+  readonly reviewBeforeLand: boolean
+  /** D105: developer spend today (local day), USD. */
+  readonly todayCostUsd: number
+  /** D105: the day cap, 0 = none (the header then shows the spend alone). */
+  readonly budgetPerDayUsd: number
 }
 
 export function OfficeTasks(props: OfficeTasksProps): ReactElement {
@@ -426,6 +574,8 @@ export function OfficeTasks(props: OfficeTasksProps): ReactElement {
     developers,
     questions,
     onTaskAction,
+    onSetPriority,
+    onSaveTemplate,
     onOpenSession,
     onViewReport,
     onViewChanges,
@@ -433,7 +583,10 @@ export function OfficeTasks(props: OfficeTasksProps): ReactElement {
     busy,
     techLeadSessionId,
     advisorTitles,
-    testGateOn
+    testGateOn,
+    reviewBeforeLand,
+    todayCostUsd,
+    budgetPerDayUsd
   } = props
   const [showCancelled, setShowCancelled] = useState<boolean>(false)
   const [confirm, setConfirm] = useState<TaskConfirm | null>(null)
@@ -465,7 +618,9 @@ export function OfficeTasks(props: OfficeTasksProps): ReactElement {
         ? `"${confirm.task.title}" stops here. The team will not work on it again.`
         : confirm.action === 'land'
           ? landConfirmText(confirm.task, testGateOn)
-          : RELEASE_HOLD_CONFIRM
+          : confirm.action === 'continue'
+            ? continueConfirmText(confirm.task)
+            : RELEASE_HOLD_CONFIRM
 
   return (
     <section aria-labelledby="office-tasks-title" className="rounded-xl border border-border bg-card/20">
@@ -477,6 +632,13 @@ export function OfficeTasks(props: OfficeTasksProps): ReactElement {
         <p className="text-[11px] text-muted-foreground">
           {counts.active} active · {counts.waitingForYou} waiting for you · {counts.done} done
         </p>
+        <span
+          data-office-today-cost=""
+          className="text-[11px] tabular-nums text-muted-foreground"
+          title="Developer spend today (advisers are shared and not counted)"
+        >
+          {todayCostText(todayCostUsd, budgetPerDayUsd)}
+        </span>
         <div className="ml-auto flex shrink-0 items-center gap-1.5">
           <Switch
             id="office-show-cancelled"
@@ -526,7 +688,10 @@ export function OfficeTasks(props: OfficeTasksProps): ReactElement {
                   ownerSessionId={taskOwnerSession(task, techLeadSessionId)}
                   advisorTitles={advisorTitles}
                   busy={busy}
+                  reviewBeforeLand={reviewBeforeLand}
                   onTaskAction={onTaskAction}
+                  onSetPriority={onSetPriority}
+                  onSaveTemplate={onSaveTemplate}
                   onOpenSession={onOpenSession}
                   onViewReport={onViewReport}
                   onViewChanges={onViewChanges}
@@ -587,6 +752,9 @@ export function OfficeTasks(props: OfficeTasksProps): ReactElement {
         tasks={tasks}
         questions={questions}
         advisorTitles={advisorTitles}
+        ownerSessionId={
+          detailsTask !== null ? taskOwnerSession(detailsTask, techLeadSessionId) : undefined
+        }
         busy={busy}
         onOpenChange={(open): void => {
           if (!open) setDetailsTaskId(null)

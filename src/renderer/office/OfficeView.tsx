@@ -5,6 +5,8 @@
 
 import { useState, type ReactElement } from 'react'
 import { ChevronDown, Settings2, Users } from 'lucide-react'
+import type { OfficeReleaseNotes } from '../../shared/officeTypes'
+import { errorMessage } from '../../shared/guards'
 import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { cn } from '@/lib/utils'
@@ -12,7 +14,7 @@ import { OfficeAdvisors } from './OfficeAdvisors'
 import { OfficeErrors } from './OfficeErrors'
 import { OfficeNewTask } from './OfficeNewTask'
 import { OfficeQuestions } from './OfficeQuestions'
-import { OfficeReportDialog } from './OfficeReportDialog'
+import { OfficeMarkdownDialog, OfficeReportDialog } from './OfficeReportDialog'
 import { OfficeReports } from './OfficeReports'
 import { OfficeRepos } from './OfficeRepos'
 import { OfficeSettingsForm } from './OfficeSettingsForm'
@@ -46,6 +48,13 @@ export function OfficeView({ onOpenSession, worktrees }: OfficeViewProps): React
     saveSettings,
     submitTask,
     taskAction,
+    setTaskPriority,
+    saveTemplate,
+    deleteTemplate,
+    releaseNotes,
+    importIssues,
+    freshAdvisor,
+    cleanupDeveloper,
     planFeedback,
     dismissErrors,
     viewChanges,
@@ -59,6 +68,11 @@ export function OfficeView({ onOpenSession, worktrees }: OfficeViewProps): React
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false)
   // One report dialog for every entry point (the Reports inbox and a task card's "View report").
   const [reportTaskId, setReportTaskId] = useState<string | null>(null)
+  // D105: the release notes viewer, built on demand so the range is chosen when the person asks.
+  const [releaseNotesView, setReleaseNotesView] = useState<OfficeReleaseNotes | null>(null)
+  const [notesOpen, setNotesOpen] = useState<boolean>(false)
+  const [notesLoading, setNotesLoading] = useState<boolean>(false)
+  const [notesError, setNotesError] = useState<string | null>(null)
 
   // "Team running" means every adviser already has its one main session; only then is Start team pointless.
   const teamRunning =
@@ -68,11 +82,29 @@ export function OfficeView({ onOpenSession, worktrees }: OfficeViewProps): React
 
   const techLeadSessionId = snapshot?.advisors.find((advisor) => advisor.role === 'techlead')
     ?.session?.sessionId
+  /** A link in the release notes needs some session context; any office session resolves an absolute URL. */
+  const anyOfficeSessionId =
+    techLeadSessionId ?? snapshot?.advisors.find((advisor) => advisor.session !== undefined)?.session?.sessionId
   const hasReports = snapshot !== null && reportsList(snapshot.tasks).length > 0
   const reportTask =
     snapshot !== null && reportTaskId !== null
       ? (snapshot.tasks.find((task) => task.id === reportTaskId) ?? null)
       : null
+
+  async function openReleaseNotes(days: number): Promise<void> {
+    setNotesOpen(true)
+    setNotesLoading(true)
+    setNotesError(null)
+    setReleaseNotesView(null)
+    try {
+      const notes = await releaseNotes(days)
+      setReleaseNotesView(notes)
+    } catch (err: unknown) {
+      setNotesError(errorMessage(err))
+    } finally {
+      setNotesLoading(false)
+    }
+  }
 
   return (
     <div
@@ -152,10 +184,23 @@ export function OfficeView({ onOpenSession, worktrees }: OfficeViewProps): React
               data-office-team-panel=""
               className={tab === 'team' ? 'flex flex-col gap-4 p-4' : 'hidden'}
             >
-              <OfficeNewTask repos={snapshot.repos} busy={busy} onSubmit={submitTask} />
+              <OfficeNewTask
+                repos={snapshot.repos}
+                templates={snapshot.templates}
+                busy={busy}
+                onSubmit={submitTask}
+                onDeleteTemplate={deleteTemplate}
+              />
 
               {hasReports ? (
-                <OfficeReports tasks={snapshot.tasks} onOpenReport={setReportTaskId} />
+                <OfficeReports
+                  tasks={snapshot.tasks}
+                  onOpenReport={setReportTaskId}
+                  onReleaseNotes={(days): void => {
+                    void openReleaseNotes(days)
+                  }}
+                  releaseNotesBusy={notesLoading}
+                />
               ) : null}
 
               <OfficeQuestions
@@ -174,8 +219,13 @@ export function OfficeView({ onOpenSession, worktrees }: OfficeViewProps): React
                   snapshot.settings.workflow.testBeforeDone &&
                   !snapshot.settings.workflow.disabledRoles.includes('tester')
                 }
+                reviewBeforeLand={snapshot.settings.workflow.reviewBeforeLand}
+                todayCostUsd={snapshot.todayCostUsd}
+                budgetPerDayUsd={snapshot.settings.budget.perDayUsd}
                 busy={busy}
                 onTaskAction={taskAction}
+                onSetPriority={setTaskPriority}
+                onSaveTemplate={saveTemplate}
                 onOpenSession={onOpenSession}
                 onViewReport={setReportTaskId}
                 onViewChanges={(worktreeId): void => {
@@ -194,6 +244,8 @@ export function OfficeView({ onOpenSession, worktrees }: OfficeViewProps): React
                 onOpenSession={onOpenSession}
                 onCreateDeveloper={createDeveloper}
                 onSetDeveloperConfig={setDeveloperConfig}
+                onFreshAdvisor={freshAdvisor}
+                onCleanupDeveloper={cleanupDeveloper}
               />
 
               <OfficeRepos
@@ -202,6 +254,7 @@ export function OfficeView({ onOpenSession, worktrees }: OfficeViewProps): React
                 knowledge={snapshot.knowledge}
                 lessonsCount={snapshot.lessonsCount}
                 onBuildKnowledge={buildKnowledge}
+                onImportIssues={importIssues}
                 busy={busy}
                 onAddRepo={addRepo}
                 onRemoveRepo={removeRepo}
@@ -258,6 +311,30 @@ export function OfficeView({ onOpenSession, worktrees }: OfficeViewProps): React
           if (!open) setReportTaskId(null)
         }}
         readReport={readReport}
+      />
+
+      <OfficeMarkdownDialog
+        open={notesOpen}
+        kind="release-notes"
+        title={
+          releaseNotesView === null
+            ? 'Release notes'
+            : `Release notes (${String(releaseNotesView.taskCount)} ${
+                releaseNotesView.taskCount === 1 ? 'task' : 'tasks'
+              })`
+        }
+        subtitle={releaseNotesView?.path ?? ''}
+        markdown={releaseNotesView?.markdown ?? null}
+        loading={notesLoading}
+        error={notesError}
+        sessionId={anyOfficeSessionId ?? ''}
+        onOpenChange={(open): void => {
+          setNotesOpen(open)
+          if (!open) {
+            setReleaseNotesView(null)
+            setNotesError(null)
+          }
+        }}
       />
     </div>
   )

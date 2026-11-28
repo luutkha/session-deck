@@ -1,19 +1,31 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { OfficeQuestion } from '../../shared/officeTypes'
 import {
   appendLessons,
   asAnswerInputs,
+  asReleaseDays,
+  asSubmitOptions,
   asTaskAction,
+  asTaskPriority,
   assertPromptTyped,
   buildAnswersMessage,
+  createDefaultIo,
   openQuestionsForTask,
   parseDevelopersFile,
   parseLessons,
+  parseTaskTemplates,
   questionsNotice,
   reportSummary,
   serializeDevelopersFile,
+  serializeTaskTemplates,
   validateDeveloperConfig
 } from './officeWiringLogic'
+
+/** D105: proves the real Office IO writes through the atomic helper (temp file + rename), not file.writeFile. */
+const { writeFileAtomicMock } = vi.hoisted(() => ({
+  writeFileAtomicMock: vi.fn(async (_path: string, _text: string): Promise<void> => undefined)
+}))
+vi.mock('./safeFile', () => ({ writeFileAtomic: writeFileAtomicMock }))
 
 const REFUSAL =
   '"Tech Lead" is asking whether to trust its folder. Nothing was typed. Ask the user, then answer with press_keys (Enter = the highlighted option), and send the prompt again.'
@@ -228,5 +240,80 @@ describe('reportSummary', () => {
   it('is empty when the report is only headings, and capped at 300 characters', () => {
     expect(reportSummary('# Only\n## Headings')).toBe('')
     expect(reportSummary('x'.repeat(1000))).toHaveLength(300)
+  })
+})
+
+describe('createDefaultIo writeFile', () => {
+  it('writes every Office file through the atomic helper', async () => {
+    const io = createDefaultIo('1.0.0')
+    await io.writeFile('C:\\office\\tasks.json', '{"version":1}')
+    expect(writeFileAtomicMock).toHaveBeenCalledWith('C:\\office\\tasks.json', '{"version":1}')
+  })
+})
+
+describe('asSubmitOptions', () => {
+  it('reads null as no options and keeps the backlog flag and priority', () => {
+    expect(asSubmitOptions(null)).toEqual({})
+    expect(asSubmitOptions(undefined)).toEqual({})
+    expect(asSubmitOptions({ backlog: true, priority: 2 })).toEqual({ backlog: true, priority: 2 })
+    expect(asSubmitOptions({ backlog: false })).toEqual({ backlog: false })
+  })
+
+  it('refuses a non-object, an unknown key, a non-boolean backlog and a bad priority', () => {
+    expect(() => asSubmitOptions('backlog')).toThrow(/object/)
+    expect(() => asSubmitOptions({ backlog: true, urgent: true })).toThrow(/Unknown task options: urgent/)
+    expect(() => asSubmitOptions({ backlog: 'yes' })).toThrow(/backlog option/)
+    expect(() => asSubmitOptions({ priority: 4 })).toThrow(/priority/)
+  })
+})
+
+describe('asTaskPriority / asReleaseDays', () => {
+  it('accepts 0..3 and whole days 1..365', () => {
+    for (const value of [0, 1, 2, 3] as const) expect(asTaskPriority(value)).toBe(value)
+    expect(asReleaseDays(1)).toBe(1)
+    expect(asReleaseDays(365)).toBe(365)
+  })
+
+  it('refuses fractional, out-of-range and non-number values', () => {
+    for (const value of [4, -1, 1.5, '2', null]) expect(() => asTaskPriority(value)).toThrow(/0, 1, 2 or 3/)
+    for (const value of [0, 366, 2.5, '7']) expect(() => asReleaseDays(value)).toThrow(/1 to 365/)
+  })
+})
+
+describe('parseTaskTemplates / serializeTaskTemplates', () => {
+  const template = { id: 'tpl-1', title: 'Dark mode', description: 'Follow the system theme.', repoId: 'r1', priority: 2 as const }
+
+  it('round-trips the templates and ends with a newline', () => {
+    const text = serializeTaskTemplates([template])
+    expect(text.endsWith('\n')).toBe(true)
+    expect(parseTaskTemplates(JSON.parse(text))).toEqual([template])
+  })
+
+  it('drops a broken entry alone and keeps a template without repo or priority', () => {
+    const parsed = parseTaskTemplates({
+      version: 1,
+      templates: [
+        { id: 'ok', title: 'Plain', description: '' },
+        { id: '', title: 'No id', description: '' },
+        { id: 'no-title', title: '   ', description: '' },
+        { id: 'no-body', title: 'T', description: 42 },
+        { id: 'bad-priority', title: 'T', description: '', priority: 9 }
+      ]
+    })
+    expect(parsed).toEqual([
+      { id: 'ok', title: 'Plain', description: '' },
+      { id: 'bad-priority', title: 'T', description: '' }
+    ])
+  })
+
+  it('treats anything but the stored shape as no templates and keeps the newest 50', () => {
+    expect(parseTaskTemplates(null)).toEqual([])
+    expect(parseTaskTemplates({ version: 2, templates: [] })).toEqual([])
+    expect(parseTaskTemplates({ version: 1, templates: {} })).toEqual([])
+    const many = Array.from({ length: 60 }, (_, index) => ({ id: `t-${index}`, title: `T${index}`, description: '' }))
+    const kept = parseTaskTemplates({ version: 1, templates: many })
+    expect(kept).toHaveLength(50)
+    expect(kept[0]?.id).toBe('t-10')
+    expect(kept.at(-1)?.id).toBe('t-59')
   })
 })

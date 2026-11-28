@@ -492,3 +492,17 @@ The user answered: open in editor = "VS Code else default; line number click" (c
   - Project memory: when the Tech Lead closes a user task it may pass lessons; they are appended to project-memory.md in the Tech Lead's hub (newest 200 kept) and the newest 15 go into every new brief.
   - Cost per task: the developer sessions' turn costs (timeline) inside the task's lifetime, a user task including its sub-tasks; advisers are shared and not counted.
   - Phone answers: an opt-in page (off by default) on the local network, fixed port 47821, a random token in the link (kept in office/remote.json); it lists the open questions and takes structured answers through the same path as the Question hub. Windows may ask to allow the port in the firewall the first time.
+- D105 Office v5 (2026-11-29). Asked "what is next suggestion for office mode?"; the suggestion listed a data-loss bug, 6 gaps and 7 features; the user: "implement all". Not asked, chosen by Claude (the user may change them):
+  - Safe files: every Office file is written to a temp file and renamed; a task/question/knowledge file that cannot be read is copied to `<name>.broken-<time>.json` before the office starts empty, and the person sees it in the error banner.
+  - Restart recovery: on app start, an active task whose owner is not working is marked "Paused: app restart"; Continue resends its last step.
+  - Budget: per-task (a user task with its sub-tasks) and per-day USD caps on developer spend, both off (0) by default. Reaching one pauses the task (Esc in the developer, notice, the question sound); office_assign and office_create_developer refuse it; Continue raises that task's cap by one more per-task budget (or clears a day pause for the day).
+  - Quota: a developer turn cut by Claude's usage limit pauses its task ("Paused: quota"); when the 5-hour window resets, quota-paused tasks continue by themselves.
+  - Cleanup: a developer with no active task and nothing left to land (every done task landed or cancelled) is closed and its worktree forgotten, folder and branch kept on disk (setting, on by default); the developer card also has Clean up.
+  - Fresh adviser: "Start a fresh conversation" per adviser (its knowledge hub and the project memory stay); no automatic rotation.
+  - Parallel developers: merges run one at a time per repo; after a merge, the Tester's pass on every other open task of that repo is marked stale ("Test again").
+  - Review before merge: an opt-in workflow switch (off by default); "Mark changes reviewed" on the task card; Merge into base refuses until then.
+  - Backlog: "Add to backlog" in the New task form saves a task with a priority (0-3) and sends nothing; Start sends it to the Tech Lead; the backlog column is sorted by priority.
+  - Templates: "Save as template" on a task card; New task "From template" fills the form. Repeats use Jarvis's own schedules with the new Jarvis tool.
+  - Release notes: from the Reports inbox, notes for the last 7/30/90 days built from the completion reports, grouped by repo, saved under office/release-notes and shown in the report viewer.
+  - Jarvis: office_submit_task, office_list_tasks, office_task_action (Merge into base and Cancel ask the person to confirm), office_list_questions, office_answer_question.
+  - GitHub issues: "Import issues" per office repo (gh issue list, open, max 50) makes backlog tasks with the issue number and link; a re-import updates the title and description and never duplicates.

@@ -1,7 +1,8 @@
-// Office mode (D101, D102, D103, D104): the Office task store's pure rules. The Tech Lead owns one list of tasks and
-// moves each one through planning -> assigned -> in-progress -> review -> done; D102 adds where a task came from, its
+// Office mode (D101, D102, D103, D104, D105): the Office task store's pure rules. The Tech Lead owns one list of tasks
+// and moves each one through planning -> assigned -> in-progress -> review -> done; D102 adds where a task came from, its
 // parent, its repo, the hold state, its last step (Retry) and the completion report; D103 adds the advisers consulted
-// for it and the Tester's verdict; D104 adds the timeline, dependencies, the plan and the landing record. No IO here,
+// for it and the Tester's verdict; D104 adds the timeline, dependencies, the plan and the landing record; D105 adds the
+// backlog, the pause, the priority, the imported issue, the review mark, the spend cap and the stale test. No IO here,
 // only parsing the stored file, adding a task and patching one.
 import { isRecord } from '../../shared/guards'
 import type {
@@ -12,9 +13,12 @@ import type {
 import type {
   OfficeAdvisorRole,
   OfficeTaskEvent,
+  OfficeTaskIssue,
   OfficeTaskLanded,
   OfficeTaskOrigin,
+  OfficeTaskPaused,
   OfficeTaskPlan,
+  OfficeTaskPriority,
   OfficeTaskReport,
   OfficeTaskStep,
   OfficeTaskStatus,
@@ -47,8 +51,11 @@ export const TASK_PLAN_FEEDBACK_MAX = 4000
 export const TASK_LANDED_MESSAGE_MAX = 500
 /** D104: a hand-edited file cannot make a task wait on an endless list (the tool refuses unknown ids anyway). */
 export const TASK_DEPENDS_MAX = 20
+/** D105: a GitHub issue link is a URL, not a paragraph. */
+export const TASK_ISSUE_URL_MAX = 500
 
 export const TASK_STATUSES: readonly OfficeTaskStatus[] = [
+  'backlog',
   'planning',
   'assigned',
   'in-progress',
@@ -67,9 +74,12 @@ function isFinishedTask(task: OfficeTask): boolean {
   return task.status === 'done' || task.status === 'cancelled'
 }
 
-/** A status a task can work in again: neither finished nor a hold (a hold needs a question to come back from). */
+/**
+ * A status a task can work in again: neither finished, nor a hold (a hold needs a question to come back from), nor the
+ * backlog (only the person's Start puts a backlog task to work).
+ */
 function isActiveStatus(status: OfficeTaskStatus): boolean {
-  return status !== 'done' && status !== 'cancelled' && status !== 'pending-question'
+  return status !== 'done' && status !== 'cancelled' && status !== 'pending-question' && status !== 'backlog'
 }
 
 /** D102: 'user' is the default, so an old file (no origin) is still the person's own work. */
@@ -190,6 +200,43 @@ function parseLanded(value: unknown): OfficeTaskLanded | undefined {
   return { at: value.at, message }
 }
 
+/** D105: the stored pause, or undefined when the reason or the time is broken (the task itself stays). */
+function parsePaused(value: unknown): OfficeTaskPaused | undefined {
+  if (!isRecord(value)) return undefined
+  if (value.reason !== 'restart' && value.reason !== 'quota' && value.reason !== 'budget') return undefined
+  if (typeof value.at !== 'number' || !Number.isFinite(value.at)) return undefined
+  return { reason: value.reason, at: value.at }
+}
+
+/** D105: 0..3 as whole numbers; anything else is dropped (a task without a priority is fine). */
+function parsePriority(value: unknown): OfficeTaskPriority | undefined {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > 3) return undefined
+  return value as OfficeTaskPriority
+}
+
+/** D105: the imported GitHub issue: a positive whole number and an http(s) link of at most TASK_ISSUE_URL_MAX chars. */
+function parseIssue(value: unknown): OfficeTaskIssue | undefined {
+  if (!isRecord(value)) return undefined
+  const number = value.number
+  if (typeof number !== 'number' || !Number.isInteger(number) || number <= 0) return undefined
+  if (typeof value.url !== 'string') return undefined
+  const url = value.url.trim()
+  if (url.length === 0 || url.length > TASK_ISSUE_URL_MAX || !/^https?:\/\//i.test(url)) return undefined
+  return { number, url }
+}
+
+/** D105: the moment the person marked the changes reviewed, or undefined when the time is broken. */
+function parseReviewed(value: unknown): { readonly at: number } | undefined {
+  if (!isRecord(value) || typeof value.at !== 'number' || !Number.isFinite(value.at)) return undefined
+  return { at: value.at }
+}
+
+/** D105: a USD amount may be 0 (no cap), never negative or infinite. */
+function parseBudgetUsd(value: unknown): number | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return undefined
+  return value
+}
+
 /** One parsed stored entry, or null when it is broken: a bad entry is dropped, never the whole file. */
 function parseTask(raw: unknown): OfficeTask | null {
   if (!isRecord(raw)) return null
@@ -232,6 +279,14 @@ function parseTask(raw: unknown): OfficeTask | null {
   const dependsOn = parseDependsOn(raw.dependsOn, taskId)
   const plan = parsePlan(raw.plan)
   const landed = parseLanded(raw.landed)
+  // D105: the pause, priority, issue, review mark, own cap and stale-test flag are optional too.
+  // A finished task is never paused: its status already says nobody will continue it.
+  const paused = status === 'done' || status === 'cancelled' ? undefined : parsePaused(raw.paused)
+  const priority = parsePriority(raw.priority)
+  const issue = parseIssue(raw.issue)
+  const reviewed = parseReviewed(raw.reviewed)
+  const budgetUsd = parseBudgetUsd(raw.budgetUsd)
+  const testStale = raw.testStale === true
 
   return {
     id: taskId,
@@ -253,7 +308,13 @@ function parseTask(raw: unknown): OfficeTask | null {
     ...(events !== undefined ? { events } : {}),
     ...(dependsOn !== undefined ? { dependsOn } : {}),
     ...(plan !== undefined ? { plan } : {}),
-    ...(landed !== undefined ? { landed } : {})
+    ...(landed !== undefined ? { landed } : {}),
+    ...(paused !== undefined ? { paused } : {}),
+    ...(priority !== undefined ? { priority } : {}),
+    ...(issue !== undefined ? { issue } : {}),
+    ...(reviewed !== undefined ? { reviewed } : {}),
+    ...(budgetUsd !== undefined ? { budgetUsd } : {}),
+    ...(testStale ? { testStale } : {})
   }
 }
 
@@ -287,7 +348,10 @@ export function serializeTasks(tasks: readonly OfficeTask[]): string {
   return `${JSON.stringify({ version: 1, tasks }, null, 2)}\n`
 }
 
-/** Adds one task at the end (newest) as 'planning' after validating and normalising what the Tech Lead gave. */
+/**
+ * Adds one task at the end (newest) as 'planning' (or 'backlog' when the person saved it for later) after validating
+ * and normalising what the Tech Lead gave.
+ */
 export function addTask(
   list: readonly OfficeTask[],
   input: OfficeTaskCreateInput,
@@ -303,20 +367,38 @@ export function addTask(
   const dependsOn = parseDependsOn(input.dependsOn, id)
   // The tool path makes sub-tasks; the person's New task form passes 'user'.
   const origin: OfficeTaskOrigin = input.origin === 'user' ? 'user' : 'techlead'
+  // D105: a saved-for-later task waits in the backlog, where nobody works on it until the person starts it.
+  const backlog = input.backlog === true
+  let priority: OfficeTaskPriority | undefined
+  if (input.priority !== undefined) {
+    priority = parsePriority(input.priority)
+    if (priority === undefined) throw new Error('A task priority must be 0, 1, 2 or 3.')
+  }
+  let issue: OfficeTaskIssue | undefined
+  if (input.issue !== undefined) {
+    issue = parseIssue(input.issue)
+    if (issue === undefined) {
+      throw new Error(
+        `An issue needs a positive number and an http(s) link of at most ${String(TASK_ISSUE_URL_MAX)} characters.`
+      )
+    }
+  }
 
   const task: OfficeTask = {
     id,
     title: input.title.trim().slice(0, TASK_TITLE_MAX),
     description: description.trim().slice(0, TASK_DESCRIPTION_MAX),
-    status: 'planning',
+    status: backlog ? 'backlog' : 'planning',
     notes: [],
     createdAt: now,
     updatedAt: now,
     origin,
     ...(parentId !== undefined ? { parentId } : {}),
     ...(repoId !== undefined ? { repoId } : {}),
-    events: [{ at: now, text: origin === 'user' ? 'Created by the user' : 'Created' }],
-    ...(dependsOn !== undefined ? { dependsOn } : {})
+    events: [{ at: now, text: backlog ? 'Added to the backlog' : origin === 'user' ? 'Created by the user' : 'Created' }],
+    ...(dependsOn !== undefined ? { dependsOn } : {}),
+    ...(priority !== undefined ? { priority } : {}),
+    ...(issue !== undefined ? { issue } : {})
   }
 
   const next = [...list, task]
@@ -335,7 +417,7 @@ export function addTask(
  * Applies the Tech Lead's patch: status, developer session, hold state, last step, report, repo, one consulted adviser,
  * the Tester's verdict, the plan, the landing record and/or one note. A finished task cannot change status; D104 adds
  * reopening, which only works on a cancelled task and only with an active status. A blank developer session or repo
- * clears it.
+ * clears it. D105 adds the pause, priority, review mark and spend cap, and lets the Test stale mark be set or cleared.
  */
 export function patchTask(
   list: readonly OfficeTask[],
@@ -350,6 +432,10 @@ export function patchTask(
   if (patch.status !== undefined && !isTaskStatus(patch.status)) {
     throw new Error(`Unknown task status ${String(patch.status)}.`)
   }
+  // D105: only a new task starts in the backlog; nothing moves back into it once it is being worked on.
+  if (patch.status === 'backlog' && current.status !== 'backlog') {
+    throw new Error(`Task ${current.id} cannot move into the backlog; only a new task starts there.`)
+  }
   if (reopening) {
     // D104: reopening is the one way back, and only for work the person cancelled by mistake.
     if (current.status === 'done') throw new Error(`Task ${current.id} is done and cannot be reopened.`)
@@ -361,6 +447,17 @@ export function patchTask(
   } else if (patch.status !== undefined && isFinishedTask(current) && patch.status !== current.status) {
     throw new Error(`Task ${current.id} is ${current.status} and cannot be reopened.`)
   }
+
+  // D105: a backlog task's text can still change (a GitHub issue re-import); once work started it is the brief.
+  if ((patch.title !== undefined || patch.description !== undefined) && current.status !== 'backlog') {
+    throw new Error(`Task ${current.id} is ${current.status}; only a backlog task's title and description can change.`)
+  }
+  if (patch.title !== undefined && (typeof patch.title !== 'string' || patch.title.trim().length === 0)) {
+    throw new Error('A task needs a title.')
+  }
+  const title = patch.title !== undefined ? patch.title.trim().slice(0, TASK_TITLE_MAX) : current.title
+  const description =
+    patch.description !== undefined ? String(patch.description).trim().slice(0, TASK_DESCRIPTION_MAX) : current.description
 
   const note = typeof patch.note === 'string' ? patch.note.trim().slice(0, TASK_NOTE_MAX) : ''
   const notes = note.length > 0 ? [...current.notes, note].slice(-TASK_NOTES_MAX) : current.notes
@@ -377,6 +474,10 @@ export function patchTask(
 
   // D102: going on hold remembers where from, so answering every question can put the task back there.
   const status = patch.status ?? current.status
+  // D105: a backlog task waits for the person: it can only start (planning) or be cancelled, never jump ahead.
+  if (current.status === 'backlog' && status !== 'backlog' && status !== 'planning' && status !== 'cancelled') {
+    throw new Error(`A backlog task can only start (planning) or be cancelled, not move to ${status}.`)
+  }
   let heldFrom = current.heldFrom
   if (patch.heldFrom !== undefined) {
     if (patch.heldFrom === null) {
@@ -418,6 +519,11 @@ export function patchTask(
     if (test === undefined) throw new Error('A test result needs a verdict (pass or fail), a summary and a time.')
   }
 
+  // D105: patching false removes the stale mark; a new verdict means the Tester looked at the code again.
+  let testStale = current.testStale
+  if (patch.testStale !== undefined) testStale = patch.testStale === true ? true : undefined
+  if (patch.test !== undefined) testStale = undefined
+
   let plan = current.plan
   if (patch.plan !== undefined) {
     plan = parsePlan(patch.plan)
@@ -432,6 +538,44 @@ export function patchTask(
     if (landed === undefined) throw new Error('A landing record needs the merge message and a time.')
   }
 
+  // D105: a pause says why nobody works on the task; clearing it is a resume, and the timeline names both.
+  let paused = current.paused
+  let pauseEvent: string | undefined
+  if (patch.paused !== undefined) {
+    if (patch.paused === null) {
+      if (paused !== undefined) pauseEvent = 'Resumed'
+      paused = undefined
+    } else {
+      const next = parsePaused(patch.paused)
+      if (next === undefined) throw new Error('A pause needs a reason (restart, quota or budget) and a time.')
+      paused = next
+      pauseEvent = `Paused: ${next.reason}`
+    }
+  }
+  // A finished task is never paused: nobody would ever continue it, so the status change ends the pause on its own.
+  if (status === 'done' || status === 'cancelled') {
+    if (paused !== undefined) pauseEvent = undefined
+    paused = undefined
+  }
+
+  let priority = current.priority
+  if (patch.priority !== undefined) {
+    priority = parsePriority(patch.priority)
+    if (priority === undefined) throw new Error('A task priority must be 0, 1, 2 or 3.')
+  }
+
+  let reviewed = current.reviewed
+  if (patch.reviewed !== undefined) {
+    reviewed = parseReviewed(patch.reviewed)
+    if (reviewed === undefined) throw new Error('A review mark needs the time it was made.')
+  }
+
+  let budgetUsd = current.budgetUsd
+  if (patch.budgetUsd !== undefined) {
+    budgetUsd = parseBudgetUsd(patch.budgetUsd)
+    if (budgetUsd === undefined) throw new Error('A task budget must be a number of USD, 0 or more.')
+  }
+
   // D104: the timeline records every status change and every note, so the drawer can tell the task's story.
   const timeline = [...(current.events ?? [])]
   if (status !== current.status) {
@@ -440,13 +584,14 @@ export function patchTask(
       text: reopening ? `Reopened: cancelled → ${status}` : `Status: ${current.status} → ${status}`
     })
   }
+  if (pauseEvent !== undefined) timeline.push({ at: now, text: pauseEvent })
   if (note.length > 0) timeline.push({ at: now, text: note.slice(0, TASK_EVENT_TEXT_MAX) })
   const events = timeline.slice(-TASK_EVENTS_MAX)
 
   const task: OfficeTask = {
     id: current.id,
-    title: current.title,
-    description: current.description,
+    title,
+    description,
     status,
     ...(developerSession !== undefined && developerSession.length > 0 ? { developerSession } : {}),
     notes,
@@ -463,7 +608,13 @@ export function patchTask(
     ...(events.length > 0 ? { events } : {}),
     ...(current.dependsOn !== undefined ? { dependsOn: current.dependsOn } : {}),
     ...(plan !== undefined ? { plan } : {}),
-    ...(landed !== undefined ? { landed } : {})
+    ...(landed !== undefined ? { landed } : {}),
+    ...(paused !== undefined ? { paused } : {}),
+    ...(priority !== undefined ? { priority } : {}),
+    ...(current.issue !== undefined ? { issue: current.issue } : {}),
+    ...(reviewed !== undefined ? { reviewed } : {}),
+    ...(budgetUsd !== undefined ? { budgetUsd } : {}),
+    ...(testStale ? { testStale } : {})
   }
   return { list: list.map((item) => (item.id === current.id ? task : item)), task }
 }
@@ -479,7 +630,7 @@ export function blockedBy(task: OfficeTask, list: readonly OfficeTask[]): readon
   })
 }
 
-/** The tasks a developer could pick up: everything not done or cancelled. */
+/** The tasks a developer could pick up: everything not done, cancelled or saved for later in the backlog. */
 export function activeTasks(list: readonly OfficeTask[]): readonly OfficeTask[] {
-  return list.filter((task) => !isFinishedTask(task))
+  return list.filter((task) => !isFinishedTask(task) && task.status !== 'backlog')
 }

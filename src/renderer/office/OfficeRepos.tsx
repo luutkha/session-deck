@@ -3,7 +3,7 @@
 // Code-mode repo. D103: each row builds the advisers' knowledge from that folder through Jarvis.
 
 import { useState, type ReactElement } from 'react'
-import { FolderGit2, Loader2, Plus, Trash2 } from 'lucide-react'
+import { FolderGit2, Github, Loader2, Plus, Trash2 } from 'lucide-react'
 import type { OfficeKnowledgeEntry, OfficeRepoView } from '../../shared/officeTypes'
 import {
   Select,
@@ -30,6 +30,8 @@ export interface OfficeReposProps {
   readonly onAddRepo: (folder: string) => Promise<void>
   readonly onRemoveRepo: (repoId: string) => Promise<void>
   readonly onBuildKnowledge: (folder: string) => Promise<void>
+  /** D105: turns the repo's open GitHub issues into backlog tasks. */
+  readonly onImportIssues: (repoId: string) => Promise<void>
 }
 
 /** The one-line build state of a repo: never built, building now, or ready with its age and Jarvis's summary. */
@@ -71,9 +73,21 @@ function KnowledgeState({
 }
 
 export function OfficeRepos(props: OfficeReposProps): ReactElement {
-  const { repos, availableRepos, knowledge, lessonsCount, busy, onAddRepo, onRemoveRepo, onBuildKnowledge } = props
+  const {
+    repos,
+    availableRepos,
+    knowledge,
+    lessonsCount,
+    busy,
+    onAddRepo,
+    onRemoveRepo,
+    onBuildKnowledge,
+    onImportIssues
+  } = props
   // '' is the empty choice: Radix shows the placeholder then and no item may have an empty value.
   const [reuseChoice, setReuseChoice] = useState<string>('')
+  // Which row runs the issue import now: gh can take a few seconds, and the other rows stay usable meanwhile.
+  const [importingId, setImportingId] = useState<string | null>(null)
   const now = useSharedNow(NOW_REFRESH_MS)
 
   const officeIds = new Set(repos.map((repo) => repo.id))
@@ -94,6 +108,18 @@ export function OfficeRepos(props: OfficeReposProps): ReactElement {
     setReuseChoice('')
     if (repo === undefined) return
     await onAddRepo(repo.path)
+  }
+
+  async function importIssues(repoId: string): Promise<void> {
+    setImportingId(repoId)
+    try {
+      // The hook sets the banner error itself; the row only has to stop its spinner.
+      await onImportIssues(repoId)
+    } catch {
+      // A thrown error already reached the banner; nothing else to do on the row.
+    } finally {
+      setImportingId((current) => (current === repoId ? null : current))
+    }
   }
 
   return (
@@ -158,6 +184,25 @@ export function OfficeRepos(props: OfficeReposProps): ReactElement {
                       <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
                     ) : null}
                     {build === undefined ? 'Build knowledge' : 'Rebuild'}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="xs"
+                    data-office-import-issues={repo.id}
+                    className="shrink-0"
+                    title="Import this repository's open GitHub issues as backlog tasks (a re-import updates them)"
+                    disabled={busy || importingId === repo.id}
+                    onClick={(): void => {
+                      void importIssues(repo.id)
+                    }}
+                  >
+                    {importingId === repo.id ? (
+                      <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                    ) : (
+                      <Github aria-hidden="true" />
+                    )}
+                    Import issues
                   </Button>
                   <Button
                     type="button"

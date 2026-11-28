@@ -8,8 +8,12 @@ import type {
   OfficeQuestionOption,
   OfficeRole,
   OfficeRoleTemplate,
+  OfficeTaskAction,
   OfficeTaskEvent,
+  OfficeTaskIssue,
   OfficeTaskLanded,
+  OfficeTaskPaused,
+  OfficeTaskPriority,
   OfficeTaskOrigin,
   OfficeTaskPlan,
   OfficeTaskReport,
@@ -59,6 +63,14 @@ export interface OfficeTask {
   readonly plan?: OfficeTaskPlan
   /** D104: merged into the base branch from the task card. */
   readonly landed?: OfficeTaskLanded
+  /** D105 */
+  readonly paused?: OfficeTaskPaused
+  readonly priority?: OfficeTaskPriority
+  readonly issue?: OfficeTaskIssue
+  readonly reviewed?: { readonly at: number }
+  /** D105: this task's own spend cap, USD (raised by Continue after a budget pause). */
+  readonly budgetUsd?: number
+  readonly testStale?: boolean
 }
 
 export interface OfficeTaskCreateInput {
@@ -70,6 +82,10 @@ export interface OfficeTaskCreateInput {
   readonly repoId?: string
   /** D104: ids of existing tasks that must be done first (unknown ids are refused by the tool, not the store). */
   readonly dependsOn?: readonly string[]
+  /** D105: start in 'backlog' instead of 'planning'. */
+  readonly backlog?: boolean
+  readonly priority?: OfficeTaskPriority
+  readonly issue?: OfficeTaskIssue
 }
 
 export interface OfficeTaskPatch {
@@ -93,6 +109,15 @@ export interface OfficeTaskPatch {
    * given and active). A 'done' task is never reopened.
    */
   readonly reopen?: true
+  /** D105: backlog tasks only (a GitHub issue re-import). */
+  readonly title?: string
+  readonly description?: string
+  /** D105: null clears it. */
+  readonly paused?: OfficeTaskPaused | null
+  readonly priority?: OfficeTaskPriority
+  readonly reviewed?: { readonly at: number }
+  readonly budgetUsd?: number
+  readonly testStale?: boolean
 }
 
 export interface OfficeTaskStore {
@@ -174,6 +199,23 @@ export interface OfficeToolDeps {
 }
 
 /**
+ * D105: what Jarvis's Office tools call (src/main/jarvis/officeJarvisTools.ts). Each returns a short text for Jarvis;
+ * failures throw a plain Error.
+ */
+export interface OfficeJarvisApi {
+  /** Sends a task to the team (or the backlog); returns its id and where it went. repo = an office repo id or name. */
+  submitTask(input: { readonly title: string; readonly description: string; readonly repo?: string; readonly backlog?: boolean }): Promise<string>
+  /** Active tasks, one line each (id, status, title, badges); finished ones too when asked. */
+  listTasks(includeFinished: boolean): Promise<string>
+  /** Runs a task action on a task given by id or exact title. */
+  taskAction(task: string, action: OfficeTaskAction): Promise<string>
+  /** Open questions with their ids, kinds and options. */
+  listQuestions(): Promise<string>
+  /** Answers one question (option ids and/or text, as the Question hub takes them). */
+  answerQuestion(questionId: string, selected: readonly string[], text: string): Promise<string>
+}
+
+/**
  * D103: knowledge building, as Jarvis's two tools see it. Jarvis scans the folder with its own file tools and writes
  * the notes itself; Office only says where each role's notes go and records when it started and finished.
  */
@@ -248,3 +290,6 @@ export interface OfficeService {
   /** Which advisers have a session now. */
   advisorSessions(): readonly { readonly role: OfficeAdvisorRole; readonly session: OfficeSessionInfo | undefined }[]
 }
+
+/** D105: everything Jarvis's Office tools reach (knowledge builds, D103, and the team, D105). */
+export type OfficeJarvisDeps = OfficeKnowledgeApi & OfficeJarvisApi

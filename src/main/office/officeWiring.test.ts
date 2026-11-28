@@ -68,6 +68,8 @@ interface StoredTask {
   readonly description: string
   readonly status: string
   readonly notes: readonly string[]
+  readonly createdAt?: number
+  readonly updatedAt?: number
   readonly origin?: string
   readonly developerSession?: string
   readonly parentId?: string
@@ -79,6 +81,13 @@ interface StoredTask {
   readonly landed?: { readonly at: number; readonly message: string }
   readonly events?: readonly { readonly at: number; readonly text: string }[]
   readonly dependsOn?: readonly string[]
+  readonly paused?: { readonly reason: string; readonly at: number }
+  readonly priority?: number
+  readonly test?: { readonly verdict: string; readonly summary: string; readonly at: number }
+  readonly reviewed?: { readonly at: number }
+  readonly budgetUsd?: number
+  readonly testStale?: boolean
+  readonly issue?: { readonly number: number; readonly url: string }
 }
 
 function readTasks(files: ReadonlyMap<string, string>): StoredTask[] {
@@ -153,6 +162,12 @@ interface SetupOptions {
   readonly mergeResult?: MergeResult
   /** When set, mergeWorktree throws: the failure must be noted and rethrown. */
   readonly failMerge?: string
+  /** How long the fake merge takes: parallel lands must still run one at a time. */
+  readonly mergeDelayMs?: number
+  /** When set, runGh rejects (gh is not installed or not signed in). */
+  readonly failGh?: string
+  /** What the fake gh prints (the issues JSON). */
+  readonly ghStdout?: string
   /** When set, the phone page's listen throws (the port is taken). */
   readonly failRemote?: boolean
   /** When set, createSession throws (an adviser cannot start: the failure must reach the banner). */
@@ -187,6 +202,14 @@ function setup(options: SetupOptions = {}) {
   const askedJarvis: string[] = []
   const worktreesCreated: { readonly repoId: string; readonly name: string }[] = []
   const mergedWorktrees: string[] = []
+  const removedWorktrees: string[] = []
+  const closedSessions: string[] = []
+  const removedSessions: string[] = []
+  const ghCalls: { readonly cwd: string; readonly args: readonly string[] }[] = []
+  const timers: { readonly callback: () => void; readonly ms: number }[] = []
+  const firedTimers = new Set<number>()
+  let activeMerges = 0
+  let peakMerges = 0
   const remoteListens: { readonly port: number; readonly host: string }[] = []
   const created: { readonly cwd: string; readonly name: string; readonly agent?: string; readonly officeRole?: string; readonly worktreeId?: string }[] = []
   const toolCalls: { readonly name: string; readonly args: Readonly<Record<string, unknown>> }[] = []
@@ -225,8 +248,11 @@ function setup(options: SetupOptions = {}) {
     newToken: () => 'token-1',
     newId: () => 'generated-id',
     now: () => 1_000,
-    // No timer ever fires: the snapshot throttle is not what these tests exercise.
-    setTimeout: () => 0 as unknown as ReturnType<typeof setTimeout>,
+    // Timers are only recorded: a test fires the one it means to exercise (the snapshot throttle never fires here).
+    setTimeout: (callback, ms) => {
+      timers.push({ callback, ms })
+      return timers.length as unknown as ReturnType<typeof setTimeout>
+    },
     clearTimeout: () => {},
     startServer: async (serverOptions) => {
       hostTools = serverOptions.tools
@@ -343,8 +369,36 @@ function setup(options: SetupOptions = {}) {
     },
     mergeWorktree: async (worktreeId) => {
       mergedWorktrees.push(worktreeId)
-      if (options.failMerge !== undefined) throw new Error(options.failMerge)
-      return options.mergeResult ?? { merged: true, message: `Merged ${worktreeId} into main.` }
+      activeMerges += 1
+      peakMerges = Math.max(peakMerges, activeMerges)
+      try {
+        if (options.mergeDelayMs !== undefined) {
+          await new Promise<void>((done) => setTimeout(done, options.mergeDelayMs))
+        }
+        if (options.failMerge !== undefined) throw new Error(options.failMerge)
+        return options.mergeResult ?? { merged: true, message: `Merged ${worktreeId} into main.` }
+      } finally {
+        activeMerges -= 1
+      }
+    },
+    removeWorktree: (id) => {
+      removedWorktrees.push(id)
+      // Code mode forgets the worktree and stops its sessions.
+      worktrees = worktrees.filter((candidate) => candidate.id !== id)
+      sessions = sessions.filter((candidate) => candidate.worktreeId !== id)
+    },
+    closeSession: (id) => {
+      closedSessions.push(id)
+      sessions = sessions.map((candidate) => (candidate.id === id ? { ...candidate, closedAt: 1_000 } : candidate))
+    },
+    removeSession: (id) => {
+      removedSessions.push(id)
+      sessions = sessions.filter((candidate) => candidate.id !== id)
+    },
+    runGh: async (cwd, args) => {
+      ghCalls.push({ cwd, args })
+      if (options.failGh !== undefined) throw new Error(options.failGh)
+      return options.ghStdout ?? '[]'
     },
     turnsOf: (id) => options.turns?.[id] ?? [],
     askJarvis: async (message) => {
@@ -375,12 +429,26 @@ function setup(options: SetupOptions = {}) {
     askedJarvis,
     worktreesCreated,
     mergedWorktrees,
+    removedWorktrees,
+    closedSessions,
+    removedSessions,
+    ghCalls,
     remoteListens,
     created,
     toolCalls,
     stopped: () => stopped,
     remoteStops: () => remoteStops,
     releaseWait: () => releaseWait?.(),
+    peakMerges: () => peakMerges,
+    /** Fires the recorded timers of one length (the 30 s budget check) once each and lets their async work finish. */
+    async fireTimers(ms: number): Promise<void> {
+      for (const [index, timer] of timers.entries()) {
+        if (timer.ms !== ms || firedTimers.has(index)) continue
+        firedTimers.add(index)
+        timer.callback()
+      }
+      await tick(10)
+    },
     /** One Office tool as the session that owns `role`/+`sessionId` would call it (through the host's own headers). */
     async callTool(
       role: string,
@@ -547,6 +615,10 @@ describe('createOfficeWiring', () => {
         addRepo: async (folder) => ({ id: 'r', name: 'r', path: folder }),
         createWorktree: async () => ({ worktreeId: 'w', path: 'C:\\w' }),
         mergeWorktree: async () => ({ merged: true, message: 'Merged.' }),
+        removeWorktree: () => {},
+        closeSession: () => {},
+        removeSession: () => {},
+        runGh: async () => '[]',
         turnsOf: () => [],
         askJarvis: async () => {},
         onError: (where, error) => errors.push(`${where}: ${String(error)}`),
@@ -598,7 +670,7 @@ describe('createOfficeWiring', () => {
         customRoles: [
           { id: 'custom-qa', title: 'QA', summary: '', systemPrompt: '', hubFolder: 'qa', mayAsk: ['techlead'] }
         ],
-        workflow: { intake: ['ba', 'sa', 'dba'], testBeforeDone: false, disabledRoles: ['sa'], routing: [], reviewer: '', approvePlan: false }
+        workflow: { intake: ['ba', 'sa', 'dba'], testBeforeDone: false, disabledRoles: ['sa'], routing: [], reviewer: '', approvePlan: false, reviewBeforeLand: false }
       })
     )
     await wiring.start()
@@ -675,7 +747,8 @@ describe('createOfficeWiring submitTask', () => {
           disabledRoles: [],
           routing: [{ role: 'dba', keywords: ['sql'] }],
           reviewer: 'sa',
-          approvePlan: false
+          approvePlan: false,
+          reviewBeforeLand: false
         },
         templates: { ba: { title: 'Product Owner' } }
       })
@@ -722,7 +795,8 @@ describe('createOfficeWiring submitTask', () => {
           disabledRoles: ['tester'],
           routing: [],
           reviewer: '',
-          approvePlan: false
+          approvePlan: false,
+          reviewBeforeLand: false
         }
       })
     )
@@ -1298,7 +1372,7 @@ describe('createOfficeWiring knowledge', () => {
     files.set(
       CONFIG_PATH,
       settingsText({
-        workflow: { intake: [], testBeforeDone: false, disabledRoles: ['sa'], routing: [], reviewer: '', approvePlan: false }
+        workflow: { intake: [], testBeforeDone: false, disabledRoles: ['sa'], routing: [], reviewer: '', approvePlan: false, reviewBeforeLand: false }
       })
     )
     await wiring.start()
@@ -1872,5 +1946,829 @@ describe('createOfficeWiring phone answers', () => {
     expect(snapshot.remote.error).toContain('47821')
     expect(snapshot.errors[0]).toMatchObject({ where: 'Phone answers' })
     expect(snapshot.errors[0]?.message).toContain('EADDRINUSE')
+  })
+})
+
+describe('createOfficeWiring D105 restart recovery', () => {
+  const idle = session({ id: 'dev-idle', name: 'Idle', officeRole: 'developer' })
+  const working = session({ id: 'dev-working', name: 'Working', officeRole: 'developer' })
+  const STEP = (sessionId: string) => ({
+    sessionId,
+    label: 'Assignment',
+    prompt: 'Build it.',
+    at: 5
+  })
+
+  it('pauses the work nobody is doing, leaves a running turn alone and skips a task with no step', async () => {
+    const { wiring, files } = setup({
+      sessions: [idle, working],
+      runtimes: { 'dev-working': { ...runtime('dev-working'), activity: 'working' } }
+    })
+    writeTasks(files, [
+      storedTask({ id: 'idle', title: 'Idle task', status: 'in-progress', developerSession: 'dev-idle', lastStep: STEP('dev-idle') }),
+      storedTask({ id: 'running', title: 'Running task', status: 'assigned', developerSession: 'dev-working', lastStep: STEP('dev-working') }),
+      storedTask({ id: 'gone', title: 'Gone', status: 'review', developerSession: 'dev-left', lastStep: STEP('dev-left') }),
+      storedTask({ id: 'no-step', title: 'No step', status: 'planning' }),
+      storedTask({ id: 'done', title: 'Done', status: 'done', developerSession: 'dev-idle', lastStep: STEP('dev-idle') })
+    ])
+    await wiring.start()
+
+    const byId = new Map(readTasks(files).map((task) => [task.id, task]))
+    // Its session is idle: the turn is not running any more.
+    expect(byId.get('idle')?.paused).toEqual({ reason: 'restart', at: 1_000 })
+    expect(byId.get('idle')?.notes).toContain('Paused: the app restarted')
+    // Still working, so nothing was lost.
+    expect(byId.get('running')?.paused).toBeUndefined()
+    // A session the store no longer knows is gone, not working.
+    expect(byId.get('gone')?.paused).toEqual({ reason: 'restart', at: 1_000 })
+    expect(byId.get('no-step')?.paused).toBeUndefined()
+    expect(byId.get('done')?.paused).toBeUndefined()
+  })
+
+  it('pauses once per app run, not on a second start', async () => {
+    const { wiring, files } = setup({ sessions: [idle] })
+    writeTasks(files, [
+      storedTask({ id: 't-1', title: 'Idle task', status: 'in-progress', developerSession: 'dev-idle', lastStep: STEP('dev-idle') })
+    ])
+    await wiring.start()
+    await wiring.start()
+    const task = readTasks(files)[0]
+    expect(task?.notes.filter((note) => note === 'Paused: the app restarted')).toHaveLength(1)
+  })
+})
+
+describe('createOfficeWiring D105 continue and budget', () => {
+  const developer = session({ id: 'dev-1', name: 'Ada', officeRole: 'developer' })
+  const STEP = { sessionId: 'dev-1', label: 'Assignment to Ada', prompt: 'Build the theme switch.', at: 5 }
+
+  it('continues a paused task: the pause is cleared and the last step resent', async () => {
+    const { wiring, files, toolCalls, revived } = setup({ sessions: [developer] })
+    writeTasks(files, [
+      storedTask({
+        id: 't-1',
+        title: 'Dark mode',
+        status: 'in-progress',
+        developerSession: 'dev-1',
+        lastStep: STEP,
+        paused: { reason: 'restart', at: 3 }
+      })
+    ])
+    await wiring.start()
+
+    await invoke(IPC.officeTaskAction, 't-1', 'continue')
+
+    const task = readTasks(files)[0]
+    expect(task?.paused).toBeUndefined()
+    expect(task?.notes).toContain('Continued by the user')
+    expect(revived).toContain('dev-1')
+    const sent = toolCalls.filter((call) => call.name === 'send_prompt')
+    expect(sent).toHaveLength(1)
+    expect(String(sent[0]?.args.text)).toBe('[Office] Retry of the last step: Build the theme switch.')
+    expect(task?.lastStep).toEqual(STEP)
+  })
+
+  it('raises a budget-paused task cap to its spend plus one more per-task budget', async () => {
+    const { wiring, files } = setup({
+      sessions: [developer],
+      turns: { 'dev-1': [turn('dev-1', 5, 0.15)] }
+    })
+    files.set(CONFIG_PATH, settingsText({ budget: { perTaskUsd: 0.1, perDayUsd: 0 } }))
+    writeTasks(files, [
+      storedTask({
+        id: 't-1',
+        title: 'Dark mode',
+        status: 'in-progress',
+        developerSession: 'dev-1',
+        lastStep: STEP,
+        paused: { reason: 'budget', at: 3 }
+      })
+    ])
+    await wiring.start()
+
+    await invoke(IPC.officeTaskAction, 't-1', 'continue')
+
+    const task = readTasks(files)[0]
+    expect(task?.paused).toBeUndefined()
+    // 0.15 spent + 0.10 of new room.
+    expect(task?.budgetUsd).toBeCloseTo(0.25)
+  })
+
+  it('refuses to continue a task that is not paused', async () => {
+    const { wiring, files } = setup({ sessions: [developer] })
+    writeTasks(files, [
+      storedTask({ id: 't-1', title: 'Live', status: 'in-progress' }),
+      storedTask({ id: 't-2', title: 'Paused, no step', status: 'in-progress', paused: { reason: 'restart', at: 2 } })
+    ])
+    await wiring.start()
+
+    await expect(invoke(IPC.officeTaskAction, 't-1', 'continue')).rejects.toThrow('Task t-1 is not paused.')
+    // A pause with nothing to resend is not cleared: the task must not look active again.
+    await expect(invoke(IPC.officeTaskAction, 't-2', 'continue')).rejects.toThrow('Nothing to resume yet for this task.')
+    expect(readTasks(files).find((task) => task.id === 't-2')?.paused).toEqual({ reason: 'restart', at: 2 })
+  })
+
+  it('pauses the task and its active sub-tasks at the task cap, stops the developers and announces it', async () => {
+    const second = session({ id: 'dev-2', name: 'Grace', officeRole: 'developer' })
+    const { wiring, files, notices, sounds, toolCalls, fireTimers } = setup({
+      sessions: [developer, second],
+      turns: { 'dev-1': [turn('dev-1', 5, 0.15)] }
+    })
+    files.set(CONFIG_PATH, settingsText({ budget: { perTaskUsd: 0.1, perDayUsd: 0 } }))
+    writeTasks(files, [
+      storedTask({ id: 't-1', title: 'Dark mode', status: 'in-progress', developerSession: 'dev-1' }),
+      storedTask({ id: 'c-1', title: 'Theme switch', status: 'assigned', parentId: 't-1', developerSession: 'dev-2' }),
+      storedTask({ id: 'c-done', title: 'Finished part', status: 'done', parentId: 't-1' })
+    ])
+    await wiring.start()
+
+    await fireTimers(30_000)
+
+    const byId = new Map(readTasks(files).map((task) => [task.id, task]))
+    expect(byId.get('t-1')?.paused).toEqual({ reason: 'budget', at: 1_000 })
+    expect(byId.get('c-1')?.paused).toEqual({ reason: 'budget', at: 1_000 })
+    expect(byId.get('c-done')?.paused).toBeUndefined()
+    // Esc stops each developer whose task the budget stopped.
+    expect(toolCalls.filter((call) => call.name === 'press_keys').map((call) => call.args.session)).toEqual([
+      'dev-1',
+      'dev-2'
+    ])
+    expect(notices).toContainEqual({
+      title: 'Office: budget reached',
+      body: 'Dark mode — $0.15 / $0.10'
+    })
+    expect(sounds).toEqual(['office-question'])
+
+    // A second check never pauses the same task again.
+    await fireTimers(30_000)
+    expect(readTasks(files).find((task) => task.id === 't-1')?.notes.filter((note) => note === 'Paused: the budget was reached')).toHaveLength(1)
+  })
+
+  it('continues past a day cap for the rest of the local day', async () => {
+    const { wiring, files, fireTimers } = setup({
+      sessions: [developer],
+      runtimes: { 'dev-1': { ...runtime('dev-1'), activity: 'working' } },
+      turns: { 'dev-1': [turn('dev-1', 5, 0.2)] }
+    })
+    files.set(CONFIG_PATH, settingsText({ budget: { perTaskUsd: 0, perDayUsd: 0.1 } }))
+    writeTasks(files, [
+      storedTask({ id: 't-1', title: 'Dark mode', status: 'in-progress', developerSession: 'dev-1', lastStep: STEP })
+    ])
+    await wiring.start()
+
+    await fireTimers(30_000)
+    expect(readTasks(files)[0]?.paused).toEqual({ reason: 'budget', at: 1_000 })
+
+    await invoke(IPC.officeTaskAction, 't-1', 'continue')
+    expect(readTasks(files)[0]?.paused).toBeUndefined()
+
+    // The day is still over its cap, but the person allowed it: today is not paused again.
+    await fireTimers(30_000)
+    expect(readTasks(files)[0]?.paused).toBeUndefined()
+  })
+})
+
+describe('createOfficeWiring D105 quota', () => {
+  const techLead = session({ id: 'tl-1', name: 'Tech Lead', officeRole: 'techlead' })
+  const developer = session({ id: 'dev-1', name: 'Ada', officeRole: 'developer' })
+  const architect = session({ id: 'sa-1', name: 'Architect', officeRole: 'sa' })
+  const STEP = { sessionId: 'dev-1', label: 'Assignment to Ada', prompt: 'Build it.', at: 5 }
+
+  it("pauses the developer's task when Claude's usage limit cuts the turn", async () => {
+    const { wiring, files } = setup({ sessions: [developer] })
+    writeTasks(files, [
+      storedTask({ id: 't-1', title: 'Dark mode', status: 'in-progress', developerSession: 'dev-1' })
+    ])
+    await wiring.start()
+
+    wiring.onUsageLimit('dev-1')
+    await tick(10)
+
+    const task = readTasks(files)[0]
+    expect(task?.paused).toEqual({ reason: 'quota', at: 1_000 })
+    expect(task?.notes).toContain("Paused: Claude's usage limit")
+  })
+
+  it('continues the quota-paused tasks in order when the window resets', async () => {
+    const { wiring, files, revived, toolCalls } = setup({ sessions: [developer] })
+    writeTasks(files, [
+      storedTask({ id: 't-1', title: 'One', status: 'in-progress', developerSession: 'dev-1', lastStep: STEP, paused: { reason: 'quota', at: 2 } }),
+      storedTask({ id: 't-2', title: 'Two', status: 'review', developerSession: 'dev-1', lastStep: STEP, paused: { reason: 'budget', at: 3 } })
+    ])
+    await wiring.start()
+
+    wiring.onQuotaReset()
+    await tick(20)
+
+    const byId = new Map(readTasks(files).map((task) => [task.id, task]))
+    expect(byId.get('t-1')?.paused).toBeUndefined()
+    // Only the quota pause is the window reset's to continue.
+    expect(byId.get('t-2')?.paused).toEqual({ reason: 'budget', at: 3 })
+    expect(revived).toEqual(['dev-1'])
+    expect(toolCalls.filter((call) => call.name === 'send_prompt')).toHaveLength(1)
+  })
+
+  it('says the adviser hit the usage limit when its ask would otherwise look slow', async () => {
+    const { wiring, callTool, releaseWait } = setup({
+      sessions: [techLead, architect],
+      holdFirstWait: true,
+      waitResult: '"Architect" is still working after 300 s. Call wait_for_session again to keep waiting.'
+    })
+    await wiring.start()
+
+    const ask = callTool('techlead', 'tl-1', 'office_ask', { role: 'sa', question: 'Which stack?' })
+    await tick()
+    wiring.onUsageLimit('sa-1')
+    releaseWait()
+
+    await expect(ask).rejects.toThrow("the adviser hit Claude's usage limit")
+  })
+})
+
+describe('createOfficeWiring D105 cleanup', () => {
+  const developer = session({ id: 'dev-1', name: 'Ada', officeRole: 'developer', worktreeId: 'wt-1' })
+  const plain = session({ id: 'dev-2', name: 'Grace', officeRole: 'developer' })
+
+  function landedDone(id: string): Record<string, unknown> {
+    return storedTask({
+      id,
+      title: 'Done work',
+      status: 'done',
+      developerSession: 'dev-1',
+      landed: { at: 5, message: 'Merged into main.' }
+    })
+  }
+
+  it('closes a clean developer, forgets its worktree and removes its override', async () => {
+    const { wiring, files, removedWorktrees, closedSessions } = setup({
+      sessions: [developer],
+      worktrees: [worktree('wt-1', 'r1', 'C:\\wt\\one')]
+    })
+    files.set(CONFIG_PATH, settingsText({ cleanupDevelopers: false }))
+    files.set(DEVELOPERS_PATH, JSON.stringify({ version: 1, developers: { 'dev-1': { model: 'opus', extraInstructions: '' } } }))
+    writeTasks(files, [landedDone('t-1')])
+    await wiring.start()
+
+    await invoke(IPC.officeCleanupDeveloper, 'dev-1')
+
+    expect(removedWorktrees).toEqual(['wt-1'])
+    expect(closedSessions).toEqual([])
+    expect(JSON.parse(files.get(DEVELOPERS_PATH) ?? '{}')).toEqual({ version: 1, developers: {} })
+  })
+
+  it('removes the session of a developer without a worktree (its card goes away)', async () => {
+    const { wiring, files, removedWorktrees, closedSessions, removedSessions } = setup({ sessions: [plain] })
+    files.set(CONFIG_PATH, settingsText({ cleanupDevelopers: false }))
+    writeTasks(files, [storedTask({ id: 't-1', title: 'Done', status: 'done', developerSession: 'dev-2' })])
+    await wiring.start()
+
+    await invoke(IPC.officeCleanupDeveloper, 'dev-2')
+
+    expect(removedSessions).toEqual(['dev-2'])
+    expect(closedSessions).toEqual([])
+    expect(removedWorktrees).toEqual([])
+  })
+
+  it('refuses a developer that still has work', async () => {
+    const { wiring, files, removedWorktrees } = setup({
+      sessions: [developer],
+      worktrees: [worktree('wt-1', 'r1', 'C:\\wt\\one')]
+    })
+    files.set(CONFIG_PATH, settingsText({ cleanupDevelopers: false }))
+    writeTasks(files, [storedTask({ id: 't-1', title: 'Live', status: 'in-progress', developerSession: 'dev-1' })])
+    await wiring.start()
+
+    await expect(invoke(IPC.officeCleanupDeveloper, 'dev-1')).rejects.toThrow(
+      'This developer still has work: finish or cancel its tasks, and merge its done work first.'
+    )
+    expect(removedWorktrees).toEqual([])
+  })
+
+  it('cleans a developer up by itself when a change leaves it with nothing to do', async () => {
+    const { wiring, files, removedWorktrees } = setup({
+      sessions: [developer],
+      worktrees: [worktree('wt-1', 'r1', 'C:\\wt\\one')]
+    })
+    files.set(CONFIG_PATH, settingsText({ cleanupDevelopers: true }))
+    writeTasks(files, [storedTask({ id: 't-1', title: 'Live', status: 'in-progress', developerSession: 'dev-1' })])
+    await wiring.start()
+    expect(removedWorktrees).toEqual([])
+
+    await invoke(IPC.officeTaskAction, 't-1', 'cancel')
+    await tick(20)
+
+    expect(removedWorktrees).toEqual(['wt-1'])
+  })
+
+  it('shows the cleanable flag on the developer card', async () => {
+    const { wiring, files } = setup({ sessions: [developer], worktrees: [worktree('wt-1', 'r1', 'C:\\wt\\one')] })
+    files.set(CONFIG_PATH, settingsText({ cleanupDevelopers: false }))
+    writeTasks(files, [landedDone('t-1')])
+    await wiring.start()
+
+    const snapshot = await wiring.snapshot()
+    expect(snapshot.developers[0]?.cleanable).toBe(true)
+  })
+})
+
+describe('createOfficeWiring D105 fresh adviser', () => {
+  const architect = session({ id: 'sa-1', name: 'Architect', officeRole: 'sa' })
+
+  it('forgets the adviser session and starts a new one from the same hub', async () => {
+    const { wiring, files, removedSessions, created } = setup({ sessions: [architect] })
+    await wiring.start()
+
+    await invoke(IPC.officeFreshAdvisor, 'sa')
+
+    expect(removedSessions).toEqual(['sa-1'])
+    expect(created.at(-1)).toMatchObject({ officeRole: 'sa', name: 'Solution Architect' })
+    const snapshot = await wiring.snapshot()
+    expect(snapshot.advisors.find((advisor) => advisor.role === 'sa')?.session?.sessionId).toBe('created-1')
+    // The knowledge hub and the project memory are not touched.
+    expect(files.has(join(USER_DATA, 'office', 'hubs', 'sa', 'project-memory.md'))).toBe(false)
+  })
+
+  it('refuses a role that is not an active adviser', async () => {
+    const { wiring, files } = setup({ sessions: [architect] })
+    files.set(
+      CONFIG_PATH,
+      settingsText({ workflow: { ...defaultOfficeSettingsFile().workflow, disabledRoles: ['sa'] } })
+    )
+    await wiring.start()
+
+    await expect(invoke(IPC.officeFreshAdvisor, 'sa')).rejects.toThrow('That role is not an active adviser.')
+    await expect(invoke(IPC.officeFreshAdvisor, 'developer')).rejects.toThrow('That role is not an active adviser.')
+  })
+
+  it('reports a new session that could not start in the banner', async () => {
+    const { wiring, errors } = setup({ sessions: [architect], failCreateSession: 'claude is missing' })
+    await wiring.start()
+
+    await expect(invoke(IPC.officeFreshAdvisor, 'sa')).rejects.toThrow('claude is missing')
+    expect(errors.join('\n')).toMatch(/Fresh adviser/)
+  })
+})
+
+describe('createOfficeWiring D105 parallel developers', () => {
+  const techLead = session({ id: 'tl-1', name: 'Tech Lead', officeRole: 'techlead' })
+  const first = session({ id: 'dev-1', name: 'Ada', officeRole: 'developer', worktreeId: 'wt-1' })
+  const second = session({ id: 'dev-2', name: 'Grace', officeRole: 'developer', worktreeId: 'wt-2' })
+
+  function harness() {
+    return setup({
+      sessions: [techLead, first, second],
+      worktrees: [worktree('wt-1', 'r1', 'C:\\wt\\one'), worktree('wt-2', 'r1', 'C:\\wt\\two')],
+      mergeDelayMs: 5
+    })
+  }
+
+  it('lands two tasks of one repo one at a time', async () => {
+    const { wiring, files, peakMerges, mergedWorktrees } = harness()
+    writeTasks(files, [
+      storedTask({ id: 't-1', title: 'One', status: 'review', developerSession: 'dev-1', repoId: 'r1' }),
+      storedTask({ id: 't-2', title: 'Two', status: 'review', developerSession: 'dev-2', repoId: 'r1' })
+    ])
+    await wiring.start()
+
+    await Promise.all([
+      invoke(IPC.officeTaskAction, 't-1', 'land'),
+      invoke(IPC.officeTaskAction, 't-2', 'land')
+    ])
+
+    expect(mergedWorktrees).toHaveLength(2)
+    expect(peakMerges()).toBe(1)
+  })
+
+  it("marks the other open tests of the repo stale after a merge", async () => {
+    const { wiring, files } = harness()
+    writeTasks(files, [
+      storedTask({ id: 't-1', title: 'One', status: 'review', developerSession: 'dev-1', repoId: 'r1' }),
+      storedTask({
+        id: 't-2',
+        title: 'Two',
+        status: 'review',
+        repoId: 'r1',
+        test: { verdict: 'pass', summary: 'All green.', at: 4 }
+      }),
+      storedTask({ id: 'other-repo', title: 'Other', status: 'review', repoId: 'r2', test: { verdict: 'pass', summary: 'Green.', at: 4 } })
+    ])
+    await wiring.start()
+
+    await invoke(IPC.officeTaskAction, 't-1', 'land')
+
+    const byId = new Map(readTasks(files).map((task) => [task.id, task]))
+    expect(byId.get('t-2')?.testStale).toBe(true)
+    expect(byId.get('t-2')?.notes).toContain('Test again: another branch was merged into the base')
+    expect(byId.get('other-repo')?.testStale).toBeUndefined()
+    expect(byId.get('t-1')?.landed).toBeDefined()
+  })
+})
+
+describe('createOfficeWiring D105 review before merge', () => {
+  const techLead = session({ id: 'tl-1', name: 'Tech Lead', officeRole: 'techlead' })
+  const developer = session({ id: 'dev-1', name: 'Ada', officeRole: 'developer', worktreeId: 'wt-1' })
+
+  function reviewHarness() {
+    const harness = setup({ sessions: [techLead, developer], worktrees: [worktree('wt-1', 'r1', 'C:\\wt\\one')] })
+    harness.files.set(
+      CONFIG_PATH,
+      settingsText({ workflow: { ...defaultOfficeSettingsFile().workflow, reviewBeforeLand: true } })
+    )
+    writeTasks(harness.files, [storedTask({ id: 't-1', title: 'Dark mode', status: 'review', developerSession: 'dev-1' })])
+    return harness
+  }
+
+  it('refuses a merge until the person marked the changes reviewed', async () => {
+    const { wiring, mergedWorktrees } = reviewHarness()
+    await wiring.start()
+
+    await expect(invoke(IPC.officeTaskAction, 't-1', 'land')).rejects.toThrow(
+      'Mark the changes reviewed before merging.'
+    )
+    expect(mergedWorktrees).toEqual([])
+  })
+
+  it('records the review and then lands', async () => {
+    const { wiring, files, mergedWorktrees } = reviewHarness()
+    await wiring.start()
+
+    await invoke(IPC.officeTaskAction, 't-1', 'mark-reviewed')
+    const reviewed = readTasks(files)[0]
+    expect(reviewed?.reviewed).toEqual({ at: 1_000 })
+    expect(reviewed?.notes).toContain('Changes reviewed by the user')
+
+    await invoke(IPC.officeTaskAction, 't-1', 'land')
+    expect(mergedWorktrees).toEqual(['wt-1'])
+  })
+
+  it('refuses to mark a task without a developer worktree reviewed', async () => {
+    const { wiring, files } = setup({ sessions: [techLead] })
+    writeTasks(files, [storedTask({ id: 't-1', title: 'No developer', status: 'review' })])
+    await wiring.start()
+
+    await expect(invoke(IPC.officeTaskAction, 't-1', 'mark-reviewed')).rejects.toThrow(
+      'This task has no developer worktree to review.'
+    )
+  })
+})
+
+describe('createOfficeWiring D105 backlog', () => {
+  const techLead = session({ id: 'tl-1', name: 'Tech Lead', officeRole: 'techlead' })
+
+  it('saves a backlog task without sending anything', async () => {
+    const { wiring, files, toolCalls, created } = setup()
+    await wiring.start()
+
+    await invoke(IPC.officeSubmitTask, 'Later idea', 'Try it next week.', null, { backlog: true, priority: 2 })
+
+    const [task] = readTasks(files)
+    expect(task?.status).toBe('backlog')
+    expect(task?.origin).toBe('user')
+    expect(task?.priority).toBe(2)
+    expect(task?.events?.map((event) => event.text)).toEqual(['Added to the backlog'])
+    // Not even the team is started for a task nobody works on yet.
+    expect(toolCalls).toEqual([])
+    expect(created).toEqual([])
+  })
+
+  it('starts a backlog task: planning, then the brief to the Tech Lead', async () => {
+    const { wiring, files, toolCalls } = setup({ sessions: [techLead] })
+    writeTasks(files, [storedTask({ id: 't-1', title: 'Later idea', status: 'backlog' })])
+    await wiring.start()
+
+    await invoke(IPC.officeTaskAction, 't-1', 'start')
+
+    const task = readTasks(files)[0]
+    expect(task?.status).toBe('planning')
+    expect(task?.notes).toContain('Started by the user')
+    expect(task?.notes).toContain('Sent to the Tech Lead')
+    const sent = toolCalls.filter((call) => call.name === 'send_prompt')
+    expect(sent).toHaveLength(1)
+    expect(sent[0]?.args.session).toBe('tl-1')
+    expect(String(sent[0]?.args.text)).toContain('[Office] New task from the user (id t-1): Later idea')
+  })
+
+  it('refuses start on a task that is not in the backlog, and bad submit options', async () => {
+    const { wiring, files } = setup({ sessions: [techLead] })
+    writeTasks(files, [storedTask({ id: 't-1', title: 'Live', status: 'in-progress' })])
+    await wiring.start()
+
+    await expect(invoke(IPC.officeTaskAction, 't-1', 'start')).rejects.toThrow('only a backlog task can be started')
+    await expect(invoke(IPC.officeSubmitTask, 'T', 'D', null, { priority: 4 })).rejects.toThrow(/priority/)
+    await expect(invoke(IPC.officeSubmitTask, 'T', 'D', null, { backlog: 'yes' })).rejects.toThrow(/backlog option/)
+    await expect(invoke(IPC.officeSubmitTask, 'T', 'D', null, 'later')).rejects.toThrow(/object/)
+  })
+
+  it('sets a task priority and refuses a value outside 0..3', async () => {
+    const { wiring, files } = setup()
+    writeTasks(files, [storedTask({ id: 't-1', title: 'Prioritise me', status: 'planning' })])
+    await wiring.start()
+
+    await invoke(IPC.officeSetTaskPriority, 't-1', 3)
+    expect(readTasks(files)[0]?.priority).toBe(3)
+    await expect(invoke(IPC.officeSetTaskPriority, 't-1', 4)).rejects.toThrow('A task priority must be 0, 1, 2 or 3.')
+  })
+})
+
+describe('createOfficeWiring D105 templates', () => {
+  const TEMPLATES_PATH = join(USER_DATA, 'office', 'templates.json')
+
+  it('saves a task as a template and serves it in the snapshot', async () => {
+    const { wiring, files } = setup({ repos: [repo('r1', 'shop', 'C:\\src\\shop')] })
+    writeTasks(files, [
+      storedTask({ id: 't-1', title: 'Dark mode', description: 'Follow the system theme.', status: 'planning', repoId: 'r1', priority: 2 })
+    ])
+    await wiring.start()
+
+    const snapshot = (await invoke(IPC.officeSaveTemplate, 't-1')) as OfficeSnapshot
+
+    expect(JSON.parse(files.get(TEMPLATES_PATH) ?? '{}')).toEqual({
+      version: 1,
+      templates: [
+        { id: 'generated-id', title: 'Dark mode', description: 'Follow the system theme.', repoId: 'r1', priority: 2 }
+      ]
+    })
+    expect(snapshot.templates).toEqual([
+      { id: 'generated-id', title: 'Dark mode', description: 'Follow the system theme.', repoId: 'r1', priority: 2 }
+    ])
+  })
+
+  it('deletes a template and ignores an unknown id', async () => {
+    const { wiring, files } = setup()
+    const templates = [
+      { id: 'keep', title: 'Keep', description: '' },
+      { id: 'drop', title: 'Drop', description: '' }
+    ]
+    files.set(TEMPLATES_PATH, JSON.stringify({ version: 1, templates }))
+    await wiring.start()
+
+    const snapshot = (await invoke(IPC.officeDeleteTemplate, 'drop')) as OfficeSnapshot
+    expect(snapshot.templates).toEqual([{ id: 'keep', title: 'Keep', description: '' }])
+    await expect(invoke(IPC.officeDeleteTemplate, 'nope')).resolves.toBeDefined()
+  })
+
+  it('drops a broken stored template instead of failing the snapshot', async () => {
+    const { wiring, files } = setup()
+    files.set(
+      TEMPLATES_PATH,
+      JSON.stringify({ version: 1, templates: [{ id: 'ok', title: 'Good', description: '' }, { id: '', title: 'Bad' }] })
+    )
+    await wiring.start()
+
+    const snapshot = await wiring.snapshot()
+    expect(snapshot.templates).toEqual([{ id: 'ok', title: 'Good', description: '' }])
+  })
+})
+
+describe('createOfficeWiring D105 release notes', () => {
+  const REPORT = ['# Report', '', '## Summary', 'Added the dark theme.', '', '## What changed', '- The toggle.'].join('\n')
+
+  function localDate(at: number): string {
+    const date = new Date(at)
+    const pad = (value: number): string => String(value).padStart(2, '0')
+    return `${String(date.getFullYear())}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+  }
+
+  it('builds the notes from the done reports, saves them and does not mark the inbox read', async () => {
+    const { wiring, files } = setup({ repos: [repo('r1', 'shop', 'C:\\src\\shop')] })
+    files.set(CONFIG_PATH, settingsText({ repoIds: ['r1'] }))
+    writeTasks(files, [
+      storedTask({
+        id: 't-1',
+        title: 'Dark mode',
+        status: 'done',
+        repoId: 'r1',
+        report: { summary: 'Added the dark theme.', at: 5, read: false }
+      }),
+      storedTask({
+        id: 'later',
+        title: 'Not yet',
+        status: 'done',
+        report: { summary: 'Future.', at: 9, read: false }
+      })
+    ])
+    // The second report is after "now" (1_000), so the range leaves it out.
+    const tasks = readTasks(files)
+    files.set(TASKS_PATH, JSON.stringify({ version: 1, tasks: [{ ...tasks[0] }, { ...tasks[1], updatedAt: 2_000 }] }))
+    files.set(join(REPORTS_DIR, 't-1.md'), `${REPORT}\n`)
+    await wiring.start()
+
+    const notes = (await invoke(IPC.officeReleaseNotes, 7)) as {
+      markdown: string
+      path: string
+      taskCount: number
+    }
+
+    expect(notes.taskCount).toBe(1)
+    expect(notes.markdown).toContain('# Release notes')
+    expect(notes.markdown).toContain('## shop')
+    expect(notes.markdown).toContain('### Dark mode')
+    expect(notes.markdown).toContain('Added the dark theme.')
+    expect(notes.path).toBe(join(USER_DATA, 'office', 'release-notes', `${localDate(1_000)}-7d.md`))
+    expect(files.get(notes.path)).toBe(notes.markdown)
+    // Building the notes reads the report file directly: the inbox dot is still there.
+    expect(readTasks(files).find((task) => task.id === 't-1')?.report?.read).toBe(false)
+  })
+
+  it('refuses a range that is not 1..365 whole days', async () => {
+    const { wiring } = setup()
+    await wiring.start()
+    await expect(invoke(IPC.officeReleaseNotes, 0)).rejects.toThrow(/1 to 365/)
+    await expect(invoke(IPC.officeReleaseNotes, 2.5)).rejects.toThrow(/1 to 365/)
+  })
+})
+
+describe('createOfficeWiring D105 GitHub issues', () => {
+  const ISSUES = JSON.stringify([
+    { number: 1, title: 'Crash on start', body: 'It crashes.', url: 'https://github.com/o/r/issues/1', labels: [{ name: 'bug' }] },
+    { number: 2, title: 'Slow board', body: '', url: 'https://github.com/o/r/issues/2', labels: [] }
+  ])
+
+  function issueHarness(options: { readonly failGh?: string; readonly ghStdout?: string } = {}) {
+    const harness = setup({
+      repos: [repo('r1', 'shop', 'C:\\src\\shop'), repo('r2', 'blog', 'C:\\src\\blog')],
+      ghStdout: options.ghStdout ?? ISSUES,
+      ...(options.failGh !== undefined ? { failGh: options.failGh } : {})
+    })
+    harness.files.set(CONFIG_PATH, settingsText({ repoIds: ['r1'] }))
+    return harness
+  }
+
+  it('makes backlog tasks from the issues and never duplicates them on a re-import', async () => {
+    const { wiring, files, ghCalls } = issueHarness()
+    await wiring.start()
+
+    await invoke(IPC.officeImportIssues, 'r1')
+    const first = readTasks(files)
+    expect(first).toHaveLength(2)
+    expect(first[0]).toMatchObject({
+      title: 'Crash on start',
+      status: 'backlog',
+      origin: 'user',
+      repoId: 'r1',
+      issue: { number: 1, url: 'https://github.com/o/r/issues/1' }
+    })
+    expect(first[0]?.description).toContain('GitHub issue #1: https://github.com/o/r/issues/1')
+    expect(first[0]?.description).toContain('Labels: bug')
+    expect(ghCalls[0]?.cwd).toBe('C:\\src\\shop')
+
+    await invoke(IPC.officeImportIssues, 'r1')
+    expect(readTasks(files)).toHaveLength(2)
+  })
+
+  it('updates a backlog task whose issue changed, but never a task someone works on', async () => {
+    const first = issueHarness()
+    await first.wiring.start()
+    await invoke(IPC.officeImportIssues, 'r1')
+
+    // A second office over the same files, with the issue's title changed.
+    const changed = issueHarness({
+      ghStdout: JSON.stringify([
+        { number: 1, title: 'Crash on start (fixed once)', body: 'It crashes.', url: 'https://github.com/o/r/issues/1', labels: [] }
+      ])
+    })
+    for (const [path, text] of first.files) changed.files.set(path, text)
+    await changed.wiring.start()
+    await invoke(IPC.officeImportIssues, 'r1')
+
+    const updated = readTasks(changed.files).find((task) => task.issue?.number === 1)
+    expect(updated?.title).toBe('Crash on start (fixed once)')
+  })
+
+  it('says gh is not set up when it cannot run, and refuses a repo outside the office', async () => {
+    const { wiring } = issueHarness({ failGh: 'gh: command not found' })
+    await wiring.start()
+
+    await expect(invoke(IPC.officeImportIssues, 'r1')).rejects.toThrow('GitHub CLI is not set up')
+    await expect(invoke(IPC.officeImportIssues, 'r2')).rejects.toThrow('That repository is not one of the office repos.')
+  })
+})
+
+describe('createOfficeWiring D105 Jarvis API', () => {
+  const techLead = session({ id: 'tl-1', name: 'Tech Lead', officeRole: 'techlead' })
+
+  it('submits a task with a repo named case-insensitively', async () => {
+    const { wiring, files } = setup({ sessions: [techLead], repos: [repo('r1', 'Shop', 'C:\\src\\shop')] })
+    files.set(CONFIG_PATH, settingsText({ repoIds: ['r1'] }))
+    await wiring.start()
+
+    const text = await wiring.jarvis.submitTask({ title: 'Dark mode', description: 'Theme.', repo: 'shop' })
+
+    expect(text).toMatch(/^Task .+ was sent to the Tech Lead\.$/)
+    expect(readTasks(files)[0]?.repoId).toBe('r1')
+  })
+
+  it('saves a Jarvis task in the backlog when asked, and refuses an unknown repo', async () => {
+    const { wiring, files, toolCalls } = setup({ repos: [repo('r1', 'shop', 'C:\\src\\shop')] })
+    files.set(CONFIG_PATH, settingsText({ repoIds: ['r1'] }))
+    await wiring.start()
+
+    const text = await wiring.jarvis.submitTask({ title: 'Later', description: 'Someday.', backlog: true })
+    expect(text).toContain('is in the backlog')
+    expect(readTasks(files)[0]?.status).toBe('backlog')
+    expect(toolCalls).toEqual([])
+
+    await expect(wiring.jarvis.submitTask({ title: 'X', description: 'Y', repo: 'nope' })).rejects.toThrow(
+      'That repository is not one of the office repos.'
+    )
+  })
+
+  it('lists the tasks one line each, with the pause, priority and cost badges', async () => {
+    const { wiring, files } = setup({
+      sessions: [session({ id: 'dev-1', name: 'Ada', officeRole: 'developer' })],
+      turns: { 'dev-1': [turn('dev-1', 5, 0.5)] }
+    })
+    writeTasks(files, [
+      storedTask({
+        id: 't-1',
+        title: 'Dark mode',
+        status: 'in-progress',
+        developerSession: 'dev-1',
+        updatedAt: 10,
+        paused: { reason: 'restart', at: 3 },
+        priority: 2
+      }),
+      storedTask({ id: 't-2', title: 'Backlog idea', status: 'backlog', updatedAt: 5 }),
+      storedTask({ id: 't-3', title: 'Closed', status: 'done', updatedAt: 1 })
+    ])
+    await wiring.start()
+
+    const open = await wiring.jarvis.listTasks(false)
+    expect(open).toContain('t-1 [in-progress] Dark mode — paused: restart, priority 2, $0.50')
+    expect(open).toContain('t-2 [backlog] Backlog idea — backlog')
+    expect(open).not.toContain('t-3')
+
+    const all = await wiring.jarvis.listTasks(true)
+    expect(all).toContain('t-3 [done] Closed')
+  })
+
+  it('runs an action on a task named by its exact title and refuses an ambiguous title', async () => {
+    const { wiring, files, toolCalls } = setup({ sessions: [techLead] })
+    writeTasks(files, [
+      storedTask({ id: 't-1', title: 'Dark mode', status: 'planning', updatedAt: 10 }),
+      storedTask({ id: 't-2', title: 'Same name', status: 'planning', updatedAt: 5 }),
+      storedTask({ id: 't-3', title: 'Same name', status: 'planning', updatedAt: 4 })
+    ])
+    await wiring.start()
+
+    const text = await wiring.jarvis.taskAction('dark mode', 'nudge')
+    expect(text).toBe('Task t-1: nudge done.')
+    expect(toolCalls.filter((call) => call.name === 'send_prompt')).toHaveLength(1)
+
+    await expect(wiring.jarvis.taskAction('Same name', 'nudge')).rejects.toThrow(/More than one task/)
+    await expect(wiring.jarvis.taskAction('nope', 'nudge')).rejects.toThrow(/No task with the id or exact title/)
+  })
+
+  it('lists the open questions with their options and recommended answer, and answers one', async () => {
+    const { wiring, files } = setup()
+    writeTasks(files, [storedTask({ id: 't-1', title: 'Dark mode', status: 'planning' })])
+    files.set(
+      QUESTIONS_PATH,
+      JSON.stringify({
+        version: 1,
+        questions: [
+          {
+            id: 'q1',
+            task: 't-1',
+            askedBy: 'techlead',
+            text: 'Which theme?',
+            context: '',
+            status: 'open',
+            createdAt: 1,
+            kind: 'single',
+            options: [
+              { id: 'a', label: 'Dark' },
+              { id: 'b', label: 'Light' }
+            ],
+            recommended: 'a'
+          }
+        ]
+      })
+    )
+    await wiring.start()
+
+    const list = await wiring.jarvis.listQuestions()
+    expect(list).toContain('q1 [single] Which theme?')
+    expect(list).toContain('a: Dark | b: Light')
+    expect(list).toContain('recommended: a')
+
+    const text = await wiring.jarvis.answerQuestion('q1', ['a'], '')
+    expect(text).toBe('Answer saved for question q1.')
+    const questions = (JSON.parse(files.get(QUESTIONS_PATH) ?? '{}') as { questions: { id: string; status: string }[] })
+      .questions
+    expect(questions.find((question) => question.id === 'q1')?.status).toBe('answered')
+  })
+})
+
+describe('createOfficeWiring D105 safe files', () => {
+  it('reports an unreadable Office file in the person\'s banner', async () => {
+    const { wiring, files } = setup()
+    files.set(TASKS_PATH, '{ not json')
+    await wiring.start()
+
+    const snapshot = await wiring.snapshot()
+    expect(snapshot.errors[0]).toMatchObject({ where: 'Office files' })
+    expect(snapshot.errors[0]?.message).toContain('Office tasks file was unreadable')
+    // The office still opens with an empty board rather than not opening.
+    expect(snapshot.tasks).toEqual([])
   })
 })

@@ -9,10 +9,15 @@ import type {
 } from '../../shared/officeTypes'
 import {
   PLAN_FEEDBACK_MAX,
+  PRIORITY_LABELS,
   RELEASE_HOLD_CONFIRM,
+  REVIEW_GATE_HINT,
   TASK_COLUMNS,
+  applyTemplate,
   childTasks,
   consultedLabel,
+  continueConfirmText,
+  costText,
   defaultRepoChoice,
   formatAgo,
   formatCost,
@@ -21,6 +26,8 @@ import {
   knowledgeFor,
   landConfirmText,
   openQuestionCount,
+  pausedLabel,
+  priorityLabel,
   reportsList,
   splitQuestions,
   stateTone,
@@ -30,6 +37,8 @@ import {
   taskMenuState,
   taskOwnerSession,
   taskTimeline,
+  toPriority,
+  todayCostText,
   topLevelTasks,
   unreadReports,
   validateDeveloperName,
@@ -82,11 +91,14 @@ function makeSettings(overrides: Partial<OfficeSettingsFile> = {}): OfficeSettin
       disabledRoles: [],
       routing: [],
       reviewer: '',
-      approvePlan: false
+      approvePlan: false,
+      reviewBeforeLand: false
     },
     repoIds: [],
     reportSound: true,
     remoteAnswers: { enabled: false, port: 47821 },
+    budget: { perTaskUsd: 0, perDayUsd: 0 },
+    cleanupDevelopers: true,
     ...overrides
   }
 }
@@ -100,8 +112,9 @@ function withReport(
 }
 
 describe('TASK_COLUMNS', () => {
-  it('lists the six board columns in order', () => {
+  it('lists the seven board columns with the backlog first', () => {
     expect(TASK_COLUMNS.map((column) => column.status)).toEqual([
+      'backlog',
       'planning',
       'assigned',
       'in-progress',
@@ -113,6 +126,7 @@ describe('TASK_COLUMNS', () => {
 
   it('gives every column its label', () => {
     expect(TASK_COLUMNS.map((column) => column.label)).toEqual([
+      'Backlog',
       'Planning',
       'Assigned',
       'In progress',
@@ -126,7 +140,7 @@ describe('TASK_COLUMNS', () => {
 describe('groupTasks', () => {
   it('keeps every column, even with no tasks', () => {
     const columns = groupTasks([], false)
-    expect(columns).toHaveLength(6)
+    expect(columns).toHaveLength(7)
     expect(columns.every((column) => column.tasks.length === 0)).toBe(true)
   })
 
@@ -174,10 +188,33 @@ describe('groupTasks', () => {
     const tasks = [makeTask({ id: 'gone', status: 'cancelled' })]
     expect(groupTasks(tasks, false).some((column) => column.status === 'cancelled')).toBe(false)
     const withCancelled = groupTasks(tasks, true)
-    expect(withCancelled).toHaveLength(7)
+    expect(withCancelled).toHaveLength(8)
     expect(withCancelled.at(-1)?.status).toBe('cancelled')
     expect(withCancelled.at(-1)?.label).toBe('Cancelled')
     expect(withCancelled.at(-1)?.tasks.map((task) => task.id)).toEqual(['gone'])
+  })
+
+  it('D105: sorts the backlog by priority (high first) and then newest first', () => {
+    const columns = groupTasks(
+      [
+        makeTask({ id: 'none-old', status: 'backlog', updatedAt: 10 }),
+        makeTask({ id: 'low-new', status: 'backlog', priority: 1, updatedAt: 50 }),
+        makeTask({ id: 'high-old', status: 'backlog', priority: 3, updatedAt: 20 }),
+        makeTask({ id: 'normal', status: 'backlog', priority: 2, updatedAt: 30 }),
+        makeTask({ id: 'high-new', status: 'backlog', priority: 3, updatedAt: 40 }),
+        makeTask({ id: 'none-new', status: 'backlog', updatedAt: 60 })
+      ],
+      false
+    )
+    expect(columns[0]?.status).toBe('backlog')
+    expect(columns[0]?.tasks.map((task) => task.id)).toEqual([
+      'high-new',
+      'high-old',
+      'normal',
+      'low-new',
+      'none-new',
+      'none-old'
+    ])
   })
 
   it('never mutates the input array or its order', () => {
@@ -192,6 +229,7 @@ describe('groupTasks', () => {
 describe('taskCounts', () => {
   it('counts active, waiting for you and done, ignoring cancelled', () => {
     const statuses: readonly OfficeTaskStatus[] = [
+      'backlog',
       'planning',
       'assigned',
       'in-progress',
@@ -201,7 +239,7 @@ describe('taskCounts', () => {
       'cancelled'
     ]
     const counts = taskCounts(statuses.map((status, index) => makeTask({ id: `t-${String(index)}`, status })))
-    expect(counts).toEqual({ active: 5, waitingForYou: 1, done: 1 })
+    expect(counts).toEqual({ active: 6, waitingForYou: 1, done: 1 })
   })
 
   it('is all zeroes for no tasks', () => {
@@ -333,6 +371,26 @@ describe('validateSettingsForm', () => {
     expect(validateSettingsForm(makeSettings({ remoteAnswers: { enabled: true, port: 65536 } }))).not.toBeNull()
     expect(validateSettingsForm(makeSettings({ remoteAnswers: { enabled: true, port: 1.5 } }))).not.toBeNull()
   })
+
+  it('D105: accepts both budgets from 0 to 10000 USD and rejects anything else', () => {
+    expect(validateSettingsForm(makeSettings({ budget: { perTaskUsd: 0, perDayUsd: 0 } }))).toBeNull()
+    expect(validateSettingsForm(makeSettings({ budget: { perTaskUsd: 2.5, perDayUsd: 10000 } }))).toBeNull()
+    expect(
+      validateSettingsForm(makeSettings({ budget: { perTaskUsd: 0, perDayUsd: 10000 } }))
+    ).toBeNull()
+    expect(
+      validateSettingsForm(makeSettings({ budget: { perTaskUsd: -1, perDayUsd: 0 } }))
+    ).toContain('budget per task')
+    expect(
+      validateSettingsForm(makeSettings({ budget: { perTaskUsd: 10001, perDayUsd: 0 } }))
+    ).toContain('budget per task')
+    expect(
+      validateSettingsForm(makeSettings({ budget: { perTaskUsd: 0, perDayUsd: -0.01 } }))
+    ).toContain('budget per day')
+    expect(
+      validateSettingsForm(makeSettings({ budget: { perTaskUsd: 0, perDayUsd: Number.NaN } }))
+    ).toContain('budget per day')
+  })
 })
 
 describe('validateTaskForm', () => {
@@ -407,7 +465,10 @@ describe('taskMenuState', () => {
       canViewChanges: false,
       canLand: false,
       canReopen: false,
-      canReleaseHold: false
+      canReleaseHold: false,
+      canContinue: false,
+      canStart: false,
+      canMarkReviewed: false
     })
   })
 
@@ -427,7 +488,10 @@ describe('taskMenuState', () => {
       canViewChanges: false,
       canLand: false,
       canReopen: false,
-      canReleaseHold: true
+      canReleaseHold: true,
+      canContinue: false,
+      canStart: false,
+      canMarkReviewed: false
     })
   })
 
@@ -444,7 +508,10 @@ describe('taskMenuState', () => {
         canViewChanges: false,
         canLand: false,
         canReopen: status === 'cancelled',
-        canReleaseHold: false
+        canReleaseHold: false,
+        canContinue: false,
+        canStart: false,
+        canMarkReviewed: false
       })
     }
   })
@@ -476,13 +543,56 @@ describe('taskMenuState', () => {
     expect(taskMenuState(makeTask({ status: 'pending-question' })).canReleaseHold).toBe(true)
     expect(taskMenuState(makeTask({ status: 'review' })).canReleaseHold).toBe(false)
   })
+
+  it('D105: a paused task can continue, a backlog task can start', () => {
+    expect(taskMenuState(makeTask({ status: 'in-progress', paused: { reason: 'quota', at: 1 } })).canContinue).toBe(
+      true
+    )
+    expect(taskMenuState(makeTask({ status: 'backlog' })).canStart).toBe(true)
+    expect(taskMenuState(makeTask({ status: 'planning' })).canStart).toBe(false)
+    // Nothing runs on finished work, even if an old file kept a pause flag on it.
+    for (const status of ['done', 'cancelled'] as const) {
+      expect(taskMenuState(makeTask({ status, paused: { reason: 'restart', at: 1 } })).canContinue).toBe(false)
+    }
+  })
+
+  it('D105: mark reviewed needs a worktree and no review yet', () => {
+    expect(taskMenuState(makeTask({ status: 'review', worktreeId: 'wt-1' })).canMarkReviewed).toBe(true)
+    expect(taskMenuState(makeTask({ status: 'review' })).canMarkReviewed).toBe(false)
+    expect(
+      taskMenuState(makeTask({ status: 'review', worktreeId: 'wt-1', reviewed: { at: 1 } })).canMarkReviewed
+    ).toBe(false)
+  })
+
+  it('D105: the review gate holds Merge into base back until the changes are reviewed', () => {
+    const unreviewed = makeTask({ status: 'review', worktreeId: 'wt-1' })
+    expect(taskMenuState(unreviewed, { reviewBeforeLand: true }).canLand).toBe(false)
+    expect(taskMenuState(unreviewed, { reviewBeforeLand: false }).canLand).toBe(true)
+    expect(
+      taskMenuState(
+        makeTask({ status: 'review', worktreeId: 'wt-1', reviewed: { at: 1 } }),
+        { reviewBeforeLand: true }
+      ).canLand
+    ).toBe(true)
+  })
 })
 
 describe('taskMenuItems', () => {
-  it('builds the base menu with retry, nudge, open, details and cancel', () => {
+  it('builds the base menu with retry, nudge, open, details, changes, land, reviewed, template and cancel', () => {
     const items = taskMenuItems(makeTask({ status: 'planning' }), 'lead')
-    expect(items.map((item) => item.id)).toEqual(['retry', 'nudge', 'open', 'details', 'changes', 'land', 'cancel'])
+    expect(items.map((item) => item.id)).toEqual([
+      'retry',
+      'nudge',
+      'open',
+      'details',
+      'changes',
+      'land',
+      'reviewed',
+      'template',
+      'cancel'
+    ])
     expect(items.find((item) => item.id === 'open')?.enabled).toBe(true)
+    expect(items.find((item) => item.id === 'reviewed')?.enabled).toBe(false)
     expect(items.find((item) => item.id === 'cancel')?.destructive).toBe(true)
   })
 
@@ -523,6 +633,57 @@ describe('taskMenuItems', () => {
     )
     expect(items.find((item) => item.id === 'retry')?.label).toBe('Retry: Assignment to Ada')
   })
+
+  it('D105: adds Continue only while paused and Start only in the backlog', () => {
+    const paused = taskMenuItems(
+      makeTask({ status: 'in-progress', paused: { reason: 'budget', at: 1 } }),
+      'lead'
+    )
+    expect(paused.find((item) => item.id === 'continue')).toMatchObject({ label: 'Continue', enabled: true })
+    expect(paused.some((item) => item.id === 'start')).toBe(false)
+
+    const backlog = taskMenuItems(makeTask({ status: 'backlog' }), 'lead')
+    expect(backlog.find((item) => item.id === 'start')).toMatchObject({ label: 'Start task', enabled: true })
+    expect(backlog.some((item) => item.id === 'continue')).toBe(false)
+
+    expect(taskMenuItems(makeTask({ status: 'planning' }), 'lead').some((item) => item.id === 'continue')).toBe(
+      false
+    )
+  })
+
+  it('D105: offers Mark changes reviewed once a worktree exists and the review is missing', () => {
+    const unreviewed = taskMenuItems(makeTask({ status: 'review', worktreeId: 'wt-1' }), 'lead')
+    expect(unreviewed.find((item) => item.id === 'reviewed')).toMatchObject({
+      label: 'Mark changes reviewed',
+      enabled: true
+    })
+    const reviewed = taskMenuItems(
+      makeTask({ status: 'review', worktreeId: 'wt-1', reviewed: { at: 1 } }),
+      'lead'
+    )
+    expect(reviewed.find((item) => item.id === 'reviewed')).toMatchObject({ enabled: false })
+    expect(taskMenuItems(makeTask({ status: 'planning' }), 'lead').find((item) => item.id === 'reviewed'))
+      .toMatchObject({ enabled: false })
+  })
+
+  it('D105: disables Merge into base behind the review gate with its hint', () => {
+    const task = makeTask({ status: 'review', worktreeId: 'wt-1' })
+    const gated = taskMenuItems(task, 'lead', { reviewBeforeLand: true })
+    expect(gated.find((item) => item.id === 'land')).toMatchObject({
+      enabled: false,
+      hint: REVIEW_GATE_HINT
+    })
+    expect(gated.find((item) => item.id === 'land')?.hint).toBe('Mark the changes reviewed first')
+    const free = taskMenuItems(task, 'lead', { reviewBeforeLand: false })
+    expect(free.find((item) => item.id === 'land')).toMatchObject({ enabled: true })
+    expect(free.find((item) => item.id === 'land')?.hint).toBeUndefined()
+  })
+
+  it('D105: always offers Save as template', () => {
+    expect(
+      taskMenuItems(makeTask({ status: 'done' }), 'lead').find((item) => item.id === 'template')
+    ).toMatchObject({ label: 'Save as template', enabled: true })
+  })
 })
 
 describe('landConfirmText', () => {
@@ -546,6 +707,22 @@ describe('landConfirmText', () => {
     const passing = makeTask({ id: 'p', test: { verdict: 'pass', summary: 'All good.', at: 1 } })
     expect(landConfirmText(passing, true)).not.toContain('test gate')
     expect(landConfirmText(makeTask({ id: 'none' }), true)).toContain('test gate')
+  })
+})
+
+describe('continueConfirmText', () => {
+  const task = makeTask({ id: 'resume-me', title: 'Add dark mode' })
+
+  it('names the task and says the last step is sent again', () => {
+    const text = continueConfirmText({ ...task, paused: { reason: 'restart', at: 1 } })
+    expect(text).toContain('"Add dark mode"')
+    expect(text).toContain('last step is sent again')
+    expect(text).not.toContain('budget')
+  })
+
+  it('D105: a budget pause says Continue raises the budget', () => {
+    const text = continueConfirmText({ ...task, paused: { reason: 'budget', at: 1 } })
+    expect(text).toContain("Continue raises this task's budget by one more per-task budget.")
   })
 })
 
@@ -593,6 +770,57 @@ describe('taskBadges', () => {
       expect(taskBadges(makeTask({ plan: { text: 'Plan', at: 1, status } }))).toEqual([])
     }
   })
+
+  it('D105: names the pause reason', () => {
+    expect(taskBadges(makeTask({ paused: { reason: 'restart', at: 1 } }))).toEqual([
+      { id: 'paused', label: 'Paused: app restart', tone: 'amber' }
+    ])
+    expect(taskBadges(makeTask({ paused: { reason: 'quota', at: 1 } }))[0]?.label).toBe('Paused: quota limit')
+    expect(taskBadges(makeTask({ paused: { reason: 'budget', at: 1 } }))[0]?.label).toBe('Paused: budget reached')
+  })
+
+  it('D105: shows a stale test, the review and the priority', () => {
+    const badges = taskBadges(
+      makeTask({ testStale: true, reviewed: { at: 1 }, priority: 2, costUsd: 0 })
+    )
+    expect(badges.map((badge) => badge.id)).toEqual(['stale', 'reviewed', 'priority', 'cost'])
+    expect(badges.find((badge) => badge.id === 'stale')).toMatchObject({ label: 'Test again', tone: 'amber' })
+    expect(badges.find((badge) => badge.id === 'reviewed')).toMatchObject({ label: 'Reviewed', tone: 'done' })
+    expect(badges.find((badge) => badge.id === 'priority')).toMatchObject({ label: 'Normal', tone: 'muted' })
+  })
+
+  it('D105: gives a high priority an amber badge and hides priority 0', () => {
+    expect(taskBadges(makeTask({ priority: 3 }))[0]).toMatchObject({ label: 'High', tone: 'amber' })
+    expect(taskBadges(makeTask({ priority: 1 }))[0]).toMatchObject({ label: 'Low', tone: 'muted' })
+    expect(taskBadges(makeTask({ priority: 0 }))).toEqual([])
+  })
+
+  it('D105: links the imported GitHub issue', () => {
+    const badges = taskBadges(
+      makeTask({ issue: { number: 42, url: 'https://github.com/acme/app/issues/42' } })
+    )
+    expect(badges).toEqual([
+      {
+        id: 'issue',
+        label: '#42',
+        tone: 'muted',
+        title: 'https://github.com/acme/app/issues/42',
+        href: 'https://github.com/acme/app/issues/42'
+      }
+    ])
+  })
+
+  it('D105: shows the cap beside the cost when the task has one', () => {
+    expect(taskBadges(makeTask({ costUsd: 1.2, budgetCapUsd: 5 }))).toEqual([
+      {
+        id: 'cost',
+        label: '$1.20 / $5.00',
+        tone: 'muted',
+        title: 'Developer turns on this task'
+      }
+    ])
+    expect(taskBadges(makeTask({ costUsd: 1.2, budgetCapUsd: 0 }))[0]?.label).toBe('$1.20')
+  })
 })
 
 describe('taskTimeline', () => {
@@ -634,6 +862,18 @@ describe('formatTime, formatCost and defaultRepoChoice', () => {
     expect(formatCost(12.345)).toBe('$12.35')
   })
 
+  it('D105: adds the cap to the cost only when there is one', () => {
+    expect(costText(1.2, 5)).toBe('$1.20 / $5.00')
+    expect(costText(1.2, undefined)).toBe('$1.20')
+    expect(costText(1.2, 0)).toBe('$1.20')
+    expect(costText(0, Number.NaN)).toBe('$0.00')
+  })
+
+  it('D105: the header line shows the day cap only when one is set', () => {
+    expect(todayCostText(3.5, 0)).toBe('Today $3.50')
+    expect(todayCostText(3.5, 20)).toBe('Today $3.50 / $20.00')
+  })
+
   it('starts with the first repository when there is at least one', () => {
     expect(defaultRepoChoice([])).toBeNull()
     expect(defaultRepoChoice([{ id: 'r1', name: 'One', path: 'C:\\one' }])).toBe('r1')
@@ -643,6 +883,53 @@ describe('formatTime, formatCost and defaultRepoChoice', () => {
         { id: 'r2', name: 'Two', path: 'C:\\two' }
       ])
     ).toBe('r1')
+  })
+})
+
+describe('D105: priority helpers and templates', () => {
+  it('labels 1..3 and hides 0', () => {
+    expect(PRIORITY_LABELS[3]).toBe('High')
+    expect(priorityLabel(undefined)).toBeNull()
+    expect(priorityLabel(0)).toBeNull()
+    expect(priorityLabel(1)).toBe('Low')
+    expect(priorityLabel(2)).toBe('Normal')
+    expect(priorityLabel(3)).toBe('High')
+  })
+
+  it('reads a select value as a priority without trusting the text', () => {
+    expect(toPriority('0')).toBe(0)
+    expect(toPriority('1')).toBe(1)
+    expect(toPriority('2')).toBe(2)
+    expect(toPriority('3')).toBe(3)
+    expect(toPriority('7')).toBe(0)
+    expect(toPriority('high')).toBe(0)
+  })
+
+  it('uses the stored pause reason for the badge', () => {
+    expect(pausedLabel({ reason: 'restart', at: 1 })).toBe('Paused: app restart')
+    expect(pausedLabel({ reason: 'quota', at: 1 })).toBe('Paused: quota limit')
+    expect(pausedLabel({ reason: 'budget', at: 1 })).toBe('Paused: budget reached')
+  })
+
+  it('fills the form from a template', () => {
+    expect(
+      applyTemplate(
+        {
+          id: 't-1',
+          title: 'Add dark mode',
+          description: 'Toggle the theme.',
+          repoId: 'r1',
+          priority: 3
+        },
+        ['r1', 'r2']
+      )
+    ).toEqual({ title: 'Add dark mode', description: 'Toggle the theme.', repoId: 'r1', priority: 3 })
+  })
+
+  it('drops a template repo that is gone and defaults the priority to none', () => {
+    expect(
+      applyTemplate({ id: 't-2', title: 'Old', description: '', repoId: 'missing' }, ['r1'])
+    ).toEqual({ title: 'Old', description: '', repoId: null, priority: 0 })
   })
 })
 

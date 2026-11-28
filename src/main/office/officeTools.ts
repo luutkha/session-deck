@@ -203,6 +203,22 @@ async function taskIsOnHold(deps: OfficeToolDeps, task: OfficeTask): Promise<boo
   return (await deps.questions.isTaskPending(parent.id)) || (await deps.questions.isTaskPending(parent.title))
 }
 
+/**
+ * D105: only the person starts a backlog task and only the person continues a paused one (app restart, quota, budget).
+ * A sub-task also waits behind a paused parent, so the Tech Lead cannot route work around the person.
+ */
+async function requireTaskStartable(deps: OfficeToolDeps, task: OfficeTask): Promise<void> {
+  if (task.status === 'backlog') throw new Error(`Task ${task.id} is in the backlog; the person starts it.`)
+  if (task.paused !== undefined) {
+    throw new Error(`Task ${task.id} is paused (${task.paused.reason}): the person must press Continue first.`)
+  }
+  if (task.parentId === undefined) return
+  const parent = await deps.tasks.get(task.parentId)
+  if (parent?.paused !== undefined) {
+    throw new Error(`Task ${parent.id} is paused (${parent.paused.reason}): the person must press Continue first.`)
+  }
+}
+
 /** D102: the review is recorded as a task note that starts with "Reviewed by <role>". */
 function hasReviewNote(notes: readonly string[]): boolean {
   return notes.some((note) => note.split(/\r?\n/).some((line) => line.trimStart().startsWith('Reviewed by')))
@@ -219,14 +235,20 @@ function taskLine(
   blocked: readonly string[]
 ): string {
   const parts = [`- ${task.id}: ${task.status}, "${clip(task.title, LIST_TITLE_MAX)}"`]
+  // D105: a priority says why a backlog task stands where it does; the rest says why nobody works on it.
+  if (task.priority !== undefined && task.priority > 0) parts.push(`priority ${task.priority}`)
+  if (task.issue !== undefined) parts.push(`issue #${task.issue.number}`)
   if (task.parentId !== undefined) parts.push(`parent ${task.parentId}`)
   if (onHold) parts.push('on hold')
+  if (task.paused !== undefined) parts.push(`paused: ${task.paused.reason}`)
   // D104: the person can see why a task cannot start yet, without opening it.
   if (blocked.length > 0) parts.push(`blocked by ${blocked.join(', ')}`)
   if (task.developerSession !== undefined) parts.push(`developer ${developerNameOf(names, task.developerSession)}`)
   if (task.plan !== undefined) parts.push(`plan: ${task.plan.status}`)
   // D103: the person can see whether the work was tested and who the Tech Lead asked, without opening the task.
   if (task.test !== undefined) parts.push(`tested ${task.test.verdict}`)
+  // D105: another merge landed after the verdict, so that pass no longer covers this branch.
+  if (task.testStale === true) parts.push('test stale')
   if (task.consulted !== undefined && task.consulted.length > 0) parts.push(`consulted: ${task.consulted.join(', ')}`)
   return parts.join(', ')
 }
@@ -236,6 +258,8 @@ function assignmentPrompt(task: OfficeTask, instructions: string | undefined): s
   const lines = [`[Office] Task ${task.id}: ${task.title}`, '', task.description]
   if (instructions !== undefined) lines.push('', 'Instructions:', instructions)
   lines.push('', REPORT_INSTRUCTION)
+  // D105: a pause is the person's call, so the developer must not spend more without it.
+  lines.push('If the office pauses this task (budget, usage limit or an app restart), stop and wait for the person.')
   return lines.join('\n')
 }
 
@@ -387,7 +411,7 @@ function listTasksTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
   return {
     name: 'office_list_tasks',
     description:
-      'Lists the office tasks in one line each: id, status, title, parent task and whether it is on hold, and the developer working on it. Use it to see what the office is doing; it reads the shared task store, so it is the same for every role.',
+      'Lists the office tasks in one line each: id, status, title, priority, parent task, whether it is on hold, its pause and its reason, its GitHub issue, whether the test is stale, and the developer working on it. Backlog tasks are listed too, so you can read what the person saved for later. Use it to see what the office is doing; it reads the shared task store, so it is the same for every role.',
     inputSchema: schema({}),
     run: async () => {
       const tasks = await deps.tasks.list()
@@ -406,7 +430,7 @@ function listTasksTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
 function reportTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
   return {
     name: 'office_report',
-    description: `Reports progress on the task assigned to you. status is one of ${REPORT_STATUSES.join(', ')}. "done" is recorded as "review" because only the Tech Lead closes a task; "blocked" is recorded as "in-progress" with the note prefixed "BLOCKED: ". The message is added to the task notes and sent to the Tech Lead. Only the developer the task is assigned to may report on it. Fails while the task or its parent is on hold for the real person's answers.`,
+    description: `Reports progress on the task assigned to you. status is one of ${REPORT_STATUSES.join(', ')}. "done" is recorded as "review" because only the Tech Lead closes a task; "blocked" is recorded as "in-progress" with the note prefixed "BLOCKED: ". The message is added to the task notes and sent to the Tech Lead. Only the developer the task is assigned to may report on it. Fails while the task or its parent is on hold for the real person's answers. A task paused for its budget still takes the report, and the answer tells you to stop and wait.`,
     inputSchema: schema(
       {
         task_id: { type: 'string', description: 'The task id you were assigned.' },
@@ -439,9 +463,12 @@ function reportTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
         const developer = deps.listDevelopers().find((candidate) => candidate.sessionId === caller.sessionId)?.name ?? caller.sessionId
         await deps.sendStep(task.id, techLead, `${developer} reported ${status}`, `[Office] ${developer} reported on ${task.id}: ${status} - ${message}`)
       }
+      // D105: the report still counts (it is the evidence of what was spent), but a budget pause means no more work.
+      const pausedNote =
+        task.paused?.reason === 'budget' ? ' The task is paused: the budget was reached; stop and wait.' : ''
       return techLead === undefined
-        ? `Task ${task.id} is now ${updated.status}.`
-        : `Task ${task.id} is now ${updated.status}; the Tech Lead was told.`
+        ? `Task ${task.id} is now ${updated.status}.${pausedNote}`
+        : `Task ${task.id} is now ${updated.status}; the Tech Lead was told.${pausedNote}`
     }
   }
 }
@@ -500,7 +527,7 @@ function createDeveloperTool(caller: OfficeCaller, deps: OfficeToolDeps): McpToo
   return {
     name: 'office_create_developer',
     description:
-      'Creates a developer session (a Claude Code session that implements tasks). Give a repo id (or a task id whose repo is known) and it gets its own NEW worktree of that repo on its own branch; give a worktree id to run it in an existing worktree instead (that wins), or a cwd for its folder. With plan approval on, name the task with task_id and it must have the person\'s approved plan first (office_submit_plan). Returns the session id; use office_assign to give it a task.',
+      'Creates a developer session (a Claude Code session that implements tasks). Give a repo id (or a task id whose repo is known) and it gets its own NEW worktree of that repo on its own branch; give a worktree id to run it in an existing worktree instead (that wins), or a cwd for its folder. With plan approval on, name the task with task_id and it must have the person\'s approved plan first (office_submit_plan). A task_id that is in the backlog, paused (app restart, quota, budget) or a sub-task of a paused task is refused: the person starts and continues those. Returns the session id; use office_assign to give it a task.',
     inputSchema: schema(
       {
         name: { type: 'string', description: 'Name for the developer, e.g. "Alice".' },
@@ -531,6 +558,8 @@ function createDeveloperTool(caller: OfficeCaller, deps: OfficeToolDeps): McpToo
       }
       if (taskId !== undefined) {
         const task = await requireTask(deps, taskId)
+        // D105: creating the developer is starting the work, so the person's backlog and pause hold here too.
+        await requireTaskStartable(deps, task)
         if (approvePlan && (await needsPlanApproval(deps, task))) {
           throw new Error(
             `Task ${task.id} waits for the person's approval of the plan: send it with office_submit_plan and wait.`
@@ -596,7 +625,7 @@ function assignTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
   return {
     name: 'office_assign',
     description:
-      'Assigns a task to a developer by name or session id and sends it the full brief: task id, title, description and your instructions, plus how to report back. The task must not be on hold for an answer from the real person, and neither may its parent; answer that with the Question hub first. It must not be blocked by unfinished tasks, and with plan approval on the person must have approved its plan (and its parent\'s) first. Fails when the name matches no single developer.',
+      'Assigns a task to a developer by name or session id and sends it the full brief: task id, title, description and your instructions, plus how to report back. The task must not be on hold for an answer from the real person, and neither may its parent; answer that with the Question hub first. A backlog task is the person\'s to start ("Task X is in the backlog; the person starts it.") and a paused task is theirs to continue (app restart, quota, budget), and so is a sub-task whose parent is paused: both are refused here. It must not be blocked by unfinished tasks, and with plan approval on the person must have approved its plan (and its parent\'s) first. Fails when the name matches no single developer.',
     inputSchema: schema(
       {
         task_id: { type: 'string', description: 'The task id to assign.' },
@@ -613,6 +642,8 @@ function assignTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
       if (developer === undefined) throw new Error(`No single developer matches '${nameOrId}'.`)
 
       const task = await requireTask(deps, taskId)
+      // D105: the backlog and a pause both wait for the person, and a sub-task waits behind its parent.
+      await requireTaskStartable(deps, task)
       // The hub may have been given either the task id or its title when the question was raised, so check both.
       if (await taskIsOnHold(deps, task)) {
         throw new Error(`Task ${task.id} is pending the real person's answer; resume it with office_resume_task before assigning it.`)
@@ -735,7 +766,7 @@ function testReportTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
 function setTaskStatusTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
   return {
     name: 'office_set_task_status',
-    description: `Sets a task's status directly (${TASK_STATUSES.join(', ')}) and optionally adds a note. Closing a task the user submitted ("done") needs a report (markdown: summary, what changed, branches/worktrees and files, tests run, follow-ups) and, when the workflow names a reviewer, a note starting "Reviewed by <role>: ". When the workflow requires a test before done, a task a developer worked on also needs a passing Tester verdict (office_request_test). When closing, pass lessons (up to ${LESSONS_MAX} short lines of ${LESSON_MAX} characters): durable commands, conventions and gotchas for future tasks, saved to the project memory. While the task is on hold for the real person's answers only "cancelled" can be set. "pending-question" cannot be set by hand; raise a question instead.`,
+    description: `Sets a task's status directly (${TASK_STATUSES.join(', ')}) and optionally adds a note. Closing a task the user submitted ("done") needs a report (markdown: summary, what changed, branches/worktrees and files, tests run, follow-ups) and, when the workflow names a reviewer, a note starting "Reviewed by <role>: ". When the workflow requires a test before done, a task a developer worked on also needs a passing Tester verdict (office_request_test). When closing, pass lessons (up to ${LESSONS_MAX} short lines of ${LESSON_MAX} characters): durable commands, conventions and gotchas for future tasks, saved to the project memory. While the task is on hold for the real person's answers only "cancelled" can be set. The backlog cannot be set with this tool: only the person moves a task to the backlog, and a task in the backlog can only be cancelled. "pending-question" cannot be set by hand; raise a question instead.`,
     inputSchema: schema(
       {
         task_id: { type: 'string', description: 'The task id.' },
@@ -756,11 +787,20 @@ function setTaskStatusTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool 
     ),
     run: async (args) => {
       const taskId = text(args, 'task_id').trim()
+      // D105: the backlog is the person's own shelf, so a model may never put a task there.
+      if (text(args, 'status').trim() === 'backlog') {
+        throw new Error('Only the person moves a task to the backlog.')
+      }
       const status = taskStatusArg(args)
       const note = optionalText(args, 'note')?.trim()
       const report = optionalText(args, 'report')?.trim()
       const lessons = lessonsArg(args)
       const task = await requireTask(deps, taskId)
+
+      // D105: nobody works a backlog task, so cancelling it is the only change an Office session may make.
+      if (task.status === 'backlog' && status !== 'cancelled') {
+        throw new Error(`Task ${task.id} is in the backlog; only "cancelled" can be set until the person starts it.`)
+      }
 
       // Cancel stays possible on hold: the person may decide the work is no longer wanted before answering.
       if (status !== 'cancelled' && (await taskIsOnHold(deps, task))) {

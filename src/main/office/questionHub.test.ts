@@ -6,15 +6,23 @@ import { parseQuestions } from './questionHubRules'
 const FILE_A = 'C:\\data\\questions.json'
 const FILE_B = 'D:\\other\\questions.json'
 
-function hub(initial: Record<string, string> = {}, failRead = false) {
+interface HubOptions {
+  readonly failRead?: boolean
+  /** What the backup dep returns: a copy path, or null when the copy failed. */
+  readonly backup?: string | null
+}
+
+function hub(initial: Record<string, string> = {}, options: HubOptions = {}) {
   const files = new Map<string, string>(Object.entries(initial))
   let path = FILE_A
   let clock = 1000
   let counter = 0
+  let failRead = options.failRead ?? false
   const errors: string[] = []
   const changes: (readonly OfficeQuestion[])[] = []
   const mkdirs: string[] = []
   const writes: string[] = []
+  const backups: string[] = []
 
   const svc = createQuestionHub({
     getPath: () => path,
@@ -36,6 +44,10 @@ function hub(initial: Record<string, string> = {}, failRead = false) {
     },
     onChange: (questions) => {
       changes.push(questions)
+    },
+    backup: async (filePath) => {
+      backups.push(filePath)
+      return options.backup === undefined ? `${filePath}.broken-20261129-130509.json` : options.backup
     }
   })
 
@@ -46,11 +58,15 @@ function hub(initial: Record<string, string> = {}, failRead = false) {
     changes,
     mkdirs,
     writes,
+    backups,
     setPath: (next: string) => {
       path = next
     },
     setClock: (next: number) => {
       clock = next
+    },
+    setFailRead: (next: boolean) => {
+      failRead = next
     }
   }
 }
@@ -202,11 +218,13 @@ describe('createQuestionHub', () => {
     expect(parseQuestions(JSON.parse(files.get(FILE_B) ?? 'null')).map((question) => question.text)).toEqual(['on B'])
   })
 
-  it('treats broken JSON as empty, reports it, and recovers on the next change', async () => {
-    const { svc, errors, changes } = hub({ [FILE_A]: '{ not json' })
+  it('D105: copies a broken file aside, reports it, and recovers on the next change', async () => {
+    const { svc, errors, changes, backups } = hub({ [FILE_A]: '{ not json' })
     expect(await svc.list()).toEqual([])
+    expect(backups).toEqual([FILE_A])
     expect(errors).toHaveLength(1)
-    expect(errors[0]).toContain('not valid JSON')
+    expect(errors[0]).toContain('unreadable')
+    expect(errors[0]).toContain('a copy was saved to C:\\data\\questions.json.broken-20261129-130509.json')
     expect(changes).toEqual([])
 
     const raised = await svc.raise({ task: 'task', askedBy: 'developer', text: 'still works?' })
@@ -214,18 +232,32 @@ describe('createQuestionHub', () => {
     expect(changes).toHaveLength(1)
   })
 
-  it('treats an unexpected file shape as empty and reports it', async () => {
-    const { svc, errors } = hub({ [FILE_A]: JSON.stringify({ version: 2, questions: [] }) })
-    expect(await svc.list()).toEqual([])
-    expect(errors).toHaveLength(1)
-    expect(errors[0]).toContain('unexpected shape')
+  it('D105: copies a replaced file aside and reports a copy that could not be kept', async () => {
+    const replaced = hub({ [FILE_A]: JSON.stringify({ version: 2, questions: [] }) })
+    expect(await replaced.svc.list()).toEqual([])
+    expect(replaced.backups).toEqual([FILE_A])
+    expect(replaced.errors[0]).toContain('unreadable')
+
+    const failed = hub({ [FILE_A]: '{ not json' }, { backup: null })
+    expect(await failed.svc.list()).toEqual([])
+    expect(failed.errors[0]).toContain('could not be copied')
   })
 
-  it('reports an unreadable file and still lists empty', async () => {
-    const { svc, errors } = hub({}, true)
+  it('reports an unreadable file and still lists empty, but a change never writes over it', async () => {
+    const { svc, errors, files, changes, writes, setFailRead } = hub({}, { failRead: true })
     expect(await svc.list()).toEqual([])
     expect(errors).toHaveLength(1)
     expect(errors[0]).toContain('could not be read')
+
+    // A transient read error must not withdraw every open question by writing an empty file.
+    await expect(svc.raise({ task: 'task', askedBy: 'developer', text: 'why?' })).rejects.toThrow('could not be read')
+    await expect(svc.answer('q1', 'because')).rejects.toThrow('could not be read')
+    expect(files.size).toBe(0)
+    expect(writes).toEqual([])
+    expect(changes).toEqual([])
+
+    setFailRead(false)
+    expect((await svc.raise({ task: 'task', askedBy: 'developer', text: 'why?' })).status).toBe('open')
   })
 
   it('rejects a bad raise without writing, then accepts the next one', async () => {

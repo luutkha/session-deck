@@ -5,7 +5,17 @@ import type {
   BranchStatus, CommitInput, CommitResult, OpenInEditorResult, PushResult, PullResult, PullRequestInput, PullRequestResult, MergeResult, WorktreeRemovalInfo, WorktreeRemoveOptions, WorktreeRemoveResult,
   GpuInfo, GpuPref
 } from './types'
-import type { OfficeAnswerInput, OfficeDeveloperConfig, OfficeSettingsFile, OfficeSnapshot, OfficeTaskAction } from './officeTypes'
+import type {
+  OfficeAdvisorRole,
+  OfficeAnswerInput,
+  OfficeDeveloperConfig,
+  OfficeReleaseNotes,
+  OfficeSettingsFile,
+  OfficeSnapshot,
+  OfficeSubmitOptions,
+  OfficeTaskAction,
+  OfficeTaskPriority
+} from './officeTypes'
 
 export const IPC = {
   // store (renderer -> main, invoke)
@@ -28,7 +38,7 @@ export const IPC = {
   officeCreateDeveloper: 'office:createDeveloper', // (name, worktreeId | null, repoId? | null) -> OfficeSnapshot: a new developer session; D102: a repoId gives it its own new worktree (D101)
   officeAnswerQuestion: 'office:answerQuestion', // (questionId, answer text <= 4000) -> OfficeSnapshot: the real person answers a Question hub entry (D101)
   officeAnswerQuestions: 'office:answerQuestions', // (OfficeAnswerInput[]) -> OfficeSnapshot: structured answers; the Tech Lead hears once every question of the task is answered (D102)
-  officeSubmitTask: 'office:submitTask', // (title <= 120, description <= 8000, repoId? | null) -> OfficeSnapshot: the user sends a task to the team: stored as a task and handed to the Tech Lead, who consults BA, SA and DBA (D101)
+  officeSubmitTask: 'office:submitTask', // (title <= 120, description <= 8000, repoId? | null, OfficeSubmitOptions?) -> OfficeSnapshot; D105: options.backlog saves it for later;: the user sends a task to the team: stored as a task and handed to the Tech Lead, who consults BA, SA and DBA (D101)
   officeSetSettings: 'office:setSettings', // (OfficeSettingsFile) -> OfficeSnapshot: hub root, question hub file, model, developer, templates, custom roles, workflow, repos (D101, D102)
   officeTaskAction: 'office:taskAction', // (taskId, OfficeTaskAction) -> OfficeSnapshot: retry the last step, nudge the owner or cancel (D102)
   officeReadReport: 'office:readReport', // (taskId) -> string: the completion report markdown; marks it read (D102)
@@ -38,6 +48,13 @@ export const IPC = {
   officeBuildKnowledge: 'office:buildKnowledge', // (folder) -> OfficeSnapshot: marks it building and asks Jarvis to scan it into every adviser's knowledge hub (D103)
   officePlanFeedback: 'office:planFeedback', // (taskId, text <= 4000) -> OfficeSnapshot: the person asks the Tech Lead to change the waiting plan (D104)
   officeDismissErrors: 'office:dismissErrors', // () -> OfficeSnapshot: clears the Office error banner (D104)
+  officeSaveTemplate: 'office:saveTemplate', // (taskId) -> OfficeSnapshot: saves the task as a template (D105)
+  officeDeleteTemplate: 'office:deleteTemplate', // (templateId) -> OfficeSnapshot (D105)
+  officeReleaseNotes: 'office:releaseNotes', // (days 1..365) -> OfficeReleaseNotes: notes from the reports of tasks done in that range, saved under office/release-notes (D105)
+  officeImportIssues: 'office:importIssues', // (repoId) -> OfficeSnapshot: open GitHub issues of the repo become backlog tasks (gh; a re-import updates, never duplicates) (D105)
+  officeFreshAdvisor: 'office:freshAdvisor', // (role) -> OfficeSnapshot: the adviser starts a new conversation (its knowledge hub stays) (D105)
+  officeCleanupDeveloper: 'office:cleanupDeveloper', // (sessionId) -> OfficeSnapshot: closes the developer and forgets its worktree; folder and branch stay (D105)
+  officeSetTaskPriority: 'office:setTaskPriority', // (taskId, 0..3) -> OfficeSnapshot (D105)
   jarvisUiReply: 'jarvis:uiReply', // (commandId, ok boolean, text <= 20000): the window's answer to an evJarvisUi (D55)
   sessionRename: 'session:rename',
   sessionSetStatus: 'session:setStatus',
@@ -218,7 +235,7 @@ export interface Api {
   /** D102 */
   officeAnswerQuestions(answers: readonly OfficeAnswerInput[]): Promise<OfficeSnapshot>
   officeSetSettings(settings: OfficeSettingsFile): Promise<OfficeSnapshot>
-  officeSubmitTask(title: string, description: string, repoId?: string | null): Promise<OfficeSnapshot>
+  officeSubmitTask(title: string, description: string, repoId?: string | null, options?: OfficeSubmitOptions): Promise<OfficeSnapshot>
   officeTaskAction(taskId: string, action: OfficeTaskAction): Promise<OfficeSnapshot>
   officeReadReport(taskId: string): Promise<string>
   officeSetDeveloperConfig(sessionId: string, config: OfficeDeveloperConfig | null): Promise<OfficeSnapshot>
@@ -230,6 +247,14 @@ export interface Api {
   officePlanFeedback(taskId: string, text: string): Promise<OfficeSnapshot>
   /** D104 */
   officeDismissErrors(): Promise<OfficeSnapshot>
+  /** D105 */
+  officeSaveTemplate(taskId: string): Promise<OfficeSnapshot>
+  officeDeleteTemplate(templateId: string): Promise<OfficeSnapshot>
+  officeReleaseNotes(days: number): Promise<OfficeReleaseNotes>
+  officeImportIssues(repoId: string): Promise<OfficeSnapshot>
+  officeFreshAdvisor(role: OfficeAdvisorRole): Promise<OfficeSnapshot>
+  officeCleanupDeveloper(sessionId: string): Promise<OfficeSnapshot>
+  officeSetTaskPriority(taskId: string, priority: OfficeTaskPriority): Promise<OfficeSnapshot>
   onOfficeChanged(cb: (snapshot: OfficeSnapshot) => void): () => void
   /** D52: finds text in the saved Claude conversations of SessionDeck's sessions (read-only). */
   searchConversations(query: string): Promise<ConversationSearchResult>

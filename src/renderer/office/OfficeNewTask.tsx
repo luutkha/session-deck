@@ -1,10 +1,16 @@
 // Office mode (D101): the "New task" form at the top of the Office screen. Main stores the task and hands it to the
 // Tech Lead (starting the team first when needed), so Send stays busy until the whole round trip is done. D102: the
-// task can name an office repository; its developer then gets a branch and worktree of it.
+// task can name an office repository; its developer then gets a branch and worktree of it. D105: a priority, "Add to
+// backlog" (saved for later instead of sent) and saved templates the form can be filled from.
 
 import { useEffect, useState, type FormEvent, type ReactElement } from 'react'
-import { Loader2, SendHorizontal } from 'lucide-react'
-import type { OfficeRepoView } from '../../shared/officeTypes'
+import { ClipboardList, Loader2, SendHorizontal, X } from 'lucide-react'
+import type {
+  OfficeRepoView,
+  OfficeSubmitOptions,
+  OfficeTaskPriority,
+  OfficeTaskTemplate
+} from '../../shared/officeTypes'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -16,24 +22,43 @@ import {
   SelectValue
 } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
-import { defaultRepoChoice, validateTaskForm } from './officeLogic'
+import { PRIORITY_LABELS, applyTemplate, defaultRepoChoice, toPriority, validateTaskForm } from './officeLogic'
 
 /** Main caps the IPC payload at the same limits, so these fields never send a text main would reject after the wait. */
 const TITLE_MAX = 120
 const DESCRIPTION_MAX = 8000
-/** The Radix Select cannot hold '' as an item value, so "no repository" gets a sentinel. */
+/** The Radix Select cannot hold '' as an item value, so "no repository" and "no template" get sentinels. */
 const NO_REPO = '__no-repo__'
+const NO_TEMPLATE = '__no-template__'
+/** The priority choices, in the order the picker shows them. */
+const PRIORITIES: readonly OfficeTaskPriority[] = [0, 1, 2, 3]
 
 export interface OfficeNewTaskProps {
   readonly repos: readonly OfficeRepoView[]
+  /** D105: saved templates; the picker is hidden while there are none. */
+  readonly templates: readonly OfficeTaskTemplate[]
   readonly busy: boolean
-  readonly onSubmit: (title: string, description: string, repoId: string | null) => Promise<void>
+  readonly onSubmit: (
+    title: string,
+    description: string,
+    repoId: string | null,
+    options: OfficeSubmitOptions
+  ) => Promise<void>
+  readonly onDeleteTemplate: (templateId: string) => Promise<void>
 }
 
-export function OfficeNewTask({ repos, busy, onSubmit }: OfficeNewTaskProps): ReactElement {
+export function OfficeNewTask({
+  repos,
+  templates,
+  busy,
+  onSubmit,
+  onDeleteTemplate
+}: OfficeNewTaskProps): ReactElement {
   const [title, setTitle] = useState<string>('')
   const [description, setDescription] = useState<string>('')
   const [repoChoice, setRepoChoice] = useState<string>(() => defaultRepoChoice(repos) ?? NO_REPO)
+  const [priority, setPriority] = useState<OfficeTaskPriority>(0)
+  const [templateChoice, setTemplateChoice] = useState<string>(NO_TEMPLATE)
 
   // Follow a changed repo list (a repo added or removed elsewhere) without resetting a choice on every snapshot push.
   const repoSig = repos.map((repo) => repo.id).join('|')
@@ -50,16 +75,32 @@ export function OfficeNewTask({ repos, busy, onSubmit }: OfficeNewTaskProps): Re
   const canSend = validation === null && !busy
   // An untouched form is not an error: only nag once the user has typed something.
   const touched = title.trim().length > 0 || description.trim().length > 0
+  // A template deleted while it is picked must not leave a value the select cannot show.
+  const templateValue =
+    templateChoice !== NO_TEMPLATE && templates.some((template) => template.id === templateChoice)
+      ? templateChoice
+      : NO_TEMPLATE
 
-  async function submit(event: FormEvent<HTMLFormElement>): Promise<void> {
-    event.preventDefault()
+  function useTemplate(templateId: string): void {
+    setTemplateChoice(templateId)
+    const template = templates.find((candidate) => candidate.id === templateId)
+    if (template === undefined) return
+    const values = applyTemplate(template, repos.map((repo) => repo.id))
+    setTitle(values.title)
+    setDescription(values.description)
+    setRepoChoice(values.repoId ?? NO_REPO)
+    setPriority(values.priority)
+  }
+
+  async function send(backlog: boolean): Promise<void> {
     if (!canSend) return
     try {
       // Send the trimmed values: they are what the validator measured and what main stores.
       await onSubmit(
         title.trim(),
         description.trim(),
-        repoChoice === NO_REPO ? null : repoChoice
+        repoChoice === NO_REPO ? null : repoChoice,
+        backlog ? { backlog: true, priority } : { priority }
       )
     } catch {
       // OfficeView shows the hook's error banner; keeping the text means a failed send does not lose the task.
@@ -67,6 +108,7 @@ export function OfficeNewTask({ repos, busy, onSubmit }: OfficeNewTaskProps): Re
     }
     setTitle('')
     setDescription('')
+    setTemplateChoice(NO_TEMPLATE)
   }
 
   return (
@@ -83,11 +125,71 @@ export function OfficeNewTask({ repos, busy, onSubmit }: OfficeNewTaskProps): Re
       </div>
 
       <form
-        onSubmit={(event): void => {
-          void submit(event)
+        onSubmit={(event: FormEvent<HTMLFormElement>): void => {
+          event.preventDefault()
+          void send(false)
         }}
         className="flex flex-col gap-3 p-3"
       >
+        {templates.length > 0 ? (
+          <div className="flex flex-col gap-1">
+            <Label
+              htmlFor="office-task-template"
+              className="text-[13px] font-medium text-foreground"
+            >
+              From template
+            </Label>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Select value={templateValue} onValueChange={useTemplate}>
+                <SelectTrigger
+                  id="office-task-template"
+                  data-office-task-template=""
+                  size="sm"
+                  aria-label="Fill the form from a saved template"
+                  className="w-72 max-w-full text-xs"
+                >
+                  <SelectValue placeholder="Pick a saved task" />
+                </SelectTrigger>
+                <SelectContent position="popper">
+                  <SelectItem value={NO_TEMPLATE} className="text-xs">
+                    No template
+                  </SelectItem>
+                  {templates.map((template) => (
+                    <SelectItem key={template.id} value={template.id} className="text-xs">
+                      {template.title}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <span className="flex flex-wrap items-center gap-1">
+                {templates.map((template): ReactElement => (
+                  <span
+                    key={template.id}
+                    className="flex items-center gap-0.5 rounded-full border border-border/60 bg-background/60 py-0.5 pl-2 pr-0.5 text-[10px] text-muted-foreground"
+                  >
+                    <span className="max-w-40 truncate">{template.title}</span>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-xs"
+                      data-office-template-delete={template.id}
+                      className="size-4 text-muted-foreground/70 hover:text-destructive"
+                      aria-label={`Delete template ${template.title}`}
+                      title="Delete this template (tasks made from it stay)"
+                      disabled={busy}
+                      onClick={(): void => {
+                        void onDeleteTemplate(template.id)
+                      }}
+                    >
+                      <X className="size-2.5" aria-hidden="true" />
+                    </Button>
+                  </span>
+                ))}
+              </span>
+            </div>
+          </div>
+        ) : null}
+
         <div className="flex flex-col gap-1">
           <Label htmlFor="office-task-title" className="text-[13px] font-medium text-foreground">
             Title
@@ -160,6 +262,33 @@ export function OfficeNewTask({ repos, busy, onSubmit }: OfficeNewTaskProps): Re
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1.5">
+            <Label htmlFor="office-task-priority" className="text-[13px] font-medium text-foreground">
+              Priority
+            </Label>
+            <Select
+              value={String(priority)}
+              onValueChange={(value: string): void => setPriority(toPriority(value))}
+            >
+              <SelectTrigger
+                id="office-task-priority"
+                data-office-task-priority=""
+                size="sm"
+                aria-label="Priority of the new task"
+                className="h-7 w-28 text-xs"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent position="popper">
+                {PRIORITIES.map((value) => (
+                  <SelectItem key={value} value={String(value)} className="text-xs">
+                    {PRIORITY_LABELS[value]}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+
           <Button type="submit" size="sm" disabled={!canSend} data-office-task-send="">
             {busy ? (
               <>
@@ -172,6 +301,19 @@ export function OfficeNewTask({ repos, busy, onSubmit }: OfficeNewTaskProps): Re
                 Send to team
               </>
             )}
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            data-office-task-backlog=""
+            disabled={!canSend}
+            onClick={(): void => {
+              void send(true)
+            }}
+          >
+            <ClipboardList className="size-3.5" aria-hidden="true" />
+            Add to backlog
           </Button>
           <span className="text-[10px] tabular-nums text-muted-foreground/60">
             {description.length} / {DESCRIPTION_MAX}

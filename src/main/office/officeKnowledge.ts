@@ -197,6 +197,14 @@ export interface KnowledgeStoreDeps {
   readonly onError: (message: string) => void
   /** Fires after every successful change (feeds a UI event). */
   readonly onChange: (entries: readonly OfficeKnowledgeEntry[]) => void
+  /** D105: copies an unreadable file aside; null when there was nothing to copy. Absent = no copy is kept. */
+  readonly backup?: (path: string) => Promise<string | null>
+}
+
+/** A load result: `readable` is false only when reading itself threw, which a change must never turn into a write. */
+interface LoadedEntries {
+  readonly entries: readonly OfficeKnowledgeEntry[]
+  readonly readable: boolean
 }
 
 export interface KnowledgeStore {
@@ -211,29 +219,46 @@ export function createKnowledgeStore(deps: KnowledgeStoreDeps): KnowledgeStore {
   /** The tail of the write chain; mutations run one after another so each reads the previous one's file. */
   let writes: Promise<void> = Promise.resolve()
 
-  async function load(filePath: string): Promise<readonly OfficeKnowledgeEntry[]> {
+  /** Keeps a copy of a file the store cannot use, so the person can recover it after the store starts empty. */
+  async function reportUnreadable(filePath: string): Promise<void> {
+    let backupPath: string | null = null
+    if (deps.backup !== undefined) {
+      try {
+        backupPath = await deps.backup(filePath)
+      } catch {
+        // A copy that fails is reported like a missing one; the store still starts empty rather than not at all.
+      }
+    }
+    deps.onError(
+      backupPath === null
+        ? 'Knowledge file was unreadable; it could not be copied. Starting empty.'
+        : `Knowledge file was unreadable; a copy was saved to ${backupPath}. Starting empty.`
+    )
+  }
+
+  async function load(filePath: string): Promise<LoadedEntries> {
     let text: string | null
     try {
       text = await deps.readFile(filePath)
     } catch (error) {
       deps.onError(`Knowledge file could not be read: ${errorMessage(error)}`)
-      return []
+      return { entries: [], readable: false }
     }
-    if (text === null) return []
+    if (text === null) return { entries: [], readable: true }
 
     let parsed: unknown
     try {
       parsed = JSON.parse(text)
-    } catch (error) {
-      deps.onError(`Knowledge file is not valid JSON: ${errorMessage(error)}`)
-      return []
+    } catch {
+      await reportUnreadable(filePath)
+      return { entries: [], readable: true }
     }
     // parseKnowledge also accepts only this shape; checking here lets the person see that the file was replaced.
     if (!isRecord(parsed) || parsed.version !== 1 || !Array.isArray(parsed.entries)) {
-      deps.onError('Knowledge file has an unexpected shape; starting empty.')
-      return []
+      await reportUnreadable(filePath)
+      return { entries: [], readable: true }
     }
-    return parseKnowledge(parsed)
+    return { entries: parseKnowledge(parsed), readable: true }
   }
 
   function mutate<T>(
@@ -242,8 +267,10 @@ export function createKnowledgeStore(deps: KnowledgeStoreDeps): KnowledgeStore {
     const run = writes.then(async (): Promise<T> => {
       // Read inside the chain: a start() that waited must see the write of the start() before it.
       const filePath = deps.getPath()
-      const current = await load(filePath)
-      const { list, result } = apply(current)
+      const loaded = await load(filePath)
+      // A read that failed says nothing about the file's content: writing now would erase every build record.
+      if (!loaded.readable) throw new Error('Knowledge file could not be read; nothing was changed.')
+      const { list, result } = apply(loaded.entries)
       await deps.mkdirFor(filePath)
       await deps.writeFile(filePath, serializeKnowledge(list))
       deps.onChange(list)
@@ -268,7 +295,7 @@ export function createKnowledgeStore(deps: KnowledgeStoreDeps): KnowledgeStore {
   }
 
   return {
-    list: () => load(deps.getPath()),
+    list: async () => (await load(deps.getPath())).entries,
 
     start: (rawFolder) =>
       mutate((list) => {

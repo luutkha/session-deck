@@ -14,6 +14,7 @@ import {
   TASK_EVENTS_MAX,
   TASK_EVENT_TEXT_MAX,
   TASK_ID_MAX,
+  TASK_ISSUE_URL_MAX,
   TASK_NOTE_MAX,
   TASK_NOTES_MAX,
   TASK_PLAN_TEXT_MAX,
@@ -230,6 +231,62 @@ describe('parseTasks', () => {
     expect(none.events).toBeUndefined()
   })
 
+  it('D105: parses the pause, priority, issue, review mark, own cap and stale-test flag, dropping broken ones', () => {
+    const [parsed] = parseTasks(
+      file([
+        {
+          ...task({ id: 't1' }),
+          paused: { reason: 'quota', at: 7 },
+          priority: 3,
+          issue: { number: 42, url: ' https://github.com/acme/app/issues/42 ' },
+          reviewed: { at: 8 },
+          budgetUsd: 2.5,
+          testStale: true
+        }
+      ])
+    )
+    expect(parsed).toMatchObject({
+      paused: { reason: 'quota', at: 7 },
+      priority: 3,
+      issue: { number: 42, url: 'https://github.com/acme/app/issues/42' },
+      reviewed: { at: 8 },
+      budgetUsd: 2.5,
+      testStale: true
+    })
+
+    const [broken] = parseTasks(
+      file([
+        {
+          ...task(),
+          paused: { reason: 'sleep', at: 1 },
+          priority: 4,
+          issue: { number: 0, url: 'ftp://example.com/1' },
+          reviewed: { at: 'now' },
+          budgetUsd: -1,
+          // Only true is a stale test; anything else is not stored.
+          testStale: 'yes'
+        }
+      ])
+    )
+    expect(broken).toEqual(task())
+
+    // Each broken value is dropped on its own; the task and its valid neighbours stay.
+    const [partial] = parseTasks(
+      file([{ ...task(), paused: { reason: 'budget', at: 'soon' }, priority: 0, budgetUsd: 0, issue: { number: 7 } }])
+    )
+    expect(partial).toMatchObject({ priority: 0, budgetUsd: 0 })
+    expect(partial.paused).toBeUndefined()
+    expect(partial.issue).toBeUndefined()
+
+    const longUrl = `https://example.com/${'x'.repeat(TASK_ISSUE_URL_MAX)}`
+    const [tooLong] = parseTasks(file([{ ...task(), issue: { number: 7, url: longUrl } }]))
+    expect(tooLong.issue).toBeUndefined()
+
+    // A finished task is not paused, whatever an old file says.
+    const [finished] = parseTasks(file([{ ...task({ status: 'done' }), paused: { reason: 'quota', at: 1 } }]))
+    expect(finished.paused).toBeUndefined()
+  })
+
   it('caps an oversized file at TASKS_MAX, dropping the oldest finished tasks and never an active one', () => {
     const tasks = [
       task({ id: 't0' }),
@@ -247,7 +304,7 @@ describe('parseTasks', () => {
 
 describe('isTaskStatus', () => {
   it('accepts only the Office task statuses', () => {
-    for (const status of ['planning', 'assigned', 'in-progress', 'pending-question', 'review', 'done', 'cancelled']) {
+    for (const status of ['backlog', 'planning', 'assigned', 'in-progress', 'pending-question', 'review', 'done', 'cancelled']) {
       expect(isTaskStatus(status)).toBe(true)
     }
     for (const value of ['blocked', 'DONE', '', null, 3, undefined]) {
@@ -363,6 +420,56 @@ describe('addTask', () => {
 
     const { task: own } = addTask([], { title: 'own', description: '', dependsOn: ['own'] }, 'own', 8)
     expect(own.dependsOn).toBeUndefined()
+  })
+
+  it('D105: saves a backlog task with its priority and its imported issue', () => {
+    const { task: saved } = addTask(
+      [],
+      {
+        title: 'Later',
+        description: 'not today',
+        origin: 'user',
+        backlog: true,
+        priority: 2,
+        issue: { number: 42, url: ' https://github.com/acme/app/issues/42 ' }
+      },
+      't1',
+      9
+    )
+    expect(saved).toMatchObject({
+      status: 'backlog',
+      origin: 'user',
+      priority: 2,
+      issue: { number: 42, url: 'https://github.com/acme/app/issues/42' },
+      events: [{ at: 9, text: 'Added to the backlog' }]
+    })
+
+    // 0 is a real priority (none), not a missing one.
+    const { task: normal } = addTask([], { title: 'now', description: '', priority: 0 }, 't2', 10)
+    expect(normal).toMatchObject({ status: 'planning', priority: 0 })
+    expect(normal.issue).toBeUndefined()
+    expect(normal.events).toEqual([{ at: 10, text: 'Created' }])
+  })
+
+  it('D105: refuses a broken priority or issue on create, without adding anything', () => {
+    const list: readonly OfficeTask[] = []
+    expect(() => addTask(list, { title: 'x', description: '', priority: 4 as never }, 't1', 0)).toThrow('priority')
+    expect(() => addTask(list, { title: 'x', description: '', priority: 1.5 as never }, 't1', 0)).toThrow('priority')
+    expect(() =>
+      addTask(list, { title: 'x', description: '', issue: { number: 0, url: 'https://example.com/1' } }, 't1', 0)
+    ).toThrow('issue')
+    expect(() =>
+      addTask(list, { title: 'x', description: '', issue: { number: 3, url: 'ftp://example.com/3' } }, 't1', 0)
+    ).toThrow('issue')
+    expect(() =>
+      addTask(
+        list,
+        { title: 'x', description: '', issue: { number: 3, url: `https://e.com/${'x'.repeat(TASK_ISSUE_URL_MAX)}` } },
+        't1',
+        0
+      )
+    ).toThrow('issue')
+    expect(list).toEqual([])
   })
 })
 
@@ -574,6 +681,84 @@ describe('patchTask', () => {
     expect(() => patchTask([cancelled], 't1', { status: 'pending-question', reopen: true }, 2)).toThrow('reopened as')
     expect(() => patchTask([cancelled], 't1', { status: 'done', reopen: true }, 2)).toThrow('reopened as')
   })
+
+  it('D105: a backlog task starts (planning) or is cancelled, and nothing moves into the backlog', () => {
+    const saved = task({ status: 'backlog' })
+    const { task: started } = patchTask([saved], 't1', { status: 'planning' }, 2)
+    expect(started.status).toBe('planning')
+    expect(started.events).toEqual([{ at: 2, text: 'Status: backlog → planning' }])
+    expect(patchTask([saved], 't1', { status: 'cancelled' }, 2).task.status).toBe('cancelled')
+
+    for (const status of ['assigned', 'in-progress', 'pending-question', 'review', 'done'] as const) {
+      expect(() => patchTask([saved], 't1', { status }, 2)).toThrow('backlog')
+    }
+    // Only a new task starts in the backlog; an active, finished or reopened one never goes back into it.
+    for (const from of ['planning', 'assigned', 'in-progress', 'done', 'cancelled'] as const) {
+      expect(() => patchTask([task({ status: from })], 't1', { status: 'backlog' }, 2)).toThrow('backlog')
+    }
+    expect(() => patchTask([task({ status: 'cancelled' })], 't1', { status: 'backlog', reopen: true }, 2)).toThrow('backlog')
+  })
+
+  it('D105: sets and clears the pause with timeline lines, and a finished task is never paused', () => {
+    const paused = patchTask([task()], 't1', { paused: { reason: 'restart', at: 5 } }, 6).task
+    expect(paused.paused).toEqual({ reason: 'restart', at: 5 })
+    expect(paused.events).toEqual([{ at: 6, text: 'Paused: restart' }])
+
+    const resumed = patchTask([paused], 't1', { paused: null }, 7).task
+    expect(resumed.paused).toBeUndefined()
+    expect(resumed.events?.slice(-1)).toEqual([{ at: 7, text: 'Resumed' }])
+
+    // Clearing a pause the task never had writes no line.
+    expect(patchTask([task()], 't1', { paused: null }, 7).task.events).toBeUndefined()
+
+    // A budget pause reads the same way.
+    const budget = patchTask([task()], 't1', { paused: { reason: 'budget', at: 5 } }, 6).task
+    expect(budget.events).toEqual([{ at: 6, text: 'Paused: budget' }])
+
+    // Done and cancelled end a pause on their own: nothing would ever continue it.
+    for (const status of ['done', 'cancelled'] as const) {
+      const finished = patchTask([paused], 't1', { status }, 8).task
+      expect(finished.paused).toBeUndefined()
+      expect(finished.events?.slice(-1)).toEqual([{ at: 8, text: `Status: planning → ${status}` }])
+    }
+
+    expect(() => patchTask([task()], 't1', { paused: { reason: 'sleep', at: 1 } as never }, 2)).toThrow('pause')
+    expect(() => patchTask([task()], 't1', { paused: { reason: 'quota', at: Number.NaN } as never }, 2)).toThrow('pause')
+  })
+
+  it('D105: patches the priority, the review mark and the task’s own spend cap, refusing broken values', () => {
+    const patched = patchTask([task()], 't1', { priority: 0, reviewed: { at: 3 }, budgetUsd: 0 }, 4).task
+    expect(patched).toMatchObject({ priority: 0, reviewed: { at: 3 }, budgetUsd: 0 })
+
+    const kept = patchTask([patched], 't1', { budgetUsd: 2.25 }, 5).task
+    expect(kept).toMatchObject({ priority: 0, reviewed: { at: 3 }, budgetUsd: 2.25 })
+
+    const list = [task()]
+    for (const priority of [4, -1, 1.5, Number.NaN]) {
+      expect(() => patchTask(list, 't1', { priority: priority as never }, 2)).toThrow('priority')
+    }
+    expect(() => patchTask(list, 't1', { reviewed: { at: Number.NaN } as never }, 2)).toThrow('review')
+    for (const budgetUsd of [-1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(() => patchTask(list, 't1', { budgetUsd }, 2)).toThrow('budget')
+    }
+    expect(list).toEqual([task()])
+  })
+
+  it('D105: keeps testStale only as true, clears it with false, and a new verdict clears it', () => {
+    const stale = patchTask(
+      [task({ test: { verdict: 'pass', summary: 'ok', at: 1 }, testStale: true })],
+      't1',
+      { note: 'another branch landed' },
+      2
+    ).task
+    expect(stale.testStale).toBe(true)
+
+    expect(patchTask([stale], 't1', { testStale: false }, 3).task.testStale).toBeUndefined()
+    expect(patchTask([task()], 't1', { testStale: false }, 3).task.testStale).toBeUndefined()
+    expect(
+      patchTask([stale], 't1', { test: { verdict: 'fail', summary: 'red now', at: 4 } }, 5).task.testStale
+    ).toBeUndefined()
+  })
 })
 
 describe('blockedBy', () => {
@@ -586,8 +771,9 @@ describe('blockedBy', () => {
 })
 
 describe('activeTasks', () => {
-  it('keeps everything that is not done or cancelled', () => {
+  it('keeps everything that is not done, cancelled or saved for later in the backlog', () => {
     const list = [
+      task({ id: 'saved', status: 'backlog' }),
       task({ id: 'planning', status: 'planning' }),
       task({ id: 'assigned', status: 'assigned' }),
       task({ id: 'working', status: 'in-progress' }),
@@ -597,5 +783,17 @@ describe('activeTasks', () => {
       task({ id: 'cancelled', status: 'cancelled' })
     ]
     expect(activeTasks(list).map((item) => item.id)).toEqual(['planning', 'assigned', 'working', 'waiting', 'reviewing'])
+  })
+})
+
+describe('D105: backlog title and description', () => {
+  it('lets a backlog task change its text and refuses it once work started', () => {
+    const { list, task } = addTask([], { title: 'Old', description: 'Old text', backlog: true }, 't1', 1)
+    const updated = patchTask(list, task.id, { title: '  New title ', description: 'New text' }, 2)
+    expect(updated.task.title).toBe('New title')
+    expect(updated.task.description).toBe('New text')
+    expect(() => patchTask(updated.list, task.id, { title: '  ' }, 3)).toThrow('A task needs a title.')
+    const started = patchTask(updated.list, task.id, { status: 'planning' }, 4)
+    expect(() => patchTask(started.list, task.id, { title: 'Again' }, 5)).toThrow('only a backlog task')
   })
 })

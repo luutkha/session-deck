@@ -1,10 +1,18 @@
 // Office mode (D102): the Reports inbox. Completion reports the team wrote for the tasks the person submitted; a
 // row opens the markdown viewer and the unread dot stays until main marks the report read (officeReadReport).
+// D105: the header also offers release notes for the last 7 / 30 / 90 days.
 
 import { useMemo, type ReactElement } from 'react'
-import { FileText } from 'lucide-react'
+import { FileDown, FileText, Loader2 } from 'lucide-react'
 import type { OfficeTaskView } from '../../shared/officeTypes'
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger
+} from '@/components/ui/dropdown-menu'
 import { useSharedNow } from '../state/useClock'
 import { cn } from '@/lib/utils'
 import { formatAgo, reportsList, unreadReports } from './officeLogic'
@@ -13,6 +21,8 @@ import { formatAgo, reportsList, unreadReports } from './officeLogic'
 const NOW_REFRESH_MS = 30_000
 /** Longest summary excerpt a row shows before "…". */
 const SUMMARY_CLIP = 160
+/** D105: the ranges the Release notes button offers, in days. */
+const RELEASE_NOTE_DAYS: readonly number[] = [7, 30, 90]
 
 function clipSummary(summary: string): string {
   const oneLine = summary.replace(/\s+/g, ' ').trim()
@@ -23,9 +33,17 @@ function clipSummary(summary: string): string {
 export interface OfficeReportsProps {
   readonly tasks: readonly OfficeTaskView[]
   readonly onOpenReport: (taskId: string) => void
+  /** D105: builds the notes of that range; the Office screen shows them in the markdown viewer. */
+  readonly onReleaseNotes: (days: number) => void
+  readonly releaseNotesBusy: boolean
 }
 
-export function OfficeReports({ tasks, onOpenReport }: OfficeReportsProps): ReactElement {
+export function OfficeReports({
+  tasks,
+  onOpenReport,
+  onReleaseNotes,
+  releaseNotesBusy
+}: OfficeReportsProps): ReactElement {
   const now = useSharedNow(NOW_REFRESH_MS)
   const reports = useMemo(() => reportsList(tasks), [tasks])
   const unread = useMemo(() => unreadReports(tasks).length, [tasks])
@@ -47,6 +65,36 @@ export function OfficeReports({ tasks, onOpenReport }: OfficeReportsProps): Reac
         >
           {unread} unread
         </Badge>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              data-office-release-notes-button=""
+              className="ml-auto shrink-0"
+              disabled={releaseNotesBusy}
+            >
+              {releaseNotesBusy ? (
+                <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+              ) : (
+                <FileDown aria-hidden="true" />
+              )}
+              Release notes
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="min-w-[9rem]">
+            {RELEASE_NOTE_DAYS.map((days): ReactElement => (
+              <DropdownMenuItem
+                key={days}
+                data-office-release-notes-days={days}
+                onSelect={(): void => onReleaseNotes(days)}
+              >
+                Last {days} days
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
 
       <div className="p-3">

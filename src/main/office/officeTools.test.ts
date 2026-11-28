@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_OFFICE_TEMPLATES } from '../../shared/officeTemplates'
-import type { OfficeAdvisorRole, OfficeQuestion, OfficeRole, OfficeRoleTemplate, OfficeTaskPlan, OfficeTestResult } from '../../shared/officeTypes'
+import type { OfficeAdvisorRole, OfficeQuestion, OfficeRole, OfficeRoleTemplate, OfficeTaskIssue, OfficeTaskPaused, OfficeTaskPlan, OfficeTaskPriority, OfficeTestResult } from '../../shared/officeTypes'
 import { isBuiltinRole } from '../../shared/officeTypes'
 import type {
   OfficeCreateDeveloperInput,
@@ -77,14 +77,17 @@ function setup(role: OfficeRole, options: SetupOptions = {}) {
         id: `t${++taskCounter}`,
         title: input.title,
         description: input.description,
-        status: 'planning',
+        // D105: a backlog task waits for the person's Start.
+        status: input.backlog === true ? 'backlog' : 'planning',
         notes: [],
         createdAt: ++clock,
         updatedAt: clock,
         origin: input.origin ?? 'user',
         ...(input.parentId !== undefined ? { parentId: input.parentId } : {}),
         ...(input.repoId !== undefined ? { repoId: input.repoId } : {}),
-        ...(input.dependsOn !== undefined ? { dependsOn: input.dependsOn } : {})
+        ...(input.dependsOn !== undefined ? { dependsOn: input.dependsOn } : {}),
+        ...(input.priority !== undefined ? { priority: input.priority } : {}),
+        ...(input.issue !== undefined ? { issue: input.issue } : {})
       }
       tasks.push(task)
       return task
@@ -97,6 +100,8 @@ function setup(role: OfficeRole, options: SetupOptions = {}) {
         patch.consulted === undefined || current.consulted?.includes(patch.consulted) === true
           ? current.consulted
           : [...(current.consulted ?? []), patch.consulted]
+      // D105: null clears a pause, which a spread alone cannot do.
+      const paused = patch.paused === undefined ? current.paused : patch.paused === null ? undefined : patch.paused
       const updated: OfficeTask = {
         ...current,
         ...(patch.status !== undefined ? { status: patch.status } : {}),
@@ -109,6 +114,11 @@ function setup(role: OfficeRole, options: SetupOptions = {}) {
         ...(consulted !== undefined ? { consulted } : {}),
         ...(patch.test !== undefined ? { test: patch.test } : {}),
         ...(patch.plan !== undefined ? { plan: patch.plan } : {}),
+        ...(paused !== undefined ? { paused } : {}),
+        ...(patch.priority !== undefined ? { priority: patch.priority } : {}),
+        ...(patch.reviewed !== undefined ? { reviewed: patch.reviewed } : {}),
+        ...(patch.budgetUsd !== undefined ? { budgetUsd: patch.budgetUsd } : {}),
+        ...(patch.testStale !== undefined ? { testStale: patch.testStale } : {}),
         updatedAt: ++clock
       }
       tasks[index] = updated
@@ -256,6 +266,10 @@ function setup(role: OfficeRole, options: SetupOptions = {}) {
     readonly test?: OfficeTestResult
     readonly dependsOn?: readonly string[]
     readonly plan?: OfficeTaskPlan
+    readonly priority?: OfficeTaskPriority
+    readonly paused?: OfficeTaskPaused
+    readonly issue?: OfficeTaskIssue
+    readonly testStale?: boolean
   }): OfficeTask => {
     const task: OfficeTask = {
       id: input.id,
@@ -272,7 +286,11 @@ function setup(role: OfficeRole, options: SetupOptions = {}) {
       ...(input.consulted !== undefined ? { consulted: input.consulted } : {}),
       ...(input.test !== undefined ? { test: input.test } : {}),
       ...(input.dependsOn !== undefined ? { dependsOn: input.dependsOn } : {}),
-      ...(input.plan !== undefined ? { plan: input.plan } : {})
+      ...(input.plan !== undefined ? { plan: input.plan } : {}),
+      ...(input.priority !== undefined ? { priority: input.priority } : {}),
+      ...(input.paused !== undefined ? { paused: input.paused } : {}),
+      ...(input.issue !== undefined ? { issue: input.issue } : {}),
+      ...(input.testStale !== undefined ? { testStale: input.testStale } : {})
     }
     tasks.push(task)
     return task
@@ -560,6 +578,27 @@ describe('office_list_tasks', () => {
       '- t0: done, "Setup"\n- t1: planning, "Build API", blocked by t2, plan: waiting\n- t2: in-progress, "Database"'
     )
   })
+
+  it('shows the backlog with its priority and issue, a pause and a stale test', async () => {
+    const { run, addTask } = setup('ba')
+    addTask({
+      id: 't1',
+      status: 'backlog',
+      priority: 2,
+      issue: { number: 42, url: 'https://github.com/acme/app/issues/42' }
+    })
+    addTask({
+      id: 't2',
+      status: 'in-progress',
+      paused: { reason: 'budget', at: 5 },
+      test: { verdict: 'pass', summary: 'All green.', at: 6 },
+      testStale: true
+    })
+
+    expect(await run('office_list_tasks')).toBe(
+      '- t1: backlog, "Build API", priority 2, issue #42\n- t2: in-progress, "Build API", paused: budget, tested pass, test stale'
+    )
+  })
 })
 
 describe('office_report', () => {
@@ -670,6 +709,30 @@ describe('office_report', () => {
       '"status" must be one of in-progress, review, done, blocked.'
     )
   })
+
+  it('records a report on a budget-paused task and tells the developer to stop', async () => {
+    const { run, addTask, tasks, steps, logs } = setup('developer')
+    addTask({ id: 't1', status: 'assigned', developerSession: 'dev-1', paused: { reason: 'budget', at: 5 } })
+
+    const answer = await run('office_report', { task_id: 't1', status: 'review', message: 'Stopped at the endpoint.' })
+
+    expect(answer).toBe(
+      'Task t1 is now review; the Tech Lead was told. The task is paused: the budget was reached; stop and wait.'
+    )
+    expect(tasks[0].status).toBe('review')
+    expect(tasks[0].notes).toEqual(['Stopped at the endpoint.'])
+    expect(steps).toHaveLength(1)
+    expect(logs.map((entry) => entry.tool)).toEqual(['office_report'])
+  })
+
+  it('says nothing about a pause that is not the budget', async () => {
+    const { run, addTask } = setup('developer')
+    addTask({ id: 't1', status: 'assigned', developerSession: 'dev-1', paused: { reason: 'quota', at: 5 } })
+
+    expect(await run('office_report', { task_id: 't1', status: 'review', message: 'Cut off.' })).toBe(
+      'Task t1 is now review; the Tech Lead was told.'
+    )
+  })
 })
 
 describe('office_assign', () => {
@@ -699,7 +762,50 @@ describe('office_assign', () => {
     expect(steps[0].text).toContain(
       'Report progress and the result with the office_report tool; ask the Tech Lead with office_ask when blocked, never the user.'
     )
+    // D105: the developer knows a pause means stop, not spend more.
+    expect(steps[0].text).toContain('If the office pauses this task (budget, usage limit or an app restart), stop and wait for the person.')
     expect(logs.map((entry) => entry.tool)).toEqual(['office_assign'])
+  })
+
+  it('refuses a backlog task and a paused task: the person starts and continues those', async () => {
+    const { run, addTask, addDeveloper, tasks, steps } = setup('techlead')
+    addTask({ id: 't1', status: 'backlog' })
+    addTask({ id: 't2', paused: { reason: 'quota', at: 5 } })
+    addDeveloper({ sessionId: 'dev-1', name: 'Alice', state: 'idle' })
+
+    await expect(run('office_assign', { task_id: 't1', developer: 'Alice' })).rejects.toThrow(
+      'Task t1 is in the backlog; the person starts it.'
+    )
+    await expect(run('office_assign', { task_id: 't2', developer: 'Alice' })).rejects.toThrow(
+      'Task t2 is paused (quota): the person must press Continue first.'
+    )
+    expect(tasks[0].status).toBe('backlog')
+    expect(tasks[1].status).toBe('planning')
+    expect(steps).toEqual([])
+  })
+
+  it('refuses a sub-task whose parent is paused', async () => {
+    const { run, addTask, addDeveloper, tasks, steps } = setup('techlead')
+    addTask({ id: 'p1', origin: 'user', paused: { reason: 'budget', at: 5 } })
+    addTask({ id: 't1', parentId: 'p1' })
+    addDeveloper({ sessionId: 'dev-1', name: 'Alice', state: 'idle' })
+
+    await expect(run('office_assign', { task_id: 't1', developer: 'Alice' })).rejects.toThrow(
+      'Task p1 is paused (budget): the person must press Continue first.'
+    )
+    expect(tasks[1].status).toBe('planning')
+    expect(steps).toEqual([])
+  })
+
+  it('tells the model in the tool descriptions that the person owns the backlog and a pause', () => {
+    const { tools } = setup('techlead')
+    const assign = tools.find((tool) => tool.name === 'office_assign')
+    const create = tools.find((tool) => tool.name === 'office_create_developer')
+    const status = tools.find((tool) => tool.name === 'office_set_task_status')
+    expect(assign?.description).toContain('backlog')
+    expect(assign?.description).toContain('paused')
+    expect(create?.description).toContain('backlog')
+    expect(status?.description).toContain('only the person moves a task to the backlog')
   })
 
   it('refuses to assign a task whose question is pending by title', async () => {
@@ -1159,6 +1265,25 @@ describe('tech lead task and developer tools', () => {
     expect(createdDevelopers).toEqual([])
   })
 
+  it('refuses to create a developer for a backlog or paused task, or a sub-task of a paused one', async () => {
+    const { run, addTask, createdDevelopers } = setup('techlead')
+    addTask({ id: 't1', status: 'backlog' })
+    addTask({ id: 't2', paused: { reason: 'restart', at: 5 } })
+    addTask({ id: 'p1', origin: 'user', paused: { reason: 'quota', at: 5 } })
+    addTask({ id: 't3', parentId: 'p1' })
+
+    await expect(run('office_create_developer', { name: 'Bob', task_id: 't1' })).rejects.toThrow(
+      'Task t1 is in the backlog; the person starts it.'
+    )
+    await expect(run('office_create_developer', { name: 'Bob', task_id: 't2' })).rejects.toThrow(
+      'Task t2 is paused (restart): the person must press Continue first.'
+    )
+    await expect(run('office_create_developer', { name: 'Bob', task_id: 't3' })).rejects.toThrow(
+      'Task p1 is paused (quota): the person must press Continue first.'
+    )
+    expect(createdDevelopers).toEqual([])
+  })
+
   it('requires task_id and an approved plan while plan approval is on', async () => {
     const { run, addTask, createdDevelopers } = setup('techlead', { approvePlan: true })
     addTask({ id: 't1' })
@@ -1212,6 +1337,24 @@ describe('tech lead task and developer tools', () => {
     await expect(run('office_set_task_status', { task_id: 't1', status: 'pending-question' })).rejects.toThrow(
       '"status" must be one of planning, assigned, in-progress, review, done, cancelled.'
     )
+  })
+
+  it('never sets the backlog, and a backlog task can only be cancelled', async () => {
+    const { run, addTask, tasks } = setup('techlead')
+    addTask({ id: 't1' })
+    addTask({ id: 't2', status: 'backlog' })
+
+    await expect(run('office_set_task_status', { task_id: 't1', status: 'backlog' })).rejects.toThrow(
+      'Only the person moves a task to the backlog.'
+    )
+    await expect(run('office_set_task_status', { task_id: 't2', status: 'in-progress' })).rejects.toThrow(
+      'Task t2 is in the backlog; only "cancelled" can be set until the person starts it.'
+    )
+    expect(tasks[0].status).toBe('planning')
+    expect(tasks[1].status).toBe('backlog')
+
+    expect(await run('office_set_task_status', { task_id: 't2', status: 'cancelled' })).toBe('Task t2 is now cancelled.')
+    expect(tasks[1].status).toBe('cancelled')
   })
 })
 

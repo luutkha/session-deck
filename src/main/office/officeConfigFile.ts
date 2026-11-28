@@ -5,6 +5,7 @@ import { isRecord } from '../../shared/guards'
 import type {
   BuiltinOfficeRole,
   OfficeAdvisorRole,
+  OfficeBudgetSettings,
   OfficeCustomRole,
   OfficeDeveloperConfig,
   OfficeRemoteAnswersSettings,
@@ -51,6 +52,10 @@ const ID_MAX = 100
 /** D104: the phone page listens on 1024..65535 (below that needs admin rights on Windows). */
 const REMOTE_PORT_MIN = 1024
 const REMOTE_PORT_MAX = 65535
+/** D105: USD caps are small; a huge value is a paste accident, not a budget. */
+const BUDGET_USD_MAX = 10000
+/** D105: the default spend caps: no cap at all. */
+const DEFAULT_BUDGET: OfficeBudgetSettings = { perTaskUsd: 0, perDayUsd: 0 }
 
 /** The fields of the file, in one place so the parser, the validator and the error text cannot drift. */
 const SETTINGS_KEYS = [
@@ -63,7 +68,9 @@ const SETTINGS_KEYS = [
   'workflow',
   'repoIds',
   'reportSound',
-  'remoteAnswers'
+  'remoteAnswers',
+  'budget',
+  'cleanupDevelopers'
 ] as const
 
 export function defaultOfficeSettings(): OfficeSettingsFile {
@@ -192,7 +199,10 @@ export function parseWorkflow(value: unknown): OfficeWorkflow {
   const testBeforeDone = typeof value.testBeforeDone === 'boolean' ? value.testBeforeDone : DEFAULT_WORKFLOW.testBeforeDone
   // D104: the plan approval switch is off for every file written before it existed.
   const approvePlan = typeof value.approvePlan === 'boolean' ? value.approvePlan : DEFAULT_WORKFLOW.approvePlan
-  return { intake, testBeforeDone, disabledRoles, routing, reviewer, approvePlan }
+  // D105: the review-before-merge switch is off for every file written before it existed too.
+  const reviewBeforeLand =
+    typeof value.reviewBeforeLand === 'boolean' ? value.reviewBeforeLand : DEFAULT_WORKFLOW.reviewBeforeLand
+  return { intake, testBeforeDone, disabledRoles, routing, reviewer, approvePlan, reviewBeforeLand }
 }
 
 /**
@@ -238,6 +248,20 @@ export function parseRemoteAnswers(value: unknown): OfficeRemoteAnswersSettings 
   }
 }
 
+/** D105: a cap is a whole-or-fractional USD amount from 0 to BUDGET_USD_MAX; anything else is off (0). */
+function isBudgetUsd(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= BUDGET_USD_MAX
+}
+
+/** D105: the spend caps; absent or broken means no cap (0), so the office never spends less than the person chose. */
+export function parseBudgetSettings(value: unknown): OfficeBudgetSettings {
+  if (!isRecord(value)) return DEFAULT_BUDGET
+  return {
+    perTaskUsd: isBudgetUsd(value.perTaskUsd) ? value.perTaskUsd : 0,
+    perDayUsd: isBudgetUsd(value.perDayUsd) ? value.perDayUsd : 0
+  }
+}
+
 /** The parsed config.json. Never throws: a garbled file means "all defaults", not a broken Office. */
 export function parseOfficeSettings(raw: unknown, options: { readonly migrate: boolean } = { migrate: true }): OfficeSettingsFile {
   if (!isRecord(raw)) return defaultOfficeSettings()
@@ -261,11 +285,15 @@ export function parseOfficeSettings(raw: unknown, options: { readonly migrate: b
       disabledRoles: workflow.disabledRoles,
       routing: workflow.routing.filter((rule) => exists(rule.role)),
       reviewer: workflow.reviewer !== '' && exists(workflow.reviewer) ? workflow.reviewer : '',
-      approvePlan: workflow.approvePlan
+      approvePlan: workflow.approvePlan,
+      reviewBeforeLand: workflow.reviewBeforeLand
     },
     repoIds: parseRepoIds(raw.repoIds),
     reportSound: typeof raw.reportSound === 'boolean' ? raw.reportSound : true,
-    remoteAnswers: parseRemoteAnswers(raw.remoteAnswers)
+    remoteAnswers: parseRemoteAnswers(raw.remoteAnswers),
+    budget: parseBudgetSettings(raw.budget),
+    // D105: cleanup is on unless the person turned it off; an old file never says otherwise.
+    cleanupDevelopers: typeof raw.cleanupDevelopers === 'boolean' ? raw.cleanupDevelopers : true
   }
 }
 
@@ -332,6 +360,15 @@ export function validateOfficeSettings(raw: unknown): OfficeSettingsFile {
   if (!isRemotePort(raw.remoteAnswers.port)) {
     throw new Error(`The remote answers port must be a whole number from ${REMOTE_PORT_MIN} to ${REMOTE_PORT_MAX}.`)
   }
+  // D105: a broken cap would silently let the developers spend, so it is refused, not clamped.
+  if (!isRecord(raw.budget)) throw new Error('Budget settings must be an object.')
+  if (!isBudgetUsd(raw.budget.perTaskUsd)) {
+    throw new Error(`The per-task budget must be a number of USD from 0 to ${String(BUDGET_USD_MAX)}.`)
+  }
+  if (!isBudgetUsd(raw.budget.perDayUsd)) {
+    throw new Error(`The per-day budget must be a number of USD from 0 to ${String(BUDGET_USD_MAX)}.`)
+  }
+  if (typeof raw.cleanupDevelopers !== 'boolean') throw new Error('cleanupDevelopers must be true or false.')
 
   return parseOfficeSettings(raw, { migrate: false })
 }

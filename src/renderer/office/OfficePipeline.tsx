@@ -21,6 +21,7 @@ import { OfficeRoutingHints } from './OfficeWorkflowEditor'
 import {
   effectiveTemplate,
   setApprovePlan,
+  setReviewBeforeLand,
   setReviewer,
   setTestBeforeDone,
   toggleAlwaysConsult
@@ -160,6 +161,25 @@ export function OfficePipeline({ settings, onChange }: OfficePipelineProps): Rea
             <StepArrow />
 
             <Step title="Developers build" hint="Each in its own worktree." />
+
+            <StepArrow />
+
+            <Step title="Review before merge" hint="You read the changes before they land." className="w-56">
+              <span className="flex items-center gap-1.5">
+                <Switch
+                  id="office-review-before-land"
+                  checked={workflow.reviewBeforeLand}
+                  aria-label="Review the changes before merging"
+                  data-office-review-before-land=""
+                  onCheckedChange={(checked): void =>
+                    onChange(setReviewBeforeLand(settings, checked === true))
+                  }
+                />
+                <Label htmlFor="office-review-before-land" className="text-[10px] font-normal leading-snug">
+                  Review the changes before merging
+                </Label>
+              </span>
+            </Step>
 
             <StepArrow />
 

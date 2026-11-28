@@ -10,8 +10,8 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { OfficeRemoteCard } from './OfficeRemoteCard'
-import { editorProblems } from './officeEditorLogic'
-import { validateSettingsForm } from './officeLogic'
+import { editorProblems, setBudgets, setCleanupDevelopers } from './officeEditorLogic'
+import { OFFICE_BUDGET_MAX_USD, validateSettingsForm } from './officeLogic'
 
 export interface OfficeSettingsFormProps {
   readonly settings: OfficeSettingsFile
@@ -120,6 +120,55 @@ export function OfficeSettingsForm(props: OfficeSettingsFormProps): ReactElement
           </p>
         </div>
 
+        <div className="flex flex-col gap-2">
+          <div className="grid gap-2 sm:grid-cols-2">
+            <div className="flex flex-col gap-1">
+              <Label htmlFor="office-budget-task" className="text-[13px] font-medium text-foreground">
+                Budget per task (USD, 0 = none)
+              </Label>
+              <Input
+                id="office-budget-task"
+                data-office-budget-task=""
+                type="number"
+                min={0}
+                max={OFFICE_BUDGET_MAX_USD}
+                step="0.01"
+                value={draft.budget.perTaskUsd}
+                onChange={(event): void => {
+                  const value = event.target.value === '' ? 0 : Number(event.target.value)
+                  setDraft(setBudgets(draft, { perTaskUsd: value }))
+                }}
+                aria-label="Budget per task in USD"
+                className="h-8 text-xs tabular-nums"
+              />
+            </div>
+            <div className="flex flex-col gap-1">
+              <Label htmlFor="office-budget-day" className="text-[13px] font-medium text-foreground">
+                Budget per day (USD, 0 = none)
+              </Label>
+              <Input
+                id="office-budget-day"
+                data-office-budget-day=""
+                type="number"
+                min={0}
+                max={OFFICE_BUDGET_MAX_USD}
+                step="0.01"
+                value={draft.budget.perDayUsd}
+                onChange={(event): void => {
+                  const value = event.target.value === '' ? 0 : Number(event.target.value)
+                  setDraft(setBudgets(draft, { perDayUsd: value }))
+                }}
+                aria-label="Budget per day in USD"
+                className="h-8 text-xs tabular-nums"
+              />
+            </div>
+          </div>
+          <p className="text-[11px] text-muted-foreground">
+            A developer task that reaches its cap pauses. Continue raises that task&apos;s cap by one more per-task
+            budget; a day cap clears at the next local day.
+          </p>
+        </div>
+
         <div className="flex items-center gap-2">
           <Switch
             id="office-report-sound"
@@ -129,6 +178,20 @@ export function OfficeSettingsForm(props: OfficeSettingsFormProps): ReactElement
           />
           <Label htmlFor="office-report-sound" className="text-[12px] font-normal text-foreground">
             Play a sound when a task report arrives
+          </Label>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <Switch
+            id="office-cleanup-developers"
+            checked={draft.cleanupDevelopers}
+            data-office-cleanup-developers=""
+            onCheckedChange={(checked): void =>
+              setDraft(setCleanupDevelopers(draft, checked === true))
+            }
+          />
+          <Label htmlFor="office-cleanup-developers" className="text-[12px] font-normal text-foreground">
+            Clean up finished developers automatically
           </Label>
         </div>
 

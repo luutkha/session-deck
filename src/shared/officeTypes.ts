@@ -102,6 +102,8 @@ export interface OfficeWorkflow {
    * for the task. Default off; absent in older files = off.
    */
   readonly approvePlan: boolean
+  /** D105: Merge into base needs the person to mark the changes reviewed first. Default off. */
+  readonly reviewBeforeLand: boolean
 }
 
 /** D102: how developers run (Claude only). The per-developer override has the same shape. */
@@ -181,7 +183,16 @@ export interface OfficeAnswerInput {
   readonly text: string
 }
 
-export type OfficeTaskStatus = 'planning' | 'assigned' | 'in-progress' | 'pending-question' | 'review' | 'done' | 'cancelled'
+/** D105: 'backlog' = saved for later; nobody works on it until the person presses Start (it then goes to planning). */
+export type OfficeTaskStatus =
+  | 'backlog'
+  | 'planning'
+  | 'assigned'
+  | 'in-progress'
+  | 'pending-question'
+  | 'review'
+  | 'done'
+  | 'cancelled'
 
 /** D102: a task the user submitted, or a sub-task the Tech Lead made. */
 export type OfficeTaskOrigin = 'user' | 'techlead'
@@ -208,8 +219,73 @@ export interface OfficeTaskReport {
  * (end a hold: open questions are withdrawn and the Tech Lead decides without them), approve-plan (the person approves
  * the waiting plan), land (merge the developer's worktree branch into its base).
  */
-export type OfficeTaskAction = 'retry' | 'nudge' | 'cancel' | 'reopen' | 'release' | 'approve-plan' | 'land'
-export const OFFICE_TASK_ACTIONS: readonly OfficeTaskAction[] = ['retry', 'nudge', 'cancel', 'reopen', 'release', 'approve-plan', 'land']
+export type OfficeTaskAction =
+  | 'retry'
+  | 'nudge'
+  | 'cancel'
+  | 'reopen'
+  | 'release'
+  | 'approve-plan'
+  | 'land'
+  /** D105: a paused task (restart, quota, budget) resends its last step; a budget pause also raises its cap. */
+  | 'continue'
+  /** D105: a backlog task goes to the Tech Lead (the same brief as a new task). */
+  | 'start'
+  /** D105: the person read the changes (reviewBeforeLand). */
+  | 'mark-reviewed'
+export const OFFICE_TASK_ACTIONS: readonly OfficeTaskAction[] = [
+  'retry',
+  'nudge',
+  'cancel',
+  'reopen',
+  'release',
+  'approve-plan',
+  'land',
+  'continue',
+  'start',
+  'mark-reviewed'
+]
+
+/** D105: why nobody works on an active task right now. */
+export type OfficeTaskPauseReason = 'restart' | 'quota' | 'budget'
+
+export interface OfficeTaskPaused {
+  readonly reason: OfficeTaskPauseReason
+  readonly at: number
+}
+
+/** D105: 0 = none, 1 = low, 2 = normal, 3 = high. */
+export type OfficeTaskPriority = 0 | 1 | 2 | 3
+
+/** D105: the GitHub issue a task was imported from. */
+export interface OfficeTaskIssue {
+  readonly number: number
+  readonly url: string
+}
+
+/** D105: a saved task the person can start again (New task > From template). */
+export interface OfficeTaskTemplate {
+  readonly id: string
+  readonly title: string
+  readonly description: string
+  readonly repoId?: string
+  readonly priority?: OfficeTaskPriority
+}
+
+/** D105: what the New task form sends besides title, description and repo. */
+export interface OfficeSubmitOptions {
+  /** Save it in the backlog instead of sending it to the Tech Lead now. */
+  readonly backlog?: boolean
+  readonly priority?: OfficeTaskPriority
+}
+
+/** D105: release notes built from the completion reports. */
+export interface OfficeReleaseNotes {
+  readonly markdown: string
+  /** Where they were saved (office/release-notes/<date>.md). */
+  readonly path: string
+  readonly taskCount: number
+}
 
 /** D104: one line of a task's timeline (created, every status change, every note), oldest first. */
 export interface OfficeTaskEvent {
@@ -295,6 +371,20 @@ export interface OfficeTaskView {
   readonly worktreeId?: string
   /** D104: on hold but no open question is left for it (the person can only Release it). */
   readonly holdWithoutQuestions?: boolean
+  /** D105: paused (app restart, quota limit, budget reached); Continue resumes it. */
+  readonly paused?: OfficeTaskPaused
+  /** D105 */
+  readonly priority?: OfficeTaskPriority
+  /** D105 */
+  readonly issue?: OfficeTaskIssue
+  /** D105: the person marked the changes reviewed. */
+  readonly reviewed?: { readonly at: number }
+  /** D105: this task's own cap in USD (absent = the settings' per-task budget). */
+  readonly budgetUsd?: number
+  /** D105: the effective cap shown on the card (absent = no cap). */
+  readonly budgetCapUsd?: number
+  /** D105: another branch landed in the same repo after the Tester passed this one: test again. */
+  readonly testStale?: boolean
 }
 
 export interface OfficeSessionView {
@@ -306,6 +396,8 @@ export interface OfficeSessionView {
   readonly config?: OfficeDeveloperConfig
   /** D102, developers: the worktree it works in. */
   readonly worktreeId?: string
+  /** D105, developers: no active task and nothing left to land: Clean up may close it. */
+  readonly cleanable?: boolean
 }
 
 /** The user-editable Office settings, kept in <userData>/office/config.json ('' = the default). */
@@ -327,6 +419,18 @@ export interface OfficeSettingsFile {
   readonly reportSound: boolean
   /** D104: answer Question hub questions from a phone on the same network (off by default). */
   readonly remoteAnswers: OfficeRemoteAnswersSettings
+  /** D105: spend caps (0 = no cap). */
+  readonly budget: OfficeBudgetSettings
+  /** D105: close a developer (session, worktree record; folder and branch stay) once it is cleanable. Default on. */
+  readonly cleanupDevelopers: boolean
+}
+
+/** D105: USD caps on the developers' spend. 0 = off. */
+export interface OfficeBudgetSettings {
+  /** Default cap per user task (its sub-tasks included). */
+  readonly perTaskUsd: number
+  /** Cap on all developer spend in one local day. */
+  readonly perDayUsd: number
 }
 
 /** D104: the phone page. A token in the link guards it; the port is fixed so a bookmark keeps working. */
@@ -387,4 +491,8 @@ export interface OfficeSnapshot {
   readonly remote: OfficeRemoteView
   /** D104: how many lessons the project memory holds (Tech Lead hub). */
   readonly lessonsCount: number
+  /** D105: saved task templates. */
+  readonly templates: readonly OfficeTaskTemplate[]
+  /** D105: developer spend today (local day), USD. */
+  readonly todayCostUsd: number
 }

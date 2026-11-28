@@ -5,7 +5,7 @@
 // to replace any of it.
 import { randomBytes, randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, stat } from 'node:fs/promises'
 import type { IncomingHttpHeaders } from 'node:http'
 import { networkInterfaces } from 'node:os'
 import { join, resolve, sep } from 'node:path'
@@ -18,11 +18,15 @@ import type {
   OfficeDeveloperConfig,
   OfficeQuestion,
   OfficeSettingsFile,
-  OfficeTaskAction
+  OfficeSubmitOptions,
+  OfficeTaskAction,
+  OfficeTaskPriority,
+  OfficeTaskTemplate
 } from '../../shared/officeTypes'
 import { OFFICE_TASK_ACTIONS } from '../../shared/officeTypes'
 import { createNodeRemoteServer, type RemoteHandler, type RemoteServer } from './officeRemote'
 import { assertNonEmptyString } from '../app/ipcValidation'
+import { writeFileAtomic } from './safeFile'
 import {
   DEV_INSTRUCTIONS_MAX,
   defaultOfficeSettings,
@@ -88,7 +92,7 @@ export function createDefaultIo(appVersion: string): OfficeWiringIo {
         throw error
       }
     },
-    writeFile: (path, text) => writeFile(path, text, 'utf-8'),
+    writeFile: (path, text) => writeFileAtomic(path, text),
     readdir: async (path) => {
       try {
         return await readdir(path)
@@ -446,3 +450,91 @@ export function validateDeveloperConfig(raw: unknown): OfficeDeveloperConfig {
   }
   return parseDeveloperConfig(raw)
 }
+
+// ---- D105: the backlog, priorities and the release notes range ---------------------------------------------------
+
+/** The IPC guard for the New task form's extras: null is none, and only the two known fields are accepted. */
+export function asSubmitOptions(raw: unknown): OfficeSubmitOptions {
+  if (raw === null || raw === undefined) return {}
+  if (!isRecord(raw)) throw new Error('Task options must be an object.')
+  const unknown = Object.keys(raw).filter((key) => key !== 'backlog' && key !== 'priority')
+  if (unknown.length > 0) throw new Error(`Unknown task options: ${unknown.join(', ')}.`)
+  if (raw.backlog !== undefined && typeof raw.backlog !== 'boolean') {
+    throw new Error('The backlog option must be true or false.')
+  }
+  const priority = raw.priority === undefined ? undefined : asTaskPriority(raw.priority)
+  return {
+    ...(typeof raw.backlog === 'boolean' ? { backlog: raw.backlog } : {}),
+    ...(priority !== undefined ? { priority } : {})
+  }
+}
+
+/** D105: 0 = none, 1 = low, 2 = normal, 3 = high; a fractional or larger value is a bug, not a priority. */
+export function asTaskPriority(raw: unknown): OfficeTaskPriority {
+  if (typeof raw !== 'number' || !Number.isInteger(raw) || raw < 0 || raw > 3) {
+    throw new Error('A task priority must be 0, 1, 2 or 3.')
+  }
+  return raw as OfficeTaskPriority
+}
+
+export const RELEASE_DAYS_MIN = 1
+export const RELEASE_DAYS_MAX = 365
+
+/** The release notes range: whole days, 1 to a year; anything else would build notes for no range or all of it. */
+export function asReleaseDays(raw: unknown): number {
+  if (typeof raw !== 'number' || !Number.isInteger(raw) || raw < RELEASE_DAYS_MIN || raw > RELEASE_DAYS_MAX) {
+    throw new Error(
+      `The release notes range must be a whole number of days from ${RELEASE_DAYS_MIN} to ${RELEASE_DAYS_MAX}.`
+    )
+  }
+  return raw
+}
+
+// ---- D105: saved task templates (<userData>/office/templates.json) -----------------------------------------------
+
+/** The newest templates kept: a list long enough to be useful, short enough to read. */
+export const TEMPLATES_MAX = 50
+const TEMPLATE_ID_MAX = 100
+const TEMPLATE_TITLE_MAX = 120
+const TEMPLATE_DESCRIPTION_MAX = 8000
+const TEMPLATE_REPO_ID_MAX = 100
+
+/** One stored template, or null when it lacks what the New task form needs (an id and a title). */
+function parseTaskTemplate(raw: unknown): OfficeTaskTemplate | null {
+  if (!isRecord(raw)) return null
+  if (typeof raw.id !== 'string' || raw.id.trim().length === 0 || raw.id.trim().length > TEMPLATE_ID_MAX) return null
+  if (typeof raw.title !== 'string' || raw.title.trim().length === 0) return null
+  if (typeof raw.description !== 'string') return null
+  const repoId = typeof raw.repoId === 'string' ? raw.repoId.trim().slice(0, TEMPLATE_REPO_ID_MAX) : ''
+  const priority =
+    typeof raw.priority === 'number' && Number.isInteger(raw.priority) && raw.priority >= 0 && raw.priority <= 3
+      ? (raw.priority as OfficeTaskPriority)
+      : undefined
+  return {
+    id: raw.id.trim(),
+    title: raw.title.trim().slice(0, TEMPLATE_TITLE_MAX),
+    description: raw.description.trim().slice(0, TEMPLATE_DESCRIPTION_MAX),
+    ...(repoId.length > 0 ? { repoId } : {}),
+    ...(priority !== undefined ? { priority } : {})
+  }
+}
+
+/**
+ * The parsed templates file (`{ version: 1, templates: [...] }`). Broken entries are dropped one by one: a hand-edited
+ * file must not stop the New task form from opening.
+ */
+export function parseTaskTemplates(raw: unknown): readonly OfficeTaskTemplate[] {
+  if (!isRecord(raw) || raw.version !== 1 || !Array.isArray(raw.templates)) return []
+  const templates: OfficeTaskTemplate[] = []
+  for (const entry of raw.templates) {
+    const template = parseTaskTemplate(entry)
+    if (template !== null) templates.push(template)
+  }
+  return templates.slice(-TEMPLATES_MAX)
+}
+
+/** The file text: versioned, 2-space JSON, trailing newline (the shape of every Office file). */
+export function serializeTaskTemplates(templates: readonly OfficeTaskTemplate[]): string {
+  return `${JSON.stringify({ version: 1, templates: templates.slice(-TEMPLATES_MAX) }, null, 2)}\n`
+}
+

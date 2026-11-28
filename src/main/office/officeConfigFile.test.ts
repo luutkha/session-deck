@@ -26,7 +26,10 @@ describe('officeConfigFile', () => {
     expect(base.repoIds).toEqual([])
     expect(base.reportSound).toBe(true)
     expect(base.workflow.approvePlan).toBe(false)
+    expect(base.workflow.reviewBeforeLand).toBe(false)
     expect(base.remoteAnswers).toEqual({ enabled: false, port: OFFICE_REMOTE_DEFAULT_PORT })
+    expect(base.budget).toEqual({ perTaskUsd: 0, perDayUsd: 0 })
+    expect(base.cleanupDevelopers).toBe(true)
   })
 
   it('treats garbage, arrays and null as all defaults', () => {
@@ -93,7 +96,8 @@ describe('officeConfigFile', () => {
       disabledRoles: ['dba'],
       routing: [{ role: 'custom-qa', keywords: ['test'] }],
       reviewer: '',
-      approvePlan: false
+      approvePlan: false,
+      reviewBeforeLand: false
     })
   })
 
@@ -115,6 +119,37 @@ describe('officeConfigFile', () => {
       })
     }
     expect(parseOfficeSettings({}).remoteAnswers).toEqual({ enabled: false, port: OFFICE_REMOTE_DEFAULT_PORT })
+  })
+
+  it('D105: reads the review-before-merge switch, off for every file written before it', () => {
+    expect(parseOfficeSettings({ version: 3, workflow: { reviewBeforeLand: true } }).workflow.reviewBeforeLand).toBe(true)
+    expect(parseOfficeSettings({ version: 3, workflow: { reviewBeforeLand: 'yes' } }).workflow.reviewBeforeLand).toBe(false)
+    expect(parseOfficeSettings({ version: 2 }).workflow.reviewBeforeLand).toBe(false)
+    expect(parseOfficeSettings({ workflow: {} }).workflow.reviewBeforeLand).toBe(false)
+  })
+
+  it('D105: reads the spend caps, falling back to 0 (no cap) when absent or broken', () => {
+    expect(parseOfficeSettings({ budget: { perTaskUsd: 5, perDayUsd: 25.5 } }).budget).toEqual({ perTaskUsd: 5, perDayUsd: 25.5 })
+    expect(parseOfficeSettings({ budget: { perTaskUsd: 0, perDayUsd: 10000 } }).budget).toEqual({
+      perTaskUsd: 0,
+      perDayUsd: 10000
+    })
+    expect(parseOfficeSettings({}).budget).toEqual({ perTaskUsd: 0, perDayUsd: 0 })
+    expect(parseOfficeSettings({ budget: 'on' }).budget).toEqual({ perTaskUsd: 0, perDayUsd: 0 })
+    for (const value of [-1, 10000.5, Number.NaN, Number.POSITIVE_INFINITY, '5', null, undefined]) {
+      expect(parseOfficeSettings({ budget: { perTaskUsd: value, perDayUsd: value } }).budget).toEqual({
+        perTaskUsd: 0,
+        perDayUsd: 0
+      })
+    }
+    // One broken cap does not reset the other one.
+    expect(parseOfficeSettings({ budget: { perTaskUsd: 3, perDayUsd: -2 } }).budget).toEqual({ perTaskUsd: 3, perDayUsd: 0 })
+  })
+
+  it('D105: cleanup of developers is on unless the file turns it off', () => {
+    expect(parseOfficeSettings({}).cleanupDevelopers).toBe(true)
+    expect(parseOfficeSettings({ cleanupDevelopers: false }).cleanupDevelopers).toBe(false)
+    expect(parseOfficeSettings({ cleanupDevelopers: 'no' }).cleanupDevelopers).toBe(true)
   })
 
   it('D103: a pre-v3 file with the old default intake becomes "Tech Lead decides" and gains the Tester rule', () => {
@@ -147,14 +182,19 @@ describe('officeConfigFile', () => {
       model: 'claude-sonnet-4-5',
       customRoles: [{ id: 'custom-ux', title: 'UX', summary: '', systemPrompt: '', hubFolder: 'custom-ux', mayAsk: ['techlead'] }],
       repoIds: ['r1'],
-      workflow: { ...DEFAULT_WORKFLOW, approvePlan: true },
-      remoteAnswers: { enabled: true, port: 5050 }
+      workflow: { ...DEFAULT_WORKFLOW, approvePlan: true, reviewBeforeLand: true },
+      remoteAnswers: { enabled: true, port: 5050 },
+      budget: { perTaskUsd: 5, perDayUsd: 25 },
+      cleanupDevelopers: false
     }
     const text = serializeOfficeSettings(settings)
     expect(text.endsWith('\n')).toBe(true)
     expect(text).toContain('"version": 3')
     expect(text).toContain('"approvePlan": true')
+    expect(text).toContain('"reviewBeforeLand": true')
     expect(text).toContain('"remoteAnswers"')
+    expect(text).toContain('"budget"')
+    expect(text).toContain('"cleanupDevelopers": false')
     expect(parseOfficeSettings(JSON.parse(text))).toEqual(settings)
   })
 
@@ -191,5 +231,27 @@ describe('officeConfigFile', () => {
     const withoutRemote = full()
     delete withoutRemote.remoteAnswers
     expect(() => validateOfficeSettings(withoutRemote)).toThrow(/missing: remoteAnswers/)
+  })
+
+  it('D105: validate throws for a broken budget or cleanup switch, and accepts good ones', () => {
+    const saved = validateOfficeSettings(
+      full({
+        budget: { perTaskUsd: 5, perDayUsd: 20 },
+        cleanupDevelopers: false,
+        workflow: { ...DEFAULT_WORKFLOW, reviewBeforeLand: true }
+      })
+    )
+    expect(saved.budget).toEqual({ perTaskUsd: 5, perDayUsd: 20 })
+    expect(saved.cleanupDevelopers).toBe(false)
+    expect(saved.workflow.reviewBeforeLand).toBe(true)
+
+    expect(() => validateOfficeSettings(full({ budget: { perTaskUsd: -1, perDayUsd: 0 } }))).toThrow(/per-task budget/)
+    expect(() => validateOfficeSettings(full({ budget: { perTaskUsd: 0, perDayUsd: 10001 } }))).toThrow(/per-day budget/)
+    expect(() => validateOfficeSettings(full({ budget: { perTaskUsd: '5', perDayUsd: 0 } }))).toThrow(/per-task budget/)
+    expect(() => validateOfficeSettings(full({ budget: 'on' }))).toThrow(/Budget/)
+    expect(() => validateOfficeSettings(full({ cleanupDevelopers: 'yes' }))).toThrow(/cleanupDevelopers/)
+    const withoutBudget = full()
+    delete withoutBudget.budget
+    expect(() => validateOfficeSettings(withoutBudget)).toThrow(/missing: budget/)
   })
 })

@@ -35,7 +35,7 @@ import { createWatchService, DEFAULT_WATCH_LIMITS, type WatchLimits } from './wa
 import { createPlanService } from './planService'
 import { createPlanTools } from './planTools'
 import { createOfficeJarvisTools } from './officeJarvisTools'
-import type { OfficeKnowledgeApi } from '../office/officeContract'
+import type { OfficeJarvisDeps } from '../office/officeContract'
 import { resolveSession } from './targets'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -61,8 +61,8 @@ export interface JarvisWiringDeps {
   /** A desktop notice (a schedule started). */
   readonly notify: (title: string, body: string) => void
   readonly onError: (where: string, error: unknown) => void
-  /** D103: Office's knowledge API (Office starts after Jarvis, so it is looked up when a tool runs). */
-  readonly office?: () => OfficeKnowledgeApi | undefined
+  /** D103/D105: Office's knowledge and team APIs (Office starts after Jarvis, so it is looked up when a tool runs). */
+  readonly office?: () => OfficeJarvisDeps | undefined
 }
 
 export interface JarvisWiring {
@@ -317,7 +317,7 @@ export function createJarvisWiring(deps: JarvisWiringDeps): JarvisWiring {
     ...tools,
     ...createPlanTools(plans, log),
     restartTool,
-    ...createOfficeJarvisTools(() => deps.office?.())
+    ...createOfficeJarvisTools(() => deps.office?.(), confirm)
   ]
   const server = createMcpHttpServer({ token, tools: () => served, version: deps.appVersion })
 

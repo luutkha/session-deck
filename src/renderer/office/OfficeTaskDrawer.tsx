@@ -1,8 +1,9 @@
 // Office mode (D104): the task details drawer. Opened by clicking a card or its "Details" menu item; shows the whole
 // task (dependencies, advice, tests, plan, landing, cost, report, questions and the timeline) without leaving the board.
+// D105: the pause and its Continue button, the budget cap, the review, the priority and the imported issue.
 
 import type { ReactElement } from 'react'
-import { FileText } from 'lucide-react'
+import { FileText, Play } from 'lucide-react'
 import type {
   OfficeQuestion,
   OfficeTaskStatus,
@@ -19,9 +20,17 @@ import {
 } from '@/components/ui/dialog'
 import { cn } from '@/lib/utils'
 import { OfficePlanBlock } from './OfficePlanBlock'
-import { consultedLabel, formatCost, formatTime, taskTimeline } from './officeLogic'
+import {
+  consultedLabel,
+  formatCost,
+  formatTime,
+  pausedLabel,
+  priorityLabel,
+  taskTimeline
+} from './officeLogic'
 
 const STATUS_LABELS: Readonly<Record<OfficeTaskStatus, string>> = {
+  backlog: 'Backlog',
   planning: 'Planning',
   assigned: 'Assigned',
   'in-progress': 'In progress',
@@ -63,16 +72,28 @@ export interface OfficeTaskDrawerProps {
   readonly questions: readonly OfficeQuestion[]
   /** D103: adviser role -> title (absent = upper-cased role ids). */
   readonly advisorTitles?: Readonly<Record<string, string>>
+  /** D105: the session the issue link opens through (absent = the issue number stays plain text). */
+  readonly ownerSessionId?: string
   readonly busy: boolean
   readonly onOpenChange: (open: boolean) => void
   readonly onViewReport: (taskId: string) => void
-  readonly onTaskAction: (taskId: string, action: 'approve-plan') => void
+  readonly onTaskAction: (taskId: string, action: 'approve-plan' | 'continue') => void
   readonly onPlanFeedback: (taskId: string, text: string) => Promise<void>
 }
 
 export function OfficeTaskDrawer(props: OfficeTaskDrawerProps): ReactElement {
-  const { task, tasks, questions, advisorTitles, busy, onOpenChange, onViewReport, onTaskAction, onPlanFeedback } =
-    props
+  const {
+    task,
+    tasks,
+    questions,
+    advisorTitles,
+    ownerSessionId,
+    busy,
+    onOpenChange,
+    onViewReport,
+    onTaskAction,
+    onPlanFeedback
+  } = props
 
   const dependencyTitles =
     task?.dependsOn?.map((id) => tasks.find((candidate) => candidate.id === id)?.title ?? id) ?? []
@@ -87,6 +108,8 @@ export function OfficeTaskDrawer(props: OfficeTaskDrawerProps): ReactElement {
           )
   const timeline = task !== null ? taskTimeline(task) : []
   const consulted = task !== null ? consultedLabel(task.consulted, advisorTitles) : null
+  const priority = task !== null ? priorityLabel(task.priority) : null
+  const staleTest = task !== null && task.testStale === true
 
   return (
     <Dialog open={task !== null} onOpenChange={onOpenChange}>
@@ -106,6 +129,56 @@ export function OfficeTaskDrawer(props: OfficeTaskDrawerProps): ReactElement {
                   {STATUS_LABELS[task.status]}
                 </Badge>
                 <span>{task.origin === 'user' ? 'You' : 'Sub-task'}</span>
+                {task.paused !== undefined ? (
+                  <Badge
+                    variant="outline"
+                    data-office-drawer-paused={task.paused.reason}
+                    className="h-4 px-1 text-[9px] font-medium leading-none text-[var(--attn-permission)]"
+                  >
+                    {pausedLabel(task.paused)}
+                  </Badge>
+                ) : null}
+                {priority !== null ? (
+                  <Badge
+                    variant="outline"
+                    data-office-drawer-priority=""
+                    className="h-4 px-1 text-[9px] font-medium leading-none text-muted-foreground"
+                  >
+                    {priority}
+                  </Badge>
+                ) : null}
+                {task.reviewed !== undefined ? (
+                  <Badge
+                    variant="outline"
+                    data-office-drawer-reviewed=""
+                    className="h-4 px-1 text-[9px] font-medium leading-none text-[var(--attn-done)]"
+                  >
+                    Reviewed
+                  </Badge>
+                ) : null}
+                {task.issue !== undefined ? (
+                  <Badge
+                    variant="outline"
+                    data-office-drawer-issue={task.issue.number}
+                    className="h-4 px-1 text-[9px] font-medium leading-none"
+                    title={task.issue.url}
+                  >
+                    {ownerSessionId !== undefined ? (
+                      <a
+                        href={task.issue.url}
+                        className="text-muted-foreground"
+                        onClick={(event): void => {
+                          event.preventDefault()
+                          void window.api.openLink(ownerSessionId, task.issue?.url ?? '', false)
+                        }}
+                      >
+                        #{task.issue.number}
+                      </a>
+                    ) : (
+                      <span className="text-muted-foreground">#{task.issue.number}</span>
+                    )}
+                  </Badge>
+                ) : null}
               </>
             ) : null}
           </DialogDescription>
@@ -118,6 +191,37 @@ export function OfficeTaskDrawer(props: OfficeTaskDrawerProps): ReactElement {
                 <p className="whitespace-pre-wrap break-words text-[11px] leading-snug text-foreground">
                   {task.description.trim().length > 0 ? task.description : 'No description.'}
                 </p>
+              </Section>
+
+              <Section title="Paused">
+                {task.paused !== undefined ? (
+                  <div data-office-drawer-paused-block="" className="flex flex-col gap-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Badge
+                        variant="outline"
+                        className="h-4 px-1 text-[9px] font-medium leading-none text-[var(--attn-permission)]"
+                      >
+                        {pausedLabel(task.paused)}
+                      </Badge>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="xs"
+                        data-office-drawer-continue=""
+                        disabled={busy}
+                        onClick={(): void => onTaskAction(task.id, 'continue')}
+                      >
+                        <Play aria-hidden="true" />
+                        Continue
+                      </Button>
+                    </div>
+                    <p className="text-[10px] leading-snug text-muted-foreground">
+                      {task.paused.reason === 'budget'
+                        ? "Continue raises this task's budget by one more per-task budget."
+                        : 'Continue sends its last step again.'}
+                    </p>
+                  </div>
+                ) : null}
               </Section>
 
               <Section title="Depends on">
@@ -153,22 +257,36 @@ export function OfficeTaskDrawer(props: OfficeTaskDrawerProps): ReactElement {
               </Section>
 
               <Section title="Tests">
-                {task.test !== undefined ? (
-                  <div data-office-drawer-test={task.test.verdict} className="flex flex-col gap-0.5">
-                    <Badge
-                      variant="outline"
-                      className={cn(
-                        'h-4 w-fit px-1 text-[9px] font-medium leading-none',
-                        task.test.verdict === 'pass'
-                          ? 'border-[var(--attn-done)]/50 text-[var(--attn-done)]'
-                          : 'border-destructive/50 text-destructive'
-                      )}
-                    >
-                      {task.test.verdict === 'pass' ? 'Tests pass' : 'Tests fail'}
-                    </Badge>
-                    <p className="whitespace-pre-wrap break-words text-[11px] leading-snug text-muted-foreground">
-                      {task.test.summary}
-                    </p>
+                {task.test !== undefined || staleTest ? (
+                  <div data-office-drawer-test={task.test?.verdict ?? 'stale'} className="flex flex-col gap-0.5">
+                    {task.test !== undefined ? (
+                      <>
+                        <Badge
+                          variant="outline"
+                          className={cn(
+                            'h-4 w-fit px-1 text-[9px] font-medium leading-none',
+                            task.test.verdict === 'pass'
+                              ? 'border-[var(--attn-done)]/50 text-[var(--attn-done)]'
+                              : 'border-destructive/50 text-destructive'
+                          )}
+                        >
+                          {task.test.verdict === 'pass' ? 'Tests pass' : 'Tests fail'}
+                        </Badge>
+                        <p className="whitespace-pre-wrap break-words text-[11px] leading-snug text-muted-foreground">
+                          {task.test.summary}
+                        </p>
+                      </>
+                    ) : null}
+                    {staleTest ? (
+                      <Badge
+                        variant="outline"
+                        data-office-drawer-test-stale=""
+                        className="h-4 w-fit px-1 text-[9px] font-medium leading-none text-[var(--attn-permission)]"
+                        title="Another branch landed in this repo after the Tester passed this task"
+                      >
+                        Test again
+                      </Badge>
+                    ) : null}
                   </div>
                 ) : null}
               </Section>
@@ -197,6 +315,12 @@ export function OfficeTaskDrawer(props: OfficeTaskDrawerProps): ReactElement {
                 {task.costUsd !== undefined && Number.isFinite(task.costUsd) ? (
                   <p data-office-drawer-cost="" className="text-[11px] tabular-nums text-foreground">
                     {formatCost(task.costUsd)} of developer turns
+                    {task.budgetCapUsd !== undefined && task.budgetCapUsd > 0 ? (
+                      <span data-office-drawer-budget="" className="text-muted-foreground">
+                        {' '}
+                        / {formatCost(task.budgetCapUsd)} budget
+                      </span>
+                    ) : null}
                   </p>
                 ) : null}
               </Section>

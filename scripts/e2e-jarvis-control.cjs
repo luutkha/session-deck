@@ -33,7 +33,7 @@ async function main() {
     const visiblePanes = () => ev('Array.from(document.querySelectorAll(".terminal-pane__viewport")).filter((v) => { const r = v.getBoundingClientRect(); return r.width > 0 && r.height > 0 }).length')
 
     const names = (await rpc('tools/list', {})).result.tools.map((x) => x.name)
-    t.check('tools/list offers the D55 tools (98 in all with D58 + D60 + D74 + D86 + D91 + D103)', names.length === 98 && ['get_screen_state', 'set_grid', 'update_settings', 'bulk_action', 'queue_change'].every((n) => names.includes(n)), String(names.length))
+    t.check('tools/list offers the D55 tools (103 in all with D58 + D60 + D74 + D86 + D91 + D103 + D105)', names.length === 103 && ['get_screen_state', 'set_grid', 'update_settings', 'bulk_action', 'queue_change', 'office_submit_task', 'office_task_action', 'office_answer_question'].every((n) => names.includes(n)), String(names.length))
 
     // Three shell sessions in one folder.
     for (const name of ['ctl one', 'ctl two', 'ctl three']) await tool('create_session', { folder, name, agent: 'shell' })
