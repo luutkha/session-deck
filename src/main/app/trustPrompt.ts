@@ -5,6 +5,9 @@
 // Scope rules (all must hold): the user turned the setting on, the session is Claude, it lives in a Code-mode
 // worktree, and this process was started fresh (a resumed conversation never asks again). One answer per process.
 // D53: the Jarvis session is always answered (its folder is SessionDeck's own <userData>/jarvis).
+// D101: every Office session is answered too. Office sessions run in SessionDeck's own folders
+// (<userData>/office/workspace) or in a developer folder the user chose, and nobody sits at those terminals, so the
+// question would otherwise hang the session before any task can reach it.
 import type { AgentKind, Id } from '../../shared/types'
 import { stripAnsi } from './outputSignals'
 
@@ -37,6 +40,8 @@ export interface TrustPromptContext {
   readonly worktreeId: Id | undefined
   /** D53: the session is Jarvis. */
   readonly jarvis?: boolean
+  /** D101: the session plays an Office role. */
+  readonly office?: boolean
   /** True when this pty was started with a fresh conversation, not resumed or restarted. */
   readonly firstStart: boolean
   /** True once this process has already been answered. */
@@ -46,7 +51,7 @@ export interface TrustPromptContext {
 /** True when the watcher is allowed to act on a trust prompt in this session. */
 export function shouldAnswerTrustPrompt(context: TrustPromptContext): boolean {
   return (
-    (context.jarvis === true || (context.enabled && context.worktreeId !== undefined)) &&
+    (context.jarvis === true || context.office === true || (context.enabled && context.worktreeId !== undefined)) &&
     (context.agent === undefined || context.agent === 'claude') &&
     context.firstStart &&
     !context.answered

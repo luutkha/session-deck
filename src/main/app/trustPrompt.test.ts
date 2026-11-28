@@ -58,6 +58,16 @@ describe('shouldAnswerTrustPrompt', () => {
 
   it('never touches an Ops session (no worktree)', () => {
     expect(yes({ worktreeId: undefined })).toBe(false)
+    expect(yes({ worktreeId: undefined, office: false })).toBe(false)
+  })
+
+  it('always answers a fresh Office session, even with the setting off and no worktree (D101)', () => {
+    expect(yes({ enabled: false, worktreeId: undefined, office: true })).toBe(true)
+    expect(yes({ worktreeId: undefined, office: true, agent: 'claude' })).toBe(true)
+  })
+
+  it('does not answer a non-Claude Office session', () => {
+    expect(yes({ office: true, agent: 'opencode' })).toBe(false)
   })
 
   it('never touches OpenCode or Shell sessions', () => {

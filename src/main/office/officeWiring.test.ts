@@ -24,6 +24,8 @@ interface SetupOptions {
   readonly sessions?: readonly Session[]
   /** When set, the Tech Lead's send_prompt rejects with this message: the Office could not reach it. */
   readonly failSendPrompt?: string
+  /** When set, send_prompt "succeeds" with this result text (Jarvis reports a trust question as text, not an error). */
+  readonly sendPromptResult?: string
 }
 
 function setup(options: SetupOptions = {}) {
@@ -99,6 +101,7 @@ function setup(options: SetupOptions = {}) {
     runJarvisTool: async (name, args) => {
       toolCalls.push({ name, args })
       if (name === 'send_prompt' && options.failSendPrompt !== undefined) throw new Error(options.failSendPrompt)
+      if (name === 'send_prompt' && options.sendPromptResult !== undefined) return options.sendPromptResult
       return 'the answer'
     },
     broadcast: () => {},
@@ -296,5 +299,24 @@ describe('createOfficeWiring submitTask', () => {
     // The task stays planning: the Tech Lead never saw it, so it must not look delivered.
     expect(task?.status).toBe('planning')
     expect(task?.notes.some((note) => note === 'Could not reach the Tech Lead: session is closed')).toBe(true)
+  })
+
+  it('treats a folder-trust refusal returned as text as a failed send', async () => {
+    const refusal =
+      '"Tech Lead" is asking whether to trust its folder. Nothing was typed. Ask the user, then answer with press_keys (Enter = the highlighted option), and send the prompt again.'
+    const { wiring, files } = setup({ sessions: [techLead], sendPromptResult: refusal })
+    await wiring.start()
+
+    await expect(wiring.submitTask({ title: 'Add dark mode', description: 'Follow the system theme.' })).rejects.toThrow(
+      /Could not send the task/
+    )
+
+    const [task] = storedTasks(files)
+    expect(task?.status).toBe('planning')
+    expect(
+      task?.notes.some(
+        (note) => note.startsWith('Could not reach the Tech Lead: ') && note.includes('asking whether to trust its folder')
+      )
+    ).toBe(true)
   })
 })

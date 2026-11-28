@@ -437,6 +437,7 @@ export function createSessionController(deps: SessionControllerDeps): SessionCon
       agent: session.agent,
       worktreeId: session.worktreeId,
       jarvis: session.role === 'jarvis',
+      office: session.officeRole !== undefined,
       firstStart: true,
       answered: false
     })

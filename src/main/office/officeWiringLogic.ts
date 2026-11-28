@@ -1,5 +1,6 @@
 // Office mode (D101): the helpers the Office wiring needs but does not want to own: the developer lookup rule (pure, so
-// the Tech Lead's name matching is tested apart) and the real fs/path/ids/timers/MCP-server surface the wiring injects.
+// the Tech Lead's name matching is tested apart), the send refusal check (Jarvis reports a trust question as text, not
+// as a thrown error) and the real fs/path/ids/timers/MCP-server surface the wiring injects.
 // Kept out of officeWiring.ts so that file stays small; tests pass a Partial<OfficeWiringIo> to replace any of it.
 import { randomBytes, randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -110,6 +111,24 @@ export function findDeveloper(developers: readonly OfficeDeveloperInfo[], nameOr
 /** Any thrown value as one plain Error: an IPC rejection (or a tool failure) must not leak an object to the renderer. */
 export function plainError(error: unknown): Error {
   return new Error(errorMessage(error))
+}
+
+/** The part of Jarvis's send_prompt refusal that means Claude asked the folder-trust question and nothing was typed. */
+const TRUST_REFUSAL = 'asking whether to trust'
+
+/**
+ * Jarvis's send_prompt does not throw while Claude asks "Do you trust the files in this folder?"; it returns the
+ * refusal as result text. A caller that drops that text reports a delivery that never happened, so every Office send
+ * turns it into an error and lets the existing failure handling (a task note, an error to the person) take over.
+ */
+export function assertPromptTyped(sessionName: string, result: string): void {
+  if (!result.toLowerCase().includes(TRUST_REFUSAL)) return
+  const detail = result.trim()
+  throw new Error(
+    detail === ''
+      ? `"${sessionName}" is asking whether to trust its folder. Nothing was typed.`
+      : detail
+  )
 }
 
 export interface OfficeSettingsStoreDeps {

@@ -23,7 +23,7 @@ import { buildTechLeadTaskPrompt } from './officeTaskPrompt'
 import { createOfficeTasks } from './officeTasks'
 import { createOfficeTools } from './officeTools'
 import { createQuestionHub } from './questionHub'
-import { createDefaultIo, createOfficeSettingsStore, findDeveloper, plainError, resolvedHubRoot, resolvedQuestionPath, type OfficeWiringIo } from './officeWiringLogic'
+import { assertPromptTyped, createDefaultIo, createOfficeSettingsStore, findDeveloper, plainError, resolvedHubRoot, resolvedQuestionPath, type OfficeWiringIo } from './officeWiringLogic'
 
 export { findDeveloper } from './officeWiringLogic'
 export type { OfficeWiringIo } from './officeWiringLogic'
@@ -267,6 +267,10 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     onError: (message) => deps.onError('office service', message)
   })
 
+  /** send_prompt's refusal names the session itself; an id the store no longer knows must still read sensibly. */
+  const sessionNameOf = (sessionId: string): string =>
+    deps.store.get().sessions.find((session) => session.id === sessionId)?.name ?? sessionId
+
   /** The one path for "send a task to the team": the IPC handler and OfficeWiring.submitTask both use it. */
   const submitTask = (input: OfficeSubmitTaskInput): Promise<OfficeSnapshot> =>
     submitTaskToTechLead(
@@ -275,7 +279,8 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
         tasks: officeTasks,
         findTechLead: () => sessionsApi.findAdvisor('techlead')?.id,
         sendPrompt: async (sessionId, text) => {
-          await deps.runJarvisTool('send_prompt', { session: sessionId, text, when: 'auto' })
+          const result = await deps.runJarvisTool('send_prompt', { session: sessionId, text, when: 'auto' })
+          assertPromptTyped(sessionNameOf(sessionId), result)
         },
         snapshot: () => buildSnapshot()
       },
@@ -309,7 +314,8 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     },
     listDevelopers: () => sessionsApi.developers(),
     sendPrompt: async (sessionId, text) => {
-      await deps.runJarvisTool('send_prompt', { session: sessionId, text, when: 'auto' })
+      const result = await deps.runJarvisTool('send_prompt', { session: sessionId, text, when: 'auto' })
+      assertPromptTyped(sessionNameOf(sessionId), result)
     },
     findDeveloper: (nameOrId) => findDeveloper(sessionsApi.developers(), nameOrId),
     techLeadSession: () => sessionsApi.findAdvisor('techlead')?.id,

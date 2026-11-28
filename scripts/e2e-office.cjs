@@ -13,10 +13,37 @@ const PORT = 9471
 
 function writeFakeClaude(binDir, argsDir) {
   fs.writeFileSync(path.join(binDir, 'claude.cmd'), '@echo off\r\nnode "%~dp0fake-claude.js" %*\r\n')
+  // Behaves like the real TUI at start: it shows the folder-trust menu ("No, exit" preselected) and only continues after
+  // Down and Enter arrive as SEPARATE writes (LESSONS: an Enter glued to the arrow is dropped). Raw mode like the real one.
+  // After that it echoes what is typed, so the e2e can read the typed prompt from the terminal replay.
   fs.writeFileSync(
     path.join(binDir, 'fake-claude.js'),
-    `require('node:fs').writeFileSync(require('node:path').join(${JSON.stringify(argsDir)}, 'args-' + process.pid + '.json'), JSON.stringify(process.argv.slice(2)))\n` +
-      "process.stdout.write('fake claude\\r\\n> ')\nprocess.stdin.resume()\nsetInterval(() => {}, 1 << 30)\n"
+    String.raw`const fs = require('node:fs'), path = require('node:path')
+const dir = ${JSON.stringify(argsDir)}
+fs.writeFileSync(path.join(dir, 'args-' + process.pid + '.json'), JSON.stringify(process.argv.slice(2)))
+if (process.stdin.setRawMode) process.stdin.setRawMode(true)
+process.stdin.resume()
+let state = 'trust'
+process.stdout.write('Do you trust the files in this folder?\r\n Claude Code may read, edit and execute files here.\r\n > 1. No, exit\r\n   2. Yes, I trust this folder\r\n')
+process.stdin.on('data', (chunk) => {
+  const text = chunk.toString()
+  if (state === 'trust') {
+    if (text === '\x1b[B') state = 'down'
+    return
+  }
+  if (state === 'down') {
+    if (text === '\r') {
+      state = 'ready'
+      fs.writeFileSync(path.join(dir, 'trusted-' + process.pid), '1')
+      // Like the real TUI: the screen is cleared and redrawn after the menu (Jarvis's trust check reads the screen tail).
+      process.stdout.write('\x1b[2J\x1b[H' + 'welcome to the fake claude\r\n'.repeat(200) + 'fake claude ready\r\n> ')
+    }
+    return
+  }
+  process.stdout.write(text)
+})
+setInterval(() => {}, 1 << 30)
+`
   )
 }
 
@@ -81,12 +108,16 @@ async function main() {
 
     // ---------- launch files: each fake claude got --mcp-config and --append-system-prompt-file
     const launched = await waitFor(() => {
-      const files = fs.readdirSync(argsDir)
+      const files = fs.readdirSync(argsDir).filter((f) => f.startsWith('args-'))
       return files.length >= 4 ? files.map((f) => JSON.parse(fs.readFileSync(path.join(argsDir, f), 'utf8'))) : null
     }, 30000, 500)
     t.check('4 Claude processes were launched', !!launched && launched.length >= 4)
     const withMcp = (launched || []).filter((a) => a.includes('--mcp-config') && a.includes('--append-system-prompt-file'))
     t.check('every Office session got an MCP config and a role prompt file', withMcp.length === (launched || []).length && withMcp.length >= 4)
+
+    // ---------- the folder-trust question is answered for every Office session (otherwise they all sit on it)
+    const trusted = await waitFor(() => (fs.readdirSync(argsDir).filter((f) => f.startsWith('trusted-')).length >= 4 ? true : null), 30000, 500)
+    t.check('every Office session got its folder-trust question answered', !!trusted)
 
     // ---------- the shared MCP server tells roles apart by their config headers
     const configs = withMcp.map((a) => JSON.parse(fs.readFileSync(a[a.indexOf('--mcp-config') + 1], 'utf8')))
@@ -139,9 +170,15 @@ async function main() {
     const typed = await waitFor(async () => {
       const replay = await ev(`window.api.ptyReplay(${js(leadSession.id)})`)
       return /New task from the user/.test(typeof replay === 'string' ? replay : replay.data || '') ? true : null
-    }, 20000, 500)
+    }, 70000, 500)
     t.check('the Tech Lead session received the task prompt', !!typed)
-    const cleared = await waitFor(() => ev(`document.querySelector('[data-office-task-title]').value === ''`), 40000, 500)
+    if (!typed) {
+      const replay = await ev(`window.api.ptyReplay(${js(leadSession.id)})`)
+      const state = await ev('window.api.officeState()')
+      console.log('DEBUG notes:', JSON.stringify(state.tasks.find((x) => x.title === 'Add dark mode')?.notes))
+      console.log('DEBUG replay tail:', JSON.stringify(String(replay.data || replay).slice(-500)))
+    }
+    const cleared = await waitFor(() => ev(`document.querySelector('[data-office-task-title]').value === ''`), 120000, 500)
     t.check('the form clears after sending', cleared === true)
 
     // ---------- screenshot
