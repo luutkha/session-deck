@@ -44,7 +44,7 @@ export type AgentKind = 'claude' | 'opencode' | 'cursor' | 'shell'
 export type OpencodePermissions = 'yolo' | 'ask'
 
 /** Which UI a session belongs to (D31). 'code' = it lives in a git worktree (Session.worktreeId present). */
-export type UiMode = 'ops' | 'code'
+export type UiMode = 'ops' | 'code' | 'office'
 
 export interface Session {
   readonly id: Id

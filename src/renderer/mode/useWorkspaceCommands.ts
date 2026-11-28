@@ -114,7 +114,10 @@ export function useWorkspaceCommands(input: WorkspaceCommandsInput): WorkspaceCo
   useGlobalNewSessionShortcut(useCallback((): void => openNew(), [openNew]), mode !== 'code' || newDialog !== null)
   usePaletteShortcut(useCallback((): void => setPaletteOpen(true), []))
 
-  const activeId = nav.view === 'hub' ? null : nav.tabs.activeId
+  const activeId = nav.view === 'hub' || nav.view === 'office' ? null : nav.tabs.activeId
+  // The palette speaks the terminal views (Hub/Grid are its own commands); the Office screen is the same as no
+  // terminal on screen for it, so its items stay away from the Office view.
+  const paletteView = nav.view === 'office' ? 'terminal' : nav.view
   // Palette-open state lives here (the shortcut and CommandPalette both call setPaletteOpen), so no wiring in
   // ModeWorkspace is needed. Sorting/regrouping ~70 items on every runtime publish while closed was the hot path.
   const paletteItems = useMemo(() => paletteItemsWhenOpen(paletteOpen, () => buildPaletteItems({
@@ -122,14 +125,14 @@ export function useWorkspaceCommands(input: WorkspaceCommandsInput): WorkspaceCo
     statuses: data?.statuses ?? [],
     runtime: input.runtime,
     activeId,
-    view: nav.view,
+    view: paletteView,
     mode,
     windowRole: input.role,
     codePoppedOut: input.codePoppedOut,
     presets: data?.presets,
     repos: data?.repos,
     worktrees: data?.worktrees
-  })), [paletteOpen, data?.sessions, data?.statuses, data?.presets, data?.repos, data?.worktrees, input.runtime, activeId, nav.view, mode, input.role, input.codePoppedOut])
+  })), [paletteOpen, data?.sessions, data?.statuses, data?.presets, data?.repos, data?.worktrees, input.runtime, activeId, paletteView, mode, input.role, input.codePoppedOut])
 
   // D69: keyboard triage. Reads the latest sessions / runtime / active tab at call time, so the callback never changes.
   const triageRef = useRef({ sessions: data?.sessions ?? [], runtime: input.runtime, activeId })

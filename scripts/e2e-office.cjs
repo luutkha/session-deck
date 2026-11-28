@@ -1,0 +1,144 @@
+// E2E: Office mode (D101) against the built app, with a FAKE claude (no plan cost).
+// Proves: the Office mode button and screen, "Start team" creates exactly ONE session per adviser role (a second start
+// reuses them), each Office session is launched with its own MCP config + role prompt file, the shared Office MCP server
+// gives each role its own tool list (decided by the headers in that session's config), a Tech Lead tool call reaches the
+// task store and the Question hub, and the real person's answer is stored.
+// Run: npx electron-vite build && node scripts/e2e-office.cjs   (screenshot: E2E_SHOT_DIR=<dir>)
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
+const { sleep, waitFor, makeChecker, launchApp } = require('./e2e-lib.cjs')
+
+const PORT = 9471
+
+function writeFakeClaude(binDir, argsDir) {
+  fs.writeFileSync(path.join(binDir, 'claude.cmd'), '@echo off\r\nnode "%~dp0fake-claude.js" %*\r\n')
+  fs.writeFileSync(
+    path.join(binDir, 'fake-claude.js'),
+    `require('node:fs').writeFileSync(require('node:path').join(${JSON.stringify(argsDir)}, 'args-' + process.pid + '.json'), JSON.stringify(process.argv.slice(2)))\n` +
+      "process.stdout.write('fake claude\\r\\n> ')\nprocess.stdin.resume()\nsetInterval(() => {}, 1 << 30)\n"
+  )
+}
+
+async function rpc(config, method, params) {
+  const server = config.mcpServers.office
+  const response = await fetch(server.url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...server.headers },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params })
+  })
+  const text = await response.text()
+  return text.length > 0 ? JSON.parse(text) : null
+}
+
+async function main() {
+  const t = makeChecker()
+  let app
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sd-e2e-office-'))
+  const binDir = path.join(root, 'bin')
+  const argsDir = path.join(root, 'args')
+  for (const dir of [binDir, argsDir]) fs.mkdirSync(dir)
+  writeFakeClaude(binDir, argsDir)
+  process.env.PATH = binDir + path.delimiter + process.env.PATH
+  const js = (value) => JSON.stringify(value)
+
+  try {
+    app = await launchApp({ port: PORT })
+    await sleep(1500)
+    const ev = (expression) => app.evaluate(expression)
+    const click = async (expr, label) => {
+      const point = await waitFor(
+        () => ev(`(() => { const n = ${expr}; if (!n) return null; n.scrollIntoView({ block: 'center' }); const r = n.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 } })()`),
+        8000, 200
+      )
+      if (!point) throw new Error('not found: ' + label)
+      for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
+        await app.send('Input.dispatchMouseEvent', { type, x: point.x, y: point.y, button: type === 'mouseMoved' ? 'none' : 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: type === 'mouseMoved' ? 0 : 1 })
+      }
+      await sleep(400)
+    }
+
+    // ---------- the mode and its screen
+    await click(`document.querySelector('[data-mode="office"]')`, 'Office mode button')
+    const screen = await waitFor(() => ev(`!!document.querySelector('[data-office-view]')`), 8000, 200)
+    t.check('Office mode shows the Office screen', !!screen)
+
+    // ---------- start the team (through the button, like the user)
+    await click(`[...document.querySelectorAll('[data-office-view] button')].find((b) => b.innerText.trim() === 'Start team')`, 'Start team')
+    const four = await waitFor(async () => {
+      const snap = await ev('window.api.officeState()')
+      return snap.advisors.every((a) => a.session !== undefined) ? snap : null
+    }, 30000, 500)
+    t.check('Start team gives each of the 4 advisers a session', !!four && four.advisors.length === 4)
+
+    // ---------- one main session per role: starting again reuses them
+    const before = (await ev('window.api.getStore()')).data.sessions.filter((s) => s.officeRole !== undefined).length
+    await ev('window.api.officeStartAdvisors()')
+    const after = (await ev('window.api.getStore()')).data.sessions.filter((s) => s.officeRole !== undefined).length
+    t.check('a second start does not create more sessions (one per role)', before === 4 && after === 4)
+    const roles = (await ev('window.api.getStore()')).data.sessions.map((s) => s.officeRole).filter(Boolean).sort().join(',')
+    t.check('the sessions are ba, dba, sa and techlead', roles === 'ba,dba,sa,techlead')
+
+    // ---------- launch files: each fake claude got --mcp-config and --append-system-prompt-file
+    const launched = await waitFor(() => {
+      const files = fs.readdirSync(argsDir)
+      return files.length >= 4 ? files.map((f) => JSON.parse(fs.readFileSync(path.join(argsDir, f), 'utf8'))) : null
+    }, 30000, 500)
+    t.check('4 Claude processes were launched', !!launched && launched.length >= 4)
+    const withMcp = (launched || []).filter((a) => a.includes('--mcp-config') && a.includes('--append-system-prompt-file'))
+    t.check('every Office session got an MCP config and a role prompt file', withMcp.length === (launched || []).length && withMcp.length >= 4)
+
+    // ---------- the shared MCP server tells roles apart by their config headers
+    const configs = withMcp.map((a) => JSON.parse(fs.readFileSync(a[a.indexOf('--mcp-config') + 1], 'utf8')))
+    const byRole = Object.fromEntries(configs.map((c) => [c.mcpServers.office.headers['x-office-role'], c]))
+    const names = async (role) => (await rpc(byRole[role], 'tools/list', {})).result.tools.map((x) => x.name)
+    const lead = await names('techlead')
+    const analyst = await names('ba')
+    t.check('the Tech Lead has the control tools', ['office_assign', 'office_create_developer', 'office_raise_question'].every((n) => lead.includes(n)))
+    t.check('the BA can only ask and list', analyst.includes('office_ask') && !analyst.includes('office_assign') && !analyst.includes('office_raise_question'))
+    const noAuth = await fetch(byRole.techlead.mcpServers.office.url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })
+    t.check('the MCP server refuses a call without the token', noAuth.status === 401)
+
+    // ---------- a Tech Lead tool call reaches the task store and the Question hub
+    const call = (config, name, args) => rpc(config, 'tools/call', { name, arguments: args })
+    const made = await call(byRole.techlead, 'office_create_task', { title: 'Build login page', description: 'Email + password login' })
+    const taskText = JSON.stringify(made)
+    t.check('office_create_task answers with a task id', /Build login page|task/i.test(taskText) && !made.result?.isError)
+    let snap = await ev('window.api.officeState()')
+    const task = snap.tasks.find((x) => x.title === 'Build login page')
+    t.check('the task is in the Office snapshot (planning)', !!task && task.status === 'planning')
+    await call(byRole.techlead, 'office_raise_question', { task_id: task.id, question: 'Which payment provider do we use?', context: 'Asked the SA and BA: neither knows.' })
+    snap = await ev('window.api.officeState()')
+    const question = snap.questions.find((q) => q.text.includes('payment provider'))
+    t.check('the question reached the Question hub (open)', !!question && question.status === 'open')
+    t.check('the task is now pending the question', snap.tasks.find((x) => x.id === task.id)?.status === 'pending-question')
+    const shownQuestion = await waitFor(() => ev(`!!document.querySelector('[data-office-question=${js(question.id)}]')`), 8000, 200)
+    t.check('the Office screen shows the question for the real person', !!shownQuestion)
+
+    // ---------- the real person answers
+    snap = await ev(`window.api.officeAnswerQuestion(${js(question.id)}, 'Use Stripe.')`)
+    const answered = snap.questions.find((q) => q.id === question.id)
+    t.check('the answer is stored on the question', answered?.status === 'answered' && answered.answer === 'Use Stripe.')
+
+    // ---------- screenshot
+    if (process.env.E2E_SHOT_DIR) {
+      fs.mkdirSync(process.env.E2E_SHOT_DIR, { recursive: true })
+      const shot = await app.send('Page.captureScreenshot', { format: 'png' })
+      fs.writeFileSync(path.join(process.env.E2E_SHOT_DIR, 'office.png'), Buffer.from(shot.result.data, 'base64'))
+    }
+
+    // ---------- cleanup: the sessions this run made
+    for (const s of (await ev('window.api.getStore()')).data.sessions) {
+      if (s.officeRole !== undefined) await ev(`window.api.removeSession(${js(s.id)})`).catch(() => undefined)
+    }
+  } catch (error) {
+    console.error('FAILED:', error)
+    t.check('suite ran to the end', false)
+  } finally {
+    if (app) app.kill()
+    try { fs.rmSync(root, { recursive: true, force: true }) } catch { /* temp */ }
+  }
+  process.exitCode = t.summary() === 0 ? 0 : 1
+}
+
+main()

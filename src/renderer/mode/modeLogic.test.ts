@@ -14,10 +14,10 @@ import {
   modeAfterDock,
   modeStorageKeys,
   needsYouCounts,
-  otherMode,
   parseStoredMode,
   sessionMode,
-  storageKeyFor
+  storageKeyFor,
+  switchTarget
 } from './modeLogic'
 
 function session(overrides: Partial<Session> & { id: string }): Session {
@@ -53,12 +53,25 @@ describe('sessionMode', () => {
   it('treats a session with worktreeId as a Code session', () => {
     expect(sessionMode(session({ id: 'a', worktreeId: 'w1' }))).toBe('code')
   })
+
+  it('treats a session with an officeRole and no worktree as an Office session', () => {
+    expect(sessionMode(session({ id: 'a', officeRole: 'developer' }))).toBe('office')
+    expect(sessionMode(session({ id: 'b', officeRole: 'ba' }))).toBe('office')
+  })
+
+  it('keeps an Office role session with a worktree in Code mode (developers stay reviewable there)', () => {
+    expect(sessionMode(session({ id: 'a', officeRole: 'developer', worktreeId: 'w1' }))).toBe('code')
+  })
 })
 
-describe('otherMode', () => {
-  it('returns Code for Ops and Ops for Code', () => {
-    expect(otherMode('ops')).toBe('code')
-    expect(otherMode('code')).toBe('ops')
+describe('switchTarget', () => {
+  it('keeps the Ops <-> Code toggle of the palette item', () => {
+    expect(switchTarget('ops')).toBe('code')
+    expect(switchTarget('code')).toBe('ops')
+  })
+
+  it('sends Office to Ops (the three mode buttons pick Office directly)', () => {
+    expect(switchTarget('office')).toBe('ops')
   })
 })
 
@@ -102,6 +115,19 @@ describe('dataForMode', () => {
     expect(opsIds).toEqual(['ops1', 'ops2'])
     expect(codeIds).toEqual(['code1', 'code2'])
   })
+
+  it('keeps only Office roles in Office mode (a worktree developer stays in Code)', () => {
+    const data = store([
+      session({ id: 'o1', officeRole: 'ba' }),
+      session({ id: 'dev1', officeRole: 'developer' }),
+      session({ id: 'dev2', officeRole: 'developer', worktreeId: 'w1' }),
+      session({ id: 'plain' }),
+      session({ id: 'j', role: 'jarvis', officeRole: 'techlead' })
+    ])
+    expect(dataForMode(data, 'office').sessions.map((s: Session): string => s.id)).toEqual(['o1', 'dev1'])
+    expect(dataForMode(data, 'code').sessions.map((s: Session): string => s.id)).toEqual(['dev2'])
+    expect(dataForMode(data, 'ops').sessions.map((s: Session): string => s.id)).toEqual(['plain'])
+  })
 })
 
 describe('storageKeyFor', () => {
@@ -112,6 +138,11 @@ describe('storageKeyFor', () => {
 
   it('gives Code its own suffixed key', () => {
     expect(storageKeyFor('sessiondeck.view.v1', 'code')).toBe('sessiondeck.view.v1.code')
+  })
+
+  it('gives Office its own .office key', () => {
+    expect(storageKeyFor('sessiondeck-open-tabs', 'office')).toBe('sessiondeck-open-tabs.office')
+    expect(storageKeyFor('sessiondeck.view.v1', 'office')).toBe('sessiondeck.view.v1.office')
   })
 })
 
@@ -134,6 +165,16 @@ describe('modeStorageKeys', () => {
       expect(code[slot]).not.toBe(ops[slot])
     }
   })
+
+  it('returns .office keys for Office in every slot, unlike Ops and Code', () => {
+    const ops = modeStorageKeys('ops')
+    const code = modeStorageKeys('code')
+    const office = modeStorageKeys('office')
+    for (const slot of Object.keys(ops) as (keyof typeof ops)[]) {
+      expect(office[slot]).toBe(`${ops[slot]}.office`)
+      expect(office[slot]).not.toBe(code[slot])
+    }
+  })
 })
 
 describe('parseStoredMode', () => {
@@ -143,6 +184,10 @@ describe('parseStoredMode', () => {
 
   it('reads ops as Ops', () => {
     expect(parseStoredMode('ops')).toBe('ops')
+  })
+
+  it('reads office as Office', () => {
+    expect(parseStoredMode('office')).toBe('office')
   })
 
   it('falls back to Ops for a missing value', () => {
@@ -165,11 +210,16 @@ describe('effectiveMode', () => {
   it('shows the stored mode in the main window when Code is not popped out', () => {
     expect(effectiveMode('main', 'ops', false)).toBe('ops')
     expect(effectiveMode('main', 'code', false)).toBe('code')
+    expect(effectiveMode('main', 'office', false)).toBe('office')
   })
 
   it('shows Ops in the main window while Code is popped out', () => {
     expect(effectiveMode('main', 'code', true)).toBe('ops')
     expect(effectiveMode('main', 'ops', true)).toBe('ops')
+  })
+
+  it('keeps a stored Office in the main window while Code is popped out', () => {
+    expect(effectiveMode('main', 'office', true)).toBe('office')
   })
 })
 
@@ -203,6 +253,11 @@ describe('decideFocus', () => {
     expect(decideFocus('ops', 'code', true)).toEqual({})
   })
 
+  it('switches the main window to Office while Code is popped out (rule 6)', () => {
+    expect(decideFocus('ops', 'office', true)).toEqual({ switchTo: 'office' })
+    expect(decideFocus('office', 'ops', true)).toEqual({ switchTo: 'ops' })
+  })
+
   it('does not switch the Code window away from Code', () => {
     expect(decideFocus('code', 'ops', true)).toEqual({})
   })
@@ -211,8 +266,8 @@ describe('decideFocus', () => {
 describe('needsYouCounts', () => {
   const bell: RuntimeState = { sessionId: 'x', run: 'running', exitCode: null, attention: 'permission', attentionAt: 5 }
 
-  it('is zero for both modes before the store loads', () => {
-    expect(needsYouCounts(null, new Map())).toEqual({ ops: 0, code: 0 })
+  it('is zero for every mode before the store loads', () => {
+    expect(needsYouCounts(null, new Map())).toEqual({ ops: 0, code: 0, office: 0 })
   })
 
   it('counts the bells of each mode separately', () => {
@@ -225,18 +280,34 @@ describe('needsYouCounts', () => {
       ['o1', { ...bell, sessionId: 'o1' }],
       ['c1', { ...bell, sessionId: 'c1' }]
     ])
-    expect(needsYouCounts(data, runtime)).toEqual({ ops: 1, code: 1 })
+    expect(needsYouCounts(data, runtime)).toEqual({ ops: 1, code: 1, office: 0 })
+  })
+
+  it('counts an Office session in the office badge only', () => {
+    const data = store([
+      session({ id: 'o1' }),
+      session({ id: 'a1', officeRole: 'sa' }),
+      session({ id: 'dev1', officeRole: 'developer' }),
+      session({ id: 'dev2', officeRole: 'developer', worktreeId: 'w1' })
+    ])
+    const runtime = new Map<string, RuntimeState>([
+      ['o1', { ...bell, sessionId: 'o1' }],
+      ['a1', { ...bell, sessionId: 'a1' }],
+      ['dev1', { ...bell, sessionId: 'dev1' }],
+      ['dev2', { ...bell, sessionId: 'dev2' }]
+    ])
+    expect(needsYouCounts(data, runtime)).toEqual({ ops: 1, code: 1, office: 2 })
   })
 
   it('does not count closed sessions', () => {
     const data = store([session({ id: 'c1', worktreeId: 'w1', closedAt: 3 })])
     const runtime = new Map<string, RuntimeState>([['c1', { ...bell, sessionId: 'c1' }]])
-    expect(needsYouCounts(data, runtime)).toEqual({ ops: 0, code: 0 })
+    expect(needsYouCounts(data, runtime)).toEqual({ ops: 0, code: 0, office: 0 })
   })
 
   it('never counts Jarvis in either mode (D53)', () => {
     const data = store([session({ id: 'j', role: 'jarvis' })])
     const runtime = new Map<string, RuntimeState>([['j', { ...bell, sessionId: 'j' }]])
-    expect(needsYouCounts(data, runtime)).toEqual({ ops: 0, code: 0 })
+    expect(needsYouCounts(data, runtime)).toEqual({ ops: 0, code: 0, office: 0 })
   })
 })

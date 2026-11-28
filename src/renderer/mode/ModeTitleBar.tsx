@@ -51,7 +51,7 @@ function IconAction({ label, onClick, children }: {
   )
 }
 
-/** Left side of the title bar: the Ops | Code switch in the main window, the label in the Code window. */
+/** Left side of the title bar: the Ops | Code | Office switch in the main window, the label in the Code window. */
 function Identity({ chrome, mode }: { readonly chrome: ModeChrome; readonly mode: UiMode }): ReactElement {
   if (chrome.role === 'code') {
     return <span className="text-[13px] font-medium text-muted-foreground">{CODE_WINDOW_LABEL}</span>

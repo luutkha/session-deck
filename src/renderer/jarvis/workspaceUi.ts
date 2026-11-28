@@ -107,7 +107,8 @@ function nameOf(ctx: WorkspaceUiContext, id: Id | null): string {
 }
 
 function modeLabel(mode: UiMode): string {
-  return mode === 'code' ? 'Code' : 'Ops'
+  if (mode === 'code') return 'Code'
+  return mode === 'office' ? 'Office' : 'Ops'
 }
 
 /** A readable picture of the window for Jarvis (get_screen_state). */
@@ -118,6 +119,8 @@ export function describeWorkspace(ctx: WorkspaceUiContext): string {
     lines.push(...ctx.grid.layout.cells.map((id, i) => `  cell ${i + 1}: ${nameOf(ctx, id)}`))
   } else if (ctx.view === 'hub') {
     lines.push('View: Hub (board of sessions by status)')
+  } else if (ctx.view === 'office') {
+    lines.push('View: Office (advisers, developers, tasks and questions)')
   } else if (ctx.split.paneIds.length > 1) {
     lines.push(`View: terminal, split in ${ctx.split.paneIds.length} panes: ${ctx.split.paneIds.map((id) => nameOf(ctx, id)).join(', ')}`)
   } else {

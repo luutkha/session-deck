@@ -1,7 +1,7 @@
-// Tabs, split layout, grid view, Hub/terminal view, worker tabs and notes for one mode's workspace.
-// Every key is mode-scoped (modeStorageKeys), so Ops and Code keep separate tabs and layouts.
+// Tabs, split layout, grid view, Hub/terminal/Office view, worker tabs and notes for one mode's workspace.
+// Every key is mode-scoped (modeStorageKeys), so Ops, Code and Office keep separate tabs and layouts.
 import { useCallback, useEffect, useState } from 'react'
-import type { Id, Session } from '../../shared/types'
+import type { Id, Session, UiMode } from '../../shared/types'
 import type { SessionActions } from '../state/useSessionStore'
 import { useOpenTabs, type OpenTabsApi } from '../shell/useOpenTabs'
 import { usePersistedBoolean } from '../shell/usePersistedBoolean'
@@ -18,6 +18,8 @@ export interface FocusRequest {
 }
 
 export interface WorkspaceNavOptions {
+  /** The workspace's mode: the Office screen belongs to Office mode only (D101). */
+  readonly mode: UiMode
   readonly keys: ModeStorageKeys
   /** The sessions of this mode; null until the store has loaded. */
   readonly sessions: readonly Session[] | null
@@ -34,7 +36,7 @@ export interface WorkspaceNav {
   readonly workers: WorkersApi
   readonly view: MainView
   readonly setView: (view: MainView) => void
-  /** Anything that targets a terminal brings the terminal view back from the Hub. */
+  /** Anything that targets a terminal brings the terminal view back from the Hub or the Office screen. */
   readonly selectSession: (id: Id) => void
   readonly reopenSession: (id: Id) => void
   readonly activateTab: (id: Id) => void
@@ -66,13 +68,13 @@ function useFocusRequest(
 }
 
 export function useWorkspaceNav(options: WorkspaceNavOptions): WorkspaceNav {
-  const { keys, sessions, actions, focusRequest, onFocusHandled } = options
+  const { mode, keys, sessions, actions, focusRequest, onFocusHandled } = options
   const tabs = useOpenTabs(sessions, actions, keys.tabs)
   const { activeId, ids } = tabs
   const split = useSplitLayout(ids, activeId, keys.split)
   const grid = useGridLayout(ids, activeId, keys.grid)
   const workers = useWorkers(activeId)
-  const [view, setViewState] = useState<MainView>((): MainView => readStoredView(keys.view))
+  const [view, setViewState] = useState<MainView>((): MainView => readStoredView(keys.view, mode))
   const [notesOpen, setNotesOpen] = usePersistedBoolean(keys.notes, false)
 
   const setView = useCallback((next: MainView): void => {

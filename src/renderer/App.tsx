@@ -1,4 +1,4 @@
-// Window shell (D31): one per window. Holds what is shared by both modes (store, usage, mode switch, focus requests,
+// Window shell (D31): one per window. Holds what is shared by every mode (store, usage, mode switch, focus requests,
 // quota toasts) and mounts the workspace of the mode on screen. The main window also plays sounds and shows the
 // "While you were away" summary; the popped-out Code window only shows Code mode.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
@@ -113,6 +113,7 @@ export function App(): ReactElement {
         chrome={chrome}
         focusRequest={focusRequest}
         onFocusHandled={clearFocus}
+        onShowSession={requestFocus}
         onShowAwaySummary={away.showLast}
       />
       {isMain ? <AttentionSoundPlayer /> : null}

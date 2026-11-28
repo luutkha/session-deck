@@ -1,4 +1,4 @@
-// Pure rules for the two UI modes (D31): which session belongs to which mode, the storage key of each
+// Pure rules for the three UI modes (D31, D101): which session belongs to which mode, the storage key of each
 // mode, which mode a window shows, and where a focus request goes. No React, no DOM, no IPC.
 import type { Id, RuntimeState, Session, StoreData, UiMode, WindowRole } from '../../shared/types'
 import { needsYouItems } from '../attention/needsYou'
@@ -12,6 +12,7 @@ export const DEFAULT_MODE: UiMode = 'ops'
 export const VIEW_STORAGE_KEY = 'sessiondeck.view.v1'
 export const NOTES_STORAGE_KEY = 'sessiondeck.notes.open.v1'
 const CODE_KEY_SUFFIX = '.code'
+const OFFICE_KEY_SUFFIX = '.office'
 
 export type NeedsYouCounts = Readonly<Record<UiMode, number>>
 
@@ -25,12 +26,21 @@ export interface ModeStorageKeys {
   readonly sidePanel: string
 }
 
-/** A session is a Code session when it has a worktree (D31); every other session is an Ops session. */
-export function sessionMode(session: Pick<Session, 'worktreeId'>): UiMode {
-  return session.worktreeId === undefined ? 'ops' : 'code'
+/**
+ * A session with a worktree is a Code session (D31), even when it plays an Office role: developers in Code mode
+ * stay reviewable there, as the user wants. Otherwise an Office role makes it an Office session (D101); the rest
+ * are Ops sessions.
+ */
+export function sessionMode(session: Pick<Session, 'worktreeId' | 'officeRole'>): UiMode {
+  if (session.worktreeId !== undefined) return 'code'
+  return session.officeRole === undefined ? 'ops' : 'office'
 }
 
-export function otherMode(mode: UiMode): UiMode {
+/**
+ * The palette's one switch item: Ops <-> Code exactly as before; Office goes back to Ops (the three mode buttons
+ * are the direct pick, so no existing user loses a step).
+ */
+export function switchTarget(mode: UiMode): UiMode {
   return mode === 'ops' ? 'code' : 'ops'
 }
 
@@ -42,9 +52,10 @@ export function dataForMode(data: StoreData, mode: UiMode): StoreData {
   return { ...data, sessions: data.sessions.filter((session: Session): boolean => session.role !== 'jarvis' && sessionMode(session) === mode) }
 }
 
-/** Ops keeps the base key (so existing users keep their state); Code gets its own key. */
+/** Ops keeps the base key (so existing users keep their state); Code and Office each get their own key. */
 export function storageKeyFor(baseKey: string, mode: UiMode): string {
-  return mode === 'ops' ? baseKey : `${baseKey}${CODE_KEY_SUFFIX}`
+  if (mode === 'ops') return baseKey
+  return `${baseKey}${mode === 'code' ? CODE_KEY_SUFFIX : OFFICE_KEY_SUFFIX}`
 }
 
 export function modeStorageKeys(mode: UiMode): ModeStorageKeys {
@@ -58,20 +69,25 @@ export function modeStorageKeys(mode: UiMode): ModeStorageKeys {
   }
 }
 
-/** Anything other than the stored 'code' (garbage, missing, old values) means Ops. */
+/** A stored 'code' or 'office' is read back; anything else (garbage, missing, old values) means Ops. */
 export function parseStoredMode(raw: string | null): UiMode {
-  return raw === 'code' ? 'code' : DEFAULT_MODE
+  if (raw === 'code' || raw === 'office') return raw
+  return DEFAULT_MODE
 }
 
 /**
- * The mode on screen. The Code window always shows Code. The main window shows Ops while Code is
- * popped out (Code lives in the other window), and its stored mode otherwise.
+ * The mode on screen. The Code window always shows Code. The main window shows the stored mode, except that a
+ * stored Code moves to Ops while Code is popped out (Code lives in the other window); a stored Office stays Office
+ * (D101: the Office screen needs no other window).
  */
 export function effectiveMode(role: WindowRole, stored: UiMode, codePoppedOut: boolean): UiMode {
   if (role === 'code') {
     return 'code'
   }
-  return codePoppedOut ? 'ops' : stored
+  if (codePoppedOut && stored === 'code') {
+    return 'ops'
+  }
+  return stored
 }
 
 /** When the Code window docks back, the main window switches to Code. Null = no change. */
@@ -85,11 +101,16 @@ export interface FocusDecision {
 }
 
 /**
- * A request to show a session. The main window switches mode for a session of the other mode, unless
- * Code is popped out (then the Code window shows it). A window never switches while Code is popped out.
+ * A request to show a session. The main window switches mode for a session of another mode. With Code popped out,
+ * a Code session is left to the Code window, and a window that already shows Code (the Code window) never leaves
+ * it; an Office session still switches the main window while Code is popped out (D101: Office lives in the main
+ * window). Every other pair is the main window, which switches.
  */
 export function decideFocus(currentMode: UiMode, target: UiMode, codePoppedOut: boolean): FocusDecision {
-  if (target === currentMode || codePoppedOut) {
+  if (target === currentMode) {
+    return {}
+  }
+  if (codePoppedOut && (currentMode === 'code' || target === 'code')) {
     return {}
   }
   return { switchTo: target }
@@ -100,13 +121,15 @@ export function decideFocus(currentMode: UiMode, target: UiMode, codePoppedOut: 
  * `dataForMode` used to filter the whole store twice per call, on every runtime event.
  */
 export function needsYouCounts(data: StoreData | null, runtime: ReadonlyMap<Id, RuntimeState>): NeedsYouCounts {
-  if (data === null) return { ops: 0, code: 0 }
-  const ops: Session[] = []
-  const code: Session[] = []
+  if (data === null) return { ops: 0, code: 0, office: 0 }
+  const byMode: Record<UiMode, Session[]> = { ops: [], code: [], office: [] }
   for (const session of data.sessions) {
     if (session.role === 'jarvis') continue
-    if (sessionMode(session) === 'code') code.push(session)
-    else ops.push(session)
+    byMode[sessionMode(session)].push(session)
   }
-  return { ops: needsYouItems(ops, runtime).length, code: needsYouItems(code, runtime).length }
+  return {
+    ops: needsYouItems(byMode.ops, runtime).length,
+    code: needsYouItems(byMode.code, runtime).length,
+    office: needsYouItems(byMode.office, runtime).length
+  }
 }

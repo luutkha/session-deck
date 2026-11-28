@@ -6,6 +6,9 @@ export type WorkspaceUiHandler = (action: JarvisUiAction) => string
 
 let current: { readonly mode: UiMode; readonly handler: WorkspaceUiHandler } | null = null
 
+/** Readable mode names for errors (D101 adds Office). */
+const MODE_LABELS: Readonly<Record<UiMode, string>> = { ops: 'Ops', code: 'Code', office: 'Office' }
+
 /** Returns the unregister function (only removes this exact handler). */
 export function registerWorkspaceUi(mode: UiMode, handler: WorkspaceUiHandler): () => void {
   current = { mode, handler }
@@ -22,7 +25,7 @@ export async function workspaceUiFor(
 ): Promise<WorkspaceUiHandler> {
   for (let waited = 0; ; waited += 50) {
     if (current !== null && (mode === null || current.mode === mode)) return current.handler
-    if (waited >= timeoutMs) throw new Error(mode === null ? 'The window is still loading.' : `The ${mode === 'code' ? 'Code' : 'Ops'} mode screen did not open.`)
+    if (waited >= timeoutMs) throw new Error(mode === null ? 'The window is still loading.' : `The ${MODE_LABELS[mode]} mode screen did not open.`)
     await wait(50)
   }
 }

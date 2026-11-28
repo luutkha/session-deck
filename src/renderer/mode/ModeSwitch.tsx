@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react'
-import { ExternalLink } from 'lucide-react'
+import { Building2, ExternalLink } from 'lucide-react'
 import type { UiMode } from '../../shared/types'
 import { cn } from '../lib/utils'
 import type { NeedsYouCounts } from './modeLogic'
@@ -17,7 +17,8 @@ export interface ModeSwitchProps {
 
 const SEGMENTS: readonly { readonly mode: UiMode; readonly label: string }[] = [
   { mode: 'ops', label: 'Ops' },
-  { mode: 'code', label: 'Code' }
+  { mode: 'code', label: 'Code' },
+  { mode: 'office', label: 'Office' }
 ]
 
 const SEGMENT_CLASS =
@@ -25,7 +26,7 @@ const SEGMENT_CLASS =
 const BADGE_CLASS =
   'inline-flex min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] leading-4 text-primary-foreground'
 
-/** Ops | Code switch shown in the main window's sidebar title bar (D31). */
+/** Ops | Code | Office switch shown in the main window's sidebar title bar (D31, D101). No keyboard shortcut (rule 5). */
 export function ModeSwitch({ mode, codePoppedOut, counts, onSwitch, onFocusCodeWindow }: ModeSwitchProps): ReactElement {
   return (
     <div
@@ -52,6 +53,7 @@ export function ModeSwitch({ mode, codePoppedOut, counts, onSwitch, onFocusCodeW
             )}
           >
             {outOfWindow ? <ExternalLink className="size-3" aria-hidden="true" /> : null}
+            {segment.mode === 'office' ? <Building2 className="size-3" aria-hidden="true" /> : null}
             {segment.label}
             {count > 0 && !pressed ? (
               <span data-mode-badge="" aria-label={`${count} need you`} className={BADGE_CLASS}>

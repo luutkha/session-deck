@@ -116,6 +116,7 @@ Feature domains (IDs in `FEATURES.md`):
 
 | Date | Round | Decisions | Key commits |
 |---|---|---|---|
+| 2026-11-28 | Office mode for Claude Code: a team of Claude sessions (BA, SA, Tech Lead, DBA = one main session each; developers = many). Third UI mode, Office screen, task board, knowledge hubs, Question hub, per-role MCP tools, `e2e-office.cjs` 15/15 | D101 | this commit |
 | 2026-11-20 | Viewer enhancements (live reload, find, zoom, tables, more ways to open) + OpenCode version in Settings | D74 | this commit |
 | 2026-11-20 | File viewer in the side panel: click a terminal path, Preview tab (md, image, csv, xlsx, docx), resizable, detachable; OpenCode `--standalone` feature-detected | D72, D73 | this commit |
 | 2026-11-08 | Code mode commit, push, PR (gh or browser), merge into base, delete a worktree from disk; Jarvis git tools | D60 | `c166179` |

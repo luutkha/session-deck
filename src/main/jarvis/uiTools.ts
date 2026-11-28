@@ -13,7 +13,7 @@ import type { JarvisToolDeps } from './jarvisTools'
 export const GRID_PRESETS = ['1x1', '2x1', '1x2', '2x2', '2x3', '3x2'] as const
 const GRID_CELLS: Readonly<Record<string, number>> = { '1x1': 1, '2x1': 2, '1x2': 2, '2x2': 4, '2x3': 6, '3x2': 6 }
 const SETTINGS_PAGES = ['general', 'agents', 'code', 'terminal', 'sound', 'automation', 'quota', 'statuses'] as const
-const MODE_PROP = { type: 'string', enum: ['ops', 'code'], description: 'Which mode (default: the one on screen).' }
+const MODE_PROP = { type: 'string', enum: ['ops', 'code', 'office'], description: 'Which mode (default: the one on screen).' }
 /** What the file viewer can show (shared/fileViewKind); used in errors so the model can pick another file. */
 const VIEWER_KINDS = 'Supported: Markdown (.md, .markdown), text (.txt, .log, .json, .yaml, .yml), images (.png, .jpg, .jpeg, .gif, .webp, .bmp, .svg, .ico, .avif), tables (.csv, .tsv, .xlsx, .xlsm), Word documents (.docx, .docm, .dotx) and PDF files (.pdf).'
 const ON_SCREEN_LINE = /^On screen: "(.*)"$/
@@ -21,22 +21,29 @@ const ON_SCREEN_LINE = /^On screen: "(.*)"$/
 /** The window side of a UI tool: the window runs the action and answers with text. */
 export type JarvisUi = (mode: UiMode | undefined, action: JarvisUiAction) => Promise<string>
 
-export function modeOf(session: Pick<Session, 'worktreeId'>): UiMode {
+/** The two terminal views of a session; kept narrow for callers with that local type (controlTools). */
+export function modeOf(session: Pick<Session, 'worktreeId'>): 'ops' | 'code' {
   return session.worktreeId !== undefined ? 'code' : 'ops'
+}
+
+/** D101: a worktree is Code, an Office role is Office, everything else is Ops (matches the renderer's sessionMode). */
+function modeOfAny(session: Pick<Session, 'worktreeId' | 'officeRole'>): UiMode {
+  if (session.worktreeId !== undefined) return 'code'
+  return session.officeRole === undefined ? 'ops' : 'office'
 }
 
 function optionalMode(args: Readonly<Record<string, unknown>>): UiMode | undefined {
   const mode = optionalText(args, 'mode')
   if (mode === undefined) return undefined
-  if (mode !== 'ops' && mode !== 'code') throw new Error('"mode" must be ops or code.')
+  if (mode !== 'ops' && mode !== 'code' && mode !== 'office') throw new Error('"mode" must be ops, code or office.')
   return mode
 }
 
 /** One mode for several sessions (grid cells live in one mode's grid). */
 function commonMode(sessions: readonly Session[], given: UiMode | undefined): UiMode | undefined {
-  const modes = new Set(sessions.map(modeOf))
+  const modes = new Set(sessions.map(modeOfAny))
   if (given !== undefined) modes.add(given)
-  if (modes.size > 1) throw new Error('Those sessions are in different modes (Ops and Code); a grid shows one mode\'s sessions.')
+  if (modes.size > 1) throw new Error('Those sessions are in different modes (Ops, Code and Office); a grid shows one mode\'s sessions.')
   return [...modes][0]
 }
 
@@ -78,7 +85,7 @@ export function createUiTools(deps: JarvisToolDeps): McpTool[] {
   return [
     {
       name: 'get_screen_state',
-      description: 'What the SessionDeck window shows right now: mode (Ops/Code), view (terminal, grid, Hub), the grid layout and its cells, split panes, tabs, the session on screen, sidebar, side panel, zoom, worker tabs, open dialogs, and whether the Code window is popped out. Call before changing the screen.',
+      description: 'What the SessionDeck window shows right now: mode (Ops/Code/Office), view (terminal, grid, Hub, Office), the grid layout and its cells, split panes, tabs, the session on screen, sidebar, side panel, zoom, worker tabs, open dialogs, and whether the Code window is popped out. Call before changing the screen.',
       inputSchema: schema({}),
       run: async () => {
         const state = await ui(undefined, { kind: 'state' })
@@ -87,8 +94,8 @@ export function createUiTools(deps: JarvisToolDeps): McpTool[] {
     },
     {
       name: 'switch_mode',
-      description: 'Switches the main window between Ops mode (sessions in folders and groups) and Code mode (repos, worktrees, changes). When the Code window is popped out, Code mode is brought forward in it instead.',
-      inputSchema: schema({ mode: { type: 'string', enum: ['ops', 'code'] } }, ['mode']),
+      description: 'Switches the main window between Ops mode (sessions in folders and groups), Code mode (repos, worktrees, changes) and Office mode (the AI software company: advisers, developers, tasks and questions). When the Code window is popped out, Code mode is brought forward in it instead.',
+      inputSchema: schema({ mode: { type: 'string', enum: ['ops', 'code', 'office'] } }, ['mode']),
       run: async (args) => {
         const mode = optionalMode(args)
         if (mode === undefined) throw new Error('"mode" is required.')
@@ -157,7 +164,7 @@ export function createUiTools(deps: JarvisToolDeps): McpTool[] {
         const action: JarvisUiAction = session !== undefined
           ? { kind: 'openToSide', id: session.id, direction: how === 'down' ? 'down' : 'right' }
           : { kind: 'split', how }
-        const result = await ui(session !== undefined ? modeOf(session) : optionalMode(args), action)
+        const result = await ui(session !== undefined ? modeOfAny(session) : optionalMode(args), action)
         deps.log('split_view', `${how}${session !== undefined ? ` ${session.name}` : ''}`)
         return result
       }
@@ -189,7 +196,7 @@ export function createUiTools(deps: JarvisToolDeps): McpTool[] {
           deps.openSession(session.id)
           await deps.sleep(400)
         }
-        const result = await ui(session !== undefined ? modeOf(session) : undefined, { kind: 'sidePanel', open, ...(tab !== undefined ? { tab: tab as 'notes' | 'activity' | 'queue' | 'changes' } : {}) })
+        const result = await ui(session !== undefined ? modeOfAny(session) : undefined, { kind: 'sidePanel', open, ...(tab !== undefined ? { tab: tab as 'notes' | 'activity' | 'queue' | 'changes' } : {}) })
         deps.log('side_panel', `${open} ${tab ?? ''}`)
         return result
       }
@@ -253,7 +260,7 @@ export function createUiTools(deps: JarvisToolDeps): McpTool[] {
           deps.openSession(named.id)
           await deps.sleep(400)
         }
-        const result = await ui(modeOf(target), { kind: 'previewFile', sessionId: target.id, text: path })
+        const result = await ui(modeOfAny(target), { kind: 'previewFile', sessionId: target.id, text: path })
         deps.log('preview_file', `${target.name}: ${path}`)
         return result
       }
@@ -309,7 +316,7 @@ export function createUiTools(deps: JarvisToolDeps): McpTool[] {
           const owner = deps.getData().sessions.find((s) => matches[0].ownerSessionIds.includes(s.id) && s.closedAt === undefined)
           if (owner !== undefined && op === 'show') {
             deps.openSession(owner.id)
-            mode = modeOf(owner)
+            mode = modeOfAny(owner)
             await deps.sleep(400)
           }
         }

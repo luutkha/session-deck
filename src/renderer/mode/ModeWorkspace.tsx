@@ -1,6 +1,8 @@
-// One mode's workspace (D31): sidebar, tab bar, terminals, Hub, worker view, side panel, status bar, dialogs and palette.
-// Ops and Code each get their own instance (App mounts one at a time, keyed by mode) with mode-scoped storage keys.
+// One mode's workspace (D31, D101): sidebar, tab bar, terminals, Office screen, Hub, worker view, side panel, status
+// bar, dialogs and palette. Ops, Code and Office each get their own instance (App mounts one at a time, keyed by
+// mode) with mode-scoped storage keys.
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactElement } from 'react'
+import { Building2 } from 'lucide-react'
 import { Sidebar } from '../Sidebar'
 import { useLastRuntimeChange } from '../Sidebar/useLastRuntimeChange'
 import { CodeSidebar } from '../code/sidebar/CodeSidebar'
@@ -13,6 +15,7 @@ import { useTermView } from '../Terminal/useTermView'
 import { applyTerminalFontSize } from '../Terminal/paneFactory'
 import type { GridPreset } from '../grid/gridLogic'
 import { HubView } from '../hub/HubView'
+import { OfficeView } from '../office/OfficeView'
 import { NotesPanel } from '../notes'
 import { progress } from '../notes/checklistLogic'
 import { CommandPalette } from '../palette/CommandPalette'
@@ -85,6 +88,8 @@ export interface ModeWorkspaceProps {
   readonly chrome: ModeChrome
   readonly focusRequest: FocusRequest | null
   readonly onFocusHandled: () => void
+  /** Asks the window to show a session from outside this workspace (it switches mode when the session lives elsewhere). */
+  readonly onShowSession: (id: Id) => void
   readonly onShowAwaySummary: () => void
 }
 
@@ -95,7 +100,7 @@ export function ModeWorkspace(props: ModeWorkspaceProps): ReactElement {
   const keys = useMemo(() => modeStorageKeys(mode), [mode])
   const [sort, setSort] = useSessionSort(mode)
   const sessions = data?.sessions ?? null
-  const nav = useWorkspaceNav({ keys, sessions, actions, focusRequest: props.focusRequest, onFocusHandled: props.onFocusHandled })
+  const nav = useWorkspaceNav({ mode, keys, sessions, actions, focusRequest: props.focusRequest, onFocusHandled: props.onFocusHandled })
   const { tabs, split, workers, view } = nav
   const { activeId, ids } = tabs
   const activeSession = sessions?.find((s: Session): boolean => s.id === activeId) ?? null
@@ -128,6 +133,17 @@ export function ModeWorkspace(props: ModeWorkspaceProps): ReactElement {
   const barIds = useMemo(() => projectTabIds(ids, sessions ?? [], activeId, runtime), [ids, sessions, activeId, runtime])
   const tabModels = useMemo(() => buildTabModels(barIds, sessions ?? [], runtime), [barIds, sessions, runtime])
   const needsYou = useMemo(() => needsYouItems(sessions ?? [], runtime), [sessions, runtime])
+  // D101: a developer may be started in a Code-mode worktree; OfficeView gets "repo / worktree" labels (rule 4).
+  const officeWorktrees = useMemo(
+    (): readonly { readonly id: string; readonly label: string }[] => {
+      const repos = data?.repos ?? []
+      return (data?.worktrees ?? []).map((worktree): { readonly id: string; readonly label: string } => {
+        const repoName = repos.find((repo): boolean => repo.id === worktree.repoId)?.name ?? ''
+        return { id: worktree.id, label: repoName === '' ? worktree.name : `${repoName} / ${worktree.name}` }
+      })
+    },
+    [data?.repos, data?.worktrees]
+  )
   // Stable tab callbacks (the memoized Tab skips a render when nothing about it changed): they read the latest tab ids from a ref.
   const barIdsRef = useRef<readonly Id[]>(barIds)
   barIdsRef.current = barIds
@@ -405,8 +421,13 @@ export function ModeWorkspace(props: ModeWorkspaceProps): ReactElement {
                   onSelect={nav.selectSession}
                   onReopen={nav.reopenSession}
                   onForkSession={commands.forkSession}
-                  onMoveToCode={(id): void => commands.openNewWorktree(undefined, id)}
-                  onMoveSessionsToCode={commands.openMoveSessionsToCode}
+                  // D101: an Office session never moves to Code from here (a worktree would make it a Code session).
+                  {...(mode === 'ops'
+                    ? {
+                        onMoveToCode: (id: Id): void => commands.openNewWorktree(undefined, id),
+                        onMoveSessionsToCode: commands.openMoveSessionsToCode
+                      }
+                    : {})}
                   actions={actions}
                   onNewSession={commands.openNew}
                   sort={sort}
@@ -436,49 +457,71 @@ export function ModeWorkspace(props: ModeWorkspaceProps): ReactElement {
         ) : null}
 
         <main className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <TabBar
-            tabs={tabModels}
-            activeId={view === 'hub' || workers.selected !== null ? null : activeId}
-            sidebarCollapsed={!sidebarOpen}
-            onShowSidebar={(): void => setSidebarOpen(true)}
-            onActivate={nav.activateTab}
-            onClose={tabs.close}
-            onCloseOthers={closeOtherTabs}
-            onCloseAll={closeAllTabs}
-            onViewChanges={viewChanges}
-            onNewSession={(): void => commands.openNew()}
-            hubActive={view === 'hub'}
-            onOpenHub={(): void => nav.setView('hub')}
-            onToggleNotes={activeSession !== null && view === 'terminal' ? nav.toggleNotes : undefined}
-            notesOpen={nav.notesOpen}
-            notesBadge={notesBadge}
-            workers={{ workers: workers.visible, selectedId: workers.selected?.id ?? null, onSelect: workers.select, onDismiss: workers.dismiss }}
-            grid={{
-              active: view === 'grid',
-              preset: view === 'grid' ? nav.grid.layout.preset : null,
-              onOpenGrid: (preset: string): void => {
-                nav.grid.setPreset(preset as GridPreset)
-                nav.setView('grid')
-              },
-              onExitGrid: nav.exitGrid
-            }}
-            split={{
-              active: split.split,
-              canSplit: split.canSplit,
-              visibleIds,
-              onSplitRight: split.splitRight,
-              onSplitDown: split.splitDown,
-              onUnsplit: split.unsplit,
-              onOpenToSide: openTabToSide
-            }}
-          />
+          <div className="flex shrink-0 items-stretch">
+            {/* D101: the Office screen is a main-area view like the Hub; its tab-bar control brings it back (Office mode only). */}
+            {mode === 'office' ? (
+              <button
+                type="button"
+                data-office-view-button=""
+                aria-label="Office"
+                aria-pressed={view === 'office'}
+                title="Office"
+                onClick={(): void => nav.setView('office')}
+                className={cn(
+                  'app-no-drag flex shrink-0 items-center gap-1.5 border-b border-r border-border px-3 text-[12px] font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/50',
+                  view === 'office' ? 'bg-background text-foreground' : 'bg-card text-muted-foreground hover:text-foreground'
+                )}
+              >
+                <Building2 className="size-3.5" aria-hidden="true" />
+                Office
+              </button>
+            ) : null}
+            <div className="min-w-0 flex-1">
+              <TabBar
+                tabs={tabModels}
+                activeId={view === 'hub' || view === 'office' || workers.selected !== null ? null : activeId}
+                sidebarCollapsed={!sidebarOpen}
+                onShowSidebar={(): void => setSidebarOpen(true)}
+                onActivate={nav.activateTab}
+                onClose={tabs.close}
+                onCloseOthers={closeOtherTabs}
+                onCloseAll={closeAllTabs}
+                onViewChanges={viewChanges}
+                onNewSession={(): void => commands.openNew()}
+                hubActive={view === 'hub'}
+                onOpenHub={(): void => nav.setView('hub')}
+                onToggleNotes={activeSession !== null && view === 'terminal' ? nav.toggleNotes : undefined}
+                notesOpen={nav.notesOpen}
+                notesBadge={notesBadge}
+                workers={{ workers: workers.visible, selectedId: workers.selected?.id ?? null, onSelect: workers.select, onDismiss: workers.dismiss }}
+                grid={{
+                  active: view === 'grid',
+                  preset: view === 'grid' ? nav.grid.layout.preset : null,
+                  onOpenGrid: (preset: string): void => {
+                    nav.grid.setPreset(preset as GridPreset)
+                    nav.setView('grid')
+                  },
+                  onExitGrid: nav.exitGrid
+                }}
+                split={{
+                  active: split.split,
+                  canSplit: split.canSplit,
+                  visibleIds,
+                  onSplitRight: split.splitRight,
+                  onSplitDown: split.splitDown,
+                  onUnsplit: split.unsplit,
+                  onOpenToSide: openTabToSide
+                }}
+              />
+            </div>
+          </div>
           <div className="flex min-h-0 flex-1">
             <div className="relative min-h-0 min-w-0 flex-1 bg-[var(--terminal-surface)]">
               {loaded ? (
                 <TerminalWorkspace
                   sessionIds={ids}
                   layout={split.layout}
-                  activeId={view === 'hub' ? null : activeId}
+                  activeId={view === 'hub' || view === 'office' ? null : activeId}
                   runtime={runtime}
                   names={paneNames}
                   panes={panes}
@@ -514,12 +557,20 @@ export function ModeWorkspace(props: ModeWorkspaceProps): ReactElement {
                   />
                 </div>
               ) : null}
+              {view === 'office' ? (
+                // D101: OfficeView sits above the terminals like the Hub board; the one terminal registry stays mounted
+                // and keeps its size behind it (no display:none, rule 3). Opening a session goes through the window so a
+                // developer that lives in a Code worktree switches to Code mode first.
+                <div className="absolute inset-0 z-10 bg-background">
+                  <OfficeView onOpenSession={props.onShowSession} worktrees={officeWorktrees} />
+                </div>
+              ) : null}
               {loaded && view === 'terminal' && workers.selected !== null ? (
                 <div className="absolute inset-0 z-10 bg-[var(--terminal-surface)]">
                   <WorkerView key={workers.selected.id} worker={workers.selected} />
                 </div>
               ) : null}
-              {loaded && ids.length === 0 && view !== 'hub' ? (
+              {loaded && ids.length === 0 && view !== 'hub' && view !== 'office' ? (
                 <div className="absolute inset-0 bg-[var(--terminal-surface)]">
                   {mode === 'code'
                     ? <EmptyState onNewSession={(): void => commands.openNewWorktree()} {...CODE_EMPTY} />
@@ -583,7 +634,7 @@ export function ModeWorkspace(props: ModeWorkspaceProps): ReactElement {
               showOpencodeGo: settings.quota.showOpencodeGo,
               showAgentUsage: settings.quota.showAgentUsage ?? true
             }}
-            activeSessionId={view === 'hub' ? null : activeId}
+            activeSessionId={view === 'hub' || view === 'office' ? null : activeId}
           />
         </main>
       </div>

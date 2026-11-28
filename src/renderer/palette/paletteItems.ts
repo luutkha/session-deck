@@ -4,6 +4,7 @@ import type { Id, Repo, RuntimeState, Session, SessionPreset, StatusDef, UiMode,
 import { presetDetail } from '../presets/presetLogic'
 import { needsYouItems } from '../attention/needsYou'
 import { allTags } from '../tags/tagLogic'
+import { switchTarget } from '../mode/modeLogic'
 
 export type PaletteGroup = 'Sessions' | 'Actions' | 'This session'
 export type PaletteView = 'terminal' | 'grid' | 'hub'
@@ -328,16 +329,21 @@ function findOpenSession(sessions: readonly Session[], activeId: Id | null): Ses
   return session !== undefined && session.closedAt === undefined ? session : null
 }
 
-const MODE_NAMES: Readonly<Record<UiMode, string>> = { ops: 'Ops', code: 'Code' }
+const MODE_NAMES: Readonly<Record<UiMode, string>> = { ops: 'Ops', code: 'Code', office: 'Office' }
+const MODE_DETAILS: Readonly<Record<UiMode, string>> = {
+  ops: 'Sessions outside worktrees',
+  code: 'Repositories, worktrees and their sessions',
+  office: 'The AI software company: advisers, developers, tasks and questions'
+}
 
 function switchModeItem(mode: UiMode): PaletteItem {
-  const target: UiMode = mode === 'ops' ? 'code' : 'ops'
+  const target: UiMode = switchTarget(mode)
   return {
     id: 'action:switch-mode',
     group: 'Actions',
     label: `Switch to ${MODE_NAMES[target]} mode`,
-    detail: target === 'code' ? 'Repositories, worktrees and their sessions' : 'Sessions outside worktrees',
-    keywords: 'mode ops code switch',
+    detail: MODE_DETAILS[target],
+    keywords: 'mode ops code office switch',
     run: { kind: 'switch-mode', mode: target }
   }
 }

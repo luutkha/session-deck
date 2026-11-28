@@ -250,6 +250,16 @@ SessionDeck
 
 ---
 
+## 2a. Office mode (D101): rules, code, tests
+
+| ID | Feature | Rules | Code | Tests |
+|---|---|---|---|---|
+| OFC-1 | Role templates | BA, SA, Tech Lead, DBA (ONE main session each) and Developer (many); each a job description with a `{{HUB}}` knowledge-hub paragraph; routing: developer asks Tech Lead; Tech Lead asks SA (infra), DBA (database), BA (requirements); else the real person | `shared/officeTypes.ts`, `officeTemplates.ts`, `officeRouting.ts` | `officeTemplates.test.ts`, `officeRouting.test.ts` |
+| OFC-2 | Knowledge hubs | one folder per role under a configurable root; safe `.md` names only | `main/office/knowledgeHub.ts` | `knowledgeHub.test.ts` |
+| OFC-3 | Question hub + tasks | a question no role can answer pends its task until the real person answers; tasks persist in `<userData>/office/tasks.json` | `questionHub*.ts`, `officeTasks*.ts` | their tests |
+| OFC-4 | Sessions + tools | `OfficeService` (one main session per adviser, revive instead of duplicate), ONE shared MCP server, role from the `x-office-role` / `x-office-session` headers of each session's own `--mcp-config`; questions typed into sessions through Jarvis's tools (`jarvis.runTool`) | `officeService.ts`, `officeTools.ts`, `officeLaunch.ts`, `officeMcpHost.ts`, `officeWiring*.ts`, `officeConfigFile.ts`, `officeSnapshot.ts` | their tests, `e2e-office.cjs` |
+| OFC-5 | Office mode UI | third mode; sessions with a worktree stay in Code, other `officeRole` sessions are Office; main area = Office screen or a terminal | `renderer/office/*`, `renderer/mode/*` | `officeLogic.test.ts`, `modeLogic.test.ts`, `e2e-office.cjs` |
+
 ## 2. Feature matrices
 
 ### 2.1 SES — Sessions & lifecycle
@@ -685,6 +695,7 @@ SessionDeck
 
 | Script | Feature(s) | Scope |
 |---|---|---|
+| `e2e-office.cjs` | OFC-1..5 | Office mode with a fake claude: mode button + screen, Start team = one session per adviser (second start reuses), per-session MCP config + prompt file, per-role tool lists by header, Tech Lead tool call -> task store + Question hub, answer stored |
 | `e2e.cjs` | SES-1/2/3, TRM-10, ATT-1 | Smoke: window, create/rename/status, real Claude PTY, hooks → attention, colours, close |
 | `e2e-close.cjs` | SES-6/7/8 | Close / reopen / instant reopen / remove |
 | `e2e-jarvis.cjs` | JRV-1..5 | MCP endpoint (token, every tool), wait/last answer/usage/away tools, Code tools on a temp git repo (add, list, create worktree, changes, remove with Yes), tools on Shell sessions, ambiguity, in-app Yes/No, action log, the panel (Ctrl+Shift+J, tab-bar button, Ops + Code, mode switch, close keeps size, never a tab), palette, settings, reset |
@@ -809,6 +820,8 @@ The step-by-step checklists (new IPC call, setting, store field, main service, U
 | Item | Status | Detail |
 |---|---|---|
 | Auto-update | Deferred | Not started. |
+| Office mode: OpenCode and other agents | Not built | D101 is Claude Code only. Developer sessions in a Code-mode worktree show in Code mode; developers without a worktree and the four advisers show in Office mode. |
+| Office mode: template editor | Not built | Templates are the defaults in `shared/officeTemplates.ts`; only the hub folder, question file and model are editable. `office_ask` waits up to 300 s, no automatic retry. |
 | Interactive OpenCode worker terminal | Deferred | Phase 2 idea (`opencode serve` + `attach`); worker tabs stay read-only. |
 | Light theme | Deferred | Dark only. |
 | Sound / taskbar flash human verification | Gap | Code paths tested; not heard/seen by a human. |
