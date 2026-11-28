@@ -89,3 +89,4 @@ Where things live. One line per folder, plus the files you usually need. Feature
 - `main/app/editorOpen.ts` / `editorOpenReal.ts`: open a worktree file in VS Code at a line, else the OS default app (D89).
 - `preview/previewHistory.ts`: per-session preview history reducer (D89); wired in `mode/ModeWorkspace.tsx` and `viewer/PreviewTab.tsx`.
 - `theme/themePref.ts`: the Dark/Light preference (localStorage), `applyTheme`, subscribe (D89); `styles/orca-theme.css` holds both palettes.
+- Office mode (D101, foundation, not wired yet): `shared/officeTypes.ts` (roles, template, config, question), `shared/officeTemplates.ts` (role job descriptions, `resolveTemplate`, `renderPrompt`), `shared/officeRouting.ts` (who answers which question); `main/office/knowledgeHub.ts` (per-role knowledge folder at a configurable root, safe file names), `questionHubRules.ts` + `questionHub.ts` (questions for the real person, persisted).

@@ -1,0 +1,144 @@
+import { describe, expect, it } from 'vitest'
+import type { OfficeQuestion } from '../../shared/officeTypes'
+import { createQuestionHub } from './questionHub'
+import { parseQuestions } from './questionHubRules'
+
+const FILE_A = 'C:\\data\\questions.json'
+const FILE_B = 'D:\\other\\questions.json'
+
+function hub(initial: Record<string, string> = {}, failRead = false) {
+  const files = new Map<string, string>(Object.entries(initial))
+  let path = FILE_A
+  let clock = 1000
+  let counter = 0
+  const errors: string[] = []
+  const changes: (readonly OfficeQuestion[])[] = []
+  const mkdirs: string[] = []
+  const writes: string[] = []
+
+  const svc = createQuestionHub({
+    getPath: () => path,
+    readFile: async (filePath) => {
+      if (failRead) throw new Error('EACCES: permission denied')
+      return files.get(filePath) ?? null
+    },
+    writeFile: async (filePath, data) => {
+      writes.push(filePath)
+      files.set(filePath, data)
+    },
+    mkdirFor: async (filePath) => {
+      mkdirs.push(filePath)
+    },
+    now: () => clock,
+    newId: () => `q${++counter}`,
+    onError: (message) => {
+      errors.push(message)
+    },
+    onChange: (questions) => {
+      changes.push(questions)
+    }
+  })
+
+  return {
+    svc,
+    files,
+    errors,
+    changes,
+    mkdirs,
+    writes,
+    setPath: (next: string) => {
+      path = next
+    },
+    setClock: (next: number) => {
+      clock = next
+    }
+  }
+}
+
+describe('createQuestionHub', () => {
+  it('raises, persists the file and fires onChange', async () => {
+    const { svc, files, changes, mkdirs, errors } = hub()
+    const raised = await svc.raise({ task: ' Build API ', askedBy: 'developer', text: ' Which port? ' })
+
+    expect(raised).toMatchObject({ id: 'q1', task: 'Build API', text: 'Which port?', status: 'open', createdAt: 1000 })
+    expect(mkdirs).toEqual([FILE_A])
+    expect(changes).toHaveLength(1)
+    expect(changes[0]).toEqual([raised])
+    expect(errors).toEqual([])
+    expect(await svc.list()).toEqual([raised])
+    expect(parseQuestions(JSON.parse(files.get(FILE_A) ?? 'null'))).toEqual([raised])
+  })
+
+  it('serializes two concurrent raises so neither is lost', async () => {
+    const { svc, changes } = hub()
+    const [first, second] = await Promise.all([
+      svc.raise({ task: 'one', askedBy: 'developer', text: 'first?' }),
+      svc.raise({ task: 'two', askedBy: 'ba', text: 'second?' })
+    ])
+
+    expect([first.id, second.id]).toEqual(['q1', 'q2'])
+    expect((await svc.list()).map((question) => question.text)).toEqual(['first?', 'second?'])
+    expect(changes).toHaveLength(2)
+    expect(changes[1].map((question) => question.id)).toEqual(['q1', 'q2'])
+  })
+
+  it('answers a question, which clears the task pending state', async () => {
+    const { svc } = hub()
+    const raised = await svc.raise({ task: 'Build API', askedBy: 'developer', text: 'Which port?' })
+    expect(await svc.isTaskPending(' build api ')).toBe(true)
+
+    const answered = await svc.answer(raised.id, '  use 8080  ')
+    expect(answered).toMatchObject({ id: 'q1', status: 'answered', answer: 'use 8080', answeredAt: 1000 })
+    expect(await svc.isTaskPending('Build API')).toBe(false)
+    expect(await svc.list()).toEqual([answered])
+    await expect(svc.answer(raised.id, 'again')).rejects.toThrow('already answered')
+  })
+
+  it('reads the current path on every call', async () => {
+    const { svc, files, setPath } = hub()
+    await svc.raise({ task: 'one', askedBy: 'developer', text: 'on A' })
+    setPath(FILE_B)
+    await svc.raise({ task: 'two', askedBy: 'sa', text: 'on B' })
+
+    expect((await svc.list()).map((question) => question.text)).toEqual(['on B'])
+    expect(parseQuestions(JSON.parse(files.get(FILE_A) ?? 'null')).map((question) => question.text)).toEqual(['on A'])
+    expect(parseQuestions(JSON.parse(files.get(FILE_B) ?? 'null')).map((question) => question.text)).toEqual(['on B'])
+  })
+
+  it('treats broken JSON as empty, reports it, and recovers on the next change', async () => {
+    const { svc, errors, changes } = hub({ [FILE_A]: '{ not json' })
+    expect(await svc.list()).toEqual([])
+    expect(errors).toHaveLength(1)
+    expect(errors[0]).toContain('not valid JSON')
+    expect(changes).toEqual([])
+
+    const raised = await svc.raise({ task: 'task', askedBy: 'developer', text: 'still works?' })
+    expect(await svc.list()).toEqual([raised])
+    expect(changes).toHaveLength(1)
+  })
+
+  it('treats an unexpected file shape as empty and reports it', async () => {
+    const { svc, errors } = hub({ [FILE_A]: JSON.stringify({ version: 2, questions: [] }) })
+    expect(await svc.list()).toEqual([])
+    expect(errors).toHaveLength(1)
+    expect(errors[0]).toContain('unexpected shape')
+  })
+
+  it('reports an unreadable file and still lists empty', async () => {
+    const { svc, errors } = hub({}, true)
+    expect(await svc.list()).toEqual([])
+    expect(errors).toHaveLength(1)
+    expect(errors[0]).toContain('could not be read')
+  })
+
+  it('rejects a bad raise without writing, then accepts the next one', async () => {
+    const { svc, files, changes } = hub()
+    await expect(svc.raise({ task: '  ', askedBy: 'developer', text: 'why?' })).rejects.toThrow('task')
+    expect(files.size).toBe(0)
+    expect(changes).toEqual([])
+
+    const raised = await svc.raise({ task: 'task', askedBy: 'developer', text: 'why?' })
+    expect(raised.status).toBe('open')
+    expect(await svc.list()).toEqual([raised])
+  })
+})
