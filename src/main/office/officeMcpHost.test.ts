@@ -1,0 +1,186 @@
+import { describe, expect, it } from 'vitest'
+import { join } from 'node:path'
+import type { IncomingHttpHeaders } from 'node:http'
+import type { OfficeRole } from '../../shared/officeTypes'
+import { OFFICE_ROLE_HEADER, OFFICE_SESSION_HEADER, type OfficeCaller } from './officeContract'
+import { composeOfficePrompt, officeMcpConfigText, officePaths } from './officeLaunch'
+import { createOfficeMcpHost, type OfficeMcpHostDeps } from './officeMcpHost'
+import type { McpTool } from '../jarvis/mcpProtocol'
+
+const FAKE_TOOLS: readonly McpTool[] = [
+  { name: 'office_ask', description: 'Ask another role.', inputSchema: { type: 'object' }, run: async () => 'ok' }
+]
+
+function setup(overrides: Partial<OfficeMcpHostDeps> = {}): {
+  readonly deps: OfficeMcpHostDeps
+  readonly files: Map<string, string>
+  readonly dirs: readonly string[]
+  readonly errors: readonly string[]
+  readonly callers: readonly OfficeCaller[]
+  readonly headerTools: () => ((headers?: IncomingHttpHeaders) => readonly McpTool[]) | null
+  readonly startCalls: () => number
+  readonly tokenCalls: () => number
+  readonly stopCalls: () => number
+  readonly writesTo: (path: string) => string | undefined
+} {
+  const files = new Map<string, string>()
+  const dirs: string[] = []
+  const errors: string[] = []
+  const callers: OfficeCaller[] = []
+  let headerTools: ((headers?: IncomingHttpHeaders) => readonly McpTool[]) | null = null
+  let startCalls = 0
+  let tokenCalls = 0
+  let stopCalls = 0
+
+  const deps: OfficeMcpHostDeps = {
+    userDataDir: 'C:/data',
+    join,
+    newToken: () => {
+      tokenCalls += 1
+      return 'tok-1'
+    },
+    writeFileSync: (path, data) => {
+      files.set(path, data)
+    },
+    mkdirSync: (path) => {
+      dirs.push(path)
+    },
+    startServer: async (options) => {
+      startCalls += 1
+      headerTools = options.tools
+      return {
+        port: 4321,
+        stop: async () => {
+          stopCalls += 1
+        }
+      }
+    },
+    toolsFor: (caller) => {
+      callers.push(caller)
+      return FAKE_TOOLS
+    },
+    renderTemplatePrompt: (role: OfficeRole) => `Template for ${role}.`,
+    model: () => 'sonnet',
+    onError: (message) => {
+      errors.push(message)
+    },
+    ...overrides
+  }
+
+  return {
+    deps,
+    files,
+    dirs,
+    errors,
+    callers,
+    headerTools: () => headerTools,
+    startCalls: () => startCalls,
+    tokenCalls: () => tokenCalls,
+    stopCalls: () => stopCalls,
+    writesTo: (path) => files.get(path)
+  }
+}
+
+describe('office MCP host', () => {
+  it('gives a session no Office arguments before the server is started', () => {
+    const fake = setup()
+    const host = createOfficeMcpHost(fake.deps)
+    expect(host.launchArgsFor({ id: 'dev-1', role: 'developer' })).toEqual([])
+    expect(fake.files.size).toBe(0)
+  })
+
+  it('writes both launch files and returns the trusted arguments after start', async () => {
+    const fake = setup()
+    const host = createOfficeMcpHost(fake.deps)
+    await host.start()
+
+    const args = host.launchArgsFor({ id: 'dev 1', role: 'developer' })
+    const paths = officePaths('C:/data', join)
+    const promptPath = join('C:/data', 'office', 'prompts', 'dev_1.md')
+    const configPath = join('C:/data', 'office', 'mcp', 'dev_1.json')
+    expect(paths.promptFor('dev 1')).toBe(promptPath)
+    expect(args).toEqual(['--mcp-config', configPath, '--append-system-prompt-file', promptPath, '--model', 'sonnet'])
+
+    expect(fake.writesTo(promptPath)).toBe(composeOfficePrompt('Template for developer.', 'developer'))
+    const config = JSON.parse(fake.writesTo(configPath) ?? '') as unknown
+    expect(config).toEqual(JSON.parse(officeMcpConfigText(4321, 'tok-1', { role: 'developer', sessionId: 'dev 1' })))
+    expect(fake.dirs).toEqual([join('C:/data', 'office', 'prompts'), join('C:/data', 'office', 'mcp')])
+  })
+
+  it('selects the caller from the headers and refuses a missing or invalid role or session', async () => {
+    const fake = setup()
+    const host = createOfficeMcpHost(fake.deps)
+    await host.start()
+    const tools = fake.headerTools()
+    expect(tools).not.toBeNull()
+    if (tools === null) return
+
+    expect(tools({ [OFFICE_ROLE_HEADER]: 'techlead', [OFFICE_SESSION_HEADER]: 'lead-1' })).toBe(FAKE_TOOLS)
+    expect(fake.callers).toEqual([{ role: 'techlead', sessionId: 'lead-1' }])
+
+    expect(tools({ [OFFICE_SESSION_HEADER]: 'lead-1' })).toEqual([])
+    expect(tools({ [OFFICE_ROLE_HEADER]: 'boss', [OFFICE_SESSION_HEADER]: 'lead-1' })).toEqual([])
+    expect(tools({ [OFFICE_ROLE_HEADER]: 'techlead' })).toEqual([])
+    expect(tools({ [OFFICE_ROLE_HEADER]: 'techlead', [OFFICE_SESSION_HEADER]: '   ' })).toEqual([])
+    expect(tools(undefined)).toEqual([])
+    expect(fake.callers).toHaveLength(1)
+  })
+
+  it('takes the first value when a header is repeated', async () => {
+    const fake = setup()
+    const host = createOfficeMcpHost(fake.deps)
+    await host.start()
+    const tools = fake.headerTools()
+    if (tools === null) throw new Error('server was not started')
+
+    expect(tools({ [OFFICE_ROLE_HEADER]: ['sa', 'ba'], [OFFICE_SESSION_HEADER]: ['sa-1', 'ba-1'] })).toBe(FAKE_TOOLS)
+    expect(fake.callers).toEqual([{ role: 'sa', sessionId: 'sa-1' }])
+  })
+
+  it('starts the shared server only once', async () => {
+    const fake = setup()
+    const host = createOfficeMcpHost(fake.deps)
+    await Promise.all([host.start(), host.start()])
+    await host.start()
+    expect(fake.startCalls()).toBe(1)
+    expect(fake.tokenCalls()).toBe(1)
+  })
+
+  it('starts the session without Office tools when the launch files cannot be written', async () => {
+    const fake = setup({
+      writeFileSync: () => {
+        throw new Error('disk full')
+      }
+    })
+    const host = createOfficeMcpHost(fake.deps)
+    await host.start()
+
+    expect(host.launchArgsFor({ id: 'dev-1', role: 'developer' })).toEqual([])
+    expect(fake.errors).toHaveLength(1)
+    expect(fake.errors[0]).toContain('dev-1')
+    expect(fake.errors[0]).toContain('disk full')
+  })
+
+  it('reports a server that cannot start and keeps Office mode unusable instead of failing', async () => {
+    const fake = setup({ startServer: async () => Promise.reject(new Error('port taken')) })
+    const host = createOfficeMcpHost(fake.deps)
+    await host.start()
+
+    expect(fake.errors).toEqual(['Office MCP server could not start: port taken'])
+    expect(host.launchArgsFor({ id: 'dev-1', role: 'developer' })).toEqual([])
+  })
+
+  it('stops safely twice and before start', async () => {
+    const early = setup()
+    await createOfficeMcpHost(early.deps).stop()
+    expect(early.stopCalls()).toBe(0)
+
+    const fake = setup()
+    const host = createOfficeMcpHost(fake.deps)
+    await host.start()
+    await host.stop()
+    await host.stop()
+    expect(fake.stopCalls()).toBe(1)
+    expect(host.launchArgsFor({ id: 'dev-1', role: 'developer' })).toEqual([])
+  })
+})

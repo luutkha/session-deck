@@ -1,6 +1,6 @@
 // Jarvis's MCP endpoint (D53): POST /mcp on 127.0.0.1 (random port), "Authorization: Bearer <token>" required.
 // Streamable HTTP without the optional event stream: every request is answered with plain JSON, GET gets 405.
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import { createServer, type IncomingHttpHeaders, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { Socket } from 'node:net'
 import { timingSafeEqual } from 'node:crypto'
 import { handleMcpBody, type McpTool } from './mcpProtocol'
@@ -15,7 +15,8 @@ export interface McpHttpServer {
 
 export interface McpHttpServerOptions {
   readonly token: string
-  readonly tools: () => readonly McpTool[]
+  /** D101: the request headers are passed so Office mode can tell which session is calling (one shared server). Jarvis ignores them. */
+  readonly tools: (headers?: IncomingHttpHeaders) => readonly McpTool[]
   readonly version?: string
 }
 
@@ -71,7 +72,7 @@ export function createMcpHttpServer(options: McpHttpServerOptions): McpHttpServe
     }
     const body = await readBody(req)
     if (body === null) return send(res, 413, { error: 'Payload too large' })
-    const answer = await handleMcpBody(body, options.tools(), options.version)
+    const answer = await handleMcpBody(body, options.tools(req.headers), options.version)
     if (answer === null) return send(res, 202)
     send(res, 200, answer)
   }
