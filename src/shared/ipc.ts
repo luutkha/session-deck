@@ -5,6 +5,7 @@ import type {
   BranchStatus, CommitInput, CommitResult, OpenInEditorResult, PushResult, PullResult, PullRequestInput, PullRequestResult, MergeResult, WorktreeRemovalInfo, WorktreeRemoveOptions, WorktreeRemoveResult,
   GpuInfo, GpuPref
 } from './types'
+import type { OfficeSettingsFile, OfficeSnapshot } from './officeTypes'
 
 export const IPC = {
   // store (renderer -> main, invoke)
@@ -22,6 +23,11 @@ export const IPC = {
   jarvisVoiceCancel: 'jarvis:voiceCancel', // () stops listening (D54)
   jarvisUndo: 'jarvis:undo', // () -> string: undoes Jarvis's last reversible action (D54)
   jarvisConfirmReply: 'jarvis:confirmReply', // (requestId, yes boolean): the user's answer to an evJarvisConfirm (D53)
+  officeState: 'office:state', // () -> OfficeSnapshot: advisers, developers, tasks, questions, settings (D101)
+  officeStartAdvisors: 'office:startAdvisors', // () -> OfficeSnapshot: makes sure each adviser role has its ONE main session (D101)
+  officeCreateDeveloper: 'office:createDeveloper', // (name, worktreeId | null) -> OfficeSnapshot: a new developer session, in a Code-mode worktree when given (D101)
+  officeAnswerQuestion: 'office:answerQuestion', // (questionId, answer text <= 4000) -> OfficeSnapshot: the real person answers a Question hub entry (D101)
+  officeSetSettings: 'office:setSettings', // (OfficeSettingsFile) -> OfficeSnapshot: hub root, question hub file, model (D101)
   jarvisUiReply: 'jarvis:uiReply', // (commandId, ok boolean, text <= 20000): the window's answer to an evJarvisUi (D55)
   sessionRename: 'session:rename',
   sessionSetStatus: 'session:setStatus',
@@ -129,6 +135,7 @@ export const IPC = {
   evJarvisSchedules: 'ev:jarvisSchedules', // main -> renderer: JarvisSchedule[] changed (D54)
   evJarvisConfirm: 'ev:jarvisConfirm', // main -> renderer (main window): JarvisConfirmRequest, ask the user Yes/No (D53)
   evJarvisUi: 'ev:jarvisUi', // main -> renderer (one window): JarvisUiCommand, change what is on screen (D55)
+  evOfficeChanged: 'ev:officeChanged', // main -> renderer: OfficeSnapshot changed (D101)
   evNotice: 'ev:notice' // main -> renderer: (message string) one-line advisory notice in the store banner (D79)
 } as const
 
@@ -193,6 +200,13 @@ export interface Api {
   /** D55: Jarvis changes what is on screen; the window answers with jarvisUiReply. */
   onJarvisUi(cb: (command: JarvisUiCommand) => void): () => void
   jarvisUiReply(commandId: string, ok: boolean, text: string): Promise<void>
+  /** D101: Office mode. */
+  officeState(): Promise<OfficeSnapshot>
+  officeStartAdvisors(): Promise<OfficeSnapshot>
+  officeCreateDeveloper(name: string, worktreeId: string | null): Promise<OfficeSnapshot>
+  officeAnswerQuestion(questionId: string, answer: string): Promise<OfficeSnapshot>
+  officeSetSettings(settings: OfficeSettingsFile): Promise<OfficeSnapshot>
+  onOfficeChanged(cb: (snapshot: OfficeSnapshot) => void): () => void
   /** D52: finds text in the saved Claude conversations of SessionDeck's sessions (read-only). */
   searchConversations(query: string): Promise<ConversationSearchResult>
   /** D47: types one queued prompt now (running, awake Claude/OpenCode session only) and removes it from the queue. */

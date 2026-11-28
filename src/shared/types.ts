@@ -1,4 +1,5 @@
 // SessionDeck shared contract. Do not edit from worker tasks; report mismatches instead.
+import type { OfficeRole } from './officeTypes'
 
 export type Id = string
 
@@ -84,6 +85,8 @@ export interface Session {
   readonly worktreeId?: Id
   /** D53: 'jarvis' = the one session that controls the app (pinned in the sidebar, gets SessionDeck's MCP tools). Absent = a normal session. */
   readonly role?: SessionRole
+  /** D101: the Office role this session plays (BA, SA, Tech Lead, DBA or Developer). Main sets it; absent = not an Office session. */
+  readonly officeRole?: OfficeRole
   /** D61: epoch ms of the last prompt, finished turn or typing in this session (main sets it, throttled). Absent = never seen active; sorts by `createdAt`. */
   readonly lastActiveAt?: number
 }
@@ -322,6 +325,8 @@ export interface CreateSessionInput {
   readonly worktreeId?: Id
   /** D53: main only (the IPC validation rejects this key); set when SessionDeck creates the Jarvis session. */
   readonly role?: SessionRole
+  /** D101: main only (the IPC validation rejects this key); the Office role of the new session. */
+  readonly officeRole?: OfficeRole
 }
 
 /** Code mode: create a branch + worktree from a repo and start the first session in it. */

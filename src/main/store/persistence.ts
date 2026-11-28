@@ -1,4 +1,5 @@
 import { isCliAgentId } from '../../shared/cliAgents'
+import { isOfficeRole } from '../../shared/officeTypes'
 import { copyFile, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { dirname } from 'node:path'
@@ -117,6 +118,8 @@ function parseSession(raw: unknown, index: number): Session {
     ...(raw.worktreeId !== undefined ? { worktreeId: raw.worktreeId as string } : {}),
     // D53: any other value is dropped (the session becomes a normal one).
     ...(raw.role === 'jarvis' ? { role: 'jarvis' as const } : {}),
+    // D101: an unknown Office role is dropped.
+    ...(isOfficeRole(raw.officeRole) ? { officeRole: raw.officeRole } : {}),
     // D61: an invalid value is dropped (the session then sorts by createdAt).
     ...(isNonNegativeNumber(raw.lastActiveAt) ? { lastActiveAt: raw.lastActiveAt } : {})
   }

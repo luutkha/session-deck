@@ -56,3 +56,42 @@ export interface OfficeQuestion {
   readonly createdAt: number
   readonly answeredAt?: number
 }
+
+export type OfficeTaskStatus = 'planning' | 'assigned' | 'in-progress' | 'pending-question' | 'review' | 'done' | 'cancelled'
+
+/** What the window shows of a task. */
+export interface OfficeTaskView {
+  readonly id: string
+  readonly title: string
+  readonly description: string
+  readonly status: OfficeTaskStatus
+  readonly developerSession?: string
+  readonly notes: readonly string[]
+  readonly updatedAt: number
+}
+
+export interface OfficeSessionView {
+  readonly sessionId: string
+  readonly name: string
+  readonly state: string
+  readonly taskId?: string
+}
+
+/** The user-editable Office settings, kept in <userData>/office/config.json ('' = the default). */
+export interface OfficeSettingsFile {
+  readonly hubRoot: string
+  readonly questionHubPath: string
+  /** Claude model for Office sessions ('' = Claude's default). */
+  readonly model: string
+}
+
+/** Everything the Office screen shows (main builds it, pushes it on every change). */
+export interface OfficeSnapshot {
+  readonly advisors: readonly { readonly role: OfficeAdvisorRole; readonly title: string; readonly session?: OfficeSessionView }[]
+  readonly developers: readonly OfficeSessionView[]
+  readonly tasks: readonly OfficeTaskView[]
+  readonly questions: readonly OfficeQuestion[]
+  readonly settings: OfficeSettingsFile
+  readonly resolvedHubRoot: string
+  readonly resolvedQuestionHubPath: string
+}

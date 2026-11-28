@@ -1,0 +1,267 @@
+// Office mode (D101): the Advisers section (one main session per role), the Developers list and the New developer
+// form. Developers with a worktree run in Code mode; without one they work in the Office folder.
+
+import { useEffect, useState, type FormEvent, type ReactElement } from 'react'
+import { UserPlus, Users } from 'lucide-react'
+import type { OfficeAdvisorRole, OfficeSessionView } from '../../shared/officeTypes'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue
+} from '@/components/ui/select'
+import { cn } from '@/lib/utils'
+import { stateTone, validateDeveloperName, type OfficeStateTone } from './officeLogic'
+
+export interface OfficeAdvisorEntry {
+  readonly role: OfficeAdvisorRole
+  readonly title: string
+  readonly session?: OfficeSessionView
+}
+
+const TONE_DOT: Readonly<Record<OfficeStateTone, string>> = {
+  // Same tokens as the Hub card dots: busy uses the "working" amber, a question for the user the permission colour.
+  busy: 'bg-[var(--attn-idle)]',
+  ok: 'bg-status-success',
+  warn: 'bg-[var(--attn-permission)]',
+  muted: 'bg-muted-foreground/40'
+}
+
+/** The Radix Select cannot hold '' as an item value, so "no worktree" gets a sentinel. */
+const NO_WORKTREE = '__no-worktree__'
+
+function StateDot({ state }: { readonly state: string }): ReactElement {
+  const tone = stateTone(state)
+  return (
+    <span
+      role="img"
+      aria-label={`State: ${state}`}
+      title={`State: ${state}`}
+      className={cn(
+        'inline-block size-2 shrink-0 rounded-full',
+        TONE_DOT[tone],
+        tone === 'busy' && 'motion-safe:animate-pulse'
+      )}
+    />
+  )
+}
+
+export interface OfficeAdvisorsProps {
+  readonly advisors: readonly OfficeAdvisorEntry[]
+  readonly developers: readonly OfficeSessionView[]
+  readonly worktrees: readonly { readonly id: string; readonly label: string }[]
+  readonly busy: boolean
+  readonly onOpenSession: (sessionId: string) => void
+  readonly onCreateDeveloper: (name: string, worktreeId: string | null) => Promise<void>
+}
+
+export function OfficeAdvisors(props: OfficeAdvisorsProps): ReactElement {
+  const { advisors, developers, worktrees, busy, onOpenSession, onCreateDeveloper } = props
+  const [name, setName] = useState<string>('')
+  const [worktreeChoice, setWorktreeChoice] = useState<string>(NO_WORKTREE)
+  // Developer count when the form was submitted: the list growing past it means the Add worked, so the name clears.
+  // A failed add leaves the text where it was instead of making the user retype it.
+  const [submittedAt, setSubmittedAt] = useState<number | null>(null)
+
+  useEffect((): void => {
+    if (submittedAt === null) return
+    if (developers.length > submittedAt) {
+      setName('')
+      setWorktreeChoice(NO_WORKTREE)
+      setSubmittedAt(null)
+    } else if (developers.length < submittedAt) {
+      setSubmittedAt(null)
+    }
+  }, [developers.length, submittedAt])
+
+  const nameError = name.trim().length > 0 ? validateDeveloperName(name) : null
+  const canAdd = !busy && validateDeveloperName(name) === null
+
+  async function submit(event: FormEvent<HTMLFormElement>): Promise<void> {
+    event.preventDefault()
+    if (!canAdd) return
+    const countBefore = developers.length
+    await onCreateDeveloper(name.trim(), worktreeChoice === NO_WORKTREE ? null : worktreeChoice)
+    setSubmittedAt(countBefore)
+  }
+
+  return (
+    <div className="flex flex-col gap-4">
+      <section
+        aria-labelledby="office-advisers-title"
+        className="rounded-xl border border-border bg-card/20"
+      >
+        <div className="flex items-center gap-2 border-b border-border/60 px-3 py-2">
+          <Users className="size-4 text-muted-foreground" aria-hidden="true" />
+          <h2 id="office-advisers-title" className="text-[13px] font-semibold tracking-tight">
+            Advisers
+          </h2>
+          <Badge
+            variant="secondary"
+            className="h-4 min-w-[1rem] rounded-full px-1 text-[10px] font-medium leading-none text-muted-foreground/70"
+          >
+            {advisors.length}
+          </Badge>
+        </div>
+        <ul className="grid gap-2 p-3 sm:grid-cols-2 xl:grid-cols-4">
+          {advisors.map((advisor) => {
+            const session = advisor.session
+            return (
+              <li
+                key={advisor.role}
+                data-office-advisor={advisor.role}
+                className="flex flex-col gap-2 rounded-lg border border-border bg-card/40 p-2.5"
+              >
+                <div className="flex min-w-0 items-center gap-2">
+                  <StateDot state={session?.state ?? 'not started'} />
+                  <span className="min-w-0 flex-1 truncate text-[13px] font-medium tracking-tight">
+                    {advisor.title}
+                  </span>
+                </div>
+                {session !== undefined ? (
+                  <div className="flex min-w-0 items-center gap-2 text-[11px] text-muted-foreground">
+                    <span className="min-w-0 flex-1 truncate" title={session.name}>
+                      {session.name}
+                    </span>
+                    <span className="shrink-0">{session.state}</span>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="xs"
+                      className="shrink-0"
+                      onClick={(): void => onOpenSession(session.sessionId)}
+                    >
+                      Open
+                    </Button>
+                  </div>
+                ) : (
+                  <p className="text-[11px] italic text-muted-foreground/60">Not started</p>
+                )}
+              </li>
+            )
+          })}
+        </ul>
+      </section>
+
+      <section
+        aria-labelledby="office-developers-title"
+        className="rounded-xl border border-border bg-card/20"
+      >
+        <div className="flex items-center gap-2 border-b border-border/60 px-3 py-2">
+          <UserPlus className="size-4 text-muted-foreground" aria-hidden="true" />
+          <h2 id="office-developers-title" className="text-[13px] font-semibold tracking-tight">
+            Developers
+          </h2>
+          <Badge
+            variant="secondary"
+            className="h-4 min-w-[1rem] rounded-full px-1 text-[10px] font-medium leading-none text-muted-foreground/70"
+          >
+            {developers.length}
+          </Badge>
+        </div>
+
+        <div className="flex flex-col gap-3 p-3">
+          {developers.length === 0 ? (
+            <p className="rounded-lg border border-dashed border-border px-2 py-4 text-center text-[11px] italic text-muted-foreground/60">
+              No developers yet. Add one below; the Tech Lead assigns the tasks.
+            </p>
+          ) : (
+            <ul className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+              {developers.map((developer) => (
+                <li
+                  key={developer.sessionId}
+                  data-office-developer={developer.sessionId}
+                  className="flex flex-col gap-1.5 rounded-lg border border-border bg-card/40 p-2.5"
+                >
+                  <div className="flex min-w-0 items-center gap-2">
+                    <StateDot state={developer.state} />
+                    <span className="min-w-0 flex-1 truncate text-[13px] font-medium tracking-tight">
+                      {developer.name}
+                    </span>
+                    <span className="shrink-0 text-[11px] text-muted-foreground">{developer.state}</span>
+                  </div>
+                  <div className="flex min-w-0 items-center gap-2 text-[11px] text-muted-foreground">
+                    <span className="min-w-0 flex-1 truncate">
+                      {developer.taskId !== undefined ? (
+                        <>
+                          Task <span className="font-mono text-[10px]">{developer.taskId}</span>
+                        </>
+                      ) : (
+                        <span className="italic text-muted-foreground/60">No task</span>
+                      )}
+                    </span>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="xs"
+                      className="shrink-0"
+                      onClick={(): void => onOpenSession(developer.sessionId)}
+                    >
+                      Open
+                    </Button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          <form
+            onSubmit={(event): void => {
+              void submit(event)
+            }}
+            className="flex flex-col gap-1.5 border-t border-border/60 pt-3"
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              <Input
+                type="text"
+                value={name}
+                onChange={(event): void => {
+                  setName(event.target.value)
+                  setSubmittedAt(null)
+                }}
+                placeholder="Developer name"
+                aria-label="New developer name"
+                aria-invalid={nameError !== null}
+                className="h-8 w-48 text-xs"
+              />
+              <Select value={worktreeChoice} onValueChange={setWorktreeChoice}>
+                <SelectTrigger
+                  size="sm"
+                  aria-label="Worktree for the new developer"
+                  className="w-64 text-xs"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent position="popper">
+                  <SelectItem value={NO_WORKTREE} className="text-xs">
+                    No worktree (Ops folder)
+                  </SelectItem>
+                  {worktrees.map((worktree) => (
+                    <SelectItem key={worktree.id} value={worktree.id} className="text-xs">
+                      {worktree.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Button type="submit" size="sm" disabled={!canAdd} className="shrink-0">
+                Add
+              </Button>
+            </div>
+            <p className="text-[11px] text-muted-foreground">
+              A developer with a worktree runs in Code mode; without one it works in the Office folder.
+            </p>
+            {nameError !== null ? (
+              <p role="alert" className="text-[11px] text-destructive">
+                {nameError}
+              </p>
+            ) : null}
+          </form>
+        </div>
+      </section>
+    </div>
+  )
+}

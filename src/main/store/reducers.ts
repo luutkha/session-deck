@@ -1,4 +1,5 @@
 import { cliAgentById, isCliAgentId } from '../../shared/cliAgents'
+import { isOfficeRole } from '../../shared/officeTypes'
 import type { CreateSessionInput, Group, Id, Session, StatusDef, StoreData } from '../../shared/types'
 import { DEFAULT_STATUSES } from '../../shared/types'
 import { isOpencodeSessionId } from '../opencode/values'
@@ -164,7 +165,8 @@ export function createSession(
     claudeArgs,
     ...agentFieldsFor(input, meta.id),
     ...(worktreeId !== undefined ? { worktreeId } : {}),
-    ...(input.role === 'jarvis' ? { role: 'jarvis' as const } : {})
+    ...(input.role === 'jarvis' ? { role: 'jarvis' as const } : {}),
+    ...(isOfficeRole(input.officeRole) ? { officeRole: input.officeRole } : {})
   }
 
   return {

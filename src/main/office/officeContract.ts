@@ -1,13 +1,13 @@
 // Office mode (D101): the interfaces the Office pieces share, so they can be built and tested apart. Types only.
 // Claude Code first: an Office session is a Claude session launched with the role's system prompt and an MCP config
 // that points at ONE shared Office MCP server; the headers of the config say which role and session is calling.
-import type { OfficeAdvisorRole, OfficeConfig, OfficeRole, OfficeRoleTemplate } from '../../shared/officeTypes'
+import type { OfficeAdvisorRole, OfficeConfig, OfficeRole, OfficeRoleTemplate, OfficeTaskStatus } from '../../shared/officeTypes'
 import type { QuestionHub } from './questionHub'
 
 export const OFFICE_ROLE_HEADER = 'x-office-role'
 export const OFFICE_SESSION_HEADER = 'x-office-session'
 
-export type OfficeTaskStatus = 'planning' | 'assigned' | 'in-progress' | 'pending-question' | 'review' | 'done' | 'cancelled'
+export type { OfficeTaskStatus }
 
 export interface OfficeTask {
   readonly id: string

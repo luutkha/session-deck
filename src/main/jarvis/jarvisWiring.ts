@@ -66,6 +66,8 @@ export interface JarvisWiring {
   start(): Promise<void>
   /** Trusted Claude launch arguments for a session: only Jarvis gets any. */
   launchExtrasFor(session: Session): LaunchExtras
+  /** D101: runs one of Jarvis's own tools (send_prompt, wait_for_session, get_last_answer ...) by name, so Office mode types into sessions through the very same path. Rejects with the tool's message on failure. */
+  runTool(name: string, args: Readonly<Record<string, unknown>>): Promise<string>
   /** D54: a hook event of any session; a finished Jarvis turn (Claude) sends its reply text to the windows. */
   onHookEvent(event: HookEvent): void
   registerIpc(): void
@@ -356,6 +358,11 @@ export function createJarvisWiring(deps: JarvisWiringDeps): JarvisWiring {
   }
 
   return {
+    async runTool(name: string, args: Readonly<Record<string, unknown>>): Promise<string> {
+      const tool = served.find((t) => t.name === name)
+      if (tool === undefined) throw new Error(`Unknown tool "${name}".`)
+      return tool.run(args)
+    },
     async start(): Promise<void> {
       await mkdir(paths.dir, { recursive: true })
       // The log is a convenience: keep it bounded by starting over when it grows past the limit.

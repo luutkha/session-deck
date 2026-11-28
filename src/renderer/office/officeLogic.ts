@@ -1,0 +1,197 @@
+// Office mode (D101): pure renderer logic for the Office screen. The task board's columns and grouping, the header
+// counts, the session state tone, the two form validators and the "ago" labels. No React, no IO: all unit-tested.
+
+import type {
+  OfficeQuestion,
+  OfficeSettingsFile,
+  OfficeTaskStatus,
+  OfficeTaskView
+} from '../../shared/officeTypes'
+
+/** One board column definition: the task status it holds and its label. */
+export interface OfficeTaskColumnDef {
+  readonly status: OfficeTaskStatus
+  readonly label: string
+}
+
+/** A board column with its tasks (groupTasks output). */
+export interface OfficeTaskGroup extends OfficeTaskColumnDef {
+  readonly tasks: readonly OfficeTaskView[]
+}
+
+/**
+ * The board, left to right. `cancelled` is deliberately not here: cancelled work is hidden until the user asks for
+ * it, so a long board is never cluttered by abandoned tasks.
+ */
+export const TASK_COLUMNS: readonly OfficeTaskColumnDef[] = [
+  { status: 'planning', label: 'Planning' },
+  { status: 'assigned', label: 'Assigned' },
+  { status: 'in-progress', label: 'In progress' },
+  { status: 'pending-question', label: 'Waiting for you' },
+  { status: 'review', label: 'Review' },
+  { status: 'done', label: 'Done' }
+]
+
+/** The extra column groupTasks appends when cancelled tasks are shown. */
+const CANCELLED_COLUMN: OfficeTaskColumnDef = { status: 'cancelled', label: 'Cancelled' }
+
+/** Header totals. `active` = anything not done and not cancelled (a pending question still blocks real work). */
+export interface OfficeTaskCounts {
+  readonly active: number
+  readonly waitingForYou: number
+  readonly done: number
+}
+
+/** The tone a session state dot paints with (the classes live in the component, not here). */
+export type OfficeStateTone = 'busy' | 'ok' | 'warn' | 'muted'
+
+/** Newest first; the id breaks ties so the order is stable for equal timestamps. */
+function newestFirst(a: OfficeTaskView, b: OfficeTaskView): number {
+  return b.updatedAt - a.updatedAt || a.id.localeCompare(b.id)
+}
+
+/**
+ * Groups tasks into the board columns: every column is present even when empty, tasks are newest first and
+ * cancelled tasks appear in their own trailing column only when `showCancelled` is true. Pure: never mutates input.
+ */
+export function groupTasks(
+  tasks: readonly OfficeTaskView[],
+  showCancelled: boolean
+): readonly OfficeTaskGroup[] {
+  const byStatus = new Map<OfficeTaskStatus, OfficeTaskView[]>()
+  for (const task of tasks) {
+    const bucket = byStatus.get(task.status)
+    if (bucket === undefined) {
+      byStatus.set(task.status, [task])
+    } else {
+      bucket.push(task)
+    }
+  }
+
+  const columns = TASK_COLUMNS.map(
+    (column): OfficeTaskGroup => ({
+      status: column.status,
+      label: column.label,
+      tasks: [...(byStatus.get(column.status) ?? [])].sort(newestFirst)
+    })
+  )
+
+  if (!showCancelled) return columns
+  return [
+    ...columns,
+    {
+      status: CANCELLED_COLUMN.status,
+      label: CANCELLED_COLUMN.label,
+      tasks: [...(byStatus.get('cancelled') ?? [])].sort(newestFirst)
+    }
+  ]
+}
+
+/** The numbers above the board. Cancelled tasks count nowhere: they are hidden work, not active or done work. */
+export function taskCounts(tasks: readonly OfficeTaskView[]): OfficeTaskCounts {
+  let active = 0
+  let waitingForYou = 0
+  let done = 0
+  for (const task of tasks) {
+    if (task.status === 'done') {
+      done += 1
+    } else if (task.status !== 'cancelled') {
+      active += 1
+      if (task.status === 'pending-question') waitingForYou += 1
+    }
+  }
+  return { active, waitingForYou, done }
+}
+
+/** How many questions still wait for the real person (the Question hub badge). */
+export function openQuestionCount(questions: readonly OfficeQuestion[]): number {
+  return questions.filter((question) => question.status === 'open').length
+}
+
+/**
+ * Splits the hub into what the person must answer and the archive. Order is preserved: main already sends open
+ * questions first, newest first (buildOfficeSnapshot), so sorting here would only risk disagreeing with it.
+ */
+export function splitQuestions(questions: readonly OfficeQuestion[]): {
+  readonly open: readonly OfficeQuestion[]
+  readonly answered: readonly OfficeQuestion[]
+} {
+  return {
+    open: questions.filter((question) => question.status === 'open'),
+    answered: questions.filter((question) => question.status === 'answered')
+  }
+}
+
+/**
+ * Maps main's state words (officeStateText) to a dot tone: working is busy, a question for the user is a warning,
+ * idle is healthy, and a session that is not up (sleeping/closed/stopped) is muted. Unknown text stays muted rather
+ * than claiming a state we do not understand.
+ */
+export function stateTone(state: string): OfficeStateTone {
+  switch (state.trim().toLowerCase()) {
+    case 'working':
+      return 'busy'
+    case 'needs input':
+      return 'warn'
+    case 'idle':
+      return 'ok'
+    default:
+      return 'muted'
+  }
+}
+
+/**
+ * Null when the name is usable. Trims first, so a name of only spaces is rejected; the length limit is checked on the
+ * trimmed value because that is what gets sent and shown.
+ */
+export function validateDeveloperName(name: string): string | null {
+  const trimmed = name.trim()
+  if (trimmed.length === 0) return 'Enter a developer name.'
+  if (trimmed.length > 60) return 'Use 60 characters or fewer.'
+  return null
+}
+
+/** Longest accepted path in the settings form (a sanity cap, not a Windows path limit). */
+const SETTINGS_PATH_MAX = 500
+/** Longest accepted Claude model name. */
+const SETTINGS_MODEL_MAX = 80
+/** Characters Claude model names use: claude-sonnet-4-5, provider aliases, `[1m]` context tags. */
+const MODEL_PATTERN = /^[A-Za-z0-9._:[\]-]+$/
+
+/**
+ * Null when the Office settings can be saved. Paths are capped so a pasted log line cannot become a "folder"; the
+ * model is optional ('' = Claude's default) and limited to the characters model ids actually use. The model is
+ * validated trimmed: surrounding blanks are not a reason to block Save.
+ */
+export function validateSettingsForm(form: OfficeSettingsFile): string | null {
+  if (form.hubRoot.length > SETTINGS_PATH_MAX) {
+    return `The knowledge hub folder must be ${String(SETTINGS_PATH_MAX)} characters or fewer.`
+  }
+  if (form.questionHubPath.length > SETTINGS_PATH_MAX) {
+    return `The question hub file must be ${String(SETTINGS_PATH_MAX)} characters or fewer.`
+  }
+  const model = form.model.trim()
+  if (model.length > SETTINGS_MODEL_MAX) {
+    return `The model name must be ${String(SETTINGS_MODEL_MAX)} characters or fewer.`
+  }
+  if (model.length > 0 && !MODEL_PATTERN.test(model)) {
+    return 'The model name may use letters, digits and . _ : [ ] - only.'
+  }
+  return null
+}
+
+const MINUTE_MS = 60_000
+const HOUR_MS = 60 * MINUTE_MS
+const DAY_MS = 24 * HOUR_MS
+
+/**
+ * A compact age label: "just now" under a minute, "5 min ago", "2 h ago", "3 d ago". A clock skew that puts `then`
+ * in the future reads as "just now" rather than a negative age.
+ */
+export function formatAgo(now: number, then: number): string {
+  const diff = now - then
+  if (!Number.isFinite(diff) || diff < MINUTE_MS) return 'just now'
+  if (diff < HOUR_MS) return `${String(Math.floor(diff / MINUTE_MS))} min ago`
+  if (diff < DAY_MS) return `${String(Math.floor(diff / HOUR_MS))} h ago`
+  return `${String(Math.floor(diff / DAY_MS))} d ago`
+}

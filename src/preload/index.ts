@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { Api } from '../shared/ipc'
 import { IPC } from '../shared/ipc'
+import type { OfficeSettingsFile, OfficeSnapshot } from '../shared/officeTypes'
 import type {
   BranchStatus,
   CommitInput,
@@ -221,6 +222,32 @@ const api: Api = {
 
   jarvisUiReply(commandId: string, ok: boolean, text: string): Promise<void> {
     return ipcRenderer.invoke(IPC.jarvisUiReply, commandId, ok, text)
+  },
+
+  officeState(): Promise<OfficeSnapshot> {
+    return ipcRenderer.invoke(IPC.officeState)
+  },
+
+  officeStartAdvisors(): Promise<OfficeSnapshot> {
+    return ipcRenderer.invoke(IPC.officeStartAdvisors)
+  },
+
+  officeCreateDeveloper(name: string, worktreeId: string | null): Promise<OfficeSnapshot> {
+    return ipcRenderer.invoke(IPC.officeCreateDeveloper, name, worktreeId)
+  },
+
+  officeAnswerQuestion(questionId: string, answer: string): Promise<OfficeSnapshot> {
+    return ipcRenderer.invoke(IPC.officeAnswerQuestion, questionId, answer)
+  },
+
+  officeSetSettings(settings: OfficeSettingsFile): Promise<OfficeSnapshot> {
+    return ipcRenderer.invoke(IPC.officeSetSettings, settings)
+  },
+
+  onOfficeChanged(cb: (snapshot: OfficeSnapshot) => void): () => void {
+    const handler = (_event: Electron.IpcRendererEvent, snapshot: OfficeSnapshot) => cb(snapshot)
+    ipcRenderer.on(IPC.evOfficeChanged, handler)
+    return () => ipcRenderer.off(IPC.evOfficeChanged, handler)
   },
 
   setSessionQueue(id: Id, items: readonly QueuedPrompt[]): Promise<void> {
