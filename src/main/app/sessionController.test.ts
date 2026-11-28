@@ -926,6 +926,37 @@ describe('sessionController', () => {
       pty.fireData(session.id, MENU)
       expect(pty.writesOf(session.id)).toEqual([])
     })
+
+    it('answers an Office session that is RESUMED (D101: its folder may never have been trusted)', () => {
+      vi.useFakeTimers()
+      try {
+        const session = makeSession({ id: 'office-lead', name: 'Tech Lead', cwd: tempDir(), officeRole: 'techlead' })
+        const { controller, pty } = setupController([session], { settings: trustSettings(false) })
+        controller.initializeRestoredSessions()
+        controller.setActiveSession('office-lead')
+        expect(pty.getLastStartOpts('office-lead')?.internalArgs).toContain('--resume')
+        pty.fireData('office-lead', MENU)
+        vi.advanceTimersByTime(1000)
+        expect(pty.writesOf('office-lead')).toEqual(['\x1b[B', '\r'])
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('still never answers a resumed plain session', () => {
+      vi.useFakeTimers()
+      try {
+        const session = makeSession({ id: 'plain-resume', name: 'Plain', cwd: tempDir() })
+        const { controller, pty } = setupController([session], { settings: trustSettings(true) })
+        controller.initializeRestoredSessions()
+        controller.setActiveSession('plain-resume')
+        pty.fireData('plain-resume', MENU)
+        vi.advanceTimersByTime(1000)
+        expect(pty.writesOf('plain-resume')).toEqual([])
+      } finally {
+        vi.useRealTimers()
+      }
+    })
   })
 
   describe('restartSession failure', () => {

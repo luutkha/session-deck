@@ -89,6 +89,21 @@ async function main() {
     await click(`document.querySelector('[data-mode="office"]')`, 'Office mode button')
     const screen = await waitFor(() => ev(`!!document.querySelector('[data-office-view]')`), 8000, 200)
     t.check('Office mode shows the Office screen', !!screen)
+    // Failure diagnostics: focus requests, clicks and view changes. The test window opens on the real desktop, so a click
+    // the person makes on their OWN app can land here (seen 2026-11-29: a click on the sidebar's Tech Lead card left the
+    // Office screen mid-run). Run this suite while not using the mouse; a failure prints this trace.
+    await ev(`(() => {
+      window.__trace = []
+      const mark = (what) => window.__trace.push(Math.round(performance.now()) + ' ' + what)
+      window.api.onFocusSession((id) => mark('focusSession ' + id))
+      document.addEventListener('click', (e) => mark('click on ' + (e.target.closest('button')?.innerText || e.target.tagName) + ' at ' + e.clientX + ',' + e.clientY), true)
+      let last = null
+      setInterval(() => {
+        const now = document.querySelector('[data-office-view]') ? 'office-view' : 'other-view:' + (document.querySelector('[role=tab][aria-selected=true]')?.innerText || '?')
+        if (now !== last) { mark(now); last = now }
+      }, 50)
+      return true
+    })()`)
 
     // ---------- start the team (through the button, like the user)
     await click(`[...document.querySelectorAll('[data-office-view] button')].find((b) => b.innerText.trim() === 'Start team')`, 'Start team')
@@ -147,7 +162,9 @@ async function main() {
     t.check('the Office screen shows the question for the real person', !!shownQuestion)
 
     // ---------- the real person answers
+    await ev(`window.__trace.push(Math.round(performance.now()) + ' e2e: answer question')`)
     snap = await ev(`window.api.officeAnswerQuestion(${js(question.id)}, 'Use Stripe.')`)
+    await ev(`window.__trace.push(Math.round(performance.now()) + ' e2e: answer returned')`)
     const answered = snap.questions.find((q) => q.id === question.id)
     t.check('the answer is stored on the question', answered?.status === 'answered' && answered.answer === 'Use Stripe.')
 
@@ -195,6 +212,15 @@ async function main() {
   } catch (error) {
     console.error('FAILED:', error)
     t.check('suite ran to the end', false)
+    if (app && process.env.E2E_SHOT_DIR) {
+      try {
+        fs.mkdirSync(process.env.E2E_SHOT_DIR, { recursive: true })
+        const shot = await app.send('Page.captureScreenshot', { format: 'png' })
+        fs.writeFileSync(path.join(process.env.E2E_SHOT_DIR, 'office-fail.png'), Buffer.from(shot.result.data, 'base64'))
+        console.error('screen at failure: office-fail.png; view:', await app.evaluate(`document.querySelector('[data-office-view]') ? 'office' : 'other'`))
+        console.error('trace:', await app.evaluate(`JSON.stringify(window.__trace || [])`))
+      } catch { /* the app may be gone */ }
+    }
   } finally {
     if (app) app.kill()
     try { fs.rmSync(root, { recursive: true, force: true }) } catch { /* temp */ }

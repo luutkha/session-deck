@@ -664,7 +664,10 @@ export function createSessionController(deps: SessionControllerDeps): SessionCon
       const opts: StartOptions = startOptions(sessionWithId, mode === 'resume', forkFrom)
       pty.start(opts)
       runtime.markRunning(sessionWithId.id)
-      if (mode === 'new') trustFirstStart.add(sessionWithId.id)
+      // D101: an Office session is watched on EVERY start, resumes included. Its folder may never have been trusted
+      // (a session resumed on launch, or revived by "Start team", asks again), and nobody sits at its terminal. The
+      // watcher still only presses keys on a DETECTED trust menu, once per process.
+      if (mode === 'new' || sessionWithId.officeRole !== undefined) trustFirstStart.add(sessionWithId.id)
       if (sessionWithId.agent === 'opencode') {
         beginOpencodeHealth(sessionWithId.id, state.startTime ?? Date.now())
         // D79: a resumed conversation whose id was lost can be found again in `opencode session list`.
