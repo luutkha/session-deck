@@ -2,7 +2,7 @@
 // session's prompt and MCP config file live, what Claude is started with, the MCP config (one shared server, the
 // headers say which role and session is calling) and the tool guide appended to the role's rendered prompt.
 import { MCP_PATH } from '../jarvis/mcpHttpServer'
-import type { OfficeRole } from '../../shared/officeTypes'
+import { isBuiltinRole, type OfficeRole } from '../../shared/officeTypes'
 import { OFFICE_ROLE_HEADER, OFFICE_SESSION_HEADER } from './officeContract'
 
 /** Claude Code reports these tools as mcp__<server>__<tool>; the server name is "office" (D101). */
@@ -64,6 +64,22 @@ const ROLE_OPENING: Readonly<Record<OfficeRole, string>> = {
   developer: 'You are a Developer: you implement one assigned task at a time.'
 }
 
+/** What the opening sentence needs from a template: a custom role introduces itself by its own title and summary. */
+export interface OfficeRoleBrief {
+  readonly title: string
+  readonly summary: string
+}
+
+/**
+ * The first line of a role's tool guide. The built-ins keep their fixed sentence (it names the job, not the editable
+ * title); a custom adviser has no fixed sentence, so its title and summary say who it is (D102).
+ */
+export function roleOpening(role: OfficeRole, template: OfficeRoleBrief): string {
+  if (isBuiltinRole(role)) return ROLE_OPENING[role]
+  const summary = template.summary.trim()
+  return summary.length === 0 ? `You are the ${template.title}.` : `You are the ${template.title}: ${summary}`
+}
+
 const SERVER_LINE = `You work through the "${OFFICE_MCP_SERVER}" MCP server (in Claude Code: mcp__${OFFICE_MCP_SERVER}__office_*).`
 
 /**
@@ -71,8 +87,8 @@ const SERVER_LINE = `You work through the "${OFFICE_MCP_SERVER}" MCP server (in 
  * model: the tool names are fixed by the Office tool list, and a role must not try a tool it does not have (the
  * server answers an unknown tool with an error).
  */
-export function officeToolGuide(role: OfficeRole): string {
-  const who = ROLE_OPENING[role]
+export function officeToolGuide(role: OfficeRole, template: OfficeRoleBrief): string {
+  const who = roleOpening(role, template)
   if (role === 'developer') {
     return [
       `${who} ${SERVER_LINE}`,
@@ -85,12 +101,14 @@ export function officeToolGuide(role: OfficeRole): string {
   if (role === 'techlead') {
     return [
       `${who} ${SERVER_LINE}`,
-      '- office_create_task: turn the solution into a developer task with acceptance criteria.',
-      '- office_create_developer: start a developer; office_assign gives that developer a task.',
+      '- office_list_repos lists the office repos; give office_create_task and office_create_developer a repo_id so each developer gets its own worktree.',
+      '- office_create_task turns the solution into a developer task with acceptance criteria; office_create_developer starts a developer and office_assign gives it a task.',
       '- office_set_task_status and office_resume_task move a task through assigned, in-progress, review and done.',
-      '- office_ask: ask the Solution Architect, DBA or Business Analyst; it returns their answer.',
-      '- office_raise_question: put a question for the real person into the Question hub; office_list_questions lists them.',
-      '- Advisers answer in their own session text; read the answer and act on it. Ask one thing at a time and keep answers short and concrete.'
+      '- office_ask: ask another adviser; it returns their answer.',
+      "- office_raise_question sends ALL of the task's questions at once: single, multi, confirm or text, with options and your recommendation.",
+      '- A task on hold waits for the office to say the answers are in; never work on it before that. office_list_questions shows the questions and answers.',
+      '- A task the user submitted is closed with office_set_task_status done and a markdown report: summary, what changed, branches/worktrees and files, tests, follow-ups.',
+      '- Advisers answer in their own session text; read the answer and act on it. Keep answers short and concrete.'
     ].join('\n')
   }
   return [
@@ -103,12 +121,36 @@ export function officeToolGuide(role: OfficeRole): string {
   ].join('\n')
 }
 
-/** The arguments an Office Claude session is launched with (exactly Jarvis's shape, D53/D101). */
-export function officeLaunchArgs(paths: { readonly mcpConfig: string; readonly prompt: string }, model: string): readonly string[] {
-  return ['--mcp-config', paths.mcpConfig, '--append-system-prompt-file', paths.prompt, ...(model.length > 0 ? ['--model', model] : [])]
+/**
+ * The arguments an Office Claude session is launched with (exactly Jarvis's shape, D53/D101). `addDirs` are the
+ * adviser's extra readable folders (D102): empty entries are skipped so a blank setting cannot become an argument.
+ */
+export function officeLaunchArgs(
+  paths: { readonly mcpConfig: string; readonly prompt: string },
+  model: string,
+  addDirs: readonly string[] = []
+): readonly string[] {
+  return [
+    '--mcp-config',
+    paths.mcpConfig,
+    '--append-system-prompt-file',
+    paths.prompt,
+    ...(model.length > 0 ? ['--model', model] : []),
+    ...addDirs.filter((dir) => dir.trim().length > 0).flatMap((dir) => ['--add-dir', dir])
+  ]
 }
 
-/** The role's system prompt file content: its rendered template, a blank line, then how it uses its tools. */
-export function composeOfficePrompt(renderedTemplate: string, role: OfficeRole): string {
-  return `${renderedTemplate}\n\n${officeToolGuide(role)}`
+/**
+ * The role's system prompt file content: its rendered template, how it uses its tools, then the user's extra
+ * instructions for this session (D102, developers) when there are any.
+ */
+export function composeOfficePrompt(
+  renderedTemplate: string,
+  role: OfficeRole,
+  template: OfficeRoleBrief,
+  extraInstructions = ''
+): string {
+  const base = `${renderedTemplate}\n\n${officeToolGuide(role, template)}`
+  const extra = extraInstructions.trim()
+  return extra.length === 0 ? base : `${base}\n\nExtra instructions from the user:\n${extra}`
 }

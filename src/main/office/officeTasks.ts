@@ -2,7 +2,7 @@
 // (or the configured path); every change is read-modify-write and serialized so two concurrent calls do not lose one.
 // A broken or unreadable file is empty and reported, never fatal.
 import { errorMessage, isRecord } from '../../shared/guards'
-import type { OfficeTask, OfficeTaskStore } from './officeContract'
+import type { OfficeTask, OfficeTaskCreateInput, OfficeTaskPatch, OfficeTaskStore } from './officeContract'
 import { addTask, parseTasks, patchTask, serializeTasks } from './officeTasksRules'
 
 export interface OfficeTasksDeps {
@@ -74,13 +74,13 @@ export function createOfficeTasks(deps: OfficeTasksDeps): OfficeTaskStore {
 
     get: async (id) => (await load(deps.getPath())).find((task) => task.id === id),
 
-    create: (input) =>
+    create: (input: OfficeTaskCreateInput) =>
       mutate((list) => {
         const { list: next, task } = addTask(list, input, deps.newId(), deps.now())
         return { list: next, result: task }
       }),
 
-    update: (id, patch) =>
+    update: (id: string, patch: OfficeTaskPatch) =>
       mutate((list) => {
         const { list: next, task } = patchTask(list, id, patch, deps.now())
         return { list: next, result: task }

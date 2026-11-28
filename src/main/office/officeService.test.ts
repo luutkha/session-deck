@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import type { OfficeAdvisorRole, OfficeRole } from '../../shared/officeTypes'
-import { ADVISOR_ROLES } from '../../shared/officeTypes'
 import type { OfficeDeveloperInfo, OfficeServiceDeps, OfficeSessionInfo, OfficeSessionsApi } from './officeContract'
 import { createOfficeService } from './officeService'
 
@@ -13,6 +12,9 @@ const TITLES: Readonly<Record<OfficeRole, string>> = {
   dba: 'Database Administrator',
   developer: 'Developer'
 }
+
+/** The advisers the default workflow starts, in start order (D102: the workflow decides, in these tests a fixed list). */
+const DEFAULT_ADVISOR_ROLES: readonly OfficeAdvisorRole[] = ['techlead', 'ba', 'sa', 'dba']
 
 /** One createSession call, exactly as the service passed it to the session API. */
 interface CreatedInput {
@@ -29,13 +31,21 @@ interface SetupOptions {
   readonly failCreateFor?: Iterable<OfficeRole>
   /** Holds every ensureHub call until releaseHub() runs, so a test can observe the in-flight state. */
   readonly holdHub?: boolean
+  readonly advisorRoles?: readonly OfficeAdvisorRole[]
+  /** worktree id -> folder, for the ids worktreePath resolves. */
+  readonly worktrees?: Readonly<Record<string, string>>
+  /** Makes createWorktree reject with this message. */
+  readonly failWorktree?: string
 }
 
 function setup(options: SetupOptions = {}) {
   const advisors = new Map<OfficeAdvisorRole, OfficeSessionInfo>(
     Object.entries(options.existing ?? {}) as [OfficeAdvisorRole, OfficeSessionInfo][]
   )
+  const advisorRoles = options.advisorRoles ?? DEFAULT_ADVISOR_ROLES
+  const worktrees = new Map<string, string>(Object.entries(options.worktrees ?? { 'wt-12': 'C:\\code\\wt-12' }))
   const created: CreatedInput[] = []
+  const worktreeCalls: { readonly repoId: string; readonly name: string }[] = []
   const revived: string[] = []
   const errors: string[] = []
   const hubs: OfficeRole[] = []
@@ -57,7 +67,7 @@ function setup(options: SetupOptions = {}) {
       created.push(input)
       const info: OfficeSessionInfo = { id: `${input.role}-${++counter}`, name: input.name, state: 'running' }
       // Only advisers are found again by role; developers are listed through developers().
-      if ((ADVISOR_ROLES as readonly string[]).includes(input.role)) {
+      if (advisorRoles.includes(input.role as OfficeAdvisorRole)) {
         advisors.set(input.role as OfficeAdvisorRole, info)
       }
       return info
@@ -72,7 +82,7 @@ function setup(options: SetupOptions = {}) {
     getConfig: () => ({ hubRoot: '', questionHubPath: '', templates: {} }),
     template: (role) => ({
       role,
-      title: TITLES[role],
+      title: TITLES[role] ?? role,
       summary: '',
       singleton: role !== 'developer',
       systemPrompt: '',
@@ -87,6 +97,16 @@ function setup(options: SetupOptions = {}) {
     },
     sessions,
     advisorCwd: () => ADVISOR_CWD,
+    advisorRoles: () => advisorRoles,
+    createWorktree: async (repoId, name) => {
+      if (options.failWorktree !== undefined) throw new Error(options.failWorktree)
+      worktreeCalls.push({ repoId, name })
+      const worktreeId = `wt-${worktreeCalls.length}`
+      const path = `C:\\code\\${worktreeId}`
+      worktrees.set(worktreeId, path)
+      return { worktreeId, path }
+    },
+    worktreePath: (worktreeId) => worktrees.get(worktreeId),
     onError: (message) => {
       errors.push(message)
     }
@@ -95,10 +115,12 @@ function setup(options: SetupOptions = {}) {
   return {
     service: createOfficeService(deps),
     created,
+    worktreeCalls,
     revived,
     errors,
     hubs,
     developers,
+    worktrees,
     failCreate,
     releaseHub: () => releaseHub()
   }
@@ -125,6 +147,25 @@ describe('ensureAdvisor', () => {
 
     expect(h.created).toEqual([{ role: 'techlead', name: 'Tech Lead', cwd: ADVISOR_CWD }])
     expect(h.hubs).toEqual(['techlead'])
+  })
+
+  it('refuses an adviser the workflow switched off, before any hub or session work', async () => {
+    const h = setup({ advisorRoles: ['techlead', 'ba'] })
+
+    await expect(h.service.ensureAdvisor('dba')).rejects.toThrow('The dba adviser is switched off in the workflow.')
+
+    expect(h.created).toEqual([])
+    expect(h.hubs).toEqual([])
+  })
+
+  it('starts a custom adviser role the workflow lists', async () => {
+    const h = setup({ advisorRoles: ['techlead', 'custom-researcher'] })
+
+    const info = await h.service.ensureAdvisor('custom-researcher')
+
+    expect(info).toEqual({ id: 'custom-researcher-1', name: 'custom-researcher', state: 'running' })
+    expect(h.created).toEqual([{ role: 'custom-researcher', name: 'custom-researcher', cwd: ADVISOR_CWD }])
+    expect(h.hubs).toEqual(['custom-researcher'])
   })
 
   it('creates ONE session for two concurrent calls of the same role', async () => {
@@ -193,7 +234,7 @@ describe('ensureAdvisor', () => {
 })
 
 describe('ensureAllAdvisors', () => {
-  it('starts techlead, ba, sa, dba in that order, one after another', async () => {
+  it('starts the workflow advisers in its order, one after another', async () => {
     const h = setup()
 
     const sessions = await h.service.ensureAllAdvisors()
@@ -202,6 +243,15 @@ describe('ensureAllAdvisors', () => {
     expect(h.created.map((input) => input.role)).toEqual(['techlead', 'ba', 'sa', 'dba'])
     expect(sessions.map((session) => session.id)).toEqual(['techlead-1', 'ba-2', 'sa-3', 'dba-4'])
     expect(h.errors).toEqual([])
+  })
+
+  it('follows a workflow with disabled built-ins and a custom adviser', async () => {
+    const h = setup({ advisorRoles: ['techlead', 'sa', 'custom-ux'] })
+
+    await h.service.ensureAllAdvisors()
+
+    expect(h.created.map((input) => input.role)).toEqual(['techlead', 'sa', 'custom-ux'])
+    expect(h.hubs).toEqual(['techlead', 'sa', 'custom-ux'])
   })
 
   it('continues after one role fails, names it, and returns the existing sessions', async () => {
@@ -224,9 +274,66 @@ describe('createDeveloper', () => {
     const info = await h.service.createDeveloper({ name: '  Ada  ', worktreeId: 'wt-12' })
 
     expect(info).toEqual({ id: 'developer-1', name: 'Ada', state: 'running' })
-    expect(h.created).toEqual([{ role: 'developer', name: 'Ada', cwd: ADVISOR_CWD, worktreeId: 'wt-12' }])
+    expect(h.created).toEqual([{ role: 'developer', name: 'Ada', cwd: 'C:\\code\\wt-12', worktreeId: 'wt-12' }])
     expect(h.hubs).toEqual(['developer'])
     expect(h.errors).toEqual([])
+  })
+
+  it('refuses an unknown worktree before any hub or session work', async () => {
+    const h = setup()
+
+    await expect(h.service.createDeveloper({ name: 'Ada', worktreeId: 'wt-gone' })).rejects.toThrow(
+      "Unknown worktree 'wt-gone'."
+    )
+
+    expect(h.created).toEqual([])
+    expect(h.hubs).toEqual([])
+  })
+
+  it('gives a developer of a repo its own new worktree on a slug of its name', async () => {
+    const h = setup()
+
+    const info = await h.service.createDeveloper({ name: 'Ada Lovelace', repoId: 'repo-7' })
+
+    expect(info).toEqual({ id: 'developer-1', name: 'Ada Lovelace', state: 'running' })
+    expect(h.worktreeCalls).toEqual([{ repoId: 'repo-7', name: 'office-ada-lovelace' }])
+    expect(h.created).toEqual([
+      { role: 'developer', name: 'Ada Lovelace', cwd: 'C:\\code\\wt-1', worktreeId: 'wt-1' }
+    ])
+    expect(h.hubs).toEqual(['developer'])
+    expect(h.errors).toEqual([])
+  })
+
+  it('keeps the slug short, lowercase and readable', async () => {
+    const h = setup()
+
+    await h.service.createDeveloper({ name: 'Ünïcode AND  Spaces!!!', repoId: 'r' })
+    await h.service.createDeveloper({ name: '#$%', repoId: 'r' })
+
+    const names = h.worktreeCalls.map((call) => call.name)
+    expect(names[0]).toBe('office-n-code-and-spaces')
+    expect(names[1]).toBe('office-developer')
+    expect(names.every((name) => name.length <= 47)).toBe(true)
+  })
+
+  it('reports a worktree that could not be created and does no hub work', async () => {
+    const h = setup({ failWorktree: 'git is not installed' })
+
+    await expect(h.service.createDeveloper({ name: 'Ada', repoId: 'repo-7' })).rejects.toThrow(
+      'Could not create a worktree for Ada: git is not installed'
+    )
+
+    expect(h.created).toEqual([])
+    expect(h.hubs).toEqual([])
+  })
+
+  it('prefers an existing worktree over the repo', async () => {
+    const h = setup()
+
+    await h.service.createDeveloper({ name: 'Ada', worktreeId: 'wt-12', repoId: 'repo-7' })
+
+    expect(h.worktreeCalls).toEqual([])
+    expect(h.created[0].worktreeId).toBe('wt-12')
   })
 
   it('refuses a duplicate name case-insensitively, before any hub or session work', async () => {
@@ -238,6 +345,7 @@ describe('createDeveloper', () => {
 
     expect(h.created).toEqual([])
     expect(h.hubs).toEqual([])
+    expect(h.worktreeCalls).toEqual([])
   })
 
   it('refuses an empty or over-long name', async () => {
@@ -263,15 +371,17 @@ describe('createDeveloper', () => {
 })
 
 describe('advisorSessions', () => {
-  it('lists every adviser role in ADVISOR_ROLES order with its session or undefined', () => {
+  it('lists the workflow adviser roles with their session or undefined', () => {
     const techLead: OfficeSessionInfo = { id: 'tl-1', name: 'Tech Lead', state: 'running' }
-    const h = setup({ existing: { techlead: techLead } })
+    const h = setup({
+      advisorRoles: ['techlead', 'ba', 'custom-ux'],
+      existing: { techlead: techLead }
+    })
 
     expect(h.service.advisorSessions()).toEqual([
-      { role: 'ba', session: undefined },
-      { role: 'sa', session: undefined },
       { role: 'techlead', session: techLead },
-      { role: 'dba', session: undefined }
+      { role: 'ba', session: undefined },
+      { role: 'custom-ux', session: undefined }
     ])
   })
 })

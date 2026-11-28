@@ -1,26 +1,55 @@
 // Office mode (D101): the "New task" form at the top of the Office screen. Main stores the task and hands it to the
-// Tech Lead (starting the team first when needed), so Send stays busy until the whole round trip is done.
+// Tech Lead (starting the team first when needed), so Send stays busy until the whole round trip is done. D102: the
+// task can name an office repository; its developer then gets a branch and worktree of it.
 
-import { useState, type FormEvent, type ReactElement } from 'react'
+import { useEffect, useState, type FormEvent, type ReactElement } from 'react'
 import { Loader2, SendHorizontal } from 'lucide-react'
+import type { OfficeRepoView } from '../../shared/officeTypes'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue
+} from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 import { validateTaskForm } from './officeLogic'
 
 /** Main caps the IPC payload at the same limits, so these fields never send a text main would reject after the wait. */
 const TITLE_MAX = 120
 const DESCRIPTION_MAX = 8000
+/** The Radix Select cannot hold '' as an item value, so "no repository" gets a sentinel. */
+const NO_REPO = '__no-repo__'
 
-export interface OfficeNewTaskProps {
-  readonly busy: boolean
-  readonly onSubmit: (title: string, description: string) => Promise<void>
+/** With exactly one office repo there is nothing to choose: use it. Otherwise the task starts without one. */
+function defaultRepoChoice(repos: readonly OfficeRepoView[]): string {
+  return repos.length === 1 && repos[0] !== undefined ? repos[0].id : NO_REPO
 }
 
-export function OfficeNewTask({ busy, onSubmit }: OfficeNewTaskProps): ReactElement {
+export interface OfficeNewTaskProps {
+  readonly repos: readonly OfficeRepoView[]
+  readonly busy: boolean
+  readonly onSubmit: (title: string, description: string, repoId: string | null) => Promise<void>
+}
+
+export function OfficeNewTask({ repos, busy, onSubmit }: OfficeNewTaskProps): ReactElement {
   const [title, setTitle] = useState<string>('')
   const [description, setDescription] = useState<string>('')
+  const [repoChoice, setRepoChoice] = useState<string>(() => defaultRepoChoice(repos))
+
+  // Follow a changed repo list (a repo added or removed elsewhere) without resetting a choice on every snapshot push.
+  const repoSig = repos.map((repo) => repo.id).join('|')
+  useEffect((): void => {
+    setRepoChoice((current) => {
+      if (current !== NO_REPO && repos.some((repo) => repo.id === current)) return current
+      return defaultRepoChoice(repos)
+    })
+    // Why: repoSig is the value that changes when the available repos change; applying `repos` itself would re-run on
+    // every push (a new array each time) and overwrite the person's explicit "No repository" choice.
+  }, [repoSig])
 
   const validation = validateTaskForm(title, description)
   const canSend = validation === null && !busy
@@ -32,7 +61,11 @@ export function OfficeNewTask({ busy, onSubmit }: OfficeNewTaskProps): ReactElem
     if (!canSend) return
     try {
       // Send the trimmed values: they are what the validator measured and what main stores.
-      await onSubmit(title.trim(), description.trim())
+      await onSubmit(
+        title.trim(),
+        description.trim(),
+        repoChoice === NO_REPO ? null : repoChoice
+      )
     } catch {
       // OfficeView shows the hook's error banner; keeping the text means a failed send does not lose the task.
       return
@@ -75,6 +108,36 @@ export function OfficeNewTask({ busy, onSubmit }: OfficeNewTaskProps): ReactElem
             aria-label="Task title"
             className="h-8 text-xs"
           />
+        </div>
+
+        <div className="flex flex-col gap-1">
+          <Label htmlFor="office-task-repo" className="text-[13px] font-medium text-foreground">
+            Repository
+          </Label>
+          <Select value={repoChoice} onValueChange={setRepoChoice}>
+            <SelectTrigger
+              id="office-task-repo"
+              data-office-task-repo=""
+              size="sm"
+              aria-label="Repository for the new task"
+              className="w-72 max-w-full text-xs"
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent position="popper">
+              <SelectItem value={NO_REPO} className="text-xs">
+                No repository (Office folder)
+              </SelectItem>
+              {repos.map((repo) => (
+                <SelectItem key={repo.id} value={repo.id} className="text-xs">
+                  {repo.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <p className="text-[11px] text-muted-foreground">
+            The developer gets its own branch and worktree of this repository.
+          </p>
         </div>
 
         <div className="flex flex-col gap-1">

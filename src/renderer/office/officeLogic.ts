@@ -219,3 +219,73 @@ export function formatAgo(now: number, then: number): string {
   if (diff < DAY_MS) return `${String(Math.floor(diff / HOUR_MS))} h ago`
   return `${String(Math.floor(diff / DAY_MS))} d ago`
 }
+
+/** The actions the task card's right-click menu may offer. A disabled item is still shown so it is discoverable. */
+export interface OfficeTaskMenuState {
+  readonly canRetry: boolean
+  readonly canNudge: boolean
+  readonly canCancel: boolean
+  readonly hasReport: boolean
+}
+
+/**
+ * What the context menu of one task may do. A finished task has nothing to retry, nudge or cancel; a task waiting for
+ * the real person is on hold, so retrying its step or nudging its owner would fight the question. A report is always
+ * viewable once it exists.
+ */
+export function taskMenuState(task: OfficeTaskView): OfficeTaskMenuState {
+  const finished = task.status === 'done' || task.status === 'cancelled'
+  const onHold = task.status === 'pending-question'
+  return {
+    canRetry: task.lastStep !== undefined && !finished && !onHold,
+    canNudge: !finished && !onHold,
+    canCancel: !finished,
+    hasReport: task.report !== undefined
+  }
+}
+
+/** The statuses in which a developer owns the task; every other status is driven by the Tech Lead. */
+const DEVELOPER_OWNED_STATUSES: readonly OfficeTaskStatus[] = ['assigned', 'in-progress', 'review']
+
+/**
+ * The session a task's menu talks to: its developer while one is responsible, the Tech Lead otherwise. Undefined when
+ * the office has no Tech Lead session yet (Open session is then disabled).
+ */
+export function taskOwnerSession(
+  task: OfficeTaskView,
+  techLeadSessionId: string | undefined
+): string | undefined {
+  return DEVELOPER_OWNED_STATUSES.includes(task.status) ? task.developerSession : techLeadSessionId
+}
+
+function reportAt(task: OfficeTaskView): number {
+  return task.report?.at ?? 0
+}
+
+/** Newest report first; the id breaks ties so the order is stable for equal timestamps. */
+function newestReportFirst(a: OfficeTaskView, b: OfficeTaskView): number {
+  return reportAt(b) - reportAt(a) || a.id.localeCompare(b.id)
+}
+
+/** Every task with a completion report, newest first: the Reports inbox. */
+export function reportsList(tasks: readonly OfficeTaskView[]): readonly OfficeTaskView[] {
+  return tasks.filter((task) => task.report !== undefined).sort(newestReportFirst)
+}
+
+/** The user's own tasks with an unread report, newest first (the Reports badge and inbox highlight). */
+export function unreadReports(tasks: readonly OfficeTaskView[]): readonly OfficeTaskView[] {
+  return reportsList(tasks).filter((task) => task.origin === 'user' && task.report?.read === false)
+}
+
+/** The sub-tasks the Tech Lead made for one parent task, in the snapshot's order (newest first). */
+export function childTasks(
+  tasks: readonly OfficeTaskView[],
+  parentId: string
+): readonly OfficeTaskView[] {
+  return tasks.filter((task) => task.parentId === parentId)
+}
+
+/** The tasks the person submitted: everything that is not a sub-task of another task. */
+export function topLevelTasks(tasks: readonly OfficeTaskView[]): readonly OfficeTaskView[] {
+  return tasks.filter((task) => task.parentId === undefined)
+}

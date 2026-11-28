@@ -1,8 +1,21 @@
 import { describe, expect, it } from 'vitest'
 import { join } from 'node:path'
-import { OFFICE_ROLES } from '../../shared/officeTypes'
+import { OFFICE_ROLES, type OfficeRole } from '../../shared/officeTypes'
 import { OFFICE_ROLE_HEADER, OFFICE_SESSION_HEADER } from './officeContract'
-import { composeOfficePrompt, officeLaunchArgs, officeMcpConfigText, officePaths, officeToolGuide } from './officeLaunch'
+import {
+  composeOfficePrompt,
+  officeLaunchArgs,
+  officeMcpConfigText,
+  officePaths,
+  officeToolGuide,
+  roleOpening,
+  type OfficeRoleBrief
+} from './officeLaunch'
+
+/** The template fields the guide reads: every built-in title, no summary. */
+function brief(role: OfficeRole): OfficeRoleBrief {
+  return { title: role, summary: '' }
+}
 
 describe('office launch files', () => {
   const paths = officePaths('C:/data', join)
@@ -44,18 +57,18 @@ describe('office launch files', () => {
   })
 
   it('names the Office server and the tools of each role', () => {
-    const developer = officeToolGuide('developer')
+    const developer = officeToolGuide('developer', brief('developer'))
     expect(developer).toContain('office_report')
     expect(developer).toContain('office_ask')
     expect(developer).toContain('mcp__office__office_')
 
-    const techlead = officeToolGuide('techlead')
-    for (const tool of ['office_create_task', 'office_create_developer', 'office_assign', 'office_ask', 'office_raise_question', 'office_list_questions', 'office_resume_task', 'office_set_task_status']) {
+    const techlead = officeToolGuide('techlead', brief('techlead'))
+    for (const tool of ['office_create_task', 'office_create_developer', 'office_assign', 'office_ask', 'office_raise_question', 'office_list_questions', 'office_resume_task', 'office_set_task_status', 'office_list_repos']) {
       expect(techlead).toContain(tool)
     }
 
     for (const role of ['ba', 'sa', 'dba'] as const) {
-      const guide = officeToolGuide(role)
+      const guide = officeToolGuide(role, brief(role))
       expect(guide).toContain('office_ask')
       expect(guide).toContain('office_list_tasks')
       expect(guide).not.toContain('office_create_task')
@@ -63,8 +76,17 @@ describe('office launch files', () => {
     }
   })
 
+  it('tells the Tech Lead to raise all questions at once, wait out a hold and close with a report', () => {
+    const techlead = officeToolGuide('techlead', brief('techlead'))
+    expect(techlead).toContain('office_list_repos')
+    expect(techlead).toContain('single, multi, confirm or text')
+    expect(techlead).toContain('recommendation')
+    expect(techlead).toContain('on hold')
+    expect(techlead).toContain('report')
+  })
+
   it('differs per role and stays a short paragraph', () => {
-    const guides = OFFICE_ROLES.map((role) => officeToolGuide(role))
+    const guides = OFFICE_ROLES.map((role) => officeToolGuide(role, brief(role)))
     expect(new Set(guides).size).toBe(OFFICE_ROLES.length)
     for (const guide of guides) {
       const lines = guide.split('\n')
@@ -73,13 +95,54 @@ describe('office launch files', () => {
     }
   })
 
+  it('opens a built-in with its fixed sentence and a custom role with its title and summary', () => {
+    expect(roleOpening('dba', { title: 'Data Wrangler', summary: 'owns imports' })).toBe(
+      'You are the Database Administrator: you answer questions about the schema and the data.'
+    )
+
+    const custom = 'custom-ux' as const
+    expect(roleOpening(custom, { title: 'UX Reviewer', summary: 'Checks flows and wording.' })).toBe(
+      'You are the UX Reviewer: Checks flows and wording.'
+    )
+    expect(roleOpening(custom, { title: 'UX Reviewer', summary: '   ' })).toBe('You are the UX Reviewer.')
+
+    // A custom adviser is an adviser, not a developer or the Tech Lead.
+    const guide = officeToolGuide(custom, { title: 'UX Reviewer', summary: 'Checks flows and wording.' })
+    expect(guide.startsWith('You are the UX Reviewer: Checks flows and wording. ')).toBe(true)
+    expect(guide).toContain('office_list_tasks')
+    expect(guide).not.toContain('office_create_developer')
+  })
+
   it('passes the MCP config, the prompt file and the model; an empty model is left to Claude', () => {
     const files = { mcpConfig: 'C:/data/office/mcp/s.json', prompt: 'C:/data/office/prompts/s.md' }
     expect(officeLaunchArgs(files, 'sonnet')).toEqual(['--mcp-config', files.mcpConfig, '--append-system-prompt-file', files.prompt, '--model', 'sonnet'])
     expect(officeLaunchArgs(files, '')).toEqual(['--mcp-config', files.mcpConfig, '--append-system-prompt-file', files.prompt])
   })
 
+  it('adds one --add-dir per non-empty folder, after the model', () => {
+    const files = { mcpConfig: 'm.json', prompt: 'p.md' }
+    const args = officeLaunchArgs(files, 'sonnet', ['C:/repos/a', '  ', 'C:/shared with spaces'])
+    expect(args).toEqual([
+      '--mcp-config', 'm.json',
+      '--append-system-prompt-file', 'p.md',
+      '--model', 'sonnet',
+      '--add-dir', 'C:/repos/a',
+      '--add-dir', 'C:/shared with spaces'
+    ])
+    expect(officeLaunchArgs(files, '', [])).toEqual(['--mcp-config', 'm.json', '--append-system-prompt-file', 'p.md'])
+  })
+
   it('puts the tool guide after the rendered template, one blank line apart', () => {
-    expect(composeOfficePrompt('You are a Developer.', 'developer')).toBe(`You are a Developer.\n\n${officeToolGuide('developer')}`)
+    expect(composeOfficePrompt('You are a Developer.', 'developer', brief('developer'))).toBe(
+      `You are a Developer.\n\n${officeToolGuide('developer', brief('developer'))}`
+    )
+  })
+
+  it('appends the user extra instructions only when they are not blank', () => {
+    const base = composeOfficePrompt('Prompt.', 'developer', brief('developer'))
+    expect(composeOfficePrompt('Prompt.', 'developer', brief('developer'), '   ')).toBe(base)
+    expect(composeOfficePrompt('Prompt.', 'developer', brief('developer'), 'Use tabs.\nRun tests.')).toBe(
+      `${base}\n\nExtra instructions from the user:\nUse tabs.\nRun tests.`
+    )
   })
 })

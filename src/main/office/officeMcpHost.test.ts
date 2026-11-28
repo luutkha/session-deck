@@ -3,13 +3,18 @@ import { join } from 'node:path'
 import type { IncomingHttpHeaders } from 'node:http'
 import type { OfficeRole } from '../../shared/officeTypes'
 import { OFFICE_ROLE_HEADER, OFFICE_SESSION_HEADER, type OfficeCaller } from './officeContract'
-import { composeOfficePrompt, officeMcpConfigText, officePaths } from './officeLaunch'
-import { createOfficeMcpHost, type OfficeMcpHostDeps } from './officeMcpHost'
+import { composeOfficePrompt, officeMcpConfigText, officePaths, type OfficeRoleBrief } from './officeLaunch'
+import { createOfficeMcpHost, type OfficeLaunchOptions, type OfficeMcpHostDeps } from './officeMcpHost'
 import type { McpTool } from '../jarvis/mcpProtocol'
 
 const FAKE_TOOLS: readonly McpTool[] = [
   { name: 'office_ask', description: 'Ask another role.', inputSchema: { type: 'object' }, run: async () => 'ok' }
 ]
+
+/** What the host reads from a role's template: only these two fields reach the prompt. */
+function templateOf(role: OfficeRole): OfficeRoleBrief {
+  return { title: role, summary: '' }
+}
 
 function setup(overrides: Partial<OfficeMcpHostDeps> = {}): {
   readonly deps: OfficeMcpHostDeps
@@ -17,6 +22,7 @@ function setup(overrides: Partial<OfficeMcpHostDeps> = {}): {
   readonly dirs: readonly string[]
   readonly errors: readonly string[]
   readonly callers: readonly OfficeCaller[]
+  readonly sessions: readonly { readonly id: string; readonly role: OfficeRole }[]
   readonly headerTools: () => ((headers?: IncomingHttpHeaders) => readonly McpTool[]) | null
   readonly startCalls: () => number
   readonly tokenCalls: () => number
@@ -27,6 +33,7 @@ function setup(overrides: Partial<OfficeMcpHostDeps> = {}): {
   const dirs: string[] = []
   const errors: string[] = []
   const callers: OfficeCaller[] = []
+  const sessions: { readonly id: string; readonly role: OfficeRole }[] = []
   let headerTools: ((headers?: IncomingHttpHeaders) => readonly McpTool[]) | null = null
   let startCalls = 0
   let tokenCalls = 0
@@ -60,7 +67,11 @@ function setup(overrides: Partial<OfficeMcpHostDeps> = {}): {
       return FAKE_TOOLS
     },
     renderTemplatePrompt: (role: OfficeRole) => `Template for ${role}.`,
-    model: () => 'sonnet',
+    templateFor: templateOf,
+    launchOptionsFor: (session) => {
+      sessions.push(session)
+      return { model: 'sonnet', extraInstructions: '', addDirs: [] }
+    },
     onError: (message) => {
       errors.push(message)
     },
@@ -73,6 +84,7 @@ function setup(overrides: Partial<OfficeMcpHostDeps> = {}): {
     dirs,
     errors,
     callers,
+    sessions,
     headerTools: () => headerTools,
     startCalls: () => startCalls,
     tokenCalls: () => tokenCalls,
@@ -100,11 +112,60 @@ describe('office MCP host', () => {
     const configPath = join('C:/data', 'office', 'mcp', 'dev_1.json')
     expect(paths.promptFor('dev 1')).toBe(promptPath)
     expect(args).toEqual(['--mcp-config', configPath, '--append-system-prompt-file', promptPath, '--model', 'sonnet'])
+    expect(fake.sessions).toEqual([{ id: 'dev 1', role: 'developer' }])
 
-    expect(fake.writesTo(promptPath)).toBe(composeOfficePrompt('Template for developer.', 'developer'))
+    expect(fake.writesTo(promptPath)).toBe(composeOfficePrompt('Template for developer.', 'developer', templateOf('developer')))
     const config = JSON.parse(fake.writesTo(configPath) ?? '') as unknown
     expect(config).toEqual(JSON.parse(officeMcpConfigText(4321, 'tok-1', { role: 'developer', sessionId: 'dev 1' })))
     expect(fake.dirs).toEqual([join('C:/data', 'office', 'prompts'), join('C:/data', 'office', 'mcp')])
+  })
+
+  it('gives each session its own model, extra instructions and readable folders', async () => {
+    const options = new Map<string, OfficeLaunchOptions>([
+      ['dev-1', { model: 'opus', extraInstructions: 'Use tabs.', addDirs: ['C:/repos/one'] }],
+      ['tl-1', { model: '', extraInstructions: '', addDirs: ['C:/repos/one', 'C:/repos/two'] }]
+    ])
+    const fake = setup({ launchOptionsFor: (session) => options.get(session.id) ?? { model: '', extraInstructions: '', addDirs: [] } })
+    const host = createOfficeMcpHost(fake.deps)
+    await host.start()
+
+    const developer = host.launchArgsFor({ id: 'dev-1', role: 'developer' })
+    expect(developer).toContain('--model')
+    expect(developer[developer.indexOf('--model') + 1]).toBe('opus')
+    expect(developer.slice(-2)).toEqual(['--add-dir', 'C:/repos/one'])
+    const prompt = fake.writesTo(officePaths('C:/data', join).promptFor('dev-1')) ?? ''
+    expect(prompt.endsWith('\n\nExtra instructions from the user:\nUse tabs.')).toBe(true)
+
+    const techlead = host.launchArgsFor({ id: 'tl-1', role: 'techlead' })
+    expect(techlead).not.toContain('--model')
+    expect(techlead.slice(-4)).toEqual(['--add-dir', 'C:/repos/one', '--add-dir', 'C:/repos/two'])
+    const leadPrompt = fake.writesTo(officePaths('C:/data', join).promptFor('tl-1')) ?? ''
+    expect(leadPrompt).not.toContain('Extra instructions')
+  })
+
+  it('starts a session with Claude defaults when its launch options throw, and reports it', async () => {
+    const fake = setup({
+      launchOptionsFor: () => {
+        throw new Error('bad config')
+      }
+    })
+    const host = createOfficeMcpHost(fake.deps)
+    await host.start()
+
+    const args = host.launchArgsFor({ id: 'dev-2', role: 'developer' })
+
+    expect(args).toEqual([
+      '--mcp-config',
+      join('C:/data', 'office', 'mcp', 'dev-2.json'),
+      '--append-system-prompt-file',
+      join('C:/data', 'office', 'prompts', 'dev-2.md')
+    ])
+    expect(fake.errors).toHaveLength(1)
+    expect(fake.errors[0]).toContain('dev-2')
+    expect(fake.errors[0]).toContain('bad config')
+    expect(fake.writesTo(join('C:/data', 'office', 'prompts', 'dev-2.md'))).toBe(
+      composeOfficePrompt('Template for developer.', 'developer', templateOf('developer'))
+    )
   })
 
   it('selects the caller from the headers and refuses a missing or invalid role or session', async () => {

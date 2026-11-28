@@ -25,13 +25,23 @@ interface SoundRow {
   readonly description: string
 }
 
-/** Row order mirrors the sidebar attention reasons, plus the terminal bell and quota warnings. */
+/** Row order mirrors the sidebar attention reasons, plus the terminal bell, quota warnings and the two Office events. */
 const SOUND_ROWS: readonly SoundRow[] = [
   { event: 'permission', label: 'Needs permission', description: 'A session asks to continue working.' },
   { event: 'done', label: 'Finished', description: 'A session finishes answering.' },
   { event: 'idle', label: 'Waiting for you', description: 'A session goes quiet and waits for input.' },
   { event: 'bell', label: 'Terminal bell', description: 'The terminal bell rings inside a session.' },
-  { event: 'quota', label: 'Quota warning', description: 'Your Claude plan usage reached a warning level.' }
+  { event: 'quota', label: 'Quota warning', description: 'Your Claude plan usage reached a warning level.' },
+  {
+    event: 'office-question',
+    label: 'Office: question for you',
+    description: 'A new question lands in the Office Question hub.'
+  },
+  {
+    event: 'office-report',
+    label: 'Office: task report',
+    description: "An Office task's completion report arrives."
+  }
 ]
 
 function choiceToSelectValue(choice: SoundChoice): string {
@@ -81,6 +91,10 @@ export function SoundSection(): ReactElement {
           onCheckedChange={(checked: boolean): void => update({ enabled: checked })}
         />
       </div>
+
+      <p className="text-xs text-muted-foreground">
+        Office sessions never play attention sounds; only these two Office events do.
+      </p>
 
       <div className="flex flex-col gap-1.5">
         <div className="flex items-center justify-between gap-2">

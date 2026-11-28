@@ -5,7 +5,7 @@ import type {
   BranchStatus, CommitInput, CommitResult, OpenInEditorResult, PushResult, PullResult, PullRequestInput, PullRequestResult, MergeResult, WorktreeRemovalInfo, WorktreeRemoveOptions, WorktreeRemoveResult,
   GpuInfo, GpuPref
 } from './types'
-import type { OfficeSettingsFile, OfficeSnapshot } from './officeTypes'
+import type { OfficeAnswerInput, OfficeDeveloperConfig, OfficeSettingsFile, OfficeSnapshot, OfficeTaskAction } from './officeTypes'
 
 export const IPC = {
   // store (renderer -> main, invoke)
@@ -25,10 +25,16 @@ export const IPC = {
   jarvisConfirmReply: 'jarvis:confirmReply', // (requestId, yes boolean): the user's answer to an evJarvisConfirm (D53)
   officeState: 'office:state', // () -> OfficeSnapshot: advisers, developers, tasks, questions, settings (D101)
   officeStartAdvisors: 'office:startAdvisors', // () -> OfficeSnapshot: makes sure each adviser role has its ONE main session (D101)
-  officeCreateDeveloper: 'office:createDeveloper', // (name, worktreeId | null) -> OfficeSnapshot: a new developer session, in a Code-mode worktree when given (D101)
+  officeCreateDeveloper: 'office:createDeveloper', // (name, worktreeId | null, repoId? | null) -> OfficeSnapshot: a new developer session; D102: a repoId gives it its own new worktree (D101)
   officeAnswerQuestion: 'office:answerQuestion', // (questionId, answer text <= 4000) -> OfficeSnapshot: the real person answers a Question hub entry (D101)
-  officeSubmitTask: 'office:submitTask', // (title <= 120, description <= 8000) -> OfficeSnapshot: the user sends a task to the team: stored as a task and handed to the Tech Lead, who consults BA, SA and DBA (D101)
-  officeSetSettings: 'office:setSettings', // (OfficeSettingsFile) -> OfficeSnapshot: hub root, question hub file, model (D101)
+  officeAnswerQuestions: 'office:answerQuestions', // (OfficeAnswerInput[]) -> OfficeSnapshot: structured answers; the Tech Lead hears once every question of the task is answered (D102)
+  officeSubmitTask: 'office:submitTask', // (title <= 120, description <= 8000, repoId? | null) -> OfficeSnapshot: the user sends a task to the team: stored as a task and handed to the Tech Lead, who consults BA, SA and DBA (D101)
+  officeSetSettings: 'office:setSettings', // (OfficeSettingsFile) -> OfficeSnapshot: hub root, question hub file, model, developer, templates, custom roles, workflow, repos (D101, D102)
+  officeTaskAction: 'office:taskAction', // (taskId, OfficeTaskAction) -> OfficeSnapshot: retry the last step, nudge the owner or cancel (D102)
+  officeReadReport: 'office:readReport', // (taskId) -> string: the completion report markdown; marks it read (D102)
+  officeSetDeveloperConfig: 'office:setDeveloperConfig', // (sessionId, OfficeDeveloperConfig | null) -> OfficeSnapshot: per-developer override, restarts the session (D102)
+  officeAddRepo: 'office:addRepo', // (folder) -> OfficeSnapshot: adds the git repo (Code mode list too) to the office repos (D102)
+  officeRemoveRepo: 'office:removeRepo', // (repoId) -> OfficeSnapshot: removes it from the office repos only (D102)
   jarvisUiReply: 'jarvis:uiReply', // (commandId, ok boolean, text <= 20000): the window's answer to an evJarvisUi (D55)
   sessionRename: 'session:rename',
   sessionSetStatus: 'session:setStatus',
@@ -204,10 +210,17 @@ export interface Api {
   /** D101: Office mode. */
   officeState(): Promise<OfficeSnapshot>
   officeStartAdvisors(): Promise<OfficeSnapshot>
-  officeCreateDeveloper(name: string, worktreeId: string | null): Promise<OfficeSnapshot>
+  officeCreateDeveloper(name: string, worktreeId: string | null, repoId?: string | null): Promise<OfficeSnapshot>
   officeAnswerQuestion(questionId: string, answer: string): Promise<OfficeSnapshot>
+  /** D102 */
+  officeAnswerQuestions(answers: readonly OfficeAnswerInput[]): Promise<OfficeSnapshot>
   officeSetSettings(settings: OfficeSettingsFile): Promise<OfficeSnapshot>
-  officeSubmitTask(title: string, description: string): Promise<OfficeSnapshot>
+  officeSubmitTask(title: string, description: string, repoId?: string | null): Promise<OfficeSnapshot>
+  officeTaskAction(taskId: string, action: OfficeTaskAction): Promise<OfficeSnapshot>
+  officeReadReport(taskId: string): Promise<string>
+  officeSetDeveloperConfig(sessionId: string, config: OfficeDeveloperConfig | null): Promise<OfficeSnapshot>
+  officeAddRepo(folder: string): Promise<OfficeSnapshot>
+  officeRemoveRepo(repoId: string): Promise<OfficeSnapshot>
   onOfficeChanged(cb: (snapshot: OfficeSnapshot) => void): () => void
   /** D52: finds text in the saved Claude conversations of SessionDeck's sessions (read-only). */
   searchConversations(query: string): Promise<ConversationSearchResult>

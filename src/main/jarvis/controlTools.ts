@@ -10,7 +10,7 @@ import type { JarvisToolDeps } from './jarvisTools'
 import type { ToolContext } from './appTools'
 import { modeOf } from './uiTools'
 
-const SOUND_EVENTS: readonly SoundEvent[] = ['permission', 'done', 'idle', 'bell', 'quota']
+const SOUND_EVENTS: readonly SoundEvent[] = ['permission', 'done', 'idle', 'bell', 'quota', 'office-question', 'office-report']
 const BUILTIN_SOUNDS = ['chime', 'ping', 'pop', 'bell', 'marimba', 'soft'] as const
 const ATTACH_MAX = 20
 const IMAGE_EXTENSIONS = /\.(png|jpe?g|gif|webp|bmp)$/i

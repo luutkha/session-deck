@@ -1,8 +1,14 @@
 // Office mode (D101): the Office screen's data hook. Loads the snapshot once, follows main's pushes and runs the
-// screen's six actions with ONE busy flag and ONE plain error message. No state is set after unmount.
+// screen's actions with ONE busy flag and ONE plain error message. No state is set after unmount.
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { OfficeSettingsFile, OfficeSnapshot } from '../../shared/officeTypes'
+import type {
+  OfficeAnswerInput,
+  OfficeDeveloperConfig,
+  OfficeSettingsFile,
+  OfficeSnapshot,
+  OfficeTaskAction
+} from '../../shared/officeTypes'
 import { errorMessage } from '../../shared/guards'
 
 export interface UseOfficeResult {
@@ -10,10 +16,25 @@ export interface UseOfficeResult {
   readonly error: string | null
   readonly busy: boolean
   readonly startAdvisors: () => Promise<void>
-  readonly createDeveloper: (name: string, worktreeId: string | null) => Promise<void>
+  readonly createDeveloper: (
+    name: string,
+    worktreeId: string | null,
+    repoId: string | null
+  ) => Promise<void>
+  /** D101 compatibility: a free-text answer; the Question hub uses submitAnswers for structured answers. */
   readonly answerQuestion: (id: string, answer: string) => Promise<void>
+  readonly submitAnswers: (answers: readonly OfficeAnswerInput[]) => Promise<void>
   readonly saveSettings: (settings: OfficeSettingsFile) => Promise<void>
-  readonly submitTask: (title: string, description: string) => Promise<void>
+  readonly submitTask: (title: string, description: string, repoId: string | null) => Promise<void>
+  readonly taskAction: (taskId: string, action: OfficeTaskAction) => Promise<void>
+  /** D102: loads a completion report's markdown (main marks it read). Rejects after setting the banner error. */
+  readonly readReport: (taskId: string) => Promise<string>
+  readonly setDeveloperConfig: (
+    sessionId: string,
+    config: OfficeDeveloperConfig | null
+  ) => Promise<void>
+  readonly addRepo: (folder: string) => Promise<void>
+  readonly removeRepo: (repoId: string) => Promise<void>
 }
 
 /** A thrown value must always read as a sentence in the banner, even when it carried no message. */
@@ -83,13 +104,18 @@ export function useOffice(): UseOfficeResult {
     [run]
   )
   const createDeveloper = useCallback(
-    (name: string, worktreeId: string | null): Promise<void> =>
-      run(() => window.api.officeCreateDeveloper(name, worktreeId)),
+    (name: string, worktreeId: string | null, repoId: string | null): Promise<void> =>
+      run(() => window.api.officeCreateDeveloper(name, worktreeId, repoId)),
     [run]
   )
   const answerQuestion = useCallback(
     (id: string, answer: string): Promise<void> =>
       run(() => window.api.officeAnswerQuestion(id, answer)),
+    [run]
+  )
+  const submitAnswers = useCallback(
+    (answers: readonly OfficeAnswerInput[]): Promise<void> =>
+      run(() => window.api.officeAnswerQuestions(answers)),
     [run]
   )
   const saveSettings = useCallback(
@@ -98,10 +124,41 @@ export function useOffice(): UseOfficeResult {
     [run]
   )
   const submitTask = useCallback(
-    (title: string, description: string): Promise<void> =>
-      run(() => window.api.officeSubmitTask(title, description)),
+    (title: string, description: string, repoId: string | null): Promise<void> =>
+      run(() => window.api.officeSubmitTask(title, description, repoId)),
     [run]
   )
+  const taskAction = useCallback(
+    (taskId: string, action: OfficeTaskAction): Promise<void> =>
+      run(() => window.api.officeTaskAction(taskId, action)),
+    [run]
+  )
+  const setDeveloperConfig = useCallback(
+    (sessionId: string, config: OfficeDeveloperConfig | null): Promise<void> =>
+      run(() => window.api.officeSetDeveloperConfig(sessionId, config)),
+    [run]
+  )
+  const addRepo = useCallback(
+    (folder: string): Promise<void> => run(() => window.api.officeAddRepo(folder)),
+    [run]
+  )
+  const removeRepo = useCallback(
+    (repoId: string): Promise<void> => run(() => window.api.officeRemoveRepo(repoId)),
+    [run]
+  )
+
+  // Reading a report is not a mutation of the screen's data, so it does not raise the busy flag; the dialog shows its
+  // own loading state. The banner error is still set, and the rejection is rethrown so the dialog can show it too.
+  const readReport = useCallback(async (taskId: string): Promise<string> => {
+    try {
+      const markdown = await window.api.officeReadReport(taskId)
+      if (mounted.current) setError(null)
+      return markdown
+    } catch (err: unknown) {
+      if (mounted.current) setError(plainError(err))
+      throw err
+    }
+  }, [])
 
   return {
     snapshot,
@@ -110,7 +167,13 @@ export function useOffice(): UseOfficeResult {
     startAdvisors,
     createDeveloper,
     answerQuestion,
+    submitAnswers,
     saveSettings,
-    submitTask
+    submitTask,
+    taskAction,
+    readReport,
+    setDeveloperConfig,
+    addRepo,
+    removeRepo
   }
 }

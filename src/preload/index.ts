@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { Api } from '../shared/ipc'
 import { IPC } from '../shared/ipc'
-import type { OfficeSettingsFile, OfficeSnapshot } from '../shared/officeTypes'
+import type { OfficeAnswerInput, OfficeDeveloperConfig, OfficeSettingsFile, OfficeSnapshot, OfficeTaskAction } from '../shared/officeTypes'
 import type {
   BranchStatus,
   CommitInput,
@@ -232,20 +232,44 @@ const api: Api = {
     return ipcRenderer.invoke(IPC.officeStartAdvisors)
   },
 
-  officeCreateDeveloper(name: string, worktreeId: string | null): Promise<OfficeSnapshot> {
-    return ipcRenderer.invoke(IPC.officeCreateDeveloper, name, worktreeId)
+  officeCreateDeveloper(name: string, worktreeId: string | null, repoId?: string | null): Promise<OfficeSnapshot> {
+    return ipcRenderer.invoke(IPC.officeCreateDeveloper, name, worktreeId, repoId ?? null)
   },
 
   officeAnswerQuestion(questionId: string, answer: string): Promise<OfficeSnapshot> {
     return ipcRenderer.invoke(IPC.officeAnswerQuestion, questionId, answer)
   },
 
-  officeSubmitTask(title: string, description: string): Promise<OfficeSnapshot> {
-    return ipcRenderer.invoke(IPC.officeSubmitTask, title, description)
+  officeAnswerQuestions(answers: readonly OfficeAnswerInput[]): Promise<OfficeSnapshot> {
+    return ipcRenderer.invoke(IPC.officeAnswerQuestions, answers)
+  },
+
+  officeSubmitTask(title: string, description: string, repoId?: string | null): Promise<OfficeSnapshot> {
+    return ipcRenderer.invoke(IPC.officeSubmitTask, title, description, repoId ?? null)
   },
 
   officeSetSettings(settings: OfficeSettingsFile): Promise<OfficeSnapshot> {
     return ipcRenderer.invoke(IPC.officeSetSettings, settings)
+  },
+
+  officeTaskAction(taskId: string, action: OfficeTaskAction): Promise<OfficeSnapshot> {
+    return ipcRenderer.invoke(IPC.officeTaskAction, taskId, action)
+  },
+
+  officeReadReport(taskId: string): Promise<string> {
+    return ipcRenderer.invoke(IPC.officeReadReport, taskId)
+  },
+
+  officeSetDeveloperConfig(sessionId: string, config: OfficeDeveloperConfig | null): Promise<OfficeSnapshot> {
+    return ipcRenderer.invoke(IPC.officeSetDeveloperConfig, sessionId, config)
+  },
+
+  officeAddRepo(folder: string): Promise<OfficeSnapshot> {
+    return ipcRenderer.invoke(IPC.officeAddRepo, folder)
+  },
+
+  officeRemoveRepo(repoId: string): Promise<OfficeSnapshot> {
+    return ipcRenderer.invoke(IPC.officeRemoveRepo, repoId)
   },
 
   onOfficeChanged(cb: (snapshot: OfficeSnapshot) => void): () => void {

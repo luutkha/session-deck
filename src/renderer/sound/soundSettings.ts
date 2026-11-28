@@ -27,7 +27,12 @@ export interface SoundSettingsPatch {
 export const SOUND_SETTINGS_STORAGE_KEY = 'sessiondeck.sound.v1'
 export const ATTENTION_REASONS: readonly Exclude<AttentionReason, 'unread'>[] = ['permission', 'done', 'idle', 'bell']
 /** Every event a sound can be configured for. */
-export const SOUND_EVENTS: readonly SoundEvent[] = [...ATTENTION_REASONS, 'quota']
+export const SOUND_EVENTS: readonly SoundEvent[] = [
+  ...ATTENTION_REASONS,
+  'quota',
+  'office-question',
+  'office-report'
+]
 export const BUILTIN_SOUND_IDS: readonly BuiltinSoundId[] = ['chime', 'ping', 'pop', 'bell', 'marimba', 'soft']
 export const DEFAULT_VOLUME = 0.7
 
@@ -36,7 +41,9 @@ export const DEFAULT_PER_REASON: Readonly<Record<SoundEvent, SoundChoice>> = {
   done: { kind: 'builtin', id: 'chime' },
   idle: { kind: 'builtin', id: 'soft' },
   bell: { kind: 'builtin', id: 'ping' },
-  quota: { kind: 'builtin', id: 'bell' }
+  quota: { kind: 'builtin', id: 'bell' },
+  'office-question': { kind: 'builtin', id: 'marimba' },
+  'office-report': { kind: 'builtin', id: 'chime' }
 }
 
 export const DEFAULT_SOUND_SETTINGS: SoundSettings = {
@@ -104,7 +111,12 @@ export function parseSoundSettings(raw: string | null): SoundSettings {
       done: parseChoice(perRaw['done'], DEFAULT_PER_REASON.done),
       idle: parseChoice(perRaw['idle'], DEFAULT_PER_REASON.idle),
       bell: parseChoice(perRaw['bell'], DEFAULT_PER_REASON.bell),
-      quota: parseChoice(perRaw['quota'], DEFAULT_PER_REASON.quota)
+      quota: parseChoice(perRaw['quota'], DEFAULT_PER_REASON.quota),
+      'office-question': parseChoice(
+        perRaw['office-question'],
+        DEFAULT_PER_REASON['office-question']
+      ),
+      'office-report': parseChoice(perRaw['office-report'], DEFAULT_PER_REASON['office-report'])
     }
   }
 }
@@ -119,7 +131,9 @@ export function serializeSoundSettings(settings: SoundSettings): string {
       done: settings.perReason.done,
       idle: settings.perReason.idle,
       bell: settings.perReason.bell,
-      quota: settings.perReason.quota
+      quota: settings.perReason.quota,
+      'office-question': settings.perReason['office-question'],
+      'office-report': settings.perReason['office-report']
     }
   })
 }
@@ -131,7 +145,9 @@ export function withSettingsPatch(base: SoundSettings, patch: SoundSettingsPatch
     done: patch.perReason?.done ?? base.perReason.done,
     idle: patch.perReason?.idle ?? base.perReason.idle,
     bell: patch.perReason?.bell ?? base.perReason.bell,
-    quota: patch.perReason?.quota ?? base.perReason.quota
+    quota: patch.perReason?.quota ?? base.perReason.quota,
+    'office-question': patch.perReason?.['office-question'] ?? base.perReason['office-question'],
+    'office-report': patch.perReason?.['office-report'] ?? base.perReason['office-report']
   }
   return {
     enabled: patch.enabled ?? base.enabled,

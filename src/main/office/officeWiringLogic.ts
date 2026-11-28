@@ -1,18 +1,32 @@
-// Office mode (D101): the helpers the Office wiring needs but does not want to own: the developer lookup rule (pure, so
-// the Tech Lead's name matching is tested apart), the send refusal check (Jarvis reports a trust question as text, not
-// as a thrown error) and the real fs/path/ids/timers/MCP-server surface the wiring injects.
-// Kept out of officeWiring.ts so that file stays small; tests pass a Partial<OfficeWiringIo> to replace any of it.
+// Office mode (D101, D102): the helpers the Office wiring needs but does not want to own: the developer lookup rule
+// (pure, so the Tech Lead's name matching is tested apart), the send refusal check (Jarvis reports a trust question as
+// text, not as a thrown error), the answer/report/developer-file rules and the real fs/path/ids/timers/MCP-server
+// surface the wiring injects. Kept out of officeWiring.ts so that file stays small; tests pass a Partial<OfficeWiringIo>
+// to replace any of it.
 import { randomBytes, randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import type { IncomingHttpHeaders } from 'node:http'
 import { join, resolve, sep } from 'node:path'
-import { errorMessage } from '../../shared/guards'
+import { errorMessage, isRecord } from '../../shared/guards'
 import { createMcpHttpServer } from '../jarvis/mcpHttpServer'
 import type { McpTool } from '../jarvis/mcpProtocol'
 import type { OfficeDeveloperInfo } from './officeContract'
-import type { OfficeSettingsFile } from '../../shared/officeTypes'
-import { defaultOfficeSettings, parseOfficeSettings, serializeOfficeSettings } from './officeConfigFile'
+import type {
+  OfficeAnswerInput,
+  OfficeDeveloperConfig,
+  OfficeQuestion,
+  OfficeSettingsFile,
+  OfficeTaskAction
+} from '../../shared/officeTypes'
+import { assertNonEmptyString } from '../app/ipcValidation'
+import {
+  DEV_INSTRUCTIONS_MAX,
+  defaultOfficeSettings,
+  parseDeveloperConfig,
+  parseOfficeSettings,
+  serializeOfficeSettings
+} from './officeConfigFile'
 
 export type StartServer = (options: {
   readonly token: string
@@ -179,4 +193,185 @@ export function resolvedHubRoot(settings: OfficeSettingsFile, defaultHubRoot: st
 /** Settings.questionHubPath wins; empty means the default file under <userData>/office. */
 export function resolvedQuestionPath(settings: OfficeSettingsFile, defaultQuestionPath: string): string {
   return settings.questionHubPath !== '' ? settings.questionHubPath : defaultQuestionPath
+}
+
+// ---- D102: answers release a hold -------------------------------------------------------------------------------
+
+/**
+ * The questions about one task. The hub may have been given the task id (the tools do) or its title (an old hand
+ * edit), so both are matched, case-insensitively and trimmed, exactly like the tools' on-hold check.
+ */
+export function questionsForTask(
+  questions: readonly OfficeQuestion[],
+  task: { readonly id: string; readonly title: string }
+): readonly OfficeQuestion[] {
+  const keys = new Set([task.id.trim().toLowerCase(), task.title.trim().toLowerCase()])
+  return questions.filter((question) => keys.has(question.task.trim().toLowerCase()))
+}
+
+/** The questions of a task the real person still has to answer: while any exists the task stays on hold. */
+export function openQuestionsForTask(
+  questions: readonly OfficeQuestion[],
+  task: { readonly id: string; readonly title: string }
+): readonly OfficeQuestion[] {
+  return questionsForTask(questions, task).filter((question) => question.status === 'open')
+}
+
+/** The answered questions of a task, oldest answer first, so the Tech Lead reads them in the order they were given. */
+export function answeredQuestionsForTask(
+  questions: readonly OfficeQuestion[],
+  task: { readonly id: string; readonly title: string }
+): readonly OfficeQuestion[] {
+  return questionsForTask(questions, task)
+    .filter((question) => question.status === 'answered')
+    .sort((a, b) => (a.answeredAt ?? a.createdAt) - (b.answeredAt ?? b.createdAt))
+}
+
+/**
+ * The ONE message the Tech Lead gets once every question of a task is answered (D102). It carries each question with
+ * the answer the person gave, so the Tech Lead can continue without reading the Question hub itself, and ends with
+ * the instruction that hands the task back.
+ */
+export function buildAnswersMessage(
+  task: { readonly id: string; readonly title: string },
+  questions: readonly OfficeQuestion[]
+): string {
+  const lines: string[] = [`[Office] The real person answered every question for task ${task.id}: ${task.title}`, '']
+  for (const question of questions) {
+    lines.push(`Q: ${question.text}`, `A: ${(question.answer ?? '').trim()}`, '')
+  }
+  lines.push(`All questions for task ${task.id} are answered; continue the task now.`)
+  return lines.join('\n')
+}
+
+/** The IPC guard's limits: one answer card holds a batch, one line of choices stays short, a text can be a paragraph. */
+const ANSWERS_MAX = 50
+const ANSWER_SELECTED_MAX = 12
+const ANSWER_SELECTION_CHARS_MAX = 40
+const ANSWER_TEXT_MAX = 4000
+
+/** The desktop notice shows the first question, not the whole card. */
+const QUESTION_NOTICE_MAX = 120
+
+/** The first line of the completion report, short enough for one inbox row. */
+export const REPORT_SUMMARY_MAX = 300
+
+/**
+ * The IPC guard for structured answers (D102): a list of 1..50 answers, each naming a question, its picked option ids
+ * and/or the typed answer. Validated before the hub writes anything, so a broken form saves nothing.
+ */
+export function asAnswerInputs(raw: unknown): readonly OfficeAnswerInput[] {
+  if (!Array.isArray(raw)) throw new Error('Invalid answers: must be a list.')
+  if (raw.length === 0 || raw.length > ANSWERS_MAX) {
+    throw new Error(`Invalid answers: must have between 1 and ${ANSWERS_MAX} entries.`)
+  }
+  return raw.map((item, index): OfficeAnswerInput => {
+    const where = `answer ${index + 1}`
+    if (!isRecord(item)) throw new Error(`Invalid ${where}: must be an object.`)
+    // A blank id names no question, and the hub would reject it later with a less clear message.
+    const questionId = typeof item.questionId === 'string' ? item.questionId.trim() : ''
+    if (questionId.length === 0) throw new Error(`Invalid ${where} question id: must be a non-empty string.`)
+    if (!Array.isArray(item.selected) || item.selected.length > ANSWER_SELECTED_MAX) {
+      throw new Error(`Invalid ${where}: selected must be a list of at most ${ANSWER_SELECTED_MAX} option ids.`)
+    }
+    const selected = item.selected.map((id, option) =>
+      assertNonEmptyString(id, `${where} selection ${option + 1}`, ANSWER_SELECTION_CHARS_MAX)
+    )
+    if (typeof item.text !== 'string' || item.text.length > ANSWER_TEXT_MAX) {
+      throw new Error(`Invalid ${where}: text must be a string of at most ${ANSWER_TEXT_MAX} characters.`)
+    }
+    return { questionId, selected, text: item.text }
+  })
+}
+
+/** The IPC guard for a task action: exactly the three the Office screen offers. */
+export function asTaskAction(raw: unknown): OfficeTaskAction {
+  if (raw === 'retry' || raw === 'nudge' || raw === 'cancel') return raw
+  throw new Error('Invalid task action: must be "retry", "nudge" or "cancel".')
+}
+
+/** The desktop notice for new questions: one per change, naming the first one so the person knows what it is about. */
+export function questionsNotice(questions: readonly OfficeQuestion[]): { readonly title: string; readonly body: string } {
+  return {
+    title: `Office: ${questions.length} ${questions.length === 1 ? 'question' : 'questions'} for you`,
+    body: clipText(questions[0]?.text ?? '', QUESTION_NOTICE_MAX)
+  }
+}
+
+/** A one-line clip of untrusted text for a notice; it truncates rather than wrapping in the desktop toast. */
+function clipText(text: string, max: number): string {
+  const oneLine = text.replace(/\s+/g, ' ').trim()
+  return oneLine.length > max ? `${oneLine.slice(0, max - 1)}\u2026` : oneLine
+}
+
+/**
+ * The inbox summary of a completion report (D102): the first non-empty, non-heading lines, as one line. Headings and
+ * list markers are dropped because the inbox shows plain text, not markdown.
+ */
+export function reportSummary(markdown: string): string {
+  const lines: string[] = []
+  for (const rawLine of markdown.split(/\r?\n/)) {
+    const line = rawLine.trim()
+    if (line.length === 0 || line.startsWith('#')) continue
+    // The inbox shows plain text: list markers and emphasis would read as noise there.
+    lines.push(line.replace(/^[-*+]\s+/, '').replace(/\*\*|__/g, ''))
+  }
+  return lines.join(' ').replace(/\s+/g, ' ').trim().slice(0, REPORT_SUMMARY_MAX)
+}
+
+// ---- D102: developers.json -------------------------------------------------------------------------------------
+
+/** A session id used as a key: the store's ids, capped so one broken entry cannot bloat the file. */
+const DEVELOPER_SESSION_ID_MAX = 100
+
+/** Office model ids use Claude's --model characters; the rule mirrors officeConfigFile (which does not export it). */
+const DEVELOPER_MODEL_RE = /^[A-Za-z0-9._:[\]-]+$/
+const DEVELOPER_MODEL_MAX = 80
+
+/**
+ * The parsed <userData>/office/developers.json (`{ version: 1, developers: { [sessionId]: config } }`). Broken entries
+ * are dropped one by one: a hand-edited file must not stop any developer from starting.
+ */
+export function parseDevelopersFile(raw: unknown): ReadonlyMap<string, OfficeDeveloperConfig> {
+  const developers = new Map<string, OfficeDeveloperConfig>()
+  if (!isRecord(raw) || raw.version !== 1 || !isRecord(raw.developers)) return developers
+  for (const [key, value] of Object.entries(raw.developers)) {
+    const sessionId = key.trim()
+    if (sessionId.length === 0 || sessionId.length > DEVELOPER_SESSION_ID_MAX || !isRecord(value)) continue
+    const config = parseDeveloperConfig(value)
+    // An override that overrides nothing is the same as none: dropping it keeps the card from showing an empty form.
+    if (config.model === '' && config.extraInstructions === '') continue
+    developers.set(sessionId, config)
+  }
+  return developers
+}
+
+/** The file text: versioned, 2-space JSON, trailing newline (the shape of every Office file). */
+export function serializeDevelopersFile(developers: ReadonlyMap<string, OfficeDeveloperConfig>): string {
+  const record: Record<string, OfficeDeveloperConfig> = {}
+  for (const [sessionId, config] of developers) record[sessionId] = config
+  return `${JSON.stringify({ version: 1, developers: record }, null, 2)}\n`
+}
+
+/**
+ * The IPC guard for one developer's settings (D102): the same rules as officeConfigFile's Developer section, but a
+ * wrong value is refused with a plain message instead of being quietly reset to the default.
+ */
+export function validateDeveloperConfig(raw: unknown): OfficeDeveloperConfig {
+  if (!isRecord(raw)) throw new Error('Developer settings must be an object.')
+  if (typeof raw.model !== 'string') throw new Error('Invalid developer model: must be text.')
+  const model = raw.model.trim()
+  if (model.length > DEVELOPER_MODEL_MAX) {
+    throw new Error(`Invalid developer model: must be at most ${DEVELOPER_MODEL_MAX} characters.`)
+  }
+  if (model.length > 0 && !DEVELOPER_MODEL_RE.test(model)) {
+    throw new Error('Invalid developer model: may only contain letters, digits and . _ : [ ] -')
+  }
+  if (typeof raw.extraInstructions !== 'string') {
+    throw new Error(`Developer instructions must be text of at most ${DEV_INSTRUCTIONS_MAX} characters.`)
+  }
+  if (raw.extraInstructions.length > DEV_INSTRUCTIONS_MAX) {
+    throw new Error(`Developer instructions must be text of at most ${DEV_INSTRUCTIONS_MAX} characters.`)
+  }
+  return parseDeveloperConfig(raw)
 }

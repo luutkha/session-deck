@@ -1,11 +1,23 @@
 import { describe, expect, it } from 'vitest'
-import { assertPromptTyped } from './officeWiringLogic'
+import type { OfficeQuestion } from '../../shared/officeTypes'
+import {
+  asAnswerInputs,
+  asTaskAction,
+  assertPromptTyped,
+  buildAnswersMessage,
+  openQuestionsForTask,
+  parseDevelopersFile,
+  questionsNotice,
+  reportSummary,
+  serializeDevelopersFile,
+  validateDeveloperConfig
+} from './officeWiringLogic'
 
 const REFUSAL =
   '"Tech Lead" is asking whether to trust its folder. Nothing was typed. Ask the user, then answer with press_keys (Enter = the highlighted option), and send the prompt again.'
 
 describe('assertPromptTyped', () => {
-  it('throws Jarvis\'s refusal text when Claude asks about folder trust', () => {
+  it("throws Jarvis's refusal text when Claude asks about folder trust", () => {
     expect(() => assertPromptTyped('Tech Lead', REFUSAL)).toThrow(/asking whether to trust its folder/)
     expect(() => assertPromptTyped('Tech Lead', REFUSAL)).toThrow(/"Tech Lead" is asking whether to trust its folder/)
   })
@@ -17,5 +29,162 @@ describe('assertPromptTyped', () => {
   it('passes a normal send result', () => {
     expect(() => assertPromptTyped('Tech Lead', 'Sent to "Tech Lead"; it started working.')).not.toThrow()
     expect(() => assertPromptTyped('Tech Lead', '')).not.toThrow()
+  })
+})
+
+function question(partial: Partial<OfficeQuestion> & Pick<OfficeQuestion, 'id' | 'status' | 'createdAt'>): OfficeQuestion {
+  return { task: 't-1', askedBy: 'techlead', text: partial.id, context: '', ...partial }
+}
+
+describe('buildAnswersMessage', () => {
+  const task = { id: 't-1', title: 'Add dark mode' }
+
+  it('lists every question with its answer and ends with the release sentence', () => {
+    const message = buildAnswersMessage(task, [
+      question({ id: 'q1', status: 'answered', createdAt: 1, text: 'Which database?', answer: 'Postgres' }),
+      question({ id: 'q2', status: 'answered', createdAt: 2, text: 'Ship today?', answer: 'No' })
+    ])
+
+    expect(message).toContain('[Office] The real person answered every question for task t-1: Add dark mode')
+    expect(message).toContain('Q: Which database?')
+    expect(message).toContain('A: Postgres')
+    expect(message).toContain('Q: Ship today?')
+    expect(message).toContain('A: No')
+    expect(message.endsWith('All questions for task t-1 are answered; continue the task now.')).toBe(true)
+  })
+
+  it('still ends with the release sentence when no answer text is attached', () => {
+    const message = buildAnswersMessage(task, [question({ id: 'q1', status: 'answered', createdAt: 1 })])
+    expect(message.endsWith('All questions for task t-1 are answered; continue the task now.')).toBe(true)
+  })
+})
+
+describe('questionsForTask / openQuestionsForTask', () => {
+  it('matches the task id and its title, case-insensitively, so a hand-written question still holds the task', () => {
+    const task = { id: 't-1', title: 'Build API' }
+    const list = [
+      question({ id: 'q1', status: 'open', createdAt: 1, task: 'T-1' }),
+      question({ id: 'q2', status: 'answered', createdAt: 2, task: ' build api ' }),
+      question({ id: 'q3', status: 'open', createdAt: 3, task: 'other' })
+    ]
+    expect(openQuestionsForTask(list, task).map((item) => item.id)).toEqual(['q1'])
+  })
+})
+
+describe('parseDevelopersFile / serializeDevelopersFile', () => {
+  it('round-trips the overrides by session id', () => {
+    const developers = new Map([
+      ['dev-1', { model: 'opus', extraInstructions: 'Be careful.' }],
+      ['dev-2', { model: '', extraInstructions: 'Write tests first.' }]
+    ])
+    const text = serializeDevelopersFile(developers)
+    expect(text.endsWith('\n')).toBe(true)
+    expect(parseDevelopersFile(JSON.parse(text))).toEqual(developers)
+  })
+
+  it('drops broken entries one by one instead of failing the file', () => {
+    const parsed = parseDevelopersFile({
+      version: 1,
+      developers: {
+        'dev-1': { model: 'sonnet', extraInstructions: '' },
+        // A bad model is normalised away and leaves an empty override, which is no override at all.
+        'dev-2': { model: 'not a model!', extraInstructions: '' },
+        'dev-3': 'nope',
+        'dev-4': { model: 42, extraInstructions: 'x' },
+        '': { model: 'haiku', extraInstructions: '' }
+      }
+    })
+    expect([...parsed.keys()]).toEqual(['dev-1', 'dev-4'])
+    expect(parsed.get('dev-4')).toEqual({ model: '', extraInstructions: 'x' })
+  })
+
+  it('treats anything but the stored shape as no overrides', () => {
+    expect(parseDevelopersFile(null).size).toBe(0)
+    expect(parseDevelopersFile({ version: 2, developers: {} }).size).toBe(0)
+    expect(parseDevelopersFile({ version: 1, developers: [] }).size).toBe(0)
+  })
+})
+
+describe('validateDeveloperConfig', () => {
+  it('accepts a model and instructions and trims them', () => {
+    expect(validateDeveloperConfig({ model: ' anthropic-claude-3[1m] ', extraInstructions: ' Use TDD. ' })).toEqual({
+      model: 'anthropic-claude-3[1m]',
+      extraInstructions: 'Use TDD.'
+    })
+  })
+
+  it('refuses a bad model, non-text fields and oversized instructions', () => {
+    expect(() => validateDeveloperConfig({ model: 'opus!', extraInstructions: '' })).toThrow(/developer model/)
+    expect(() => validateDeveloperConfig({ model: 42, extraInstructions: '' })).toThrow(/developer model/)
+    expect(() => validateDeveloperConfig({ model: '', extraInstructions: 1 })).toThrow(/instructions/)
+    expect(() => validateDeveloperConfig({ model: '', extraInstructions: 'x'.repeat(4001) })).toThrow(/4000/)
+    expect(() => validateDeveloperConfig(null)).toThrow(/object/)
+  })
+})
+
+describe('asAnswerInputs', () => {
+  it('accepts structured answers and keeps the selected ids and text', () => {
+    expect(
+      asAnswerInputs([{ questionId: 'q1', selected: ['pg'], text: '  fine  ' }])
+    ).toEqual([{ questionId: 'q1', selected: ['pg'], text: '  fine  ' }])
+  })
+
+  it('refuses an empty list, more than 50 answers, a blank id and oversized fields', () => {
+    expect(() => asAnswerInputs([])).toThrow(/between 1 and 50/)
+    expect(() =>
+      asAnswerInputs(Array.from({ length: 51 }, (_, index) => ({ questionId: `q${index}`, selected: [], text: '' })))
+    ).toThrow(/between 1 and 50/)
+    expect(() => asAnswerInputs([{ questionId: ' ', selected: [], text: '' }])).toThrow(/question id/)
+    expect(() => asAnswerInputs([{ questionId: 'q', selected: Array(13).fill('a'), text: '' }])).toThrow(/at most 12/)
+    expect(() => asAnswerInputs([{ questionId: 'q', selected: [], text: 'x'.repeat(4001) }])).toThrow(/4000/)
+  })
+})
+
+describe('asTaskAction', () => {
+  it('accepts the three actions and refuses anything else', () => {
+    expect(asTaskAction('retry')).toBe('retry')
+    expect(asTaskAction('nudge')).toBe('nudge')
+    expect(asTaskAction('cancel')).toBe('cancel')
+    expect(() => asTaskAction('delete')).toThrow(/retry/)
+  })
+})
+
+describe('questionsNotice', () => {
+  it('makes one notice naming the count and the first question', () => {
+    expect(
+      questionsNotice([
+        question({ id: 'q1', status: 'open', createdAt: 1, text: '  Which\n database?  ' }),
+        question({ id: 'q2', status: 'open', createdAt: 2 })
+      ])
+    ).toEqual({ title: 'Office: 2 questions for you', body: 'Which database?' })
+  })
+
+  it('reads naturally for a single question', () => {
+    expect(questionsNotice([question({ id: 'q1', status: 'open', createdAt: 1 })]).title).toBe(
+      'Office: 1 question for you'
+    )
+  })
+})
+
+describe('reportSummary', () => {
+  it('uses the first non-empty, non-heading lines as one plain line', () => {
+    const markdown = [
+      '# Report',
+      '',
+      '## What changed',
+      '- Added the dark theme.',
+      '- **Fixed** the settings toggle.',
+      '',
+      '## Tests',
+      '48 unit tests pass.'
+    ].join('\n')
+    expect(reportSummary(markdown)).toBe(
+      'Added the dark theme. Fixed the settings toggle. 48 unit tests pass.'
+    )
+  })
+
+  it('is empty when the report is only headings, and capped at 300 characters', () => {
+    expect(reportSummary('# Only\n## Headings')).toBe('')
+    expect(reportSummary('x'.repeat(1000))).toHaveLength(300)
   })
 })

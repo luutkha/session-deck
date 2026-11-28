@@ -1,8 +1,14 @@
-// Office mode (D101): the Office task store's pure rules. The Tech Lead owns one list of tasks and moves each one
-// through planning -> assigned -> in-progress -> review -> done; no IO here, only parsing the stored file, adding a
-// task and patching one (status, developer, note).
+// Office mode (D101, D102): the Office task store's pure rules. The Tech Lead owns one list of tasks and moves each one
+// through planning -> assigned -> in-progress -> review -> done; D102 adds where a task came from, its parent, its repo,
+// the hold state, its last step (Retry) and the completion report. No IO here, only parsing the stored file, adding a
+// task and patching one.
 import { isRecord } from '../../shared/guards'
-import type { OfficeTask, OfficeTaskStatus } from './officeContract'
+import type {
+  OfficeTask,
+  OfficeTaskCreateInput,
+  OfficeTaskPatch
+} from './officeContract'
+import type { OfficeTaskOrigin, OfficeTaskReport, OfficeTaskStep, OfficeTaskStatus } from '../../shared/officeTypes'
 
 export const TASK_TITLE_MAX = 120
 export const TASK_DESCRIPTION_MAX = 8000
@@ -11,6 +17,11 @@ export const TASK_NOTE_MAX = 1000
 export const TASK_NOTES_MAX = 50
 /** A ceiling so the file and the Tech Lead's prompt stay small; finished tasks make room first. */
 export const TASKS_MAX = 300
+/** D102: ids of a parent task or a repo stay short; a step prompt may be a whole brief. */
+export const TASK_ID_MAX = 100
+export const TASK_STEP_LABEL_MAX = 120
+export const TASK_STEP_PROMPT_MAX = 20000
+export const TASK_REPORT_SUMMARY_MAX = 500
 
 export const TASK_STATUSES: readonly OfficeTaskStatus[] = [
   'planning',
@@ -29,6 +40,47 @@ export function isTaskStatus(value: unknown): value is OfficeTaskStatus {
 /** A task nobody works on any more: it may never go back to an active status. */
 function isFinishedTask(task: OfficeTask): boolean {
   return task.status === 'done' || task.status === 'cancelled'
+}
+
+/** D102: 'user' is the default, so an old file (no origin) is still the person's own work. */
+function parseOrigin(value: unknown): OfficeTaskOrigin {
+  return value === 'techlead' ? 'techlead' : 'user'
+}
+
+/** A stored id (parent task, repo): trimmed and capped; empty means absent. */
+function parseId(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const id = value.trim().slice(0, TASK_ID_MAX)
+  return id.length > 0 ? id : undefined
+}
+
+/** A stored hold status: never 'pending-question' (that would be a hold with no way back). */
+function parseHeldFrom(value: unknown): OfficeTaskStatus | undefined {
+  if (!isTaskStatus(value) || value === 'pending-question') return undefined
+  return value
+}
+
+/** A stored Retry step, or undefined when any part of it is broken (the task itself stays). */
+function parseStep(value: unknown): OfficeTaskStep | undefined {
+  if (!isRecord(value)) return undefined
+  if (typeof value.sessionId !== 'string' || typeof value.label !== 'string' || typeof value.prompt !== 'string') {
+    return undefined
+  }
+  if (typeof value.at !== 'number' || !Number.isFinite(value.at)) return undefined
+  const sessionId = value.sessionId.trim()
+  const label = value.label.trim().slice(0, TASK_STEP_LABEL_MAX)
+  if (sessionId.length === 0 || label.length === 0 || value.prompt.trim().length === 0) return undefined
+  return { sessionId, label, prompt: value.prompt.slice(0, TASK_STEP_PROMPT_MAX), at: value.at }
+}
+
+/** A stored completion report, or undefined when it is broken (the task itself stays). */
+function parseReport(value: unknown): OfficeTaskReport | undefined {
+  if (!isRecord(value)) return undefined
+  if (typeof value.summary !== 'string') return undefined
+  if (typeof value.at !== 'number' || !Number.isFinite(value.at)) return undefined
+  const summary = value.summary.trim().slice(0, TASK_REPORT_SUMMARY_MAX)
+  if (summary.length === 0) return undefined
+  return { summary, at: value.at, read: value.read === true }
 }
 
 /** One parsed stored entry, or null when it is broken: a bad entry is dropped, never the whole file. */
@@ -60,6 +112,12 @@ function parseTask(raw: unknown): OfficeTask | null {
   // An old file written before updatedAt existed is still usable: the creation time is the best guess.
   const safeUpdatedAt = typeof updatedAt === 'number' && Number.isFinite(updatedAt) ? updatedAt : createdAt
 
+  const parentId = parseId(raw.parentId)
+  const repoId = parseId(raw.repoId)
+  const heldFrom = parseHeldFrom(raw.heldFrom)
+  const lastStep = parseStep(raw.lastStep)
+  const report = parseReport(raw.report)
+
   return {
     id: id.trim(),
     title: title.trim().slice(0, TASK_TITLE_MAX),
@@ -68,7 +126,13 @@ function parseTask(raw: unknown): OfficeTask | null {
     ...(session.length > 0 ? { developerSession: session } : {}),
     notes,
     createdAt,
-    updatedAt: safeUpdatedAt
+    updatedAt: safeUpdatedAt,
+    origin: parseOrigin(raw.origin),
+    ...(parentId !== undefined ? { parentId } : {}),
+    ...(repoId !== undefined ? { repoId } : {}),
+    ...(heldFrom !== undefined ? { heldFrom } : {}),
+    ...(lastStep !== undefined ? { lastStep } : {}),
+    ...(report !== undefined ? { report } : {})
   }
 }
 
@@ -105,7 +169,7 @@ export function serializeTasks(tasks: readonly OfficeTask[]): string {
 /** Adds one task at the end (newest) as 'planning' after validating and normalising what the Tech Lead gave. */
 export function addTask(
   list: readonly OfficeTask[],
-  input: { readonly title: string; readonly description: string },
+  input: OfficeTaskCreateInput,
   id: string,
   now: number
 ): { readonly list: readonly OfficeTask[]; readonly task: OfficeTask } {
@@ -113,6 +177,8 @@ export function addTask(
     throw new Error('A task needs a title.')
   }
   const description = typeof input.description === 'string' ? input.description : ''
+  const parentId = parseId(input.parentId)
+  const repoId = parseId(input.repoId)
 
   const task: OfficeTask = {
     id,
@@ -121,7 +187,11 @@ export function addTask(
     status: 'planning',
     notes: [],
     createdAt: now,
-    updatedAt: now
+    updatedAt: now,
+    // The tool path makes sub-tasks; the person's New task form passes 'user'.
+    origin: input.origin === 'user' ? 'user' : 'techlead',
+    ...(parentId !== undefined ? { parentId } : {}),
+    ...(repoId !== undefined ? { repoId } : {})
   }
 
   const next = [...list, task]
@@ -137,13 +207,13 @@ export function addTask(
 }
 
 /**
- * Applies the Tech Lead's patch: status, developer session and/or one note. A finished task cannot be reopened
- * (that would lose why it ended); a blank developer session clears the assignment.
+ * Applies the Tech Lead's patch: status, developer session, hold state, last step, report, repo and/or one note. A
+ * finished task cannot be reopened (that would lose why it ended); a blank developer session or repo clears it.
  */
 export function patchTask(
   list: readonly OfficeTask[],
   id: string,
-  patch: { readonly status?: OfficeTaskStatus; readonly developerSession?: string; readonly note?: string },
+  patch: OfficeTaskPatch,
   now: number
 ): { readonly list: readonly OfficeTask[]; readonly task: OfficeTask } {
   const current = list.find((task) => task.id === id)
@@ -164,15 +234,55 @@ export function patchTask(
     developerSession = typeof patch.developerSession === 'string' ? patch.developerSession.trim() : ''
   }
 
+  let repoId = current.repoId
+  if (patch.repoId !== undefined) {
+    repoId = typeof patch.repoId === 'string' ? patch.repoId.trim().slice(0, TASK_ID_MAX) : ''
+  }
+
+  // D102: going on hold remembers where from, so answering every question can put the task back there.
+  const status = patch.status ?? current.status
+  let heldFrom = current.heldFrom
+  if (patch.heldFrom !== undefined) {
+    if (patch.heldFrom === null) {
+      heldFrom = undefined
+    } else if (!isTaskStatus(patch.heldFrom) || patch.heldFrom === 'pending-question') {
+      throw new Error(`Cannot hold task ${current.id} from ${String(patch.heldFrom)}.`)
+    } else {
+      heldFrom = patch.heldFrom
+    }
+  } else if (patch.status === 'pending-question' && current.status !== 'pending-question') {
+    heldFrom = current.status
+  }
+
+  let lastStep = current.lastStep
+  if (patch.lastStep !== undefined) {
+    lastStep = parseStep(patch.lastStep)
+    if (lastStep === undefined) {
+      throw new Error('A task step needs a session, a label, a prompt and a time.')
+    }
+  }
+
+  let report = current.report
+  if (patch.report !== undefined) {
+    report = parseReport(patch.report)
+    if (report === undefined) throw new Error('A task report needs a summary and a time.')
+  }
+
   const task: OfficeTask = {
     id: current.id,
     title: current.title,
     description: current.description,
-    status: patch.status ?? current.status,
+    status,
     ...(developerSession !== undefined && developerSession.length > 0 ? { developerSession } : {}),
     notes,
     createdAt: current.createdAt,
-    updatedAt: now
+    updatedAt: now,
+    origin: current.origin,
+    ...(current.parentId !== undefined ? { parentId: current.parentId } : {}),
+    ...(repoId !== undefined && repoId.length > 0 ? { repoId } : {}),
+    ...(heldFrom !== undefined ? { heldFrom } : {}),
+    ...(lastStep !== undefined ? { lastStep } : {}),
+    ...(report !== undefined ? { report } : {})
   }
   return { list: list.map((item) => (item.id === current.id ? task : item)), task }
 }

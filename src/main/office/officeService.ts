@@ -1,16 +1,31 @@
-// Office mode (D101): the Office service. It guarantees ONE main session per adviser role (found, revived or created)
-// and creates the many developer sessions. Every dependency (knowledge hub, session API, error sink) is injected, so
-// tests run on fakes and the wiring decides what "a session" really is.
+// Office mode (D101, D102): the Office service. It guarantees ONE main session per adviser role (found, revived or
+// created, only for the advisers the workflow keeps) and creates the many developer sessions, each in its own
+// worktree when the task names a repo. Every dependency (knowledge hub, worktrees, session API, error sink) is
+// injected, so tests run on fakes and the wiring decides what "a session" really is.
 import type { OfficeAdvisorRole, OfficeRole } from '../../shared/officeTypes'
-import { ADVISOR_ROLES } from '../../shared/officeTypes'
 import { errorMessage } from '../../shared/guards'
-import type { OfficeService, OfficeServiceDeps, OfficeSessionInfo } from './officeContract'
-
-/** Advisers start in this order: the Tech Lead first, so developers have someone to report to as soon as it exists. */
-const ADVISOR_START_ORDER: readonly OfficeAdvisorRole[] = ['techlead', 'ba', 'sa', 'dba']
+import type { OfficeCreateDeveloperInput, OfficeService, OfficeServiceDeps, OfficeSessionInfo } from './officeContract'
 
 /** A developer name is a label in lists and logs, not a path; 60 keeps it readable next to a task title. */
 const MAX_DEVELOPER_NAME_CHARS = 60
+
+/** Branch prefix of a developer's own worktree: the name says who the folder belongs to in Code mode's lists. */
+const WORKTREE_PREFIX = 'office-'
+
+/** The longest slug a branch name should carry; a long developer name would otherwise make an unwieldy branch. */
+const WORKTREE_SLUG_MAX = 40
+
+/** A slug used in a branch name: lowercase letters, digits and single dashes, as git wants it. */
+function developerSlug(name: string): string {
+  const slug = name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, WORKTREE_SLUG_MAX)
+    .replace(/-+$/, '')
+  // A name made only of symbols is still a valid developer name; the branch still needs a readable part.
+  return slug.length > 0 ? slug : 'developer'
+}
 
 export function createOfficeService(deps: OfficeServiceDeps): OfficeService {
   /** The in-flight ensureAdvisor per role: a concurrent call joins it instead of starting a second session. */
@@ -28,6 +43,10 @@ export function createOfficeService(deps: OfficeServiceDeps): OfficeService {
   const ensureAdvisor = (role: OfficeAdvisorRole): Promise<OfficeSessionInfo> => {
     const running = pending.get(role)
     if (running !== undefined) return running
+    // D102: the workflow decides which advisers exist. A stale button or a disabled role must not launch a session.
+    if (!deps.advisorRoles().includes(role)) {
+      return Promise.reject(new Error(`The ${role} adviser is switched off in the workflow.`))
+    }
 
     const run = (async (): Promise<OfficeSessionInfo> => {
       const existing = deps.sessions.findAdvisor(role)
@@ -52,7 +71,8 @@ export function createOfficeService(deps: OfficeServiceDeps): OfficeService {
   const ensureAllAdvisors = async (): Promise<readonly OfficeSessionInfo[]> => {
     const sessions: OfficeSessionInfo[] = []
     // Sequential on purpose: four Claude launches at once would flood the machine and the hub writes.
-    for (const role of ADVISOR_START_ORDER) {
+    // D102: the order is the workflow's, so the Tech Lead (first there) exists before developers can report.
+    for (const role of deps.advisorRoles()) {
       try {
         sessions.push(await ensureAdvisor(role))
       } catch (error) {
@@ -62,11 +82,7 @@ export function createOfficeService(deps: OfficeServiceDeps): OfficeService {
     return sessions
   }
 
-  const createDeveloper = async (input: {
-    readonly name: string
-    readonly worktreeId?: string
-    readonly cwd?: string
-  }): Promise<OfficeSessionInfo> => {
+  const createDeveloper = async (input: OfficeCreateDeveloperInput): Promise<OfficeSessionInfo> => {
     const name = input.name.trim()
     if (name === '') throw new Error('A developer name is required.')
     if (name.length > MAX_DEVELOPER_NAME_CHARS) {
@@ -77,12 +93,33 @@ export function createOfficeService(deps: OfficeServiceDeps): OfficeService {
     const duplicate = deps.sessions.developers().some((developer) => developer.name.trim().toLowerCase() === key)
     if (duplicate) throw new Error(`A developer named '${name}' already exists.`)
 
+    // D102: every developer that works on a repo gets its OWN worktree, never a shared folder or the same branch.
+    let cwd: string
+    let worktreeId: string | undefined
+    if (input.worktreeId !== undefined) {
+      const path = deps.worktreePath(input.worktreeId)
+      if (path === undefined) throw new Error(`Unknown worktree '${input.worktreeId}'.`)
+      cwd = path
+      worktreeId = input.worktreeId
+    } else if (input.repoId !== undefined) {
+      let created: { readonly worktreeId: string; readonly path: string }
+      try {
+        created = await deps.createWorktree(input.repoId, `${WORKTREE_PREFIX}${developerSlug(name)}`)
+      } catch (error) {
+        throw new Error(`Could not create a worktree for ${name}: ${errorMessage(error)}`)
+      }
+      cwd = created.path
+      worktreeId = created.worktreeId
+    } else {
+      cwd = input.cwd ?? deps.advisorCwd()
+    }
+
     await ensureHub('developer')
     return deps.sessions.createSession({
       role: 'developer',
       name,
-      cwd: input.cwd ?? deps.advisorCwd(),
-      worktreeId: input.worktreeId
+      cwd,
+      ...(worktreeId !== undefined ? { worktreeId } : {})
     })
   }
 
@@ -91,6 +128,6 @@ export function createOfficeService(deps: OfficeServiceDeps): OfficeService {
     ensureAllAdvisors,
     createDeveloper,
     advisorSessions: (): readonly { readonly role: OfficeAdvisorRole; readonly session: OfficeSessionInfo | undefined }[] =>
-      ADVISOR_ROLES.map((role) => ({ role, session: deps.sessions.findAdvisor(role) }))
+      deps.advisorRoles().map((role) => ({ role, session: deps.sessions.findAdvisor(role) }))
   }
 }

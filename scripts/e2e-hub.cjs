@@ -60,6 +60,9 @@ async function main() {
   try {
     app = await launchApp({ port: 9369 })
     await sleep(1200)
+    // The quota guard reads the REAL account's usage; on a busy day it alerts (with a sound) in this fresh profile and
+    // fails the "no sound" check below. Quota alerts are not what this suite tests, so they are off here.
+    await app.evaluate(`window.api.updateSettings({ quota: { enabled: false, notifyOnReset: false } })`)
     // Count real WebAudio oscillators so we can prove the renderer actually played a sound.
     await app.evaluate(`(() => { window.__osc = 0; const P = window.AudioContext.prototype; const orig = P.createOscillator; P.createOscillator = function () { window.__osc += 1; return orig.apply(this, arguments) } })()`)
 

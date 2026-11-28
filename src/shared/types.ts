@@ -642,7 +642,8 @@ export type UsageRefreshResult =
 // ---- App settings ----
 
 /** Sounds can also be played for quota warnings, which are not tied to a session. */
-export type SoundEvent = Exclude<AttentionReason, 'unread'> | 'quota'
+/** D102: 'office-question' = new questions in the Office Question hub; 'office-report' = a task's completion report. */
+export type SoundEvent = Exclude<AttentionReason, 'unread'> | 'quota' | 'office-question' | 'office-report'
 
 /** Moves a session between statuses by itself when Claude's activity changes. null = leave the status alone. */
 export interface AutoStatusSettings {

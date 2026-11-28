@@ -5,11 +5,24 @@
 // task store and the Question hub, and the real person's answer is stored.
 // Run: npx electron-vite build && node scripts/e2e-office.cjs   (screenshot: E2E_SHOT_DIR=<dir>)
 const fs = require('node:fs')
+const { execFileSync } = require('node:child_process')
 const os = require('node:os')
 const path = require('node:path')
 const { sleep, waitFor, makeChecker, launchApp } = require('./e2e-lib.cjs')
 
 const PORT = 9471
+const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=e2e', '-c', 'user.email=e2e@example.com', ...args], { cwd, encoding: 'utf8' }).trim()
+
+/** A small git repo with one commit on main (D102: the office repo a developer gets a worktree of). */
+function makeRepo(root) {
+  const repo = path.join(root, 'my-app')
+  fs.mkdirSync(repo, { recursive: true })
+  git(root, 'init', '-q', '-b', 'main', repo)
+  fs.writeFileSync(path.join(repo, 'README.md'), 'hello\n')
+  git(repo, 'add', '.')
+  git(repo, 'commit', '-q', '-m', 'init')
+  return repo
+}
 
 function writeFakeClaude(binDir, argsDir) {
   fs.writeFileSync(path.join(binDir, 'claude.cmd'), '@echo off\r\nnode "%~dp0fake-claude.js" %*\r\n')
@@ -64,6 +77,7 @@ async function main() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sd-e2e-office-'))
   const binDir = path.join(root, 'bin')
   const argsDir = path.join(root, 'args')
+  const worktreesRoot = path.join(root, 'wt')
   for (const dir of [binDir, argsDir]) fs.mkdirSync(dir)
   writeFakeClaude(binDir, argsDir)
   process.env.PATH = binDir + path.delimiter + process.env.PATH
@@ -104,6 +118,10 @@ async function main() {
       }, 50)
       return true
     })()`)
+
+    // D102: every sound event the window receives (session id + event), and worktrees under this run's temp folder.
+    await ev(`(() => { window.__sounds = []; window.api.onAttentionSound((sessionId, event) => window.__sounds.push({ sessionId, event })); return true })()`)
+    await ev(`window.api.updateSettings({ code: { worktreesRoot: ${js(worktreesRoot)} } })`)
 
     // ---------- start the team (through the button, like the user)
     await click(`[...document.querySelectorAll('[data-office-view] button')].find((b) => b.innerText.trim() === 'Start team')`, 'Start team')
@@ -197,6 +215,147 @@ async function main() {
     }
     const cleared = await waitFor(() => ev(`document.querySelector('[data-office-task-title]').value === ''`), 120000, 500)
     t.check('the form clears after sending', cleared === true)
+
+    // ======================================================================== D102 (Office v2)
+    const replayOf = async (sessionId) => {
+      const replay = await ev(`window.api.ptyReplay(${js(sessionId)})`)
+      return typeof replay === 'string' ? replay : String(replay.data || '')
+    }
+    const isError = (response) => response?.result?.isError === true || response?.error !== undefined
+
+    // ---------- structured questions raised as one batch; the task waits for ALL of them
+    const batch = await call(byRole.techlead, 'office_raise_question', {
+      task_id: task.id,
+      context: 'Asked the SA and the DBA: it is the customer\'s call.',
+      questions: [
+        { text: 'Which database?', kind: 'single', options: [{ id: 'pg', label: 'PostgreSQL' }, { id: 'my', label: 'MySQL' }], recommended: 'pg' },
+        { text: 'Which platforms?', kind: 'multi', options: [{ id: 'web', label: 'Web' }, { id: 'ios', label: 'iOS' }, { id: 'and', label: 'Android' }] },
+        { text: 'Ship behind a feature flag?', kind: 'confirm', recommended: 'yes' }
+      ]
+    })
+    t.check('D102: a batch of structured questions is accepted', !isError(batch), JSON.stringify(batch).slice(0, 300))
+    snap = await ev('window.api.officeState()')
+    const batchQs = snap.questions.filter((q) => q.task === task.id && q.status === 'open')
+    t.check('D102: the three questions share one batch and keep their kinds',
+      batchQs.length === 3 && new Set(batchQs.map((q) => q.batchId)).size === 1 && batchQs.map((q) => q.kind).sort().join(',') === 'confirm,multi,single')
+    t.check('D102: the task is on hold', snap.tasks.find((x) => x.id === task.id)?.status === 'pending-question')
+    const card = await waitFor(() => ev(`(() => { const g = document.querySelector('[data-office-question-group=${js(task.id)}]'); if (!g) return null; const pg = g.querySelector('[data-office-option="pg"]'); return { radios: g.querySelectorAll('input[type=radio]').length, boxes: g.querySelectorAll('input[type=checkbox]').length, pgChecked: !!pg && pg.checked, confirm: g.querySelectorAll('[data-office-confirm]').length } })()`), 8000, 200)
+    t.check('D102: the hub shows one card with radios, checkboxes and Yes/No, the recommendation preselected',
+      !!card && card.radios >= 2 && card.boxes >= 3 && card.confirm === 2 && card.pgChecked, JSON.stringify(card))
+    const sounds = await waitFor(() => ev(`window.__sounds.some((s) => s.event === 'office-question') ? window.__sounds : null`), 8000, 200)
+    t.check('D102: new questions play the Office question sound', !!sounds)
+
+    const held = await call(byRole.techlead, 'office_set_task_status', { task_id: task.id, status: 'in-progress' })
+    t.check('D102: the Tech Lead cannot move a task on hold', isError(held) || /on hold|waiting|pending/i.test(JSON.stringify(held)))
+
+    // one answer through the API: the task stays on hold and the Tech Lead hears nothing yet. The earlier "Use Stripe"
+    // answer already released this task once, so count the "all answered" messages instead of looking for one.
+    const allAnswered = `All questions for task ${task.id}`
+    const countAll = async () => (await replayOf(leadSession.id)).split(allAnswered).length - 1
+    const toldBefore = await countAll()
+    const single = batchQs.find((q) => q.kind === 'single')
+    snap = await ev(`window.api.officeAnswerQuestions([{ questionId: ${js(single.id)}, selected: ['pg'], text: '' }])`)
+    t.check('D102: a partial answer keeps the task on hold', snap.tasks.find((x) => x.id === task.id)?.status === 'pending-question')
+    await sleep(1500)
+    t.check('D102: the Tech Lead is not told after a partial answer', (await countAll()) === toldBefore, `${toldBefore} -> ${await countAll()}`)
+
+    // the rest through the screen, like the person: tick Web, keep the recommended Yes, submit
+    await click(`document.querySelector('[data-office-question-group=${js(task.id)}] [data-office-option="web"]')`, 'Web option')
+    await click(`document.querySelector('[data-office-question-group=${js(task.id)}] [data-office-submit-answers]')`, 'Submit answers')
+    const released = await waitFor(async () => {
+      const state = await ev('window.api.officeState()')
+      const now = state.tasks.find((x) => x.id === task.id)
+      return now && now.status !== 'pending-question' ? now : null
+    }, 15000, 300)
+    t.check('D102: the last answer releases the task to its status before the hold', released?.status === 'planning', released?.status)
+    const told = await waitFor(async () => ((await countAll()) === toldBefore + 1 ? true : null), 30000, 500)
+    t.check('D102: the Tech Lead gets all the answers in one message', !!told)
+    snap = await ev('window.api.officeState()')
+    const multi = snap.questions.find((q) => q.text === 'Which platforms?')
+    t.check('D102: structured answers are stored readably', multi?.status === 'answered' && multi.answerData?.selected.includes('web') && /Web/.test(multi.answer || ''))
+
+    // ---------- Retry the current step from the task card's right-click menu
+    const cardPoint = await waitFor(() => ev(`(() => { const n = document.querySelector('[data-office-task=${js(sent.id)}]'); if (!n) return null; n.scrollIntoView({ block: 'center' }); const r = n.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 } })()`), 8000, 200)
+    for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
+      await app.send('Input.dispatchMouseEvent', { type, x: cardPoint.x, y: cardPoint.y, button: type === 'mouseMoved' ? 'none' : 'right', buttons: type === 'mousePressed' ? 2 : 0, clickCount: type === 'mouseMoved' ? 0 : 1 })
+    }
+    await sleep(400)
+    await click(`document.querySelector('[data-office-task-menu="retry"]')`, 'Retry menu item')
+    const retried = await waitFor(async () => ((await replayOf(leadSession.id)).includes('Retry of the last step') ? true : null), 30000, 500)
+    t.check('D102: right-click > Retry sends the last step to the Tech Lead again', !!retried)
+
+    // ---------- a finished user task needs a report; the person is notified and can read it later
+    const noReport = await call(byRole.techlead, 'office_set_task_status', { task_id: sent.id, status: 'done' })
+    t.check('D102: closing a user task without a report is refused', isError(noReport) || /report/i.test(JSON.stringify(noReport)))
+    const withReport = await call(byRole.techlead, 'office_set_task_status', { task_id: sent.id, status: 'done', report: '# Dark mode\n\nAdded a toggle in settings; it is remembered.\n\n## Tests\n- unit tests pass' })
+    t.check('D102: closing it with a report works', !isError(withReport), JSON.stringify(withReport).slice(0, 300))
+    snap = await ev('window.api.officeState()')
+    const doneTask = snap.tasks.find((x) => x.id === sent.id)
+    t.check('D102: the task is done with an unread report', doneTask?.status === 'done' && doneTask.report?.read === false)
+    const reportSound = await waitFor(() => ev(`window.__sounds.some((s) => s.event === 'office-report') ? true : null`), 8000, 200)
+    t.check('D102: the report plays the report sound', !!reportSound)
+    await click(`document.querySelector('[data-office-report=${js(sent.id)}]')`, 'report row')
+    const shown = await waitFor(() => ev(`(() => { const d = document.querySelector('[data-office-report-dialog]'); return d && /Added a toggle/.test(d.innerText) ? true : null })()`), 10000, 300)
+    t.check('D102: the report opens in the viewer', !!shown)
+    await app.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+    await app.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+    const read = await waitFor(async () => ((await ev('window.api.officeState()')).tasks.find((x) => x.id === sent.id)?.report?.read === true ? true : null), 8000, 300)
+    t.check('D102: opening the report marks it read', !!read)
+
+    // ---------- a repo for the office; a developer gets its own new worktree of it
+    const repo = makeRepo(root)
+    snap = await ev(`window.api.officeAddRepo(${js(repo)})`)
+    const officeRepo = snap.repos.find((r) => r.name === 'my-app')
+    t.check('D102: a repository can be added to the office', !!officeRepo)
+    const listed = await call(byRole.techlead, 'office_list_repos', {})
+    t.check('D102: the Tech Lead can list the office repos', JSON.stringify(listed).includes('my-app'))
+    const argsBefore = fs.readdirSync(argsDir).filter((f) => f.startsWith('args-')).length
+    const createdDev = await call(byRole.techlead, 'office_create_developer', { name: 'Ada', repo_id: officeRepo.id })
+    t.check('D102: office_create_developer with a repo works', !isError(createdDev), JSON.stringify(createdDev).slice(0, 300))
+    const store = (await ev('window.api.getStore()')).data
+    const ada = store.sessions.find((s) => s.officeRole === 'developer' && s.name === 'Ada')
+    const adaTree = ada && (store.worktrees || []).find((w) => w.id === ada.worktreeId)
+    t.check('D102: the developer runs in its own new worktree (Code mode) under the worktrees root',
+      !!adaTree && adaTree.path.toLowerCase().startsWith(worktreesRoot.toLowerCase()) && fs.existsSync(path.join(adaTree.path, 'README.md')) && adaTree.branch !== 'main', adaTree?.path)
+
+    // ---------- per-developer settings: the session restarts with its own model and instructions
+    await waitFor(() => (fs.readdirSync(argsDir).filter((f) => f.startsWith('args-')).length > argsBefore ? true : null), 30000, 500)
+    const argsBeforeConfig = new Set(fs.readdirSync(argsDir).filter((f) => f.startsWith('args-')))
+    await ev(`window.api.officeSetDeveloperConfig(${js(ada.id)}, { model: 'claude-e2e-model', extraInstructions: 'Always write a test first.' })`)
+    const restartedArgs = await waitFor(() => {
+      const fresh = fs.readdirSync(argsDir).filter((f) => f.startsWith('args-') && !argsBeforeConfig.has(f))
+      const parsed = fresh.map((f) => JSON.parse(fs.readFileSync(path.join(argsDir, f), 'utf8')))
+      return parsed.find((a) => a.includes('claude-e2e-model')) || null
+    }, 30000, 500)
+    t.check('D102: a developer restarts with its own model', !!restartedArgs)
+    const promptFile = restartedArgs && restartedArgs[restartedArgs.indexOf('--append-system-prompt-file') + 1]
+    t.check('D102: ...and its extra instructions in its prompt', !!promptFile && fs.readFileSync(promptFile, 'utf8').includes('Always write a test first.'))
+
+    // ---------- custom adviser role and a re-designed workflow (DBA off)
+    snap = await ev('window.api.officeState()')
+    const nextSettings = {
+      ...snap.settings,
+      customRoles: [{ id: 'custom-qa', title: 'QA Engineer', summary: 'Owns the test plan.', systemPrompt: 'You are the QA Engineer.', hubFolder: 'qa', mayAsk: ['techlead'] }],
+      workflow: { ...snap.settings.workflow, disabledRoles: ['dba'], intake: ['ba', 'custom-qa'] }
+    }
+    snap = await ev(`window.api.officeSetSettings(${js(nextSettings)})`)
+    const adviserRoles = snap.advisors.map((a) => a.role)
+    t.check('D102: a custom role joins the advisers and a switched-off one leaves', adviserRoles.includes('custom-qa') && !adviserRoles.includes('dba'), adviserRoles.join(','))
+    await ev('window.api.officeStartAdvisors()')
+    const qaSession = await waitFor(async () => (await ev('window.api.getStore()')).data.sessions.find((s) => s.officeRole === 'custom-qa') || null, 15000, 300)
+    t.check('D102: Start team gives the custom role its one session', !!qaSession)
+    const askTool = (await rpc(byRole.techlead, 'tools/list', {})).result.tools.find((x) => x.name === 'office_ask')
+    const askEnum = askTool?.inputSchema?.properties?.role?.enum || []
+    t.check('D102: the Tech Lead can ask the custom role, not the switched-off one', askEnum.includes('custom-qa') && !askEnum.includes('dba'), askEnum.join(','))
+    await click(`document.querySelector('[data-office-settings-toggle]')`, 'Settings toggle')
+    await click(`document.querySelector('[data-office-settings-tab="roles"]')`, 'Roles tab')
+    const roleItem = await waitFor(() => ev(`!!document.querySelector('[data-office-role-item="custom-qa"]') || null`), 8000, 200)
+    t.check('D102: the template editor lists the custom role', !!roleItem)
+
+    // ---------- Office sessions never play attention sounds
+    const officeIds = new Set((await ev('window.api.getStore()')).data.sessions.filter((s) => s.officeRole !== undefined).map((s) => s.id))
+    const officeSessionSounds = (await ev('window.__sounds')).filter((s) => officeIds.has(s.sessionId))
+    t.check('D102: no attention sound came from an Office session', officeSessionSounds.length === 0, JSON.stringify(officeSessionSounds))
 
     // ---------- screenshot
     if (process.env.E2E_SHOT_DIR) {

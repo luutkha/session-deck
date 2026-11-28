@@ -2,8 +2,8 @@
 // template. Pure: no Node, no DOM, no IO. The prompts are job descriptions, not summaries, because the session reads one
 // at launch and nothing else tells it how the office works.
 import { isRecord } from './guards'
-import type { OfficeConfig, OfficeRole, OfficeRoleTemplate } from './officeTypes'
-import { isOfficeRole } from './officeTypes'
+import type { BuiltinOfficeRole, CustomOfficeRole, OfficeConfig, OfficeRole, OfficeRoleTemplate } from './officeTypes'
+import { isCustomRole, isOfficeRole } from './officeTypes'
 
 /** The literal placeholder renderPrompt replaces with the role's hub path. */
 export const HUB_PLACEHOLDER = '{{HUB}}'
@@ -15,7 +15,7 @@ const FALLBACK_HUB_FOLDER = 'role'
 const hubParagraph = `Knowledge hub: Keep your notes, decisions and lessons as markdown files in ${HUB_PLACEHOLDER}; read them at the start of every conversation and update them when you learn something durable, so your context stays small.`
 
 /** The office as shipped. Settings only override these; the role and its singleton flag are fixed by design. */
-export const DEFAULT_OFFICE_TEMPLATES: Readonly<Record<OfficeRole, OfficeRoleTemplate>> = {
+export const DEFAULT_OFFICE_TEMPLATES: Readonly<Record<BuiltinOfficeRole, OfficeRoleTemplate>> = {
   ba: {
     role: 'ba',
     title: 'Business Analyst',
@@ -122,8 +122,30 @@ function rolesOverride(value: unknown, fallback: readonly OfficeRole[]): readonl
   return [...new Set<OfficeRole>(value)]
 }
 
+/** D102: the template of a custom adviser role (a missing definition still yields a usable, generic adviser). */
+function customTemplate(role: CustomOfficeRole, config: OfficeConfig): OfficeRoleTemplate {
+  const def = (isRecord(config) && Array.isArray(config.customRoles) ? config.customRoles : []).find(
+    (candidate) => isRecord(candidate) && candidate.id === role
+  )
+  const fallbackTitle = role.slice('custom-'.length).replace(/-/g, ' ')
+  const title = textOverride(def?.title, fallbackTitle)
+  return {
+    role,
+    singleton: true,
+    title,
+    summary: textOverride(def?.summary, `Advises the team as ${title}.`),
+    systemPrompt: textOverride(
+      def?.systemPrompt,
+      `You are the ${title} of a small software company. Answer the Tech Lead's questions in your area with one concrete recommendation and its trade-offs.\n${hubParagraph}`
+    ),
+    hubFolder: hubFolderName(textOverride(def?.hubFolder, role)),
+    mayAsk: rolesOverride(def?.mayAsk, ['techlead'])
+  }
+}
+
 /** The default template for `role` merged with the stored override. Role and singleton are never overridable. */
 export function resolveTemplate(role: OfficeRole, config: OfficeConfig): OfficeRoleTemplate {
+  if (isCustomRole(role)) return customTemplate(role, config)
   const base = DEFAULT_OFFICE_TEMPLATES[role]
   const templates = isRecord(config) && isRecord(config.templates) ? config.templates : undefined
   const rawOverride: unknown = templates ? templates[role] : undefined

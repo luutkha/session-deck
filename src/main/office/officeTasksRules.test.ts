@@ -8,6 +8,7 @@ import {
   patchTask,
   serializeTasks,
   TASK_DESCRIPTION_MAX,
+  TASK_ID_MAX,
   TASK_NOTE_MAX,
   TASK_NOTES_MAX,
   TASK_TITLE_MAX,
@@ -23,6 +24,7 @@ function task(extra: Partial<OfficeTask> = {}): OfficeTask {
     notes: [],
     createdAt: 1,
     updatedAt: 1,
+    origin: 'user',
     ...extra
   }
 }
@@ -92,6 +94,51 @@ describe('parseTasks', () => {
     expect(parsed).toEqual({ ...task(), updatedAt: 1 })
   })
 
+  it('reads an old entry without origin as the person’s own task', () => {
+    const [parsed] = parseTasks(
+      file([{ id: 't1', title: 'old', description: '', status: 'planning', createdAt: 1 }])
+    )
+    expect(parsed).toEqual({ ...task({ title: 'old', description: '' }), updatedAt: 1 })
+  })
+
+  it('keeps the D102 fields, and drops a broken optional field instead of the task', () => {
+    const [parsed] = parseTasks(
+      file([
+        {
+          ...task({ id: 't1', status: 'pending-question' }),
+          origin: 'techlead',
+          parentId: ' t0 ',
+          repoId: `  ${'r'.repeat(TASK_ID_MAX + 5)}  `,
+          heldFrom: 'in-progress',
+          lastStep: { sessionId: ' dev-1 ', label: ' Brief ', prompt: ' do it ', at: 5 },
+          report: { summary: '  shipped  ', at: 6, read: true }
+        }
+      ])
+    )
+    expect(parsed).toMatchObject({
+      origin: 'techlead',
+      parentId: 't0',
+      heldFrom: 'in-progress',
+      lastStep: { sessionId: 'dev-1', label: 'Brief', prompt: ' do it ', at: 5 },
+      report: { summary: 'shipped', at: 6, read: true }
+    })
+    expect(parsed.repoId).toHaveLength(TASK_ID_MAX)
+
+    const [broken] = parseTasks(
+      file([
+        {
+          ...task(),
+          origin: 'ceo',
+          repoId: 42,
+          heldFrom: 'pending-question',
+          lastStep: { sessionId: 'dev-1' },
+          report: { summary: '   ', at: 6, read: true }
+        }
+      ])
+    )
+    expect(broken).toEqual(task())
+  })
+
   it('caps an oversized file at TASKS_MAX, dropping the oldest finished tasks and never an active one', () => {
     const tasks = [
       task({ id: 't0' }),
@@ -141,7 +188,8 @@ describe('addTask', () => {
       status: 'planning',
       notes: [],
       createdAt: 99,
-      updatedAt: 99
+      updatedAt: 99,
+      origin: 'techlead'
     })
     expect(list).toEqual([existing[0], added])
     expect(existing).toHaveLength(1)
@@ -182,6 +230,25 @@ describe('addTask', () => {
     const list = Array.from({ length: TASKS_MAX }, (_, index) => task({ id: `t${index}` }))
     expect(() => addTask(list, { title: 'one too many', description: '' }, 'new', 5)).toThrow('full')
     expect(list).toHaveLength(TASKS_MAX)
+  })
+
+  it('defaults the origin to techlead, and copies a parent and repo when given', () => {
+    const { task: sub } = addTask(
+      [],
+      { title: 'sub', description: '', origin: 'techlead', parentId: ' t0 ', repoId: ' repo-1 ' },
+      't1',
+      0
+    )
+    expect(sub).toMatchObject({ origin: 'techlead', parentId: 't0', repoId: 'repo-1' })
+
+    const { task: mine } = addTask([], { title: 'mine', description: '', origin: 'user' }, 't2', 0)
+    expect(mine.origin).toBe('user')
+    expect(mine.parentId).toBeUndefined()
+    expect(mine.repoId).toBeUndefined()
+
+    const { task: blank } = addTask([], { title: 'blank', description: '', parentId: '   ', repoId: '' }, 't3', 0)
+    expect(blank.parentId).toBeUndefined()
+    expect(blank.repoId).toBeUndefined()
   })
 })
 
@@ -244,6 +311,70 @@ describe('patchTask', () => {
 
     const { task: stillDone } = patchTask(list, 't1', { status: 'done', note: ' shipped ' }, 3)
     expect(stillDone).toMatchObject({ status: 'done', notes: ['shipped'], updatedAt: 3 })
+  })
+
+  it('remembers the status a task was held from when it goes on hold', () => {
+    const { task: held } = patchTask([task({ status: 'in-progress' })], 't1', { status: 'pending-question' }, 2)
+    expect(held).toMatchObject({ status: 'pending-question', heldFrom: 'in-progress', updatedAt: 2 })
+
+    const { task: explicit } = patchTask(
+      [task({ status: 'in-progress' })],
+      't1',
+      { status: 'pending-question', heldFrom: 'assigned' },
+      2
+    )
+    expect(explicit.heldFrom).toBe('assigned')
+
+    const { task: kept } = patchTask(
+      [task({ status: 'pending-question', heldFrom: 'review' })],
+      't1',
+      { status: 'pending-question' },
+      3
+    )
+    expect(kept.heldFrom).toBe('review')
+
+    const { task: restored } = patchTask(
+      [task({ status: 'pending-question', heldFrom: 'review' })],
+      't1',
+      { status: 'review', heldFrom: null },
+      3
+    )
+    expect(restored.status).toBe('review')
+    expect(restored.heldFrom).toBeUndefined()
+  })
+
+  it('rejects an invalid hold status', () => {
+    expect(() => patchTask([task()], 't1', { heldFrom: 'pending-question' }, 2)).toThrow('hold')
+    expect(() => patchTask([task()], 't1', { heldFrom: 'blocked' as unknown as OfficeTaskStatus }, 2)).toThrow('hold')
+  })
+
+  it('records a last step and a report, and replaces or clears the repo', () => {
+    const step = { sessionId: ' dev-1 ', label: ' Brief ', prompt: ' do it ', at: 5 }
+    const { task: withStep } = patchTask([task({ origin: 'techlead', parentId: 't0' })], 't1', { lastStep: step }, 6)
+    expect(withStep.lastStep).toEqual({ sessionId: 'dev-1', label: 'Brief', prompt: ' do it ', at: 5 })
+    expect(withStep).toMatchObject({ origin: 'techlead', parentId: 't0' })
+    expect(withStep.repoId).toBeUndefined()
+
+    const { task: withReport } = patchTask(
+      [withStep],
+      't1',
+      { report: { summary: ' done ', at: 7, read: false }, repoId: ' repo-1 ' },
+      8
+    )
+    expect(withReport.report).toEqual({ summary: 'done', at: 7, read: false })
+    expect(withReport.repoId).toBe('repo-1')
+    expect(withReport.lastStep).toEqual(withStep.lastStep)
+
+    expect(patchTask([withReport], 't1', { repoId: '   ' }, 9).task.repoId).toBeUndefined()
+  })
+
+  it('throws for a broken step or report and keeps the task unchanged', () => {
+    const list = [task()]
+    expect(() =>
+      patchTask(list, 't1', { lastStep: { sessionId: ' ', label: 'x', prompt: 'y', at: 1 } }, 2)
+    ).toThrow('step')
+    expect(() => patchTask(list, 't1', { report: { summary: '   ', at: 1, read: false } }, 2)).toThrow('report')
+    expect(list).toEqual([task()])
   })
 })
 

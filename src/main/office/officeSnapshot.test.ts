@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { OfficeAdvisorRole, OfficeQuestion } from '../../shared/officeTypes'
+import { defaultOfficeSettingsFile } from '../../shared/officeWorkflow'
 import type { RuntimeState, Session } from '../../shared/types'
 import type { OfficeTask } from './officeContract'
 import { buildOfficeSnapshot, officeStateText, type OfficeSnapshotInput } from './officeSnapshot'
@@ -29,6 +30,7 @@ function task(partial: Partial<OfficeTask> & Pick<OfficeTask, 'id' | 'updatedAt'
     status: 'assigned',
     notes: [],
     createdAt: NOW,
+    origin: 'user',
     ...partial
   }
 }
@@ -44,16 +46,21 @@ const TITLES: Readonly<Record<OfficeAdvisorRole, string>> = {
   dba: 'Database Administrator'
 }
 
+/** The workflow's advisers in view order: Tech Lead first, then the built-ins. */
+const ADVISOR_ROLES: readonly OfficeAdvisorRole[] = ['techlead', 'ba', 'sa', 'dba']
+
 function input(overrides: Partial<OfficeSnapshotInput> = {}): OfficeSnapshotInput {
   return {
     sessions: [],
     runtimeOf: () => undefined,
     tasks: [],
     questions: [],
-    settings: { hubRoot: '', questionHubPath: '', model: '' },
+    settings: defaultOfficeSettingsFile(),
     resolvedHubRoot: 'C:\\hubs',
     resolvedQuestionHubPath: 'C:\\questions.json',
-    templateTitle: (role) => TITLES[role],
+    templateTitle: (role) => TITLES[role] ?? role,
+    advisorRoles: ADVISOR_ROLES,
+    developerConfigs: new Map(),
     ...overrides
   }
 }
@@ -91,6 +98,27 @@ describe('buildOfficeSnapshot', () => {
     expect(snapshot.advisors[2]).toEqual({ role: 'sa', title: 'Solution Architect' })
   })
 
+  it('lists the custom advisers the workflow has, and hides a role that is switched off', () => {
+    const snapshot = buildOfficeSnapshot(
+      input({
+        advisorRoles: ['techlead', 'custom-ux', 'dba'],
+        sessions: [
+          session({ id: 'ux-1', name: 'UX', officeRole: 'custom-ux' }),
+          // Switched off after it was started: its session exists but the screen must not show it as an adviser.
+          session({ id: 'sa-1', name: 'SA', officeRole: 'sa' })
+        ],
+        templateTitle: (role) => TITLES[role] ?? 'UX Reviewer'
+      })
+    )
+    expect(snapshot.advisors.map((advisor) => advisor.role)).toEqual(['techlead', 'custom-ux', 'dba'])
+    expect(snapshot.advisors[1]).toEqual({
+      role: 'custom-ux',
+      title: 'UX Reviewer',
+      session: { sessionId: 'ux-1', name: 'UX', state: 'stopped' }
+    })
+    expect(snapshot.advisors.some((advisor) => advisor.role === 'sa')).toBe(false)
+  })
+
   it('prefers an open adviser session over a closed duplicate', () => {
     const snapshot = buildOfficeSnapshot(
       input({
@@ -125,6 +153,29 @@ describe('buildOfficeSnapshot', () => {
     expect(snapshot.developers).toEqual([{ sessionId: 'dev', name: 'Ada', state: 'working', taskId: 'active' }])
   })
 
+  it('shows a developer its own config and worktree when it has them', () => {
+    const config = { model: 'opus', extraInstructions: 'Use tabs.' }
+    const snapshot = buildOfficeSnapshot(
+      input({
+        sessions: [
+          session({ id: 'dev-1', name: 'Ada', officeRole: 'developer', worktreeId: 'wt-9' }),
+          session({ id: 'dev-2', name: 'Grace', officeRole: 'developer' })
+        ],
+        developerConfigs: new Map([['dev-1', config]])
+      })
+    )
+    expect(snapshot.developers[0]).toEqual({
+      sessionId: 'dev-1',
+      name: 'Ada',
+      state: 'stopped',
+      config,
+      worktreeId: 'wt-9'
+    })
+    expect(snapshot.developers[1]).toEqual({ sessionId: 'dev-2', name: 'Grace', state: 'stopped' })
+    expect('config' in snapshot.developers[1]).toBe(false)
+    expect('worktreeId' in snapshot.developers[1]).toBe(false)
+  })
+
   it('sorts tasks newest updated first and drops store fields the view does not need', () => {
     const snapshot = buildOfficeSnapshot(
       input({
@@ -143,7 +194,8 @@ describe('buildOfficeSnapshot', () => {
       status: 'review',
       developerSession: 'dev',
       notes: ['n'],
-      updatedAt: 30
+      updatedAt: 30,
+      origin: 'user'
     })
     expect('createdAt' in snapshot.tasks[0]).toBe(false)
   })
@@ -163,10 +215,21 @@ describe('buildOfficeSnapshot', () => {
   })
 
   it('passes the settings and resolved paths through', () => {
-    const settings = { hubRoot: 'C:\\custom', questionHubPath: 'C:\\q.json', model: 'x' }
+    const settings = { ...defaultOfficeSettingsFile(), hubRoot: 'C:\\custom', questionHubPath: 'C:\\q.json', model: 'x' }
     const snapshot = buildOfficeSnapshot(input({ settings }))
     expect(snapshot.settings).toBe(settings)
     expect(snapshot.resolvedHubRoot).toBe('C:\\hubs')
     expect(snapshot.resolvedQuestionHubPath).toBe('C:\\questions.json')
+  })
+
+  it('passes the office and available repos through, empty when none are given', () => {
+    const repo = { id: 'repo-7', name: 'SessionDeck', path: 'C:\\code\\session-deck' }
+    const withRepos = buildOfficeSnapshot(input({ repos: [repo], availableRepos: [repo] }))
+    expect(withRepos.repos).toEqual([repo])
+    expect(withRepos.availableRepos).toEqual([repo])
+
+    const withoutRepos = buildOfficeSnapshot(input())
+    expect(withoutRepos.repos).toEqual([])
+    expect(withoutRepos.availableRepos).toEqual([])
   })
 })

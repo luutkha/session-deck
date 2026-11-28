@@ -2,7 +2,9 @@
 // the wiring passes the live store, runtime lookups and template titles in, so the shapes can be tested without Electron.
 import type {
   OfficeAdvisorRole,
+  OfficeDeveloperConfig,
   OfficeQuestion,
+  OfficeRepoView,
   OfficeSessionView,
   OfficeSettingsFile,
   OfficeSnapshot,
@@ -10,9 +12,6 @@ import type {
 } from '../../shared/officeTypes'
 import type { RuntimeState, Session } from '../../shared/types'
 import type { OfficeTask, OfficeTaskStatus } from './officeContract'
-
-/** The Office screen lists the Tech Lead first (developers report there), then the other advisers. */
-const ADVISOR_VIEW_ORDER: readonly OfficeAdvisorRole[] = ['techlead', 'ba', 'sa', 'dba']
 
 /** A task this status no longer needs a developer (nothing to show next to its session). */
 const INACTIVE_TASK_STATUSES: readonly OfficeTaskStatus[] = ['done', 'cancelled']
@@ -26,6 +25,16 @@ export interface OfficeSnapshotInput {
   readonly resolvedHubRoot: string
   readonly resolvedQuestionHubPath: string
   readonly templateTitle: (role: OfficeAdvisorRole) => string
+  /**
+   * D102: the advisers the workflow has now, in view order. Only these are listed, so a session of a role the user
+   * switched off disappears from the screen instead of looking active.
+   */
+  readonly advisorRoles: readonly OfficeAdvisorRole[]
+  /** D102: the per-developer overrides, by session id (absent = the Developer settings). */
+  readonly developerConfigs: ReadonlyMap<string, OfficeDeveloperConfig>
+  /** D102 */
+  readonly repos?: readonly OfficeRepoView[]
+  readonly availableRepos?: readonly OfficeRepoView[]
 }
 
 /**
@@ -71,7 +80,14 @@ function taskView(task: OfficeTask): OfficeTaskView {
     status: task.status,
     ...(task.developerSession !== undefined ? { developerSession: task.developerSession } : {}),
     notes: task.notes,
-    updatedAt: task.updatedAt
+    updatedAt: task.updatedAt,
+    origin: task.origin,
+    ...(task.parentId !== undefined ? { parentId: task.parentId } : {}),
+    ...(task.repoId !== undefined ? { repoId: task.repoId } : {}),
+    ...(task.lastStep !== undefined
+      ? { lastStep: { label: task.lastStep.label, sessionId: task.lastStep.sessionId, at: task.lastStep.at } }
+      : {}),
+    ...(task.report !== undefined ? { report: task.report } : {})
   }
 }
 
@@ -84,7 +100,7 @@ export function buildOfficeSnapshot(input: OfficeSnapshotInput): OfficeSnapshot 
   const developers = input.sessions.filter((session) => session.officeRole === 'developer')
 
   return {
-    advisors: ADVISOR_VIEW_ORDER.map((role) => {
+    advisors: input.advisorRoles.map((role) => {
       const session = advisorSession(input.sessions, role)
       return {
         role,
@@ -100,9 +116,15 @@ export function buildOfficeSnapshot(input: OfficeSnapshotInput): OfficeSnapshot 
           : {})
       }
     }),
-    developers: developers.map((session) =>
-      sessionView(session, input.runtimeOf(session.id), activeTaskIdFor(input.tasks, session.id))
-    ),
+    developers: developers.map((session) => {
+      const config = input.developerConfigs.get(session.id)
+      return {
+        ...sessionView(session, input.runtimeOf(session.id), activeTaskIdFor(input.tasks, session.id)),
+        // D102: the card shows the overrides and the worktree its own branch lives in, when there are any.
+        ...(config !== undefined ? { config } : {}),
+        ...(session.worktreeId !== undefined ? { worktreeId: session.worktreeId } : {})
+      }
+    }),
     tasks: [...input.tasks]
       .sort((a, b) => b.updatedAt - a.updatedAt)
       .map(taskView),
@@ -111,6 +133,8 @@ export function buildOfficeSnapshot(input: OfficeSnapshotInput): OfficeSnapshot 
     ),
     settings: input.settings,
     resolvedHubRoot: input.resolvedHubRoot,
-    resolvedQuestionHubPath: input.resolvedQuestionHubPath
+    resolvedQuestionHubPath: input.resolvedQuestionHubPath,
+    repos: input.repos ?? [],
+    availableRepos: input.availableRepos ?? []
   }
 }

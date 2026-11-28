@@ -8,12 +8,18 @@ import type {
 } from '../../shared/officeTypes'
 import {
   TASK_COLUMNS,
+  childTasks,
   formatAgo,
   groupTasks,
   openQuestionCount,
+  reportsList,
   splitQuestions,
   stateTone,
   taskCounts,
+  taskMenuState,
+  taskOwnerSession,
+  topLevelTasks,
+  unreadReports,
   validateDeveloperName,
   validateSettingsForm,
   validateTaskForm
@@ -29,6 +35,7 @@ function makeTask(overrides: Partial<OfficeTaskView> = {}): OfficeTaskView {
     title: `Task ${id}`,
     description: '',
     status: 'planning',
+    origin: 'user',
     notes: [],
     updatedAt: 0,
     ...overrides
@@ -49,7 +56,26 @@ function makeQuestion(overrides: Partial<OfficeQuestion> = {}): OfficeQuestion {
 }
 
 function makeSettings(overrides: Partial<OfficeSettingsFile> = {}): OfficeSettingsFile {
-  return { hubRoot: '', questionHubPath: '', model: '', ...overrides }
+  return {
+    hubRoot: '',
+    questionHubPath: '',
+    model: '',
+    developer: { model: '', extraInstructions: '' },
+    templates: {},
+    customRoles: [],
+    workflow: { intake: ['ba', 'sa', 'dba'], disabledRoles: [], routing: [], reviewer: '' },
+    repoIds: [],
+    reportSound: true,
+    ...overrides
+  }
+}
+
+function withReport(
+  task: OfficeTaskView,
+  at: number,
+  read: boolean
+): OfficeTaskView {
+  return { ...task, report: { summary: `Report for ${task.id}`, at, read } }
 }
 
 describe('TASK_COLUMNS', () => {
@@ -336,5 +362,111 @@ describe('formatAgo', () => {
   it('uses days from 24 hours on', () => {
     expect(formatAgo(now, now - 24 * 60 * 60_000)).toBe('1 d ago')
     expect(formatAgo(now, now - 3 * 24 * 60 * 60_000)).toBe('3 d ago')
+  })
+})
+
+describe('taskMenuState', () => {
+  it('offers retry, nudge and cancel while a step can still run', () => {
+    const state = taskMenuState(
+      makeTask({ status: 'in-progress', lastStep: { label: 'Assignment to Ada', sessionId: 's-1', at: 1 } })
+    )
+    expect(state).toEqual({ canRetry: true, canNudge: true, canCancel: true, hasReport: false })
+  })
+
+  it('cannot retry without a last step', () => {
+    expect(taskMenuState(makeTask({ status: 'assigned' })).canRetry).toBe(false)
+  })
+
+  it('disables retry and nudge while a question holds the task', () => {
+    const state = taskMenuState(
+      makeTask({ status: 'pending-question', lastStep: { label: 'Step', sessionId: 's-1', at: 1 } })
+    )
+    expect(state).toEqual({ canRetry: false, canNudge: false, canCancel: true, hasReport: false })
+  })
+
+  it('disables every action on done and cancelled tasks', () => {
+    for (const status of ['done', 'cancelled'] as const) {
+      const state = taskMenuState(
+        makeTask({ status, lastStep: { label: 'Step', sessionId: 's-1', at: 1 }, report: { summary: '', at: 1, read: true } })
+      )
+      expect(state).toEqual({ canRetry: false, canNudge: false, canCancel: false, hasReport: true })
+    }
+  })
+
+  it('reports a report without a last step', () => {
+    const state = taskMenuState(makeTask({ status: 'review', report: { summary: '', at: 1, read: false } }))
+    expect(state.hasReport).toBe(true)
+    expect(state.canRetry).toBe(false)
+    expect(state.canCancel).toBe(true)
+  })
+})
+
+describe('taskOwnerSession', () => {
+  it('uses the developer while one owns the task', () => {
+    expect(taskOwnerSession(makeTask({ status: 'assigned', developerSession: 'dev-1' }), 'lead')).toBe('dev-1')
+    expect(taskOwnerSession(makeTask({ status: 'in-progress', developerSession: 'dev-1' }), 'lead')).toBe('dev-1')
+    expect(taskOwnerSession(makeTask({ status: 'review', developerSession: 'dev-1' }), 'lead')).toBe('dev-1')
+  })
+
+  it('uses the Tech Lead before assignment, on hold and after the work', () => {
+    for (const status of ['planning', 'pending-question', 'done', 'cancelled'] as const) {
+      expect(taskOwnerSession(makeTask({ status, developerSession: 'dev-1' }), 'lead')).toBe('lead')
+    }
+  })
+
+  it('is undefined when there is no Tech Lead session', () => {
+    expect(taskOwnerSession(makeTask({ status: 'planning' }), undefined)).toBeUndefined()
+  })
+})
+
+describe('reportsList and unreadReports', () => {
+  it('lists every report newest first and ignores tasks without one', () => {
+    const tasks = [
+      withReport(makeTask({ id: 'old' }), 10, true),
+      makeTask({ id: 'none' }),
+      withReport(makeTask({ id: 'new' }), 30, false),
+      withReport(makeTask({ id: 'mid' }), 20, true)
+    ]
+    expect(reportsList(tasks).map((task) => task.id)).toEqual(['new', 'mid', 'old'])
+  })
+
+  it('lists only unread reports of user tasks, newest first', () => {
+    const tasks = [
+      withReport(makeTask({ id: 'read', origin: 'user' }), 40, true),
+      withReport(makeTask({ id: 'unread-old', origin: 'user' }), 10, false),
+      withReport(makeTask({ id: 'sub', origin: 'techlead' }), 50, false),
+      withReport(makeTask({ id: 'unread-new', origin: 'user' }), 30, false)
+    ]
+    expect(unreadReports(tasks).map((task) => task.id)).toEqual(['unread-new', 'unread-old'])
+  })
+
+  it('breaks equal report times by id', () => {
+    const tasks = [
+      withReport(makeTask({ id: 'b' }), 10, false),
+      withReport(makeTask({ id: 'a' }), 10, false)
+    ]
+    expect(reportsList(tasks).map((task) => task.id)).toEqual(['a', 'b'])
+  })
+
+  it('never mutates the input array', () => {
+    const first = withReport(makeTask({ id: 'first' }), 1, false)
+    const second = withReport(makeTask({ id: 'second' }), 2, false)
+    const tasks = [first, second]
+    reportsList(tasks)
+    expect(tasks).toEqual([first, second])
+  })
+})
+
+describe('childTasks and topLevelTasks', () => {
+  it('splits sub-tasks from the tasks the person submitted', () => {
+    const tasks = [
+      makeTask({ id: 'parent', origin: 'user' }),
+      makeTask({ id: 'sub-1', origin: 'techlead', parentId: 'parent' }),
+      makeTask({ id: 'sub-2', origin: 'techlead', parentId: 'parent' }),
+      makeTask({ id: 'other', origin: 'user' })
+    ]
+    expect(childTasks(tasks, 'parent').map((task) => task.id)).toEqual(['sub-1', 'sub-2'])
+    expect(childTasks(tasks, 'missing')).toEqual([])
+    expect(topLevelTasks(tasks).map((task) => task.id)).toEqual(['parent', 'other'])
   })
 })

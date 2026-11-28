@@ -1,8 +1,29 @@
-// Office mode (D101): the user-editable Office settings file (<userData>/office/config.json). Pure: parsing is forgiving
-// (one bad field falls back to the default, never throws) because a hand-edited file must not stop the app from opening,
-// while validateOfficeSettings is strict because it guards an IPC write.
+// Office mode (D101, D102): the user-editable Office settings file (<userData>/office/config.json). Pure: parsing is
+// forgiving (one bad field falls back to the default, never throws) because a hand-edited file must not stop the app
+// from opening, while validateOfficeSettings is strict because it guards an IPC write.
 import { isRecord } from '../../shared/guards'
-import type { OfficeSettingsFile } from '../../shared/officeTypes'
+import type {
+  BuiltinOfficeRole,
+  OfficeAdvisorRole,
+  OfficeCustomRole,
+  OfficeDeveloperConfig,
+  OfficeRole,
+  OfficeRoutingRule,
+  OfficeSettingsFile,
+  OfficeTemplateOverride,
+  OfficeWorkflow,
+  OptionalAdvisorRole
+} from '../../shared/officeTypes'
+import {
+  CUSTOM_ROLES_MAX,
+  OFFICE_ROLES,
+  OPTIONAL_ADVISOR_ROLES,
+  isAdvisorRole,
+  isCustomRole,
+  isOfficeRole
+} from '../../shared/officeTypes'
+import { hubFolderName } from '../../shared/officeTemplates'
+import { DEFAULT_DEVELOPER_CONFIG, DEFAULT_WORKFLOW, defaultOfficeSettingsFile } from '../../shared/officeWorkflow'
 
 /** A path longer than this is a paste accident, not a folder the user chose. */
 const MAX_PATH_CHARS = 500
@@ -10,12 +31,31 @@ const MAX_PATH_CHARS = 500
 const MAX_MODEL_CHARS = 80
 /** The characters a Claude model id uses (e.g. "claude-sonnet-4-5", "anthropic/claude-3[1m]"). */
 const MODEL_RE = /^[A-Za-z0-9._:[\]-]+$/
+export const TEMPLATE_TITLE_MAX = 60
+export const TEMPLATE_SUMMARY_MAX = 200
+export const TEMPLATE_PROMPT_MAX = 12000
+export const DEV_INSTRUCTIONS_MAX = 4000
+const ROUTING_RULES_MAX = 30
+const KEYWORDS_MAX = 40
+const KEYWORD_MAX = 40
+const REPOS_MAX = 50
+const ID_MAX = 100
 
-/** The three fields of the file, in one place so the parser, the validator and the error text cannot drift. */
-const SETTINGS_KEYS = ['hubRoot', 'questionHubPath', 'model'] as const
+/** The fields of the file, in one place so the parser, the validator and the error text cannot drift. */
+const SETTINGS_KEYS = [
+  'hubRoot',
+  'questionHubPath',
+  'model',
+  'developer',
+  'templates',
+  'customRoles',
+  'workflow',
+  'repoIds',
+  'reportSound'
+] as const
 
 export function defaultOfficeSettings(): OfficeSettingsFile {
-  return { hubRoot: '', questionHubPath: '', model: '' }
+  return defaultOfficeSettingsFile()
 }
 
 /** A path field: trimmed, capped and free of NUL; anything else is the default (''). */
@@ -35,23 +75,152 @@ function parseModel(value: unknown): string {
   return trimmed
 }
 
+function parseText(value: unknown, max: number): string {
+  return typeof value === 'string' ? value.trim().slice(0, max) : ''
+}
+
+function parseRoles(value: unknown): readonly OfficeRole[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  return [...new Set(value.filter(isOfficeRole))]
+}
+
+export function parseDeveloperConfig(value: unknown): OfficeDeveloperConfig {
+  if (!isRecord(value)) return DEFAULT_DEVELOPER_CONFIG
+  return { model: parseModel(value.model), extraInstructions: parseText(value.extraInstructions, DEV_INSTRUCTIONS_MAX) }
+}
+
+function parseOverride(value: unknown): OfficeTemplateOverride | undefined {
+  if (!isRecord(value)) return undefined
+  const out: { -readonly [K in keyof OfficeTemplateOverride]: OfficeTemplateOverride[K] } = {}
+  const title = parseText(value.title, TEMPLATE_TITLE_MAX)
+  const summary = parseText(value.summary, TEMPLATE_SUMMARY_MAX)
+  const systemPrompt = parseText(value.systemPrompt, TEMPLATE_PROMPT_MAX)
+  const hubFolder = parseText(value.hubFolder, TEMPLATE_TITLE_MAX)
+  const mayAsk = parseRoles(value.mayAsk)
+  if (title.length > 0) out.title = title
+  if (summary.length > 0) out.summary = summary
+  if (systemPrompt.length > 0) out.systemPrompt = systemPrompt
+  if (hubFolder.length > 0) out.hubFolder = hubFolderName(hubFolder)
+  if (mayAsk !== undefined) out.mayAsk = mayAsk
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
+function parseTemplates(value: unknown): Readonly<Partial<Record<BuiltinOfficeRole, OfficeTemplateOverride>>> {
+  if (!isRecord(value)) return {}
+  const out: Partial<Record<BuiltinOfficeRole, OfficeTemplateOverride>> = {}
+  for (const role of OFFICE_ROLES) {
+    const override = parseOverride(value[role])
+    if (override !== undefined) out[role] = override
+  }
+  return out
+}
+
+function parseCustomRole(value: unknown): OfficeCustomRole | null {
+  if (!isRecord(value) || !isCustomRole(value.id)) return null
+  const title = parseText(value.title, TEMPLATE_TITLE_MAX)
+  if (title.length === 0) return null
+  return {
+    id: value.id,
+    title,
+    summary: parseText(value.summary, TEMPLATE_SUMMARY_MAX),
+    systemPrompt: parseText(value.systemPrompt, TEMPLATE_PROMPT_MAX),
+    hubFolder: hubFolderName(parseText(value.hubFolder, TEMPLATE_TITLE_MAX) || value.id),
+    mayAsk: parseRoles(value.mayAsk) ?? ['techlead']
+  }
+}
+
+function parseCustomRoles(value: unknown): readonly OfficeCustomRole[] {
+  if (!Array.isArray(value)) return []
+  const seen = new Set<string>()
+  const out: OfficeCustomRole[] = []
+  for (const raw of value) {
+    const role = parseCustomRole(raw)
+    if (role === null || seen.has(role.id)) continue
+    seen.add(role.id)
+    out.push(role)
+    if (out.length >= CUSTOM_ROLES_MAX) break
+  }
+  return out
+}
+
+function parseRoutingRule(value: unknown): OfficeRoutingRule | null {
+  if (!isRecord(value) || !isAdvisorRole(value.role) || !Array.isArray(value.keywords)) return null
+  const keywords = [
+    ...new Set(
+      value.keywords
+        .filter((keyword): keyword is string => typeof keyword === 'string')
+        .map((keyword) => keyword.trim().toLowerCase().slice(0, KEYWORD_MAX))
+        .filter((keyword) => keyword.length > 0)
+    )
+  ].slice(0, KEYWORDS_MAX)
+  return keywords.length > 0 ? { role: value.role, keywords } : null
+}
+
+export function parseWorkflow(value: unknown): OfficeWorkflow {
+  if (!isRecord(value)) return DEFAULT_WORKFLOW
+  const intake = Array.isArray(value.intake)
+    ? [...new Set(value.intake.filter((role): role is OfficeAdvisorRole => isAdvisorRole(role) && role !== 'techlead'))]
+    : DEFAULT_WORKFLOW.intake
+  const disabledRoles = Array.isArray(value.disabledRoles)
+    ? [
+        ...new Set(
+          value.disabledRoles.filter((role): role is OptionalAdvisorRole =>
+            (OPTIONAL_ADVISOR_ROLES as readonly unknown[]).includes(role)
+          )
+        )
+      ]
+    : DEFAULT_WORKFLOW.disabledRoles
+  const routing = Array.isArray(value.routing)
+    ? value.routing
+        .map(parseRoutingRule)
+        .filter((rule): rule is OfficeRoutingRule => rule !== null)
+        .slice(0, ROUTING_RULES_MAX)
+    : DEFAULT_WORKFLOW.routing
+  const reviewer = isAdvisorRole(value.reviewer) ? value.reviewer : ''
+  return { intake, disabledRoles, routing, reviewer }
+}
+
+function parseRepoIds(value: unknown): readonly string[] {
+  if (!Array.isArray(value)) return []
+  return [
+    ...new Set(
+      value
+        .filter((id): id is string => typeof id === 'string')
+        .map((id) => id.trim())
+        .filter((id) => id.length > 0 && id.length <= ID_MAX)
+    )
+  ].slice(0, REPOS_MAX)
+}
+
 /** The parsed config.json. Never throws: a garbled file means "all defaults", not a broken Office. */
 export function parseOfficeSettings(raw: unknown): OfficeSettingsFile {
   if (!isRecord(raw)) return defaultOfficeSettings()
+  const customRoles = parseCustomRoles(raw.customRoles)
+  const known = new Set<string>(customRoles.map((role) => role.id))
+  const workflow = parseWorkflow(raw.workflow)
+  // A rule, intake entry or reviewer naming a custom role that no longer exists is dropped.
+  const exists = (role: OfficeAdvisorRole): boolean => !isCustomRole(role) || known.has(role)
   return {
     hubRoot: parsePath(raw.hubRoot),
     questionHubPath: parsePath(raw.questionHubPath),
-    model: parseModel(raw.model)
+    model: parseModel(raw.model),
+    developer: parseDeveloperConfig(raw.developer),
+    templates: parseTemplates(raw.templates),
+    customRoles,
+    workflow: {
+      intake: workflow.intake.filter(exists),
+      disabledRoles: workflow.disabledRoles,
+      routing: workflow.routing.filter((rule) => exists(rule.role)),
+      reviewer: workflow.reviewer !== '' && exists(workflow.reviewer) ? workflow.reviewer : ''
+    },
+    repoIds: parseRepoIds(raw.repoIds),
+    reportSound: typeof raw.reportSound === 'boolean' ? raw.reportSound : true
   }
 }
 
 /** The file text: versioned, 2-space JSON, trailing newline (the shape the other Office files use). */
 export function serializeOfficeSettings(settings: OfficeSettingsFile): string {
-  return `${JSON.stringify(
-    { version: 1, hubRoot: settings.hubRoot, questionHubPath: settings.questionHubPath, model: settings.model },
-    null,
-    2
-  )}\n`
+  return `${JSON.stringify({ version: 2, ...settings }, null, 2)}\n`
 }
 
 /** The field's rule as a plain sentence, used only in thrown messages. */
@@ -72,7 +241,8 @@ function modelProblem(value: unknown): string | null {
 
 /**
  * The IPC guard for Settings: unlike parse, a wrong value is refused with a plain message so the renderer shows why
- * nothing was saved. Exactly the three keys keeps a typo or an old shape from silently losing a field.
+ * nothing was saved. Exactly the known keys keeps a typo or an old shape from silently losing a field. The nested
+ * values are normalised by the parser (a dropped entry is clamped, not refused).
  */
 export function validateOfficeSettings(raw: unknown): OfficeSettingsFile {
   if (!isRecord(raw)) throw new Error('Office settings must be an object.')
@@ -81,17 +251,30 @@ export function validateOfficeSettings(raw: unknown): OfficeSettingsFile {
   const extra = keys.filter((key) => !(SETTINGS_KEYS as readonly string[]).includes(key))
   if (missing.length > 0) throw new Error(`Office settings are missing: ${missing.join(', ')}.`)
   if (extra.length > 0) throw new Error(`Office settings have unknown keys: ${extra.join(', ')}.`)
-  if (keys.length !== SETTINGS_KEYS.length) throw new Error('Office settings must have exactly hubRoot, questionHubPath and model.')
 
-  const hubRoot = parsePath(raw.hubRoot)
-  const questionHubPath = parsePath(raw.questionHubPath)
-  const model = parseModel(raw.model)
   const hubProblem = pathProblem(raw.hubRoot)
   if (hubProblem !== null) throw new Error(`Invalid hub root: it ${hubProblem}.`)
   const questionProblem = pathProblem(raw.questionHubPath)
   if (questionProblem !== null) throw new Error(`Invalid question hub path: it ${questionProblem}.`)
   const modelFieldProblem = modelProblem(raw.model)
   if (modelFieldProblem !== null) throw new Error(`Invalid Office model: it ${modelFieldProblem}.`)
+  if (!isRecord(raw.developer)) throw new Error('Developer settings must be an object.')
+  const devModelProblem = modelProblem(raw.developer.model)
+  if (devModelProblem !== null) throw new Error(`Invalid developer model: it ${devModelProblem}.`)
+  if (typeof raw.developer.extraInstructions !== 'string' || raw.developer.extraInstructions.length > DEV_INSTRUCTIONS_MAX) {
+    throw new Error(`Developer instructions must be text of at most ${DEV_INSTRUCTIONS_MAX} characters.`)
+  }
+  if (!isRecord(raw.templates)) throw new Error('Templates must be an object.')
+  if (!Array.isArray(raw.customRoles)) throw new Error('Custom roles must be a list.')
+  if (raw.customRoles.length > CUSTOM_ROLES_MAX) throw new Error(`At most ${CUSTOM_ROLES_MAX} custom roles.`)
+  for (const role of raw.customRoles) {
+    if (parseCustomRole(role) === null) {
+      throw new Error('Every custom role needs an id like "custom-qa" and a title.')
+    }
+  }
+  if (!isRecord(raw.workflow)) throw new Error('The workflow must be an object.')
+  if (!Array.isArray(raw.repoIds)) throw new Error('Repos must be a list of repo ids.')
+  if (typeof raw.reportSound !== 'boolean') throw new Error('reportSound must be true or false.')
 
-  return { hubRoot, questionHubPath, model }
+  return parseOfficeSettings(raw)
 }

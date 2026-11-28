@@ -94,6 +94,103 @@ describe('createQuestionHub', () => {
     await expect(svc.answer(raised.id, 'again')).rejects.toThrow('already answered')
   })
 
+  it('raises a batch with one id per question and one shared batch id, in one write', async () => {
+    const { svc, files, changes } = hub()
+    const questions = await svc.raiseBatch({
+      task: ' Build API ',
+      askedBy: 'techlead',
+      context: ' asked sa ',
+      questions: [
+        {
+          text: 'Which database?',
+          kind: 'single',
+          options: [
+            { id: 'pg', label: 'Postgres' },
+            { id: 'lite', label: 'SQLite' }
+          ],
+          recommended: 'pg'
+        },
+        { text: 'Ship today?', kind: 'confirm' }
+      ]
+    })
+
+    // newId: one per question, then the batch id.
+    expect(questions.map((question) => question.id)).toEqual(['q1', 'q2'])
+    expect(questions.every((question) => question.batchId === 'q3')).toBe(true)
+    expect(questions.every((question) => question.task === 'Build API')).toBe(true)
+    expect(files.size).toBe(1)
+    expect(changes).toHaveLength(1)
+    expect(await svc.list()).toEqual(questions)
+  })
+
+  it('answers a whole batch in one write and clears the task pending state', async () => {
+    const { svc, changes, setClock } = hub()
+    const [first, second] = await svc.raiseBatch({
+      task: 'Build API',
+      askedBy: 'techlead',
+      questions: [
+        {
+          text: 'Which database?',
+          kind: 'single',
+          options: [
+            { id: 'pg', label: 'Postgres' },
+            { id: 'lite', label: 'SQLite' }
+          ]
+        },
+        { text: 'Ship today?', kind: 'confirm' }
+      ]
+    })
+    expect(await svc.isTaskPending('Build API')).toBe(true)
+
+    setClock(2000)
+    const answered = await svc.answerMany([
+      { questionId: first.id, selected: ['pg'], text: '' },
+      { questionId: second.id, selected: ['no'], text: '' }
+    ])
+
+    expect(answered.map((question) => question.answer)).toEqual(['Postgres', 'No'])
+    expect(answered.every((question) => question.answeredAt === 2000)).toBe(true)
+    expect(await svc.isTaskPending('Build API')).toBe(false)
+    expect(changes).toHaveLength(2)
+  })
+
+  it('rejects a broken batch without writing, then accepts the next one', async () => {
+    const { svc, files, changes } = hub()
+    await expect(
+      svc.raiseBatch({
+        task: 'task',
+        askedBy: 'techlead',
+        questions: [{ text: 'why?', kind: 'single', options: [{ id: 'a', label: 'A' }] }]
+      })
+    ).rejects.toThrow('Question 1 of the batch')
+    expect(files.size).toBe(0)
+    expect(changes).toEqual([])
+
+    await expect(
+      svc.raiseBatch({ task: 'task', askedBy: 'techlead', questions: [{ text: 'why?', kind: 'text' }] })
+    ).resolves.toHaveLength(1)
+  })
+
+  it('answers all or nothing: one bad answer rejects and nothing is written', async () => {
+    const { svc } = hub()
+    const [first, second] = await svc.raiseBatch({
+      task: 'task',
+      askedBy: 'techlead',
+      questions: [
+        { text: 'Which port?', kind: 'text' },
+        { text: 'Ship today?', kind: 'confirm' }
+      ]
+    })
+
+    await expect(
+      svc.answerMany([
+        { questionId: first.id, selected: [], text: '8080' },
+        { questionId: second.id, selected: ['maybe'], text: '' }
+      ])
+    ).rejects.toThrow('yes')
+    expect((await svc.list()).every((question) => question.status === 'open')).toBe(true)
+  })
+
   it('reads the current path on every call', async () => {
     const { svc, files, setPath } = hub()
     await svc.raise({ task: 'one', askedBy: 'developer', text: 'on A' })

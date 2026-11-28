@@ -14,6 +14,8 @@ Where the details live:
 
 ## 1. State
 
+- **Office v2 (D102, 2026-11-29):** structured question batches and a real hold, task right-click actions, completion reports, office repos + one worktree per developer, developer settings, template/workflow editor with custom adviser roles, Office sounds only for questions/reports (FEATURES OFC-3, OFC-6..11). `e2e-office` 49/49. Known gaps: no real Claude run of the whole flow yet (prompts may need tuning from the user's feedback); a worktree whose developer session fails to start is left in Code mode for the user to remove; a nudge on a task with no step yet becomes its last step.
+
 - **D67 many sessions, round 3**: renderer applies runtime events in 100 ms batches and memoizes tabs (40 sessions, 62 events/s: 95% -> 62% busy, 32 -> 124 fps); git runs at most 4 processes at once and fresh reads wait for a post-request run; bench has agent-event/profile modes. **D68:** Auto effects switch to Reduced while 10+ sessions are busy (back at 6): 15 events/s 57% -> 39% busy. Not pushed.
 - **D66 stuck terminal modes**: right-click > Reset Terminal Modes (leaves a stuck alternate screen / mouse reporting; erases nothing). Cause of the VM report (no scrollback or selection in new/reopened Claude sessions) is a hypothesis, not confirmed there. `e2e-resetmodes` 6/6. Not pushed.
 - **D65 many sessions, round 2**: store broadcasts coalesced (40 ms) + structural sharing in the renderer, and a cap of 12 live terminals (least recently shown hidden pane is disposed, rebuilt from the replay buffer). 40 sessions: DOM nodes 4,943 -> 2,860, Electron CPU 63-89% -> 50%; `e2e-livepanes` 7/7; 3,635 unit tests. Not pushed.
@@ -116,6 +118,7 @@ Feature domains (IDs in `FEATURES.md`):
 
 | Date | Round | Decisions | Key commits |
 |---|---|---|---|
+| 2026-11-29 | Office v2: structured questions (one card per task) and a real hold until every answer is in; right-click Retry / Nudge / Cancel on tasks; completion reports for the user's tasks (notice, sound, inbox, viewer); office repos with a new worktree per developer; developer model + instructions (global and per developer); template editor with custom adviser roles; workflow editor (advisers on/off, intake order, routing, reviewer); Office sessions silent, sounds only for questions/reports. Built by 7 OpenCode sessions in 2 waves on `deepseek-v4.1-flash`. `e2e-office` 49/49, unit 5,761. Not verified: a real Claude Tech Lead running the whole flow | D102 | this commit |
 | 2026-11-28 | Office mode for Claude Code: a team of Claude sessions (BA, SA, Tech Lead, DBA = one main session each; developers = many). Third UI mode, Office screen, task board, knowledge hubs, Question hub, per-role MCP tools, `e2e-office.cjs` 15/15 | D101 | this commit |
 | 2026-11-20 | Viewer enhancements (live reload, find, zoom, tables, more ways to open) + OpenCode version in Settings | D74 | this commit |
 | 2026-11-20 | File viewer in the side panel: click a terminal path, Preview tab (md, image, csv, xlsx, docx), resizable, detachable; OpenCode `--standalone` feature-detected | D72, D73 | this commit |

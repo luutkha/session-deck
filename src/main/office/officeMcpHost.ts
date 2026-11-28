@@ -6,7 +6,17 @@ import { isOfficeRole, type OfficeRole } from '../../shared/officeTypes'
 import { errorMessage } from '../../shared/guards'
 import type { McpTool } from '../jarvis/mcpProtocol'
 import { OFFICE_ROLE_HEADER, OFFICE_SESSION_HEADER, type OfficeCaller, type OfficeHost } from './officeContract'
-import { composeOfficePrompt, officeLaunchArgs, officeMcpConfigText, officePaths } from './officeLaunch'
+import { composeOfficePrompt, officeLaunchArgs, officeMcpConfigText, officePaths, type OfficeRoleBrief } from './officeLaunch'
+
+/** D102: how one session starts: its model, the user's extra prompt and the folders it may also read. */
+export interface OfficeLaunchOptions {
+  readonly model: string
+  readonly extraInstructions: string
+  readonly addDirs: readonly string[]
+}
+
+/** The neutral options a session gets when its own options could not be read: Claude's default model, nothing extra. */
+const EMPTY_LAUNCH_OPTIONS: OfficeLaunchOptions = { model: '', extraInstructions: '', addDirs: [] }
 
 export interface OfficeMcpHostDeps {
   readonly userDataDir: string
@@ -20,7 +30,10 @@ export interface OfficeMcpHostDeps {
   readonly toolsFor: (caller: OfficeCaller) => readonly McpTool[]
   /** The role template's system prompt, already rendered with the role's hub path. */
   readonly renderTemplatePrompt: (role: OfficeRole) => string
-  readonly model: () => string
+  /** D102: the template fields the guide needs (a custom role's title and summary). */
+  readonly templateFor: (role: OfficeRole) => OfficeRoleBrief
+  /** D102: the model, extra instructions and extra folders of one session (a developer has its own). */
+  readonly launchOptionsFor: (session: { readonly id: string; readonly role: OfficeRole }) => OfficeLaunchOptions
   readonly onError: (message: string) => void
 }
 
@@ -85,19 +98,30 @@ export function createOfficeMcpHost(deps: OfficeMcpHostDeps): OfficeHost {
 
     launchArgsFor(session: { readonly id: string; readonly role: OfficeRole }): readonly string[] {
       if (!started) return []
+      // D102: the session's own model and prompt extras. A broken per-developer setting must not lose the Office
+      // tools: report it and start the session with Claude's defaults instead.
+      let options = EMPTY_LAUNCH_OPTIONS
+      try {
+        options = deps.launchOptionsFor(session)
+      } catch (error) {
+        deps.onError(`Office launch options for session ${session.id}: ${errorMessage(error)}`)
+      }
       const prompt = paths.promptFor(session.id)
       const mcpConfig = paths.mcpConfigFor(session.id)
       try {
         deps.mkdirSync(promptsDir)
         deps.mkdirSync(mcpDir)
-        deps.writeFileSync(prompt, composeOfficePrompt(deps.renderTemplatePrompt(session.role), session.role))
+        deps.writeFileSync(
+          prompt,
+          composeOfficePrompt(deps.renderTemplatePrompt(session.role), session.role, deps.templateFor(session.role), options.extraInstructions)
+        )
         deps.writeFileSync(mcpConfig, officeMcpConfigText(port, token, { role: session.role, sessionId: session.id }))
       } catch (error) {
         // Without its files the session would start with a config that cannot work: start it without Office tools.
         deps.onError(`Office launch files for session ${session.id}: ${errorMessage(error)}`)
         return []
       }
-      return officeLaunchArgs({ mcpConfig, prompt }, deps.model())
+      return officeLaunchArgs({ mcpConfig, prompt }, options.model, options.addDirs)
     },
 
     async stop(): Promise<void> {

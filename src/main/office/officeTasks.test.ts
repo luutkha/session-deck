@@ -113,6 +113,44 @@ describe('createOfficeTasks', () => {
     expect(await svc.list()).toEqual([reviewed])
   })
 
+  it('creates the person’s task with its origin, parent and repo', async () => {
+    const { svc } = store()
+    const mine = await svc.create({ title: 'Build API', description: '', origin: 'user', repoId: ' repo-1 ' })
+    expect(mine).toMatchObject({ origin: 'user', repoId: 'repo-1' })
+    expect(mine.parentId).toBeUndefined()
+
+    const sub = await svc.create({ title: 'sub', description: '', origin: 'techlead', parentId: ' t1 ' })
+    expect(sub).toMatchObject({ origin: 'techlead', parentId: 't1' })
+  })
+
+  it('holds a task for questions, then stores its last step and report', async () => {
+    const { svc, setClock } = store()
+    const created = await svc.create({ title: 'Build API', description: '' })
+
+    const held = await svc.update(created.id, { status: 'pending-question' })
+    expect(held).toMatchObject({ status: 'pending-question', heldFrom: 'planning' })
+
+    setClock(2000)
+    const step = { sessionId: 'dev-1', label: 'Brief', prompt: 'do it', at: 1500 }
+    const withStep = await svc.update(created.id, {
+      lastStep: step,
+      report: { summary: 'done', at: 1500, read: false },
+      repoId: 'repo-1'
+    })
+    expect(withStep).toMatchObject({
+      status: 'pending-question',
+      heldFrom: 'planning',
+      lastStep: step,
+      report: { summary: 'done', at: 1500, read: false },
+      repoId: 'repo-1'
+    })
+    expect(await svc.get(created.id)).toEqual(withStep)
+
+    const restored = await svc.update(created.id, { status: 'planning', heldFrom: null })
+    expect(restored.status).toBe('planning')
+    expect(restored.heldFrom).toBeUndefined()
+  })
+
   it('rejects an unknown id without writing, then accepts the next change', async () => {
     const { svc, files, changes } = store()
     await expect(svc.update('nope', { status: 'done' })).rejects.toThrow('No task with id nope')

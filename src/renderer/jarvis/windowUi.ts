@@ -68,7 +68,9 @@ const EVENT_LABELS: Readonly<Record<SoundEvent, string>> = {
   done: 'turn finished',
   idle: 'waiting for input',
   bell: 'terminal bell',
-  quota: 'quota alert'
+  quota: 'quota alert',
+  'office-question': 'Office question for you',
+  'office-report': 'Office task report'
 }
 
 function toChoice(choice: JarvisSoundChoice): SoundChoice {

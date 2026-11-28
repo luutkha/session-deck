@@ -1,18 +1,26 @@
 import { describe, expect, it } from 'vitest'
-import type { OfficeQuestion, OfficeRole } from '../../shared/officeTypes'
+import type { OfficeQuestion, OfficeQuestionKind, OfficeRole } from '../../shared/officeTypes'
 import {
   addQuestion,
+  addQuestionBatch,
   answerQuestion,
+  answerQuestions,
+  formatAnswer,
   isTaskPending,
   openForTask,
   openQuestions,
+  openTaskIds,
   parseQuestions,
   QUESTION_ANSWER_MAX,
   QUESTION_CONTEXT_MAX,
+  QUESTION_OPTION_DESCRIPTION_MAX,
+  QUESTION_OPTIONS_MAX,
   QUESTION_TASK_MAX,
   QUESTION_TEXT_MAX,
   QUESTIONS_MAX,
-  serializeQuestions
+  QUESTIONS_PER_BATCH_MAX,
+  serializeQuestions,
+  type QuestionBatchDraft
 } from './questionHubRules'
 
 function question(extra: Partial<OfficeQuestion> = {}): OfficeQuestion {
@@ -20,6 +28,15 @@ function question(extra: Partial<OfficeQuestion> = {}): OfficeQuestion {
 }
 
 const file = (questions: unknown[]): unknown => ({ version: 1, questions })
+
+const OPTIONS = [
+  { id: 'pg', label: 'Postgres' },
+  { id: 'lite', label: 'SQLite' }
+]
+
+function draft(extra: Partial<QuestionBatchDraft> = {}): QuestionBatchDraft {
+  return { text: 'Which database?', kind: 'single', options: OPTIONS, ...extra }
+}
 
 describe('parseQuestions', () => {
   it('returns [] for anything that is not the stored shape', () => {
@@ -76,6 +93,57 @@ describe('parseQuestions', () => {
     expect(parsed[0].context).toHaveLength(QUESTION_CONTEXT_MAX)
     expect(parsed[0].answer).toHaveLength(QUESTION_ANSWER_MAX)
     expect(parsed[0].task.startsWith('t')).toBe(true)
+  })
+
+  it('keeps the D102 fields of a structured question', () => {
+    const [parsed] = parseQuestions(
+      file([question({ kind: 'single', options: OPTIONS, recommended: 'pg', allowOther: true, batchId: ' b1 ' })])
+    )
+    expect(parsed).toEqual(
+      question({ kind: 'single', options: OPTIONS, recommended: 'pg', allowOther: true, batchId: 'b1' })
+    )
+  })
+
+  it('drops broken options, caps the list and drops a recommendation that is not an option', () => {
+    const options = [
+      { id: 'a', label: 'A' },
+      { id: 'a', label: 'duplicate' },
+      { id: '', label: 'no id' },
+      { id: 'b', label: '   ' },
+      { id: 'c', label: 'C', description: 'd'.repeat(QUESTION_OPTION_DESCRIPTION_MAX + 5) },
+      ...Array.from({ length: QUESTION_OPTIONS_MAX }, (_, index) => ({ id: `x${index}`, label: `X${index}` }))
+    ]
+    const [parsed] = parseQuestions(file([question({ kind: 'multi', options, recommended: 'nope' })]))
+
+    expect(parsed.options).toHaveLength(QUESTION_OPTIONS_MAX)
+    expect(parsed.options?.[0]).toEqual({ id: 'a', label: 'A' })
+    expect(parsed.options?.[1]).toEqual({ id: 'c', label: 'C', description: 'd'.repeat(QUESTION_OPTION_DESCRIPTION_MAX) })
+    expect(parsed.options?.some((option) => option.id === 'x10')).toBe(false)
+    expect(parsed.recommended).toBeUndefined()
+  })
+
+  it('drops an unknown kind, and keeps a confirm recommendation only for yes or no', () => {
+    const [unknown, confirm] = parseQuestions(
+      file([
+        question({ kind: 'ranking' as unknown as OfficeQuestionKind }),
+        question({ id: 'q2', kind: 'confirm', recommended: 'maybe' })
+      ])
+    )
+    expect(unknown.kind).toBeUndefined()
+    expect(confirm.kind).toBe('confirm')
+    expect(confirm.recommended).toBeUndefined()
+    expect(parseQuestions(file([question({ kind: 'confirm', recommended: 'no' })]))[0].recommended).toBe('no')
+  })
+
+  it('keeps answerData on an answered entry only', () => {
+    const answerData = { selected: ['pg'], text: '  note  ' }
+    const [answered] = parseQuestions(
+      file([question({ status: 'answered', answer: 'Postgres — note', answeredAt: 2, answerData })])
+    )
+    expect(answered.answerData).toEqual({ selected: ['pg'], text: 'note' })
+
+    const [open] = parseQuestions(file([question({ answerData })]))
+    expect(open.answerData).toBeUndefined()
   })
 
   it('keeps at most QUESTIONS_MAX entries, the newest ones', () => {
@@ -179,5 +247,254 @@ describe('openQuestions / openForTask / isTaskPending', () => {
     expect(isTaskPending(list, 'deploy')).toBe(true)
     expect(isTaskPending(list, 'other')).toBe(false)
     expect(isTaskPending([question({ status: 'answered', answer: 'yes', answeredAt: 1 })], 'task 1')).toBe(false)
+  })
+})
+
+describe('openTaskIds', () => {
+  it('lists every task with an open question once', () => {
+    const list = [
+      question({ id: 'q1', task: ' a ' }),
+      question({ id: 'q2', task: 'a' }),
+      question({ id: 'q3', task: 'b' }),
+      question({ id: 'q4', task: 'c', status: 'answered', answer: 'yes', answeredAt: 2 })
+    ]
+    expect(openTaskIds(list)).toEqual(['a', 'b'])
+  })
+})
+
+describe('formatAnswer', () => {
+  it('joins option labels and adds the text after a dash', () => {
+    const single = question({ kind: 'single', options: OPTIONS })
+    expect(formatAnswer(single, { selected: ['pg'], text: '' })).toBe('Postgres')
+    expect(formatAnswer(single, { selected: ['pg'], text: ' since v15 ' })).toBe('Postgres — since v15')
+
+    const multi = question({ kind: 'multi', options: OPTIONS })
+    expect(formatAnswer(multi, { selected: ['pg', 'lite'], text: 'both' })).toBe('Postgres, SQLite — both')
+  })
+
+  it('reads a confirm as Yes/No and a text question (or an old one) as its text', () => {
+    expect(formatAnswer(question({ kind: 'confirm' }), { selected: ['yes'], text: '' })).toBe('Yes')
+    expect(formatAnswer(question({ kind: 'confirm' }), { selected: ['no'], text: '' })).toBe('No')
+    expect(formatAnswer(question({ kind: 'confirm' }), { selected: ['yes'], text: ' urgent ' })).toBe('Yes — urgent')
+    expect(formatAnswer(question({ kind: 'text' }), { selected: [], text: ' use 8080 ' })).toBe('use 8080')
+    expect(formatAnswer(question(), { selected: [], text: 'old' })).toBe('old')
+  })
+})
+
+describe('addQuestionBatch', () => {
+  it('adds every draft with its own id and one shared batch id', () => {
+    const existing = [question()]
+    const { list, questions } = addQuestionBatch(
+      existing,
+      {
+        task: ' build api ',
+        askedBy: 'techlead',
+        context: ' asked sa ',
+        questions: [
+          draft({ recommended: 'pg', allowOther: true }),
+          draft({ text: '  Ship today?  ', kind: 'confirm', options: undefined, recommended: 'yes' })
+        ]
+      },
+      ['q2', 'q3'],
+      ' b1 ',
+      99
+    )
+
+    expect(questions).toEqual([
+      {
+        id: 'q2',
+        task: 'build api',
+        askedBy: 'techlead',
+        text: 'Which database?',
+        context: 'asked sa',
+        status: 'open',
+        createdAt: 99,
+        kind: 'single',
+        options: OPTIONS,
+        recommended: 'pg',
+        allowOther: true,
+        batchId: 'b1'
+      },
+      {
+        id: 'q3',
+        task: 'build api',
+        askedBy: 'techlead',
+        text: 'Ship today?',
+        context: 'asked sa',
+        status: 'open',
+        createdAt: 99,
+        kind: 'confirm',
+        recommended: 'yes',
+        batchId: 'b1'
+      }
+    ])
+    expect(list).toEqual([existing[0], ...questions])
+    expect(existing).toHaveLength(1)
+  })
+
+  it('refuses an empty batch, too many questions and a wrong number of ids', () => {
+    expect(() => addQuestionBatch([], { task: 't', askedBy: 'techlead', questions: [] }, [], 'b', 0)).toThrow(
+      'at least one'
+    )
+
+    const many = Array.from({ length: QUESTIONS_PER_BATCH_MAX + 1 }, () => draft())
+    expect(() =>
+      addQuestionBatch(
+        [],
+        { task: 't', askedBy: 'techlead', questions: many },
+        many.map((_, index) => `q${index}`),
+        'b',
+        0
+      )
+    ).toThrow('at most')
+
+    expect(() => addQuestionBatch([], { task: 't', askedBy: 'techlead', questions: [draft()] }, [], 'b', 0)).toThrow(
+      'one id'
+    )
+  })
+
+  it('rejects each broken draft with a plain error naming its number', () => {
+    const cases: readonly { readonly questions: readonly QuestionBatchDraft[]; readonly message: string }[] = [
+      { questions: [draft({ text: '  ' })], message: 'Question 1 of the batch: the text is empty' },
+      {
+        questions: [draft(), draft({ text: 'x'.repeat(QUESTION_TEXT_MAX + 1) })],
+        message: 'Question 2 of the batch: the text is longer'
+      },
+      { questions: [draft({ options: [{ id: 'a', label: 'A' }] })], message: 'at least 2 options' },
+      {
+        questions: [draft({ options: [{ id: 'a', label: 'A' }, { id: 'a', label: 'B' }] })],
+        message: 'share the id'
+      },
+      {
+        questions: [draft({ options: [{ id: '', label: 'A' }, { id: 'b', label: 'B' }] })],
+        message: 'option id'
+      },
+      {
+        questions: [draft({ options: [{ id: 'a', label: '   ' }, { id: 'b', label: 'B' }] })],
+        message: 'option label'
+      },
+      { questions: [draft({ kind: 'confirm', options: OPTIONS })], message: 'takes no options' },
+      { questions: [draft({ kind: 'text' })], message: 'takes no options' },
+      { questions: [draft({ recommended: 'nope' })], message: 'not one of its options' },
+      { questions: [draft({ kind: 'confirm', options: undefined, recommended: 'maybe' })], message: 'recommends "yes" or "no"' },
+      { questions: [draft({ kind: 'text', options: undefined, recommended: 'x' })], message: 'no recommended answer' }
+    ]
+
+    for (const item of cases) {
+      expect(() =>
+        addQuestionBatch(
+          [],
+          { task: 't', askedBy: 'techlead', questions: item.questions },
+          item.questions.map((_, index) => `q${index}`),
+          'b',
+          0
+        )
+      ).toThrow(item.message)
+    }
+  })
+})
+
+describe('answerQuestions', () => {
+  it('answers single, multi, confirm and text questions, old ones included', () => {
+    const list = [
+      question({ id: 'q1', kind: 'single', options: OPTIONS, recommended: 'pg' }),
+      question({ id: 'q2', kind: 'multi', options: OPTIONS }),
+      question({ id: 'q3', kind: 'confirm' }),
+      question({ id: 'q4', kind: 'text' }),
+      question({ id: 'q5' })
+    ]
+    const { list: next, questions } = answerQuestions(
+      list,
+      [
+        { questionId: 'q1', selected: ['pg'], text: '' },
+        { questionId: 'q2', selected: ['pg', 'lite'], text: '' },
+        { questionId: 'q3', selected: ['no'], text: '' },
+        { questionId: 'q4', selected: [], text: '  use 8080  ' },
+        { questionId: 'q5', selected: [], text: '  old answer  ' }
+      ],
+      42
+    )
+
+    expect(questions.map((item) => item.answer)).toEqual([
+      'Postgres',
+      'Postgres, SQLite',
+      'No',
+      'use 8080',
+      'old answer'
+    ])
+    expect(questions.every((item) => item.status === 'answered' && item.answeredAt === 42)).toBe(true)
+    expect(questions[3].answerData).toEqual({ selected: [], text: 'use 8080' })
+    expect(questions[0].answerData).toEqual({ selected: ['pg'], text: '' })
+    expect(openQuestions(next)).toEqual([])
+  })
+
+  it('accepts free text for single and multi only when allowOther is on', () => {
+    const single = question({ kind: 'single', options: OPTIONS, allowOther: true })
+    const { questions } = answerQuestions([single], [{ questionId: 'q1', selected: [], text: ' MySQL ' }], 1)
+    expect(questions[0]).toMatchObject({ answer: 'MySQL', answerData: { selected: [], text: 'MySQL' } })
+
+    expect(() =>
+      answerQuestions([question({ kind: 'single', options: OPTIONS })], [{ questionId: 'q1', selected: [], text: 'MySQL' }], 1)
+    ).toThrow('exactly one')
+    expect(() =>
+      answerQuestions([question({ kind: 'multi', options: OPTIONS, allowOther: true })], [{ questionId: 'q1', selected: [], text: '   ' }], 1)
+    ).toThrow('at least one')
+  })
+
+  it('rejects a wrong number of choices, an unknown option, an unknown id and an answered one', () => {
+    expect(() =>
+      answerQuestions([question({ kind: 'single', options: OPTIONS })], [{ questionId: 'q1', selected: ['pg', 'lite'], text: '' }], 1)
+    ).toThrow('exactly one')
+    expect(() =>
+      answerQuestions([question({ kind: 'confirm' })], [{ questionId: 'q1', selected: ['yes', 'no'], text: '' }], 1)
+    ).toThrow('yes')
+    expect(() =>
+      answerQuestions([question({ kind: 'multi', options: OPTIONS })], [{ questionId: 'q1', selected: ['nope'], text: '' }], 1)
+    ).toThrow('not one of its options')
+    expect(() => answerQuestions([], [{ questionId: 'nope', selected: [], text: 'x' }], 1)).toThrow(
+      'No question with id nope'
+    )
+    expect(() =>
+      answerQuestions(
+        [question({ status: 'answered', answer: 'yes', answeredAt: 1 })],
+        [{ questionId: 'q1', selected: [], text: 'x' }],
+        2
+      )
+    ).toThrow('already answered')
+    expect(() =>
+      answerQuestions(
+        [question()],
+        [
+          { questionId: 'q1', selected: [], text: 'a' },
+          { questionId: 'q1', selected: [], text: 'b' }
+        ],
+        1
+      )
+    ).toThrow('answered twice')
+  })
+
+  it('is all or nothing: one bad answer leaves every question open', () => {
+    const list = [question({ id: 'q1', kind: 'text' }), question({ id: 'q2', kind: 'single', options: OPTIONS })]
+    expect(() =>
+      answerQuestions(
+        list,
+        [
+          { questionId: 'q1', selected: [], text: 'ok' },
+          { questionId: 'q2', selected: [], text: '' }
+        ],
+        5
+      )
+    ).toThrow('exactly one')
+    expect(list.every((item) => item.status === 'open')).toBe(true)
+  })
+
+  it('trims and caps the stored answer text', () => {
+    const { questions } = answerQuestions(
+      [question({ kind: 'text' })],
+      [{ questionId: 'q1', selected: [], text: `  ${'a'.repeat(QUESTION_ANSWER_MAX + 10)}  ` }],
+      1
+    )
+    expect(questions[0].answerData?.text).toHaveLength(QUESTION_ANSWER_MAX)
+    expect(questions[0].answer).toHaveLength(QUESTION_ANSWER_MAX)
   })
 })

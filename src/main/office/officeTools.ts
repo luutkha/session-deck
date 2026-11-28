@@ -1,14 +1,19 @@
-// Office mode (D101): the MCP tools an Office session gets, selected by the caller's role. Every role may ask the
+// Office mode (D101, D102): the MCP tools an Office session gets, selected by the caller's role. Every role may ask the
 // advisers its template allows and list the tasks; a developer reports on its own task; only the Tech Lead creates,
 // assigns and controls tasks, runs developers and raises questions for the real person. All IO comes from
 // OfficeToolDeps, so the tools are tested with fakes.
-import type { OfficeAdvisorRole, OfficeQuestion, OfficeRole } from '../../shared/officeTypes'
-import { ADVISOR_ROLES } from '../../shared/officeTypes'
+import { isRecord } from '../../shared/guards'
+import type {
+  OfficeAdvisorRole,
+  OfficeQuestion,
+  OfficeQuestionKind,
+  OfficeQuestionOption,
+  OfficeRole
+} from '../../shared/officeTypes'
+import { isAdvisorRole, OFFICE_QUESTION_KINDS } from '../../shared/officeTypes'
 import type { McpTool } from '../jarvis/mcpProtocol'
 import { clip, optionalText, schema, text } from '../jarvis/toolArgs'
-import type { OfficeCaller, OfficeTask, OfficeTaskStatus, OfficeToolDeps } from './officeContract'
-
-const ADVISOR_LIST = ADVISOR_ROLES.join(', ')
+import type { OfficeCaller, OfficeQuestionDraft, OfficeTask, OfficeTaskStatus, OfficeToolDeps } from './officeContract'
 
 /** What a developer may report. "done" and "blocked" are mapped: only the Tech Lead closes a task. */
 const REPORT_STATUSES = ['in-progress', 'review', 'done', 'blocked'] as const
@@ -16,6 +21,15 @@ type ReportStatus = (typeof REPORT_STATUSES)[number]
 
 /** What the Tech Lead may set directly. "pending-question" is set by office_raise_question, never by hand. */
 const TASK_STATUSES: readonly OfficeTaskStatus[] = ['planning', 'assigned', 'in-progress', 'review', 'done', 'cancelled']
+
+/** D102: one raise call carries a whole task's questions; more than this would not fit one Question hub card. */
+const QUESTION_BATCH_MAX = 10
+
+/** D102: the report is markdown kept in reports/<id>.md; the cap keeps a runaway model from filling the disk. */
+const REPORT_MARKDOWN_MAX = 20000
+
+/** A parent in one of these states needs no hold: it is finished or already waiting for the person. */
+const PARENT_HOLD_SKIP: readonly OfficeTaskStatus[] = ['done', 'cancelled', 'pending-question']
 
 /**
  * The closing sentence of every assignment. It is the only place a developer learns how to talk to the office, so it
@@ -34,12 +48,29 @@ function allowedText(allowed: readonly OfficeRole[]): string {
   return allowed.length === 0 ? 'no one' : allowed.join(', ')
 }
 
-function advisorRoleArg(args: Readonly<Record<string, unknown>>): OfficeAdvisorRole {
+/** D102: advisers exist dynamically (Tech Lead, the enabled built-ins, the user's custom roles), so list them as they are now. */
+function advisorList(roles: readonly OfficeAdvisorRole[]): string {
+  return roles.length === 0 ? 'no advisers' : roles.join(', ')
+}
+
+/** The same list with the titles the person gave them: the model sees what the roles are called, not only their ids. */
+function advisorTitledList(roles: readonly OfficeAdvisorRole[], deps: OfficeToolDeps): string {
+  return roles.length === 0
+    ? 'no advisers are configured'
+    : roles.map((role) => `${deps.template(role).title} (${role})`).join(', ')
+}
+
+/** D102: the enum is only a hint; validate against the advisers that exist now, because old sessions keep old schemas. */
+function advisorRoleArg(args: Readonly<Record<string, unknown>>, deps: OfficeToolDeps): OfficeAdvisorRole {
   const role = text(args, 'role').trim()
-  if (!(ADVISOR_ROLES as readonly string[]).includes(role)) {
-    throw new Error(`"role" must be one of ${ADVISOR_LIST}.`)
+  const available = deps.advisorRoles()
+  if (!isAdvisorRole(role)) {
+    throw new Error(`"role" must be one of ${advisorList(available)}.`)
   }
-  return role as OfficeAdvisorRole
+  if (!available.includes(role)) {
+    throw new Error(`${role} is not an adviser now; ask ${advisorList(available)}.`)
+  }
+  return role
 }
 
 function reportStatusArg(args: Readonly<Record<string, unknown>>): ReportStatus {
@@ -70,11 +101,33 @@ function developerNameOf(names: ReadonlyMap<string, string>, sessionId: string):
   return names.get(sessionId) ?? sessionId
 }
 
-function taskLine(names: ReadonlyMap<string, string>, task: OfficeTask): string {
-  const line = `- ${task.id}: ${task.status}, "${clip(task.title, LIST_TITLE_MAX)}"`
-  return task.developerSession === undefined
-    ? line
-    : `${line}, developer ${developerNameOf(names, task.developerSession)}`
+/** D102: a task is on hold while any open question names it, or while its parent waits for the person. */
+async function taskIsOnHold(deps: OfficeToolDeps, task: OfficeTask): Promise<boolean> {
+  // The hub may have been given the task id or its title when the question was raised, so check both.
+  if (await deps.questions.isTaskPending(task.id)) return true
+  if (await deps.questions.isTaskPending(task.title)) return true
+  if (task.parentId === undefined) return false
+
+  const parent = await deps.tasks.get(task.parentId)
+  if (parent === undefined) return false
+  return (await deps.questions.isTaskPending(parent.id)) || (await deps.questions.isTaskPending(parent.title))
+}
+
+/** D102: the review is recorded as a task note that starts with "Reviewed by <role>". */
+function hasReviewNote(notes: readonly string[]): boolean {
+  return notes.some((note) => note.split(/\r?\n/).some((line) => line.trimStart().startsWith('Reviewed by')))
+}
+
+function repoIdsText(repos: readonly { readonly id: string }[]): string {
+  return repos.length === 0 ? 'there are no repos' : repos.map((repo) => repo.id).join(', ')
+}
+
+function taskLine(names: ReadonlyMap<string, string>, task: OfficeTask, onHold: boolean): string {
+  const parts = [`- ${task.id}: ${task.status}, "${clip(task.title, LIST_TITLE_MAX)}"`]
+  if (task.parentId !== undefined) parts.push(`parent ${task.parentId}`)
+  if (onHold) parts.push('on hold')
+  if (task.developerSession !== undefined) parts.push(`developer ${developerNameOf(names, task.developerSession)}`)
+  return parts.join(', ')
 }
 
 /** The assignment prompt: everything a developer needs to start, and how to report back. */
@@ -96,19 +149,96 @@ function latestAnswerFor(questions: readonly OfficeQuestion[], taskId: string): 
   return latest
 }
 
+function questionOptionsArg(raw: unknown, number: number): readonly OfficeQuestionOption[] {
+  if (!Array.isArray(raw) || raw.length === 0) {
+    throw new Error(`Question ${number}: "options" must be a non-empty list.`)
+  }
+  const options: OfficeQuestionOption[] = []
+  for (const item of raw) {
+    if (!isRecord(item)) throw new Error(`Question ${number}: each option needs an "id" and a "label".`)
+    const id = typeof item.id === 'string' ? item.id.trim() : ''
+    const label = typeof item.label === 'string' ? item.label.trim() : ''
+    if (id.length === 0 || label.length === 0) {
+      throw new Error(`Question ${number}: each option needs an "id" and a "label".`)
+    }
+    if (options.some((option) => option.id === id)) {
+      throw new Error(`Question ${number}: option id "${id}" is used twice.`)
+    }
+    if (item.description !== undefined && item.description !== null && typeof item.description !== 'string') {
+      throw new Error(`Question ${number}: an option "description" must be text.`)
+    }
+    const description = typeof item.description === 'string' ? item.description.trim() : ''
+    options.push({ id, label, ...(description.length > 0 ? { description } : {}) })
+  }
+  return options
+}
+
+/** One question of the batch, validated into the hub's draft shape (allow_other -> allowOther). */
+function questionDraftArg(raw: unknown, number: number): OfficeQuestionDraft {
+  if (!isRecord(raw)) throw new Error(`Question ${number} must be an object with "text" and "kind".`)
+  const questionText = typeof raw.text === 'string' ? raw.text.trim() : ''
+  if (questionText.length === 0) throw new Error(`Question ${number} needs its "text".`)
+
+  const rawKind = raw.kind
+  if (typeof rawKind !== 'string' || !(OFFICE_QUESTION_KINDS as readonly string[]).includes(rawKind)) {
+    throw new Error(`Question ${number}: "kind" must be one of ${OFFICE_QUESTION_KINDS.join(', ')}.`)
+  }
+  const kind = rawKind as OfficeQuestionKind
+  const needsChoices = kind === 'single' || kind === 'multi'
+  const options = raw.options === undefined || raw.options === null ? undefined : questionOptionsArg(raw.options, number)
+  if (needsChoices && options === undefined) {
+    throw new Error(`Question ${number}: kind "${kind}" needs options to choose from.`)
+  }
+
+  const recommended = typeof raw.recommended === 'string' ? raw.recommended.trim() : ''
+  if (recommended.length > 0 && options !== undefined && !options.some((option) => option.id === recommended)) {
+    throw new Error(`Question ${number}: "recommended" must be one of its option ids.`)
+  }
+  if (raw.allow_other !== undefined && raw.allow_other !== null && typeof raw.allow_other !== 'boolean') {
+    throw new Error(`Question ${number}: "allow_other" must be true or false.`)
+  }
+
+  return {
+    text: questionText,
+    kind,
+    ...(options !== undefined ? { options } : {}),
+    ...(recommended.length > 0 ? { recommended } : {}),
+    ...(typeof raw.allow_other === 'boolean' ? { allowOther: raw.allow_other } : {})
+  }
+}
+
+/** D102: the new batch shape, plus the old single `question` string so sessions launched before it still work. */
+function questionDraftsArg(args: Readonly<Record<string, unknown>>): readonly OfficeQuestionDraft[] {
+  const raw = args.questions
+  if (raw === undefined || raw === null) {
+    const single = optionalText(args, 'question')?.trim()
+    if (single === undefined) {
+      throw new Error('"questions" is required: send 1 to 10 questions (or the older single "question").')
+    }
+    return [{ text: single, kind: 'text' }]
+  }
+  if (!Array.isArray(raw)) throw new Error('"questions" must be a list of questions.')
+  if (raw.length < 1 || raw.length > QUESTION_BATCH_MAX) {
+    throw new Error(`"questions" must have between 1 and ${QUESTION_BATCH_MAX} questions.`)
+  }
+  return raw.map((item, index) => questionDraftArg(item, index + 1))
+}
+
 function askTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
+  const advisors = deps.advisorRoles()
+  const titled = advisorTitledList(advisors, deps)
   return {
     name: 'office_ask',
-    description: `Asks one of the office advisers (${ADVISOR_LIST}) a question and returns their answer. Use it when you need a decision or information from another role before you can continue. Your role's template lists which roles you may ask; asking yourself or a role outside that list fails. The answer is prefixed with the adviser's title.`,
+    description: `Asks one of the office advisers (${titled}) a question and returns their answer. Use it when you need a decision or information from another role before you can continue. Your role's template lists which roles you may ask; asking yourself or a role outside that list fails. The answer is prefixed with the adviser's title.`,
     inputSchema: schema(
       {
-        role: { type: 'string', enum: [...ADVISOR_ROLES], description: 'The adviser role to ask.' },
+        role: { type: 'string', enum: [...advisors], description: 'The adviser role to ask.' },
         question: { type: 'string', description: 'The question, with the context the adviser needs to answer it.' }
       },
       ['role', 'question']
     ),
     run: async (args) => {
-      const role = advisorRoleArg(args)
+      const role = advisorRoleArg(args, deps)
       const question = text(args, 'question').trim()
       const allowed = deps.template(caller.role).mayAsk
       if (role === caller.role) {
@@ -129,14 +259,16 @@ function listTasksTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
   return {
     name: 'office_list_tasks',
     description:
-      'Lists the office tasks in one line each: id, status, title and the developer working on it. Use it to see what the office is doing; it reads the shared task store, so it is the same for every role.',
+      'Lists the office tasks in one line each: id, status, title, parent task and whether it is on hold, and the developer working on it. Use it to see what the office is doing; it reads the shared task store, so it is the same for every role.',
     inputSchema: schema({}),
     run: async () => {
       const tasks = await deps.tasks.list()
       deps.log('office_list_tasks', `${caller.role} listed ${tasks.length} tasks`)
       if (tasks.length === 0) return 'No tasks.'
       const names = new Map(deps.listDevelopers().map((developer) => [developer.sessionId, developer.name]))
-      return tasks.map((task) => taskLine(names, task)).join('\n')
+      const lines: string[] = []
+      for (const task of tasks) lines.push(taskLine(names, task, await taskIsOnHold(deps, task)))
+      return lines.join('\n')
     }
   }
 }
@@ -144,7 +276,7 @@ function listTasksTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
 function reportTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
   return {
     name: 'office_report',
-    description: `Reports progress on the task assigned to you. status is one of ${REPORT_STATUSES.join(', ')}. "done" is recorded as "review" because only the Tech Lead closes a task; "blocked" is recorded as "in-progress" with the note prefixed "BLOCKED: ". The message is added to the task notes and sent to the Tech Lead. Only the developer the task is assigned to may report on it.`,
+    description: `Reports progress on the task assigned to you. status is one of ${REPORT_STATUSES.join(', ')}. "done" is recorded as "review" because only the Tech Lead closes a task; "blocked" is recorded as "in-progress" with the note prefixed "BLOCKED: ". The message is added to the task notes and sent to the Tech Lead. Only the developer the task is assigned to may report on it. Fails while the task or its parent is on hold for the real person's answers.`,
     inputSchema: schema(
       {
         task_id: { type: 'string', description: 'The task id you were assigned.' },
@@ -161,6 +293,10 @@ function reportTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
       if (task.developerSession !== caller.sessionId) {
         throw new Error(`Task ${task.id} is not assigned to you (session ${caller.sessionId}).`)
       }
+      // The developer must stop, not keep changing the code while the person decides.
+      if (await taskIsOnHold(deps, task)) {
+        throw new Error(`Task ${task.id} is on hold until the real person answers; wait for the Tech Lead.`)
+      }
 
       // blocked still keeps the developer working; done waits for the Tech Lead's review.
       const nextStatus: OfficeTaskStatus = status === 'done' ? 'review' : status === 'blocked' ? 'in-progress' : status
@@ -170,7 +306,8 @@ function reportTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
       deps.log('office_report', `${caller.sessionId} ${status} ${task.id}`)
       const techLead = deps.techLeadSession()
       if (techLead !== undefined) {
-        await deps.sendPrompt(techLead, `[Office] ${caller.sessionId} reported on ${task.id}: ${status} - ${message}`)
+        const developer = deps.listDevelopers().find((candidate) => candidate.sessionId === caller.sessionId)?.name ?? caller.sessionId
+        await deps.sendStep(task.id, techLead, `${developer} reported ${status}`, `[Office] ${developer} reported on ${task.id}: ${status} - ${message}`)
       }
       return techLead === undefined
         ? `Task ${task.id} is now ${updated.status}.`
@@ -183,18 +320,36 @@ function createTaskTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
   return {
     name: 'office_create_task',
     description:
-      'Creates a developer task with a title and a description (goal, acceptance criteria, files or area it touches). It starts in "planning"; assign it with office_assign when a developer is ready. Returns the new task id.',
+      'Creates a developer task with a title and a description (goal, acceptance criteria, files or area it touches). It starts in "planning"; assign it with office_assign when a developer is ready. Optionally name the parent task this sub-task belongs to and the repo it is about (the parent\'s repo is used by default). Returns the new task id.',
     inputSchema: schema(
       {
         title: { type: 'string', description: 'Short task title.' },
-        description: { type: 'string', description: 'What to build, its acceptance criteria and what it touches.' }
+        description: { type: 'string', description: 'What to build, its acceptance criteria and what it touches.' },
+        parent_id: { type: 'string', description: 'The user task this sub-task belongs to (optional).' },
+        repo_id: { type: 'string', description: 'The repo id the task is about (optional; defaults to the parent\'s repo).' }
       },
       ['title', 'description']
     ),
     run: async (args) => {
       const title = text(args, 'title').trim()
       const description = text(args, 'description').trim()
-      const task = await deps.tasks.create({ title, description })
+      const parentId = optionalText(args, 'parent_id')?.trim()
+      const requestedRepoId = optionalText(args, 'repo_id')?.trim()
+      const parent = parentId === undefined ? undefined : await requireTask(deps, parentId)
+
+      let repoId = requestedRepoId
+      if (repoId !== undefined && !deps.repos().some((repo) => repo.id === repoId)) {
+        throw new Error(`No repo with id ${repoId}; choose one of ${repoIdsText(deps.repos())}.`)
+      }
+      if (repoId === undefined) repoId = parent?.repoId
+
+      const task = await deps.tasks.create({
+        title,
+        description,
+        origin: 'techlead',
+        ...(parentId !== undefined ? { parentId } : {}),
+        ...(repoId !== undefined ? { repoId } : {})
+      })
       deps.log('office_create_task', `${caller.role} created ${task.id}: ${clip(title, LOG_TEXT_MAX)}`)
       return `Created task ${task.id} (${task.status}).`
     }
@@ -205,11 +360,13 @@ function createDeveloperTool(caller: OfficeCaller, deps: OfficeToolDeps): McpToo
   return {
     name: 'office_create_developer',
     description:
-      'Creates a developer session (a Claude Code session that implements tasks). Give an optional worktree id to run it in that worktree, or a cwd for its folder. Returns the session id; use office_assign to give it a task.',
+      'Creates a developer session (a Claude Code session that implements tasks). Give a repo id (or a task id whose repo is known) and it gets its own NEW worktree of that repo on its own branch; give a worktree id to run it in an existing worktree instead (that wins), or a cwd for its folder. Returns the session id; use office_assign to give it a task.',
     inputSchema: schema(
       {
         name: { type: 'string', description: 'Name for the developer, e.g. "Alice".' },
-        worktree_id: { type: 'string', description: 'Worktree the developer works in (optional).' },
+        repo_id: { type: 'string', description: 'Repo to branch a new worktree from (optional; defaults to the task\'s repo, else the only repo).' },
+        task_id: { type: 'string', description: 'The task it will work on, when its repo should be used (optional).' },
+        worktree_id: { type: 'string', description: 'Existing worktree the developer works in (optional; wins over repo_id).' },
         cwd: { type: 'string', description: 'Folder the developer starts in (optional).' }
       },
       ['name']
@@ -218,13 +375,47 @@ function createDeveloperTool(caller: OfficeCaller, deps: OfficeToolDeps): McpToo
       const name = text(args, 'name').trim()
       const worktreeId = optionalText(args, 'worktree_id')?.trim()
       const cwd = optionalText(args, 'cwd')?.trim()
+      const taskId = optionalText(args, 'task_id')?.trim()
+      const repos = deps.repos()
+
+      let repoId = optionalText(args, 'repo_id')?.trim()
+      if (repoId !== undefined && !repos.some((repo) => repo.id === repoId)) {
+        throw new Error(`No repo with id ${repoId}; choose one of ${repoIdsText(repos)}.`)
+      }
+      if (taskId !== undefined) {
+        const task = await requireTask(deps, taskId)
+        if (repoId === undefined) repoId = task.repoId
+      }
+      // One repo is not a choice: a developer must still be able to start without the Tech Lead naming it.
+      if (repoId === undefined && repos.length === 1) repoId = repos[0].id
+
       const developer = await deps.createDeveloper({
         name,
         ...(worktreeId !== undefined ? { worktreeId } : {}),
+        ...(repoId !== undefined ? { repoId } : {}),
         ...(cwd !== undefined ? { cwd } : {})
       })
       deps.log('office_create_developer', `${caller.role} created ${developer.name} (${developer.sessionId})`)
-      return `Developer ${developer.name} created (session ${developer.sessionId}).`
+      const repo = repoId === undefined ? undefined : repos.find((candidate) => candidate.id === repoId)
+      const worktree = repoId !== undefined && worktreeId === undefined
+        ? ` It has a new worktree of ${repo?.name ?? repoId} and its own branch.`
+        : ''
+      return `Developer ${developer.name} created (session ${developer.sessionId}).${worktree}`
+    }
+  }
+}
+
+function listReposTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
+  return {
+    name: 'office_list_repos',
+    description:
+      'Lists the office repos in one line each: id, name and path. Use the id as repo_id in office_create_task and office_create_developer; a developer with a repo gets its own new worktree of it.',
+    inputSchema: schema({}),
+    run: async () => {
+      const repos = deps.repos()
+      deps.log('office_list_repos', `${caller.role} listed ${repos.length} repos`)
+      if (repos.length === 0) return 'No repos.'
+      return repos.map((repo) => `- ${repo.id}: ${repo.name}, ${repo.path}`).join('\n')
     }
   }
 }
@@ -253,7 +444,7 @@ function assignTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
   return {
     name: 'office_assign',
     description:
-      'Assigns a task to a developer by name or session id and sends it the full brief: task id, title, description and your instructions, plus how to report back. The task must not be waiting on a question from the real person; answer that with the Question hub first. Fails when the name matches no single developer.',
+      'Assigns a task to a developer by name or session id and sends it the full brief: task id, title, description and your instructions, plus how to report back. The task must not be on hold for an answer from the real person, and neither may its parent; answer that with the Question hub first. Fails when the name matches no single developer.',
     inputSchema: schema(
       {
         task_id: { type: 'string', description: 'The task id to assign.' },
@@ -271,12 +462,12 @@ function assignTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
 
       const task = await requireTask(deps, taskId)
       // The hub may have been given either the task id or its title when the question was raised, so check both.
-      if ((await deps.questions.isTaskPending(task.id)) || (await deps.questions.isTaskPending(task.title))) {
+      if (await taskIsOnHold(deps, task)) {
         throw new Error(`Task ${task.id} is pending the real person's answer; resume it with office_resume_task before assigning it.`)
       }
 
       const updated = await deps.tasks.update(task.id, { status: 'assigned', developerSession: developer.sessionId })
-      await deps.sendPrompt(developer.sessionId, assignmentPrompt(updated, instructions))
+      await deps.sendStep(task.id, developer.sessionId, `Assignment to ${developer.name}`, assignmentPrompt(updated, instructions))
       deps.log('office_assign', `${caller.role} assigned ${task.id} to ${developer.name}`)
       return `Assigned task ${task.id} to ${developer.name} (session ${developer.sessionId}).`
     }
@@ -286,12 +477,16 @@ function assignTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
 function setTaskStatusTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
   return {
     name: 'office_set_task_status',
-    description: `Sets a task's status directly (${TASK_STATUSES.join(', ')}) and optionally adds a note. Use it to close a reviewed task ("done"), cancel one, or correct a status. "pending-question" cannot be set by hand; raise a question instead.`,
+    description: `Sets a task's status directly (${TASK_STATUSES.join(', ')}) and optionally adds a note. Closing a task the user submitted ("done") needs a report (markdown: summary, what changed, branches/worktrees and files, tests run, follow-ups) and, when the workflow names a reviewer, a note starting "Reviewed by <role>: ". While the task is on hold for the real person's answers only "cancelled" can be set. "pending-question" cannot be set by hand; raise a question instead.`,
     inputSchema: schema(
       {
         task_id: { type: 'string', description: 'The task id.' },
         status: { type: 'string', enum: [...TASK_STATUSES], description: 'The new status.' },
-        note: { type: 'string', description: 'Short note added to the task log (optional).' }
+        note: { type: 'string', description: 'Short note added to the task log (optional).' },
+        report: {
+          type: 'string',
+          description: 'Completion report for a task the user submitted (required with "done"): markdown with the summary, what changed, branches/worktrees and files, tests run and follow-ups (optional otherwise).'
+        }
       },
       ['task_id', 'status']
     ),
@@ -299,8 +494,42 @@ function setTaskStatusTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool 
       const taskId = text(args, 'task_id').trim()
       const status = taskStatusArg(args)
       const note = optionalText(args, 'note')?.trim()
-      const updated = await deps.tasks.update(taskId, { status, ...(note !== undefined ? { note } : {}) })
-      deps.log('office_set_task_status', `${caller.role} set ${taskId} to ${status}`)
+      const report = optionalText(args, 'report')?.trim()
+      const task = await requireTask(deps, taskId)
+
+      // Cancel stays possible on hold: the person may decide the work is no longer wanted before answering.
+      if (status !== 'cancelled' && (await taskIsOnHold(deps, task))) {
+        throw new Error(`Task ${task.id} is on hold until the real person answers; only "cancelled" can be set until then.`)
+      }
+
+      if (status === 'done') {
+        if (task.origin === 'user') {
+          if (report === undefined || report.length === 0) {
+            throw new Error(
+              'A task the user submitted needs a report: pass "report" with a markdown summary, what changed, the branches/worktrees and files, the tests run and the follow-ups.'
+            )
+          }
+          if (report.length > REPORT_MARKDOWN_MAX) {
+            throw new Error(`A task the user submitted needs a report: "report" must be at most ${REPORT_MARKDOWN_MAX} characters.`)
+          }
+        }
+
+        const reviewer = deps.reviewer()
+        // The review note may arrive in this same call (close and record together) or in an earlier one.
+        const notes = note === undefined ? task.notes : [...task.notes, note]
+        if (reviewer !== '' && !hasReviewNote(notes)) {
+          throw new Error(
+            `Task ${task.id} must be reviewed by ${reviewer} before it is done: ask ${reviewer} with office_ask, then record the review with office_set_task_status note "Reviewed by ${reviewer}: ...".`
+          )
+        }
+      }
+
+      const updated = await deps.tasks.update(task.id, { status, ...(note !== undefined ? { note } : {}) })
+      // The report belongs to tasks the person submitted; a Tech Lead sub-task is closed without one.
+      if (status === 'done' && task.origin === 'user' && report !== undefined) {
+        await deps.saveReport(task.id, report)
+      }
+      deps.log('office_set_task_status', `${caller.role} set ${task.id} to ${status}`)
       return `Task ${updated.id} is now ${updated.status}.`
     }
   }
@@ -310,28 +539,84 @@ function raiseQuestionTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool 
   return {
     name: 'office_raise_question',
     description:
-      'Raises a question to the Question hub for the real person and puts its task on hold ("pending-question") until they answer. Use it only after asking the relevant roles with office_ask and none could answer. Say in context which roles you asked and why they could not answer. Never guess answers to business questions; answer the task later with office_resume_task.',
+      'Raises the questions for a task to the Question hub for the real person in ONE call, and puts the task and its parent on hold until every one is answered. Prefer structured kinds when the answer is a choice: "single" (one option) or "multi" (several), each with options and a recommended option id, and "confirm" for yes/no. Use "text" only for an open question with no sensible choices. Send ALL of a task\'s questions in this one call (max 10). Use it only after asking the relevant roles with office_ask and none could answer; say in context which roles you asked and why. Never guess the real person\'s business answers. The office resumes the task automatically once all answers are in.',
     inputSchema: schema(
       {
-        task_id: { type: 'string', description: 'The task that cannot continue without the answer.' },
-        question: { type: 'string', description: 'The question for the real person, in plain language.' },
-        context: { type: 'string', description: 'What was asked and tried, and why no office role could answer it.' }
+        task_id: { type: 'string', description: 'The task that cannot continue without the answers.' },
+        context: { type: 'string', description: 'What was asked and tried, and why no office role could answer it.' },
+        questions: {
+          type: 'array',
+          minItems: 1,
+          maxItems: QUESTION_BATCH_MAX,
+          description: 'All the questions for this task, 1 to 10.',
+          items: {
+            type: 'object',
+            properties: {
+              text: { type: 'string', description: 'The question for the real person, in plain language.' },
+              kind: { type: 'string', enum: [...OFFICE_QUESTION_KINDS], description: 'single, multi, text or confirm.' },
+              options: {
+                type: 'array',
+                description: 'Choices for "single" and "multi".',
+                items: {
+                  type: 'object',
+                  properties: {
+                    id: { type: 'string', description: 'Short unique id inside the question.' },
+                    label: { type: 'string', description: 'What the person sees on the choice.' },
+                    description: { type: 'string', description: 'One line on what the choice means (optional).' }
+                  },
+                  required: ['id', 'label'],
+                  additionalProperties: false
+                }
+              },
+              recommended: { type: 'string', description: 'The option id you recommend, when there is one.' },
+              allow_other: { type: 'boolean', description: 'For "single"/"multi": let the person type another answer.' }
+            },
+            required: ['text', 'kind'],
+            additionalProperties: false
+          }
+        },
+        question: { type: 'string', description: 'The older single-question shape; still accepted as one "text" question.' }
       },
-      ['task_id', 'question', 'context']
+      ['task_id', 'context']
     ),
     run: async (args) => {
       const taskId = text(args, 'task_id').trim()
-      const question = text(args, 'question').trim()
       const context = text(args, 'context').trim()
+      const drafts = questionDraftsArg(args)
       // Check the task exists before raising: an orphan question would block nothing and confuse the person.
-      await requireTask(deps, taskId)
-      const raised = await deps.questions.raise({ task: taskId, askedBy: 'techlead', text: question, context })
-      await deps.tasks.update(taskId, {
+      const task = await requireTask(deps, taskId)
+      const raised = await deps.questions.raiseBatch({ task: task.id, askedBy: caller.role, context, questions: drafts })
+      const ids = raised.map((question) => question.id)
+      const what = ids.length === 1 ? `Question ${ids[0]}` : `Questions ${ids.join(', ')}`
+
+      await deps.tasks.update(task.id, {
         status: 'pending-question',
-        note: `Question ${raised.id} raised to the Question hub: ${clip(question, NOTE_QUESTION_MAX)}`
+        note: `${what} raised to the Question hub: ${clip(drafts[0]?.text ?? '', NOTE_QUESTION_MAX)}`
       })
-      deps.log('office_raise_question', `${caller.role} raised ${raised.id} for ${taskId}`)
-      return `Question ${raised.id} raised to the Question hub; task ${taskId} is pending until the real person answers.`
+
+      // The parent is the person's own task: it must show the hold too, unless it is finished or already waiting.
+      const parent = task.parentId === undefined ? undefined : await deps.tasks.get(task.parentId)
+      if (parent !== undefined && !PARENT_HOLD_SKIP.includes(parent.status)) {
+        await deps.tasks.update(parent.id, {
+          status: 'pending-question',
+          note: `On hold: sub-task ${task.id} waits for your answers`
+        })
+      }
+
+      // Best effort: the session may be gone or closed; the hold and the questions still stand.
+      if (task.developerSession !== undefined) {
+        try {
+          await deps.sendPrompt(
+            task.developerSession,
+            `[Office] Task ${task.id} is on hold until the real person answers. Stop working on it and wait; the Tech Lead will tell you when to continue.`
+          )
+        } catch {
+          // A failed send must not fail the raise.
+        }
+      }
+
+      deps.log('office_raise_question', `${caller.role} raised ${ids.join(', ')} for ${task.id}`)
+      return `${what} raised to the Question hub; task ${task.id} is pending until the real person answers.`
     }
   }
 }
@@ -362,7 +647,7 @@ function resumeTaskTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
   return {
     name: 'office_resume_task',
     description:
-      'Puts a task back in progress once the real person has answered its question. Fails while any question for the task is still open. Returns the latest answer for the task, so you can continue from what the person said.',
+      'The office resumes a task automatically once all its answers are in, so you rarely need this. Put a task back in progress yourself when nothing is open (it also works then). Fails while any question for the task is still open. Returns the latest answer for the task, so you can continue from what the person said.',
     inputSchema: schema(
       {
         task_id: { type: 'string', description: 'The pending task id.' }
@@ -401,6 +686,7 @@ export function createOfficeTools(caller: OfficeCaller, deps: OfficeToolDeps): r
       listTasksTool(caller, deps),
       createTaskTool(caller, deps),
       createDeveloperTool(caller, deps),
+      listReposTool(caller, deps),
       listDevelopersTool(caller, deps),
       assignTool(caller, deps),
       setTaskStatusTool(caller, deps),

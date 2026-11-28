@@ -1,14 +1,37 @@
 // Office mode (D101): the task board. Columns come from officeLogic.groupTasks (every column present, newest first);
-// cancelled tasks are hidden behind a toggle so the board stays readable.
+// cancelled tasks are hidden behind a toggle so the board stays readable. D102: every card has a right-click menu
+// (retry, nudge, open, report, cancel), an origin chip and a report icon.
 
 import { useMemo, useState, type ReactElement } from 'react'
-import { ListChecks } from 'lucide-react'
-import type { OfficeSessionView, OfficeTaskStatus, OfficeTaskView } from '../../shared/officeTypes'
+import { Bell, ExternalLink, FileText, ListChecks, RotateCcw, XCircle } from 'lucide-react'
+import type {
+  OfficeSessionView,
+  OfficeTaskAction,
+  OfficeTaskStatus,
+  OfficeTaskView
+} from '../../shared/officeTypes'
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger
+} from '@/components/ui/context-menu'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle
+} from '@/components/ui/dialog'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
+import { cn } from '@/lib/utils'
 import { useSharedNow } from '../state/useClock'
-import { formatAgo, groupTasks, taskCounts } from './officeLogic'
+import { formatAgo, groupTasks, taskCounts, taskMenuState, taskOwnerSession } from './officeLogic'
 
 /** Refresh the relative labels on the same 30 s cadence as the rest of the app. */
 const NOW_REFRESH_MS = 30_000
@@ -35,46 +58,173 @@ interface TaskCardProps {
   readonly task: OfficeTaskView
   readonly now: number
   readonly developerName: string | null
+  readonly parentTitle: string | null
+  readonly ownerSessionId: string | undefined
+  readonly onTaskAction: (taskId: string, action: OfficeTaskAction) => void
+  readonly onOpenSession: (sessionId: string) => void
+  readonly onViewReport: (taskId: string) => void
+  readonly onAskCancel: (task: OfficeTaskView) => void
 }
 
-function TaskCard({ task, now, developerName }: TaskCardProps): ReactElement {
+function TaskCard(props: TaskCardProps): ReactElement {
+  const {
+    task,
+    now,
+    developerName,
+    parentTitle,
+    ownerSessionId,
+    onTaskAction,
+    onOpenSession,
+    onViewReport,
+    onAskCancel
+  } = props
   const note = task.notes.at(-1)?.trim() ?? ''
+  const menu = taskMenuState(task)
+  const onHold = task.status === 'pending-question'
+  const reportUnread = task.report !== undefined && !task.report.read
+  const retryLabel =
+    task.lastStep !== undefined ? `Retry: ${task.lastStep.label}` : 'Retry current step'
+
   return (
-    <li
-      data-office-task={task.id}
-      className="flex flex-col gap-1 rounded-md border border-border/60 bg-background/60 px-2 py-1.5"
-    >
-      <div className="flex min-w-0 items-start gap-1.5">
-        <span className="min-w-0 flex-1 text-[12px] font-medium leading-snug">{task.title}</span>
-        <Badge
-          variant="outline"
-          className="h-4 shrink-0 px-1 text-[9px] font-medium leading-none text-muted-foreground"
+    <ContextMenu>
+      <ContextMenuTrigger asChild>
+        <li
+          data-office-task={task.id}
+          className={cn(
+            'flex flex-col gap-1 rounded-md border bg-background/60 px-2 py-1.5',
+            onHold
+              ? 'border-[var(--attn-permission)]/50 bg-[var(--attn-permission)]/5'
+              : 'border-border/60'
+          )}
         >
-          {STATUS_LABELS[task.status]}
-        </Badge>
-      </div>
-      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-muted-foreground/80">
-        {developerName !== null ? <span className="truncate">Dev: {developerName}</span> : null}
-        <span className="ml-auto shrink-0 tabular-nums text-muted-foreground/60">
-          {formatAgo(now, task.updatedAt)}
-        </span>
-      </div>
-      {note.length > 0 ? (
-        <p className="truncate text-[10px] text-muted-foreground/60" title={note}>
-          {clipNote(note)}
-        </p>
-      ) : null}
-    </li>
+          <div className="flex min-w-0 items-start gap-1.5">
+            <span className="min-w-0 flex-1 text-[12px] font-medium leading-snug">{task.title}</span>
+            <Badge
+              variant="outline"
+              className="h-4 shrink-0 px-1 text-[9px] font-medium leading-none text-muted-foreground"
+            >
+              {STATUS_LABELS[task.status]}
+            </Badge>
+          </div>
+
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-muted-foreground/80">
+            <Badge
+              variant="outline"
+              className="h-4 shrink-0 px-1 text-[9px] font-medium leading-none text-muted-foreground/80"
+            >
+              {task.origin === 'user' ? 'You' : 'Sub-task'}
+            </Badge>
+            {parentTitle !== null ? (
+              <span className="min-w-0 truncate" title={`Parent: ${parentTitle}`}>
+                parent: {parentTitle}
+              </span>
+            ) : null}
+            {onHold ? (
+              <span className="shrink-0 text-[var(--attn-permission)]">On hold</span>
+            ) : null}
+            {task.report !== undefined ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                className="relative shrink-0 text-muted-foreground hover:text-foreground"
+                aria-label="View report"
+                title="View report"
+                onClick={(): void => onViewReport(task.id)}
+              >
+                <FileText className="size-3" aria-hidden="true" />
+                {reportUnread ? (
+                  <span
+                    aria-hidden="true"
+                    data-office-report-unread=""
+                    className="absolute right-0.5 top-0.5 size-1.5 rounded-full bg-primary"
+                  />
+                ) : null}
+              </Button>
+            ) : null}
+            <span className="ml-auto shrink-0 tabular-nums text-muted-foreground/60">
+              {formatAgo(now, task.updatedAt)}
+            </span>
+          </div>
+
+          {developerName !== null ? (
+            <div className="min-w-0 text-[10px] text-muted-foreground/80">
+              <span className="truncate">Dev: {developerName}</span>
+            </div>
+          ) : null}
+
+          {note.length > 0 ? (
+            <p className="truncate text-[10px] text-muted-foreground/60" title={note}>
+              {clipNote(note)}
+            </p>
+          ) : null}
+        </li>
+      </ContextMenuTrigger>
+
+      <ContextMenuContent>
+        <ContextMenuItem
+          data-office-task-menu="retry"
+          disabled={!menu.canRetry}
+          onSelect={(): void => onTaskAction(task.id, 'retry')}
+        >
+          <RotateCcw aria-hidden="true" />
+          {retryLabel}
+        </ContextMenuItem>
+        <ContextMenuItem
+          data-office-task-menu="nudge"
+          disabled={!menu.canNudge}
+          onSelect={(): void => onTaskAction(task.id, 'nudge')}
+        >
+          <Bell aria-hidden="true" />
+          Nudge owner
+        </ContextMenuItem>
+        <ContextMenuItem
+          data-office-task-menu="open"
+          disabled={ownerSessionId === undefined}
+          onSelect={(): void => {
+            if (ownerSessionId !== undefined) onOpenSession(ownerSessionId)
+          }}
+        >
+          <ExternalLink aria-hidden="true" />
+          Open session
+        </ContextMenuItem>
+        {menu.hasReport ? (
+          <ContextMenuItem
+            data-office-task-menu="report"
+            onSelect={(): void => onViewReport(task.id)}
+          >
+            <FileText aria-hidden="true" />
+            View report
+          </ContextMenuItem>
+        ) : null}
+        <ContextMenuSeparator />
+        <ContextMenuItem
+          data-office-task-menu="cancel"
+          variant="destructive"
+          disabled={!menu.canCancel}
+          onSelect={(): void => onAskCancel(task)}
+        >
+          <XCircle aria-hidden="true" />
+          Cancel task
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
   )
 }
 
 export interface OfficeTasksProps {
   readonly tasks: readonly OfficeTaskView[]
   readonly developers: readonly OfficeSessionView[]
+  readonly onTaskAction: (taskId: string, action: OfficeTaskAction) => void
+  readonly onOpenSession: (sessionId: string) => void
+  readonly onViewReport: (taskId: string) => void
+  readonly techLeadSessionId?: string
 }
 
-export function OfficeTasks({ tasks, developers }: OfficeTasksProps): ReactElement {
+export function OfficeTasks(props: OfficeTasksProps): ReactElement {
+  const { tasks, developers, onTaskAction, onOpenSession, onViewReport, techLeadSessionId } = props
   const [showCancelled, setShowCancelled] = useState<boolean>(false)
+  const [cancelTask, setCancelTask] = useState<OfficeTaskView | null>(null)
   const now = useSharedNow(NOW_REFRESH_MS)
   const columns = useMemo(() => groupTasks(tasks, showCancelled), [tasks, showCancelled])
   const counts = useMemo(() => taskCounts(tasks), [tasks])
@@ -83,6 +233,11 @@ export function OfficeTasks({ tasks, developers }: OfficeTasksProps): ReactEleme
     for (const developer of developers) map.set(developer.sessionId, developer.name)
     return map
   }, [developers])
+  const titles = useMemo((): ReadonlyMap<string, string> => {
+    const map = new Map<string, string>()
+    for (const task of tasks) map.set(task.id, task.title)
+    return map
+  }, [tasks])
 
   return (
     <section aria-labelledby="office-tasks-title" className="rounded-xl border border-border bg-card/20">
@@ -137,6 +292,14 @@ export function OfficeTasks({ tasks, developers }: OfficeTasksProps): ReactEleme
                       ? (developerNames.get(task.developerSession) ?? null)
                       : null
                   }
+                  parentTitle={
+                    task.parentId !== undefined ? (titles.get(task.parentId) ?? null) : null
+                  }
+                  ownerSessionId={taskOwnerSession(task, techLeadSessionId)}
+                  onTaskAction={onTaskAction}
+                  onOpenSession={onOpenSession}
+                  onViewReport={onViewReport}
+                  onAskCancel={setCancelTask}
                 />
               ))}
               {column.tasks.length === 0 ? (
@@ -148,6 +311,42 @@ export function OfficeTasks({ tasks, developers }: OfficeTasksProps): ReactEleme
           </section>
         ))}
       </div>
+
+      {/* Cancelling is irreversible for the team, so the menu item only opens this small confirmation. */}
+      <Dialog
+        open={cancelTask !== null}
+        onOpenChange={(open): void => {
+          if (!open) setCancelTask(null)
+        }}
+      >
+        <DialogContent data-office-cancel-dialog="" className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Cancel this task?</DialogTitle>
+            <DialogDescription>
+              {cancelTask !== null
+                ? `"${cancelTask.title}" stops here. The team will not work on it again.`
+                : ''}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button type="button" variant="outline" size="sm" onClick={(): void => setCancelTask(null)}>
+              Keep task
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              size="sm"
+              onClick={(): void => {
+                if (cancelTask === null) return
+                onTaskAction(cancelTask.id, 'cancel')
+                setCancelTask(null)
+              }}
+            >
+              Cancel task
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </section>
   )
 }

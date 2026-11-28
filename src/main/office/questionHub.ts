@@ -1,9 +1,18 @@
 // Office mode (D101): the Question hub service. Questions for the real person live in one JSON file under
 // <userData> (or the configured path); every change is read-modify-write and serialized so concurrent raises do not
 // lose one. A broken or unreadable file is empty and reported, never fatal.
-import type { OfficeQuestion, OfficeRole } from '../../shared/officeTypes'
+import type { OfficeAnswerInput, OfficeQuestion, OfficeRole } from '../../shared/officeTypes'
+import type { OfficeQuestionDraft } from './officeContract'
 import { errorMessage, isRecord } from '../../shared/guards'
-import { addQuestion, answerQuestion, isTaskPending as hasOpenForTask, parseQuestions, serializeQuestions } from './questionHubRules'
+import {
+  addQuestion,
+  addQuestionBatch,
+  answerQuestion,
+  answerQuestions,
+  isTaskPending as hasOpenForTask,
+  parseQuestions,
+  serializeQuestions
+} from './questionHubRules'
 
 export interface QuestionHubDeps {
   /** The resolved absolute file path; read on every call so a settings change takes effect immediately. */
@@ -22,7 +31,16 @@ export interface QuestionHubDeps {
 export interface QuestionHub {
   list(): Promise<readonly OfficeQuestion[]>
   raise(input: { readonly task: string; readonly askedBy: OfficeRole; readonly text: string; readonly context?: string }): Promise<OfficeQuestion>
+  /** D102: several structured questions for one task in one write; they share a new batchId. */
+  raiseBatch(input: {
+    readonly task: string
+    readonly askedBy: OfficeRole
+    readonly context?: string
+    readonly questions: readonly OfficeQuestionDraft[]
+  }): Promise<readonly OfficeQuestion[]>
   answer(id: string, answer: string): Promise<OfficeQuestion>
+  /** D102: structured answers in one write (all or nothing); returns the answered questions. */
+  answerMany(answers: readonly OfficeAnswerInput[]): Promise<readonly OfficeQuestion[]>
   isTaskPending(task: string): Promise<boolean>
 }
 
@@ -89,6 +107,20 @@ export function createQuestionHub(deps: QuestionHubDeps): QuestionHub {
       mutate((list) => {
         const { list: next, question } = answerQuestion(list, id, answer, deps.now())
         return { list: next, result: question }
+      }),
+
+    raiseBatch: (input) =>
+      mutate((list) => {
+        // One id per question, then the batch id: every question of the card shares it.
+        const ids = input.questions.map(() => deps.newId())
+        const { list: next, questions } = addQuestionBatch(list, input, ids, deps.newId(), deps.now())
+        return { list: next, result: questions }
+      }),
+
+    answerMany: (answers) =>
+      mutate((list) => {
+        const { list: next, questions } = answerQuestions(list, answers, deps.now())
+        return { list: next, result: questions }
       }),
 
     isTaskPending: async (task) => hasOpenForTask(await load(deps.getPath()), task)

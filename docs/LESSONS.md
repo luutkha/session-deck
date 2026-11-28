@@ -123,6 +123,9 @@ Things that cost time once. Read the section for the area before touching it. Ad
 
 - e2e: reading a window text ONCE right after its rows appear races the async diff/preview load (flaked 1 in 4 runs). Wait for the text you assert on (`waitFor`), not for a sibling element. A menu can also still be animating when Escape arrives: repeat Escape until it is gone. (D82/D83)
 
+- e2e that check "no sound" (e2e-hub) failed on a busy day: the quota guard reads the REAL Claude account's usage through OAuth, and a fresh e2e profile has no "already alerted" markers, so it plays a `quota` sound at once when the real usage is past the threshold. Turn quota alerts off in suites that assert silence. (D102)
+- `claudeSettings.test.ts` "is valid bash" fails when vitest runs from PowerShell on a PC with WSL but no distro: `bash` resolves to WSL's `bash.exe`. It passes from Git Bash; not a code bug.
+
 ## Tooling in this environment
 - **Shell quoting mangles code.** Heredocs, `sed`, `node -e` and `python -c` lose backslashes, `$1`-style text and quotes, and can write real CR/LF bytes into string literals. Write code with the Write/Edit tools, or put the script in a file and run the file. A JSON or heredoc edit spec turns a `
 ` meant for a string literal into a real line break (it broke `index.ts` and a test on 2026-11-08); type escapes with the Edit tool.

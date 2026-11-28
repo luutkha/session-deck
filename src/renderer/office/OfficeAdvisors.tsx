@@ -1,11 +1,23 @@
 // Office mode (D101): the Advisers section (one main session per role), the Developers list and the New developer
-// form. Developers with a worktree run in Code mode; without one they work in the Office folder.
+// form. Developers with a worktree run in Code mode; with a repository they get their own worktree; without either
+// they work in the Office folder. D102: every developer has a Settings dialog for its own model and instructions.
 
 import { useEffect, useState, type FormEvent, type ReactElement } from 'react'
-import { UserPlus, Users } from 'lucide-react'
-import type { OfficeAdvisorRole, OfficeSessionView } from '../../shared/officeTypes'
+import { Settings2, UserPlus, Users } from 'lucide-react'
+import type {
+  OfficeAdvisorRole,
+  OfficeDeveloperConfig,
+  OfficeRepoView,
+  OfficeSessionView
+} from '../../shared/officeTypes'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger
+} from '@/components/ui/context-menu'
 import { Input } from '@/components/ui/input'
 import {
   Select,
@@ -15,6 +27,7 @@ import {
   SelectValue
 } from '@/components/ui/select'
 import { cn } from '@/lib/utils'
+import { OfficeDeveloperDialog } from './OfficeDeveloperDialog'
 import { stateTone, validateDeveloperName, type OfficeStateTone } from './officeLogic'
 
 export interface OfficeAdvisorEntry {
@@ -31,8 +44,14 @@ const TONE_DOT: Readonly<Record<OfficeStateTone, string>> = {
   muted: 'bg-muted-foreground/40'
 }
 
-/** The Radix Select cannot hold '' as an item value, so "no worktree" gets a sentinel. */
+/** The Radix Select cannot hold '' as an item value, so "no worktree" and "no repository" get sentinels. */
 const NO_WORKTREE = '__no-worktree__'
+const NO_REPO = '__no-repo__'
+
+/** With exactly one office repo there is nothing to choose: use it. Otherwise the developer starts without one. */
+function defaultRepoChoice(repos: readonly OfficeRepoView[]): string {
+  return repos.length === 1 && repos[0] !== undefined ? repos[0].id : NO_REPO
+}
 
 function StateDot({ state }: { readonly state: string }): ReactElement {
   const tone = stateTone(state)
@@ -54,29 +73,64 @@ export interface OfficeAdvisorsProps {
   readonly advisors: readonly OfficeAdvisorEntry[]
   readonly developers: readonly OfficeSessionView[]
   readonly worktrees: readonly { readonly id: string; readonly label: string }[]
+  /** D102: the office's repositories a new task/developer can be put on. */
+  readonly repos: readonly OfficeRepoView[]
+  /** D102: the office's Developer settings, the fallback for a developer without its own config. */
+  readonly developerSettings: OfficeDeveloperConfig
   readonly busy: boolean
   readonly onOpenSession: (sessionId: string) => void
-  readonly onCreateDeveloper: (name: string, worktreeId: string | null) => Promise<void>
+  readonly onCreateDeveloper: (
+    name: string,
+    worktreeId: string | null,
+    repoId: string | null
+  ) => Promise<void>
+  readonly onSetDeveloperConfig: (
+    sessionId: string,
+    config: OfficeDeveloperConfig | null
+  ) => Promise<void>
 }
 
 export function OfficeAdvisors(props: OfficeAdvisorsProps): ReactElement {
-  const { advisors, developers, worktrees, busy, onOpenSession, onCreateDeveloper } = props
+  const {
+    advisors,
+    developers,
+    worktrees,
+    repos,
+    developerSettings,
+    busy,
+    onOpenSession,
+    onCreateDeveloper,
+    onSetDeveloperConfig
+  } = props
   const [name, setName] = useState<string>('')
   const [worktreeChoice, setWorktreeChoice] = useState<string>(NO_WORKTREE)
+  const [repoChoice, setRepoChoice] = useState<string>(() => defaultRepoChoice(repos))
+  // The developer whose settings dialog is open.
+  const [settingsFor, setSettingsFor] = useState<OfficeSessionView | null>(null)
   // Developer count when the form was submitted: the list growing past it means the Add worked, so the name clears.
   // A failed add leaves the text where it was instead of making the user retype it.
   const [submittedAt, setSubmittedAt] = useState<number | null>(null)
+
+  // Follow a changed repo list without resetting the choice on every snapshot push (a new array each time).
+  const repoSig = repos.map((repo) => repo.id).join('|')
+  useEffect((): void => {
+    setRepoChoice((current) => {
+      if (current !== NO_REPO && repos.some((repo) => repo.id === current)) return current
+      return defaultRepoChoice(repos)
+    })
+  }, [repoSig])
 
   useEffect((): void => {
     if (submittedAt === null) return
     if (developers.length > submittedAt) {
       setName('')
       setWorktreeChoice(NO_WORKTREE)
+      setRepoChoice(defaultRepoChoice(repos))
       setSubmittedAt(null)
     } else if (developers.length < submittedAt) {
       setSubmittedAt(null)
     }
-  }, [developers.length, submittedAt])
+  }, [developers.length, submittedAt, repos])
 
   const nameError = name.trim().length > 0 ? validateDeveloperName(name) : null
   const canAdd = !busy && validateDeveloperName(name) === null
@@ -85,7 +139,11 @@ export function OfficeAdvisors(props: OfficeAdvisorsProps): ReactElement {
     event.preventDefault()
     if (!canAdd) return
     const countBefore = developers.length
-    await onCreateDeveloper(name.trim(), worktreeChoice === NO_WORKTREE ? null : worktreeChoice)
+    const repoId = repoChoice === NO_REPO ? null : repoChoice
+    // A repo makes main create the developer's own worktree, so it wins over a manually picked worktree.
+    const worktreeId =
+      repoId !== null ? null : worktreeChoice === NO_WORKTREE ? null : worktreeChoice
+    await onCreateDeveloper(name.trim(), worktreeId, repoId)
     setSubmittedAt(countBefore)
   }
 
@@ -172,39 +230,72 @@ export function OfficeAdvisors(props: OfficeAdvisorsProps): ReactElement {
           ) : (
             <ul className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
               {developers.map((developer) => (
-                <li
-                  key={developer.sessionId}
-                  data-office-developer={developer.sessionId}
-                  className="flex flex-col gap-1.5 rounded-lg border border-border bg-card/40 p-2.5"
-                >
-                  <div className="flex min-w-0 items-center gap-2">
-                    <StateDot state={developer.state} />
-                    <span className="min-w-0 flex-1 truncate text-[13px] font-medium tracking-tight">
-                      {developer.name}
-                    </span>
-                    <span className="shrink-0 text-[11px] text-muted-foreground">{developer.state}</span>
-                  </div>
-                  <div className="flex min-w-0 items-center gap-2 text-[11px] text-muted-foreground">
-                    <span className="min-w-0 flex-1 truncate">
-                      {developer.taskId !== undefined ? (
-                        <>
-                          Task <span className="font-mono text-[10px]">{developer.taskId}</span>
-                        </>
-                      ) : (
-                        <span className="italic text-muted-foreground/60">No task</span>
-                      )}
-                    </span>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="xs"
-                      className="shrink-0"
-                      onClick={(): void => onOpenSession(developer.sessionId)}
+                <ContextMenu key={developer.sessionId}>
+                  <ContextMenuTrigger asChild>
+                    <li
+                      data-office-developer={developer.sessionId}
+                      className="flex flex-col gap-1.5 rounded-lg border border-border bg-card/40 p-2.5"
                     >
-                      Open
-                    </Button>
-                  </div>
-                </li>
+                      <div className="flex min-w-0 items-center gap-2">
+                        <StateDot state={developer.state} />
+                        <span className="min-w-0 flex-1 truncate text-[13px] font-medium tracking-tight">
+                          {developer.name}
+                        </span>
+                        {developer.config !== undefined ? (
+                          <Badge
+                            variant="outline"
+                            className="h-4 shrink-0 px-1 text-[9px] font-medium leading-none text-muted-foreground"
+                          >
+                            custom
+                          </Badge>
+                        ) : null}
+                        <span className="shrink-0 text-[11px] text-muted-foreground">
+                          {developer.state}
+                        </span>
+                      </div>
+                      <div className="flex min-w-0 items-center gap-2 text-[11px] text-muted-foreground">
+                        <span className="min-w-0 flex-1 truncate">
+                          {developer.taskId !== undefined ? (
+                            <>
+                              Task <span className="font-mono text-[10px]">{developer.taskId}</span>
+                            </>
+                          ) : (
+                            <span className="italic text-muted-foreground/60">No task</span>
+                          )}
+                        </span>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="xs"
+                          className="shrink-0"
+                          data-office-dev-settings={developer.sessionId}
+                          onClick={(): void => setSettingsFor(developer)}
+                        >
+                          <Settings2 className="size-3" aria-hidden="true" />
+                          Settings
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="xs"
+                          className="shrink-0"
+                          onClick={(): void => onOpenSession(developer.sessionId)}
+                        >
+                          Open
+                        </Button>
+                      </div>
+                    </li>
+                  </ContextMenuTrigger>
+                  <ContextMenuContent>
+                    <ContextMenuItem
+                      data-office-dev-menu="settings"
+                      onSelect={(): void => setSettingsFor(developer)}
+                    >
+                      <Settings2 aria-hidden="true" />
+                      Edit settings
+                    </ContextMenuItem>
+                  </ContextMenuContent>
+                </ContextMenu>
               ))}
             </ul>
           )}
@@ -228,11 +319,30 @@ export function OfficeAdvisors(props: OfficeAdvisorsProps): ReactElement {
                 aria-invalid={nameError !== null}
                 className="h-8 w-48 text-xs"
               />
+              <Select value={repoChoice} onValueChange={setRepoChoice}>
+                <SelectTrigger
+                  size="sm"
+                  aria-label="Repository for the new developer"
+                  className="w-56 text-xs"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent position="popper">
+                  <SelectItem value={NO_REPO} className="text-xs">
+                    No repository (Office folder)
+                  </SelectItem>
+                  {repos.map((repo) => (
+                    <SelectItem key={repo.id} value={repo.id} className="text-xs">
+                      {repo.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
               <Select value={worktreeChoice} onValueChange={setWorktreeChoice}>
                 <SelectTrigger
                   size="sm"
                   aria-label="Worktree for the new developer"
-                  className="w-64 text-xs"
+                  className="w-56 text-xs"
                 >
                   <SelectValue />
                 </SelectTrigger>
@@ -252,7 +362,8 @@ export function OfficeAdvisors(props: OfficeAdvisorsProps): ReactElement {
               </Button>
             </div>
             <p className="text-[11px] text-muted-foreground">
-              A developer with a worktree runs in Code mode; without one it works in the Office folder.
+              A repository gives the developer its own branch and worktree. A worktree puts it in Code mode;
+              without either it works in the Office folder.
             </p>
             {nameError !== null ? (
               <p role="alert" className="text-[11px] text-destructive">
@@ -262,6 +373,17 @@ export function OfficeAdvisors(props: OfficeAdvisorsProps): ReactElement {
           </form>
         </div>
       </section>
+
+      <OfficeDeveloperDialog
+        developer={settingsFor}
+        open={settingsFor !== null}
+        defaultConfig={developerSettings}
+        busy={busy}
+        onOpenChange={(open): void => {
+          if (!open) setSettingsFor(null)
+        }}
+        onSave={onSetDeveloperConfig}
+      />
     </div>
   )
 }

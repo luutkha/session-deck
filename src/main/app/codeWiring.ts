@@ -50,6 +50,8 @@ export interface CodeWiring {
   addRepo(rawFolder: unknown): Promise<Repo>
   /** Creates a branch + worktree and starts the first session in it (also reachable from createWorktree tests). */
   createWorktree(raw: unknown): Promise<CreateWorktreeResult>
+  /** D102: a branch + worktree with no session (Office developers). */
+  createBareWorktree(repoId: Id, name: string): Promise<Worktree>
   /** D54 (Jarvis): local branches of a repo, a worktree's changes, and worktree removal (same paths as the IPC). */
   branches(repoId: Id): Promise<RepoBranches>
   changes(worktreeId: Id, allowCached?: boolean): Promise<WorktreeChanges>
@@ -195,6 +197,23 @@ export function createCodeWiring(deps: CodeWiringDeps): CodeWiring {
     }
   }
 
+  /**
+   * D102: a new branch + worktree of the repo with NO session in it (the Office starts its developer there). The
+   * branch starts from the repo's current branch, so the developer builds on what the user has checked out.
+   */
+  async function createBareWorktree(repoId: Id, rawName: string): Promise<Worktree> {
+    const repo = repoOrThrow(repoId)
+    const name = validateWorktreeName(rawName)
+    const head = await listBranches(repo.path)
+    if (head.current === null) throw new Error(`The repository ${repo.name} has no checked-out branch (detached HEAD).`)
+    const configured = store.getSettings().code.worktreesRoot
+    const root = configured.length > 0 ? configured : defaultWorktreesRoot(deps.homedir)
+    const created = await createGitWorktree({ repoPath: repo.path, repoName: repo.name, root, name, baseBranch: head.current })
+    return store.addWorktree({
+      repoId: repo.id, name: created.name, branch: created.branch, path: created.path, baseBranch: head.current, baseCommit: created.baseCommit
+    })
+  }
+
   async function fileDiff(rawId: unknown, rawPath: unknown): Promise<FileDiff> {
     const worktree = worktreeOrThrow(assertId(rawId, 'worktree id'))
     const filePath = assertNonEmptyString(rawPath, 'file path', MAX_PATH_LENGTH)
@@ -314,6 +333,7 @@ export function createCodeWiring(deps: CodeWiringDeps): CodeWiring {
     registerIpc,
     addRepo,
     createWorktree,
+    createBareWorktree,
     branches,
     changes,
     removeWorktree,

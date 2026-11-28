@@ -1,18 +1,46 @@
-// Office mode (D101): shared shapes. A software company of AI roles: BA, Solution Architect, Tech Lead, DBA (advisers, ONE
-// main session each) and Developers (many, they do the tasks). Only types and constants live here: no Node, no DOM.
+// Office mode (D101, D102): shared shapes. A software company of AI roles: BA, Solution Architect, Tech Lead, DBA and
+// user-defined advisers (ONE main session each) and Developers (many, they do the tasks). Only types and constants live
+// here: no Node, no DOM.
 
+/** The roles SessionDeck ships. Tech Lead and Developer are fixed (the orchestration depends on them). */
 export const OFFICE_ROLES = ['ba', 'sa', 'techlead', 'dba', 'developer'] as const
-export type OfficeRole = (typeof OFFICE_ROLES)[number]
+export type BuiltinOfficeRole = (typeof OFFICE_ROLES)[number]
 
-/** Roles that advise: exactly one main session each, never more. */
+/** D102: a role the user added in the template editor. Always an adviser (never does tasks). */
+export type CustomOfficeRole = `custom-${string}`
+export type OfficeRole = BuiltinOfficeRole | CustomOfficeRole
+
+/** The built-in roles that advise: exactly one main session each, never more. */
 export const ADVISOR_ROLES = ['ba', 'sa', 'techlead', 'dba'] as const
-export type OfficeAdvisorRole = (typeof ADVISOR_ROLES)[number]
+export type BuiltinAdvisorRole = (typeof ADVISOR_ROLES)[number]
+/** Every adviser role: the built-in ones and the user's custom ones. */
+export type OfficeAdvisorRole = BuiltinAdvisorRole | CustomOfficeRole
 
-export function isOfficeRole(value: unknown): value is OfficeRole {
+/** Built-in advisers the user may switch off in the workflow editor (the Tech Lead cannot be switched off). */
+export const OPTIONAL_ADVISOR_ROLES = ['ba', 'sa', 'dba'] as const
+export type OptionalAdvisorRole = (typeof OPTIONAL_ADVISOR_ROLES)[number]
+
+/** A custom role id: `custom-` then 1..40 lowercase letters, digits or dashes. */
+export const CUSTOM_ROLE_RE = /^custom-[a-z0-9][a-z0-9-]{0,39}$/
+export const CUSTOM_ROLES_MAX = 12
+
+export function isCustomRole(value: unknown): value is CustomOfficeRole {
+  return typeof value === 'string' && CUSTOM_ROLE_RE.test(value)
+}
+
+export function isBuiltinRole(value: unknown): value is BuiltinOfficeRole {
   return typeof value === 'string' && (OFFICE_ROLES as readonly string[]).includes(value)
 }
 
-/** A role's pre-defined template: who it is, what it does, who it may ask. The user can edit these (Settings). */
+export function isOfficeRole(value: unknown): value is OfficeRole {
+  return isBuiltinRole(value) || isCustomRole(value)
+}
+
+export function isAdvisorRole(value: unknown): value is OfficeAdvisorRole {
+  return isOfficeRole(value) && value !== 'developer'
+}
+
+/** A role's template: who it is, what it does, who it may ask. The user can edit these (template editor). */
 export interface OfficeRoleTemplate {
   readonly role: OfficeRole
   /** Display name, e.g. "Solution Architect". */
@@ -29,22 +57,88 @@ export interface OfficeRoleTemplate {
   readonly mayAsk: readonly OfficeRole[]
 }
 
-/** The editable office configuration, stored in settings. Every field has a default. */
+/** A partial change to a built-in role's template ('' or absent = keep the default). */
+export interface OfficeTemplateOverride {
+  readonly title?: string
+  readonly summary?: string
+  readonly systemPrompt?: string
+  readonly hubFolder?: string
+  readonly mayAsk?: readonly OfficeRole[]
+}
+
+/** D102: a role the user added. An adviser: one main session, answers questions, never does tasks. */
+export interface OfficeCustomRole {
+  readonly id: CustomOfficeRole
+  readonly title: string
+  readonly summary: string
+  readonly systemPrompt: string
+  readonly hubFolder: string
+  readonly mayAsk: readonly OfficeRole[]
+}
+
+/** D102: one routing rule: a question mentioning any keyword goes to that adviser. */
+export interface OfficeRoutingRule {
+  readonly role: OfficeAdvisorRole
+  readonly keywords: readonly string[]
+}
+
+/** D102: how the office works on a new task. */
+export interface OfficeWorkflow {
+  /** Advisers the Tech Lead consults on a new task, in this order (default ba, sa, dba). */
+  readonly intake: readonly OfficeAdvisorRole[]
+  /** Built-in advisers switched off: no session, not asked. */
+  readonly disabledRoles: readonly OptionalAdvisorRole[]
+  /** Topic routing for the Tech Lead's questions, first match wins. */
+  readonly routing: readonly OfficeRoutingRule[]
+  /** An adviser that must review a task before the Tech Lead closes it; '' = none. */
+  readonly reviewer: OfficeAdvisorRole | ''
+}
+
+/** D102: how developers run (Claude only). The per-developer override has the same shape. */
+export interface OfficeDeveloperConfig {
+  /** Claude model ('' = the Office model, else Claude's default). */
+  readonly model: string
+  /** Added under the Developer template's prompt. */
+  readonly extraInstructions: string
+}
+
+/** The editable office configuration the template helpers read. */
 export interface OfficeConfig {
   /** Folder under which every role keeps its knowledge hub (`<hubRoot>/<hubFolder>/`). Empty = the default under userData. */
   readonly hubRoot: string
   /** The file the Question hub (questions for the real person) is kept in. Empty = the default under userData. */
   readonly questionHubPath: string
-  /** Per-role template overrides (partial). */
-  readonly templates: Readonly<Partial<Record<OfficeRole, Partial<Omit<OfficeRoleTemplate, 'role' | 'singleton'>>>>>
+  /** Per built-in role template overrides (partial). */
+  readonly templates: Readonly<Partial<Record<BuiltinOfficeRole, OfficeTemplateOverride>>>
+  /** D102: the user's own adviser roles. */
+  readonly customRoles?: readonly OfficeCustomRole[]
 }
 
 export type OfficeQuestionStatus = 'open' | 'answered'
 
-/** A question no role could answer: the related task is pending until the real person answers it. */
+/** D102: how a question is answered. */
+export type OfficeQuestionKind = 'single' | 'multi' | 'text' | 'confirm'
+export const OFFICE_QUESTION_KINDS: readonly OfficeQuestionKind[] = ['single', 'multi', 'text', 'confirm']
+
+export interface OfficeQuestionOption {
+  /** Short id, unique inside the question (e.g. "a", "postgres"). */
+  readonly id: string
+  readonly label: string
+  readonly description?: string
+}
+
+/** D102: the structured answer; `answer` on the question keeps the readable text of it. */
+export interface OfficeAnswerData {
+  /** Option ids picked ('single': one, 'multi': any, 'confirm': "yes" or "no", 'text': none). */
+  readonly selected: readonly string[]
+  /** Free text: the answer of a 'text' question, the "other" value, or a note. */
+  readonly text: string
+}
+
+/** A question no role could answer: the related task is on hold until the real person answers every one for it. */
 export interface OfficeQuestion {
   readonly id: string
-  /** The office task this blocks (free text id or title); the task stays pending while the question is open. */
+  /** The office task id this blocks; the task stays on hold while any question for it is open. */
   readonly task: string
   /** Which role raised it. */
   readonly askedBy: OfficeRole
@@ -52,12 +146,53 @@ export interface OfficeQuestion {
   /** What was already tried: which roles were asked and why they could not answer. */
   readonly context: string
   readonly status: OfficeQuestionStatus
+  /** Readable answer text (built from answerData for structured answers). */
   readonly answer?: string
   readonly createdAt: number
   readonly answeredAt?: number
+  /** D102: absent in old files = 'text'. */
+  readonly kind?: OfficeQuestionKind
+  /** D102: choices of a 'single' or 'multi' question. */
+  readonly options?: readonly OfficeQuestionOption[]
+  /** D102: the option id the asking role recommends. */
+  readonly recommended?: string
+  /** D102: 'single'/'multi' also accept a free "other" text. */
+  readonly allowOther?: boolean
+  /** D102: questions raised together share it (one card in the Question hub). */
+  readonly batchId?: string
+  readonly answerData?: OfficeAnswerData
+}
+
+/** D102: one answer the person submits from the Question hub. */
+export interface OfficeAnswerInput {
+  readonly questionId: string
+  readonly selected: readonly string[]
+  readonly text: string
 }
 
 export type OfficeTaskStatus = 'planning' | 'assigned' | 'in-progress' | 'pending-question' | 'review' | 'done' | 'cancelled'
+
+/** D102: a task the user submitted, or a sub-task the Tech Lead made. */
+export type OfficeTaskOrigin = 'user' | 'techlead'
+
+/** D102: the last prompt sent for a task, so the person can send it again (Retry). */
+export interface OfficeTaskStep {
+  readonly sessionId: string
+  /** What the step was, e.g. "Brief to the Tech Lead", "Assignment to Ada". */
+  readonly label: string
+  readonly prompt: string
+  readonly at: number
+}
+
+/** D102: the completion report of a task the user submitted (the markdown is kept in reports/<taskId>.md). */
+export interface OfficeTaskReport {
+  /** First lines of the report, for the inbox. */
+  readonly summary: string
+  readonly at: number
+  readonly read: boolean
+}
+
+export type OfficeTaskAction = 'retry' | 'nudge' | 'cancel'
 
 /** What the window shows of a task. */
 export interface OfficeTaskView {
@@ -68,6 +203,13 @@ export interface OfficeTaskView {
   readonly developerSession?: string
   readonly notes: readonly string[]
   readonly updatedAt: number
+  /** D102 */
+  readonly origin: OfficeTaskOrigin
+  readonly parentId?: string
+  readonly repoId?: string
+  /** The last step (absent = nothing to retry). */
+  readonly lastStep?: { readonly label: string; readonly sessionId: string; readonly at: number }
+  readonly report?: OfficeTaskReport
 }
 
 export interface OfficeSessionView {
@@ -75,6 +217,10 @@ export interface OfficeSessionView {
   readonly name: string
   readonly state: string
   readonly taskId?: string
+  /** D102, developers: the per-developer override (absent = the Developer settings). */
+  readonly config?: OfficeDeveloperConfig
+  /** D102, developers: the worktree it works in. */
+  readonly worktreeId?: string
 }
 
 /** The user-editable Office settings, kept in <userData>/office/config.json ('' = the default). */
@@ -83,15 +229,40 @@ export interface OfficeSettingsFile {
   readonly questionHubPath: string
   /** Claude model for Office sessions ('' = Claude's default). */
   readonly model: string
+  /** D102: developer sessions (Claude only). */
+  readonly developer: OfficeDeveloperConfig
+  /** D102: overrides of the built-in templates. */
+  readonly templates: Readonly<Partial<Record<BuiltinOfficeRole, OfficeTemplateOverride>>>
+  /** D102: the user's own adviser roles. */
+  readonly customRoles: readonly OfficeCustomRole[]
+  readonly workflow: OfficeWorkflow
+  /** D102: the repositories the office works on (ids from Code mode's repo list). */
+  readonly repoIds: readonly string[]
+  /** D102: play a sound when a completion report arrives (questions always play one). */
+  readonly reportSound: boolean
+}
+
+export interface OfficeRepoView {
+  readonly id: string
+  readonly name: string
+  readonly path: string
 }
 
 /** Everything the Office screen shows (main builds it, pushes it on every change). */
 export interface OfficeSnapshot {
-  readonly advisors: readonly { readonly role: OfficeAdvisorRole; readonly title: string; readonly session?: OfficeSessionView }[]
+  readonly advisors: readonly {
+    readonly role: OfficeAdvisorRole
+    readonly title: string
+    readonly session?: OfficeSessionView
+  }[]
   readonly developers: readonly OfficeSessionView[]
   readonly tasks: readonly OfficeTaskView[]
   readonly questions: readonly OfficeQuestion[]
   readonly settings: OfficeSettingsFile
   readonly resolvedHubRoot: string
   readonly resolvedQuestionHubPath: string
+  /** D102: the office's repos (settings.repoIds that still exist). */
+  readonly repos: readonly OfficeRepoView[]
+  /** D102: every repo SessionDeck knows (Code mode), to pick from. */
+  readonly availableRepos: readonly OfficeRepoView[]
 }

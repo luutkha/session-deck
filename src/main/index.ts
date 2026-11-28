@@ -444,7 +444,11 @@ if (!gotTheLock) {
       // the parent's attention, activity/status, timeline or usage.
       isIgnoredProcess: (id: string, proc: string) => workers.isWorkerProc(id, proc),
       isFocused: isSessionOnScreen,
-      beep: (id, reason) => relaySound(id, reason),
+      // D102: Office sessions never play attention sounds (the Office plays its own for questions and reports).
+      beep: (id, reason) => {
+        if (store.get().sessions.some((s) => s.id === id && s.officeRole !== undefined)) return
+        relaySound(id, reason)
+      },
       flash: (on: boolean) => {
         if (mainWindow && !mainWindow.isDestroyed()) {
           mainWindow.flashFrame(on)
@@ -739,7 +743,18 @@ if (!gotTheLock) {
       broadcast: sendToWindow,
       notify: (title, body) => notifier.notifyApp(title, body),
       onError,
-      appVersion: app.getVersion()
+      appVersion: app.getVersion(),
+      // D102: Office's own sounds (questions, reports); Office sessions' attention sounds are muted in `beep` above.
+      playSound: (event) => relaySound('', event),
+      // `code` is created below; these run only on a user or Tech Lead action, long after startup.
+      addRepo: async (folder) => {
+        const repo = await code.addRepo(folder)
+        return { id: repo.id, name: repo.name, path: repo.path }
+      },
+      createWorktree: async (repoId, name) => {
+        const worktree = await code.createBareWorktree(repoId, name)
+        return { worktreeId: worktree.id, path: worktree.path }
+      }
     })
 
     // Code mode (D31): repos, worktrees, changes and diffs.

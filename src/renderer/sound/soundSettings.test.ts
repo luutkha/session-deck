@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   DEFAULT_PER_REASON,
   DEFAULT_SOUND_SETTINGS,
+  SOUND_EVENTS,
   SOUND_SETTINGS_STORAGE_KEY,
   clampVolume,
   describeChoice,
@@ -22,12 +23,24 @@ describe('defaults', () => {
       done: { kind: 'builtin', id: 'chime' },
       idle: { kind: 'builtin', id: 'soft' },
       bell: { kind: 'builtin', id: 'ping' },
-      quota: { kind: 'builtin', id: 'bell' }
+      quota: { kind: 'builtin', id: 'bell' },
+      'office-question': { kind: 'builtin', id: 'marimba' },
+      'office-report': { kind: 'builtin', id: 'chime' }
     })
   })
 
   it('defaults the quota warning to the builtin bell', () => {
     expect(DEFAULT_PER_REASON.quota).toEqual({ kind: 'builtin', id: 'bell' })
+  })
+
+  it('defaults the two Office events to marimba and chime', () => {
+    expect(DEFAULT_PER_REASON['office-question']).toEqual({ kind: 'builtin', id: 'marimba' })
+    expect(DEFAULT_PER_REASON['office-report']).toEqual({ kind: 'builtin', id: 'chime' })
+  })
+
+  it('lists the two Office events after quota', () => {
+    expect(SOUND_EVENTS.slice(-2)).toEqual(['office-question', 'office-report'])
+    expect(SOUND_EVENTS).toContain('quota')
   })
 
   it('uses the sessiondeck.sound.v1 key', () => {
@@ -96,6 +109,37 @@ describe('parseSoundSettings', () => {
       JSON.stringify({ perReason: { quota: { kind: 'file', path: '  ' } } })
     )
     expect(parsed.perReason.quota).toEqual(DEFAULT_PER_REASON.quota)
+  })
+
+  it('backfills both Office defaults for stored settings that predate them', () => {
+    const legacy = {
+      enabled: true,
+      volume: 0.5,
+      perReason: {
+        permission: { kind: 'builtin', id: 'chime' },
+        done: { kind: 'none' },
+        idle: { kind: 'builtin', id: 'soft' },
+        bell: { kind: 'builtin', id: 'ping' },
+        quota: { kind: 'builtin', id: 'bell' }
+      }
+    }
+    const parsed = parseSoundSettings(JSON.stringify(legacy))
+    expect(parsed.perReason['office-question']).toEqual(DEFAULT_PER_REASON['office-question'])
+    expect(parsed.perReason['office-report']).toEqual(DEFAULT_PER_REASON['office-report'])
+    expect(parsed.perReason.done).toEqual({ kind: 'none' })
+  })
+
+  it('keeps stored Office choices and falls back for a bad one', () => {
+    const parsed = parseSoundSettings(
+      JSON.stringify({
+        perReason: {
+          'office-question': { kind: 'builtin', id: 'pop' },
+          'office-report': { kind: 'file', path: '  ' }
+        }
+      })
+    )
+    expect(parsed.perReason['office-question']).toEqual({ kind: 'builtin', id: 'pop' })
+    expect(parsed.perReason['office-report']).toEqual(DEFAULT_PER_REASON['office-report'])
   })
 
   it('falls back per reason for unknown builtin ids', () => {
@@ -167,6 +211,22 @@ describe('serializeSoundSettings', () => {
     const json = JSON.parse(serializeSoundSettings(DEFAULT_SOUND_SETTINGS)) as Record<string, unknown>
     expect(Object.keys(json).sort()).toEqual(['enabled', 'perReason', 'volume'])
   })
+
+  it('round-trips custom Office choices', () => {
+    const settings = withSettingsPatch(DEFAULT_SOUND_SETTINGS, {
+      perReason: {
+        'office-question': { kind: 'file', path: 'C:\\Sounds\\question.wav' },
+        'office-report': { kind: 'none' }
+      }
+    })
+    const parsed = parseSoundSettings(serializeSoundSettings(settings))
+    expect(parsed.perReason['office-question']).toEqual({
+      kind: 'file',
+      path: 'C:\\Sounds\\question.wav'
+    })
+    expect(parsed.perReason['office-report']).toEqual({ kind: 'none' })
+    expect(parsed).toEqual(settings)
+  })
 })
 
 describe('withSettingsPatch', () => {
@@ -182,6 +242,19 @@ describe('withSettingsPatch', () => {
     expect(next.perReason.idle).toEqual({ kind: 'none' })
     expect(next.perReason.done).toEqual(DEFAULT_SOUND_SETTINGS.perReason.done)
     expect(DEFAULT_SOUND_SETTINGS.perReason.idle).toEqual({ kind: 'builtin', id: 'soft' })
+  })
+
+  it('merges the Office keys and keeps the others untouched', () => {
+    const next = withSettingsPatch(DEFAULT_SOUND_SETTINGS, {
+      perReason: { 'office-report': { kind: 'builtin', id: 'bell' } }
+    })
+    expect(next.perReason['office-report']).toEqual({ kind: 'builtin', id: 'bell' })
+    expect(next.perReason['office-question']).toEqual(DEFAULT_PER_REASON['office-question'])
+    expect(next.perReason.quota).toEqual(DEFAULT_PER_REASON.quota)
+    expect(DEFAULT_SOUND_SETTINGS.perReason['office-report']).toEqual({
+      kind: 'builtin',
+      id: 'chime'
+    })
   })
 })
 
