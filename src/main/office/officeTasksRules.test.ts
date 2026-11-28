@@ -8,9 +8,11 @@ import {
   patchTask,
   serializeTasks,
   TASK_DESCRIPTION_MAX,
+  TASK_CONSULTED_MAX,
   TASK_ID_MAX,
   TASK_NOTE_MAX,
   TASK_NOTES_MAX,
+  TASK_TEST_SUMMARY_MAX,
   TASK_TITLE_MAX,
   TASKS_MAX
 } from './officeTasksRules'
@@ -137,6 +139,41 @@ describe('parseTasks', () => {
       ])
     )
     expect(broken).toEqual(task())
+  })
+
+  it('keeps the D103 advisers and Tester verdict, dropping broken values instead of the task', () => {
+    const many = Array.from({ length: TASK_CONSULTED_MAX + 5 }, (_, index) => `custom-a${index}`)
+    const [parsed] = parseTasks(
+      file([
+        {
+          ...task(),
+          consulted: [' ba ', 'ba', 'developer', 'nope', 'tester', ...many],
+          test: { verdict: 'fail', summary: `  ${'t'.repeat(TASK_TEST_SUMMARY_MAX + 20)}  `, at: 9 }
+        }
+      ])
+    )
+    expect(parsed.consulted).toHaveLength(TASK_CONSULTED_MAX)
+    expect(parsed.consulted?.slice(0, 2)).toEqual(['ba', 'tester'])
+    expect(parsed.consulted).not.toContain('developer')
+    expect(parsed.consulted).not.toContain('nope')
+    expect(parsed.test).toMatchObject({ verdict: 'fail', at: 9 })
+    expect(parsed.test?.summary).toHaveLength(TASK_TEST_SUMMARY_MAX)
+
+    const [broken, second, third] = parseTasks(
+      file([
+        {
+          ...task(),
+          consulted: ['developer', 'nope', 'ba', 'ba'],
+          test: { verdict: 'maybe', summary: 'x', at: 1 }
+        },
+        { ...task({ id: 't2' }), consulted: 'ba', test: { verdict: 'pass', summary: '   ', at: 1 } },
+        { ...task({ id: 't3' }), consulted: ['ba'], test: { verdict: 'pass', summary: 'ok', at: 'now' } }
+      ])
+    )
+    expect(broken.consulted).toEqual(['ba'])
+    expect(broken.test).toBeUndefined()
+    expect(second).toEqual(task({ id: 't2' }))
+    expect(third).toEqual(task({ id: 't3', consulted: ['ba'] }))
   })
 
   it('caps an oversized file at TASKS_MAX, dropping the oldest finished tasks and never an active one', () => {
@@ -374,6 +411,33 @@ describe('patchTask', () => {
       patchTask(list, 't1', { lastStep: { sessionId: ' ', label: 'x', prompt: 'y', at: 1 } }, 2)
     ).toThrow('step')
     expect(() => patchTask(list, 't1', { report: { summary: '   ', at: 1, read: false } }, 2)).toThrow('report')
+    expect(list).toEqual([task()])
+  })
+
+  it('appends a consulted adviser once, in order, and replaces the Tester verdict', () => {
+    const { task: ba } = patchTask([task()], 't1', { consulted: 'ba' }, 2)
+    expect(ba.consulted).toEqual(['ba'])
+
+    const { task: again } = patchTask([ba], 't1', { consulted: 'ba' }, 3)
+    expect(again.consulted).toEqual(['ba'])
+
+    const { task: both } = patchTask([again], 't1', { consulted: 'tester' }, 4)
+    expect(both.consulted).toEqual(['ba', 'tester'])
+
+    const passed = patchTask([both], 't1', { test: { verdict: 'pass', summary: '  all green  ', at: 5 } }, 6).task
+    expect(passed.test).toEqual({ verdict: 'pass', summary: 'all green', at: 5 })
+
+    const failed = patchTask([passed], 't1', { test: { verdict: 'fail', summary: '  two red  ', at: 7 } }, 8).task
+    expect(failed.test).toEqual({ verdict: 'fail', summary: 'two red', at: 7 })
+    expect(failed.consulted).toEqual(['ba', 'tester'])
+  })
+
+  it('rejects an unknown consulted role or a broken test result', () => {
+    const list = [task()]
+    expect(() => patchTask(list, 't1', { consulted: 'developer' as never }, 2)).toThrow('adviser')
+    expect(() =>
+      patchTask(list, 't1', { test: { verdict: 'maybe', summary: 'x', at: 1 } as never }, 2)
+    ).toThrow('test result')
     expect(list).toEqual([task()])
   })
 })

@@ -123,6 +123,23 @@ describe('createOfficeTasks', () => {
     expect(sub).toMatchObject({ origin: 'techlead', parentId: 't1' })
   })
 
+  it('records who advised a task and the Tester verdict, persisting both', async () => {
+    const { svc, files, setClock } = store()
+    const created = await svc.create({ title: 'Build API', description: '' })
+
+    const advised = await svc.update(created.id, { consulted: 'ba' })
+    expect(advised.consulted).toEqual(['ba'])
+    setClock(1500)
+    expect((await svc.update(created.id, { consulted: 'ba' })).consulted).toEqual(['ba'])
+    setClock(1600)
+    expect((await svc.update(created.id, { consulted: 'tester' })).consulted).toEqual(['ba', 'tester'])
+
+    const tested = await svc.update(created.id, { test: { verdict: 'pass', summary: ' all green ', at: 1500 } })
+    expect(tested.test).toEqual({ verdict: 'pass', summary: 'all green', at: 1500 })
+    expect(await svc.get(created.id)).toEqual(tested)
+    expect(parseTasks(JSON.parse(files.get(FILE_A) ?? 'null'))).toEqual([tested])
+  })
+
   it('holds a task for questions, then stores its last step and report', async () => {
     const { svc, setClock } = store()
     const created = await svc.create({ title: 'Build API', description: '' })

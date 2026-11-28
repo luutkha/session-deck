@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { basename, join, resolve, sep } from 'node:path'
-import type { OfficeSettingsFile } from '../../shared/officeTypes'
+import type { OfficeSettingsFile, OfficeSnapshot } from '../../shared/officeTypes'
 import { defaultOfficeSettingsFile } from '../../shared/officeWorkflow'
 import type { Repo, RuntimeState, Session, Worktree } from '../../shared/types'
 import { IPC } from '../../shared/ipc'
@@ -32,6 +32,8 @@ const TASKS_PATH = join(USER_DATA, 'office', 'tasks.json')
 const QUESTIONS_PATH = join(USER_DATA, 'office', 'questions.json')
 const DEVELOPERS_PATH = join(USER_DATA, 'office', 'developers.json')
 const REPORTS_DIR = join(USER_DATA, 'office', 'reports')
+const KNOWLEDGE_PATH = join(USER_DATA, 'office', 'knowledge.json')
+const HUB_ROOT = join(USER_DATA, 'office', 'hubs')
 
 function session(partial: Partial<Session> & Pick<Session, 'id' | 'name'>): Session {
   return {
@@ -116,7 +118,7 @@ function writeQuestions(
 }
 
 function settingsText(overrides: Partial<OfficeSettingsFile> = {}): string {
-  return JSON.stringify({ version: 2, ...defaultOfficeSettingsFile(), ...overrides })
+  return JSON.stringify({ version: 3, ...defaultOfficeSettingsFile(), ...overrides })
 }
 
 interface SetupOptions {
@@ -132,17 +134,23 @@ interface SetupOptions {
   readonly failRestart?: string
   /** The id the fake addRepo gives a repo it has not seen before. */
   readonly newRepoId?: string
+  /** Folders the fake fs says exist (a knowledge build must scan a real one). */
+  readonly folders?: readonly string[]
+  /** When set, askJarvis rejects: the build request must say Jarvis could not be reached. */
+  readonly failAskJarvis?: string
 }
 
 function setup(options: SetupOptions = {}) {
   const files = new Map<string, string>()
   const dirs: string[] = []
+  const folders = new Set<string>(options.folders ?? [])
   const errors: string[] = []
   const notices: { readonly title: string; readonly body: string }[] = []
   const sounds: string[] = []
   const revived: string[] = []
   const restarted: string[] = []
   const addedRepoFolders: string[] = []
+  const askedJarvis: string[] = []
   const worktreesCreated: { readonly repoId: string; readonly name: string }[] = []
   const created: { readonly cwd: string; readonly name: string; readonly agent?: string; readonly officeRole?: string; readonly worktreeId?: string }[] = []
   const toolCalls: { readonly name: string; readonly args: Readonly<Record<string, unknown>> }[] = []
@@ -159,14 +167,17 @@ function setup(options: SetupOptions = {}) {
       files.set(path, text)
     },
     readdir: async () => [],
+    exists: async (path) => folders.has(path),
     mkdir: async (path) => {
       dirs.push(path)
+      folders.add(path)
     },
     writeFileSync: (path, data) => {
       files.set(path, data)
     },
     mkdirSync: (path) => {
       dirs.push(path)
+      folders.add(path)
     },
     join,
     resolve,
@@ -266,6 +277,10 @@ function setup(options: SetupOptions = {}) {
       worktrees = [...worktrees, added]
       return { worktreeId: added.id, path: added.path }
     },
+    askJarvis: async (message) => {
+      askedJarvis.push(message)
+      if (options.failAskJarvis !== undefined) throw new Error(options.failAskJarvis)
+    },
     onError: (where, error) => {
       errors.push(`${where}: ${String(error)}`)
     },
@@ -287,6 +302,7 @@ function setup(options: SetupOptions = {}) {
     revived,
     restarted,
     addedRepoFolders,
+    askedJarvis,
     worktreesCreated,
     created,
     toolCalls,
@@ -437,6 +453,7 @@ describe('createOfficeWiring', () => {
         playSound: () => {},
         addRepo: async (folder) => ({ id: 'r', name: 'r', path: folder }),
         createWorktree: async () => ({ worktreeId: 'w', path: 'C:\\w' }),
+        askJarvis: async () => {},
         onError: (where, error) => errors.push(`${where}: ${String(error)}`),
         appVersion: '1.0.0'
       },
@@ -470,11 +487,11 @@ describe('createOfficeWiring', () => {
     expect(second.settings.model).toBe('sonnet')
   })
 
-  it('snapshot lists the four adviser roles even when none exist yet', async () => {
+  it('snapshot lists every built-in adviser role even when none exist yet', async () => {
     const { wiring } = setup()
     await wiring.start()
     const snapshot = await wiring.snapshot()
-    expect(snapshot.advisors.map((advisor) => advisor.role)).toEqual(['techlead', 'ba', 'sa', 'dba'])
+    expect(snapshot.advisors.map((advisor) => advisor.role)).toEqual(['techlead', 'ba', 'sa', 'dba', 'tester'])
     expect(snapshot.advisors.every((advisor) => advisor.session === undefined)).toBe(true)
   })
 
@@ -486,12 +503,12 @@ describe('createOfficeWiring', () => {
         customRoles: [
           { id: 'custom-qa', title: 'QA', summary: '', systemPrompt: '', hubFolder: 'qa', mayAsk: ['techlead'] }
         ],
-        workflow: { intake: ['ba', 'sa', 'dba'], disabledRoles: ['sa'], routing: [], reviewer: '' }
+        workflow: { intake: ['ba', 'sa', 'dba'], testBeforeDone: false, disabledRoles: ['sa'], routing: [], reviewer: '' }
       })
     )
     await wiring.start()
     const snapshot = await wiring.snapshot()
-    expect(snapshot.advisors.map((advisor) => advisor.role)).toEqual(['techlead', 'ba', 'dba', 'custom-qa'])
+    expect(snapshot.advisors.map((advisor) => advisor.role)).toEqual(['techlead', 'ba', 'dba', 'tester', 'custom-qa'])
     expect(snapshot.advisors.at(-1)?.title).toBe('QA')
   })
 
@@ -537,13 +554,14 @@ describe('createOfficeWiring submitTask', () => {
     expect(task?.lastStep).toMatchObject({ sessionId: 'tl-1', label: 'Brief to the Tech Lead' })
   })
 
-  it('follows the workflow in the brief: intake advisers, routing, reviewer and titles', async () => {
+  it('follows the workflow in the brief: every adviser with its hints, the always-consult list and the reviewer', async () => {
     const { wiring, files, toolCalls } = setup({ sessions: [techLead] })
     files.set(
       CONFIG_PATH,
       settingsText({
         workflow: {
           intake: ['ba', 'dba'],
+          testBeforeDone: false,
           disabledRoles: [],
           routing: [{ role: 'dba', keywords: ['sql'] }],
           reviewer: 'sa'
@@ -556,11 +574,54 @@ describe('createOfficeWiring submitTask', () => {
     await wiring.submitTask({ title: 'Add dark mode', description: 'Follow the system theme.' })
 
     const prompt = String(toolCalls.find((call) => call.name === 'send_prompt')?.args.text)
-    expect(prompt).toContain('Ask the Product Owner with office_ask')
-    expect(prompt.match(/answer in its own area/g)).toHaveLength(2)
-    expect(prompt).toContain('Database Administrator: sql')
+    // Every active adviser is a possible consult, with its own title and the keywords that point at it.
+    expect(prompt).toContain('Product Owner (ba): Turns the task into clear requirements')
+    expect(prompt).toContain('Solution Architect (sa): Owns architecture')
+    expect(prompt).toContain('Database Administrator (dba): Owns the schema, migrations, queries and data safety. [hints: sql]')
+    expect(prompt).toContain('Tester (tester): Owns quality')
+    // The Tech Lead decides; only the workflow's intake is always consulted, in its order.
+    expect(prompt).toContain('Always consult first, in this order, with office_ask and task_id')
+    expect(prompt).toContain('Product Owner (ba), Database Administrator (dba)')
+    expect(prompt).toContain('office_request_test')
     expect(prompt).toContain('ask the Solution Architect with office_ask to review')
     expect(readTasks(files)[0]?.lastStep).toBeDefined()
+  })
+
+  it('consults nobody automatically by default and still lists every adviser with its hints', async () => {
+    const { wiring, toolCalls } = setup({ sessions: [techLead] })
+    await wiring.start()
+
+    await wiring.submitTask({ title: 'Add dark mode', description: 'Follow the system theme.' })
+
+    const prompt = String(toolCalls.find((call) => call.name === 'send_prompt')?.args.text)
+    expect(prompt).toContain('[hints: database, db, sql')
+    expect(prompt).toContain('Tester (tester)')
+    // D103: the old fixed intake is gone; an empty always-consult list adds no step at all.
+    expect(prompt).not.toContain('Always consult first')
+  })
+
+  it('drops the test gate while the Tester is switched off', async () => {
+    const { wiring, files, toolCalls } = setup({ sessions: [techLead] })
+    files.set(
+      CONFIG_PATH,
+      settingsText({
+        workflow: {
+          intake: [],
+          testBeforeDone: true,
+          disabledRoles: ['tester'],
+          routing: [],
+          reviewer: ''
+        }
+      })
+    )
+    await wiring.start()
+
+    await wiring.submitTask({ title: 'Add dark mode', description: 'Follow the system theme.' })
+
+    const prompt = String(toolCalls.find((call) => call.name === 'send_prompt')?.args.text)
+    expect(prompt).not.toContain('Tester (tester)')
+    expect(prompt).not.toContain('office_request_test')
+    expect(prompt).not.toContain('A passing verdict is required')
   })
 
   it('stores the repo on the task and names it in the brief', async () => {
@@ -1052,6 +1113,122 @@ describe('createOfficeWiring developers', () => {
     await expect(invoke(IPC.officeCreateDeveloper, 'Grace', null, 'r2')).rejects.toThrow(
       'That repository is not one of the office repos.'
     )
+  })
+})
+
+describe('createOfficeWiring knowledge', () => {
+  const FOLDER = 'C:\\src\\shop'
+
+  /** The build records as the file holds them (an unknown file is no record, like a fresh office). */
+  function knowledgeEntries(files: ReadonlyMap<string, string>): unknown {
+    const text = files.get(KNOWLEDGE_PATH)
+    return text === undefined ? [] : (JSON.parse(text) as { entries: unknown }).entries
+  }
+
+  it('startBuild marks the folder building and lists every active adviser and the developer', async () => {
+    const { wiring, files } = setup({ folders: [FOLDER] })
+    await wiring.start()
+
+    const text = await wiring.knowledge.startBuild(FOLDER)
+
+    expect(text).toContain(`Folder to scan: \`${FOLDER}\``)
+    for (const role of ['techlead', 'ba', 'sa', 'dba', 'tester', 'developer']) {
+      expect(text).toContain(`hub \`${join(HUB_ROOT, role)}\``)
+    }
+    expect(text).toContain('Business Analyst (ba)')
+    expect(text).toContain('Developer (developer)')
+    expect(knowledgeEntries(files)).toEqual([{ folder: FOLDER, status: 'building', startedAt: 1_000 }])
+  })
+
+  it('leaves out an adviser the workflow switched off', async () => {
+    const { wiring, files } = setup({ folders: [FOLDER] })
+    files.set(
+      CONFIG_PATH,
+      settingsText({
+        workflow: { intake: [], testBeforeDone: false, disabledRoles: ['sa'], routing: [], reviewer: '' }
+      })
+    )
+    await wiring.start()
+
+    const text = await wiring.knowledge.startBuild(FOLDER)
+
+    expect(text).toContain(`hub \`${join(HUB_ROOT, 'ba')}\``)
+    expect(text).not.toContain('Solution Architect')
+    expect(text).not.toContain(join(HUB_ROOT, 'sa'))
+    expect(files.has(KNOWLEDGE_PATH)).toBe(true)
+  })
+
+  it('refuses a folder that does not exist or is not a full path', async () => {
+    const { wiring, files } = setup()
+    await wiring.start()
+
+    await expect(wiring.knowledge.startBuild('C:\\missing')).rejects.toThrow('The folder C:\\missing does not exist.')
+    await expect(wiring.knowledge.startBuild('shop')).rejects.toThrow('The folder shop does not exist.')
+    expect(knowledgeEntries(files)).toEqual([])
+  })
+
+  it('finishBuild marks the folder ready with the summary and announces it', async () => {
+    const { wiring, files, notices } = setup({ folders: [FOLDER] })
+    await wiring.start()
+    await wiring.knowledge.startBuild(FOLDER)
+
+    const message = await wiring.knowledge.finishBuild(FOLDER, ' Wrote the overview for every role. ')
+
+    expect(message).toBe('Recorded. The advisers will read the new notes from their INDEX.md.')
+    expect(knowledgeEntries(files)).toEqual([
+      { folder: FOLDER, status: 'ready', startedAt: 1_000, finishedAt: 1_000, summary: 'Wrote the overview for every role.' }
+    ])
+    expect(notices).toEqual([{ title: 'Office: knowledge ready', body: 'shop' }])
+  })
+
+  it('lists the build in the snapshot', async () => {
+    const { wiring } = setup({ folders: [FOLDER] })
+    await wiring.start()
+    await wiring.knowledge.startBuild(FOLDER)
+
+    const snapshot = await wiring.snapshot()
+
+    expect(snapshot.knowledge).toEqual([{ folder: FOLDER, status: 'building', startedAt: 1_000 }])
+  })
+
+  it('the Build knowledge IPC asks Jarvis and does not mark the folder building itself', async () => {
+    const { wiring, files, askedJarvis } = setup({ folders: [FOLDER] })
+    await wiring.start()
+
+    const snapshot = (await invoke(IPC.officeBuildKnowledge, FOLDER)) as OfficeSnapshot
+
+    expect(askedJarvis).toEqual([
+      `Build the Office knowledge from ${FOLDER}: call office_build_knowledge with that folder and follow its instructions, then call office_knowledge_done.`
+    ])
+    expect(snapshot.knowledge).toEqual([])
+    expect(files.has(KNOWLEDGE_PATH)).toBe(false)
+  })
+
+  it('refuses a missing folder, a blank or oversized folder, and one already building', async () => {
+    const { wiring, files, askedJarvis } = setup({ folders: [FOLDER] })
+    await wiring.start()
+
+    await expect(invoke(IPC.officeBuildKnowledge, 'C:\\missing')).rejects.toThrow('The folder C:\\missing does not exist.')
+    await expect(invoke(IPC.officeBuildKnowledge, '   ')).rejects.toThrow(/folder/)
+    await expect(invoke(IPC.officeBuildKnowledge, `C:\\${'x'.repeat(500)}`)).rejects.toThrow(/folder/)
+    expect(askedJarvis).toEqual([])
+
+    // Case and a trailing separator name the same folder, so it counts as already building.
+    files.set(
+      KNOWLEDGE_PATH,
+      JSON.stringify({ version: 1, entries: [{ folder: 'c:\\SRC\\shop\\', status: 'building', startedAt: 1 }] })
+    )
+    await expect(invoke(IPC.officeBuildKnowledge, FOLDER)).rejects.toThrow(
+      'Jarvis is already building the knowledge for this folder.'
+    )
+    expect(askedJarvis).toEqual([])
+  })
+
+  it('says Jarvis could not be reached when the ask fails', async () => {
+    const { wiring } = setup({ folders: [FOLDER], failAskJarvis: 'Jarvis is asleep' })
+    await wiring.start()
+
+    await expect(invoke(IPC.officeBuildKnowledge, FOLDER)).rejects.toThrow('Could not reach Jarvis: Jarvis is asleep')
   })
 })
 

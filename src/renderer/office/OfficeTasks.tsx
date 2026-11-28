@@ -1,6 +1,7 @@
 // Office mode (D101): the task board. Columns come from officeLogic.groupTasks (every column present, newest first);
 // cancelled tasks are hidden behind a toggle so the board stays readable. D102: every card has a right-click menu
-// (retry, nudge, open, report, cancel), an origin chip and a report icon.
+// (retry, nudge, open, report, cancel), an origin chip and a report icon. D103: the card also shows which advisers the
+// Tech Lead consulted and the Tester's verdict.
 
 import { useMemo, useState, type ReactElement } from 'react'
 import { Bell, ExternalLink, FileText, ListChecks, RotateCcw, XCircle } from 'lucide-react'
@@ -31,7 +32,7 @@ import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/utils'
 import { useSharedNow } from '../state/useClock'
-import { formatAgo, groupTasks, taskCounts, taskMenuState, taskOwnerSession } from './officeLogic'
+import { consultedLabel, formatAgo, groupTasks, taskCounts, taskMenuState, taskOwnerSession } from './officeLogic'
 
 /** Refresh the relative labels on the same 30 s cadence as the rest of the app. */
 const NOW_REFRESH_MS = 30_000
@@ -60,6 +61,8 @@ interface TaskCardProps {
   readonly developerName: string | null
   readonly parentTitle: string | null
   readonly ownerSessionId: string | undefined
+  /** D103: adviser role -> title, for the consulted chip (absent = upper-cased role ids). */
+  readonly advisorTitles: Readonly<Record<string, string>> | undefined
   readonly onTaskAction: (taskId: string, action: OfficeTaskAction) => void
   readonly onOpenSession: (sessionId: string) => void
   readonly onViewReport: (taskId: string) => void
@@ -73,6 +76,7 @@ function TaskCard(props: TaskCardProps): ReactElement {
     developerName,
     parentTitle,
     ownerSessionId,
+    advisorTitles,
     onTaskAction,
     onOpenSession,
     onViewReport,
@@ -82,6 +86,7 @@ function TaskCard(props: TaskCardProps): ReactElement {
   const menu = taskMenuState(task)
   const onHold = task.status === 'pending-question'
   const reportUnread = task.report !== undefined && !task.report.read
+  const consulted = consultedLabel(task.consulted, advisorTitles)
   const retryLabel =
     task.lastStep !== undefined ? `Retry: ${task.lastStep.label}` : 'Retry current step'
 
@@ -114,6 +119,32 @@ function TaskCard(props: TaskCardProps): ReactElement {
             >
               {task.origin === 'user' ? 'You' : 'Sub-task'}
             </Badge>
+            {consulted !== null ? (
+              <Badge
+                variant="outline"
+                data-office-task-consulted=""
+                className="h-4 shrink-0 px-1 text-[9px] font-medium leading-none text-muted-foreground/80"
+                title={task.consulted?.join(', ')}
+              >
+                {consulted}
+              </Badge>
+            ) : null}
+            {task.test !== undefined ? (
+              <Badge
+                variant="outline"
+                data-office-task-test={task.test.verdict}
+                className={cn(
+                  'h-4 shrink-0 px-1 text-[9px] font-medium leading-none',
+                  task.test.verdict === 'pass'
+                    ? 'border-[var(--attn-done)]/50 text-[var(--attn-done)]'
+                    : 'border-destructive/50 text-destructive'
+                )}
+                // The Tester's paragraph is too long for the card; it stays in the tooltip.
+                title={task.test.summary}
+              >
+                {task.test.verdict === 'pass' ? 'Tests pass' : 'Tests fail'}
+              </Badge>
+            ) : null}
             {parentTitle !== null ? (
               <span className="min-w-0 truncate" title={`Parent: ${parentTitle}`}>
                 parent: {parentTitle}
@@ -219,10 +250,12 @@ export interface OfficeTasksProps {
   readonly onOpenSession: (sessionId: string) => void
   readonly onViewReport: (taskId: string) => void
   readonly techLeadSessionId?: string
+  /** D103: adviser role -> title for the consulted chip (absent = upper-cased role ids). */
+  readonly advisorTitles?: Readonly<Record<string, string>>
 }
 
 export function OfficeTasks(props: OfficeTasksProps): ReactElement {
-  const { tasks, developers, onTaskAction, onOpenSession, onViewReport, techLeadSessionId } = props
+  const { tasks, developers, onTaskAction, onOpenSession, onViewReport, techLeadSessionId, advisorTitles } = props
   const [showCancelled, setShowCancelled] = useState<boolean>(false)
   const [cancelTask, setCancelTask] = useState<OfficeTaskView | null>(null)
   const now = useSharedNow(NOW_REFRESH_MS)
@@ -296,6 +329,7 @@ export function OfficeTasks(props: OfficeTasksProps): ReactElement {
                     task.parentId !== undefined ? (titles.get(task.parentId) ?? null) : null
                   }
                   ownerSessionId={taskOwnerSession(task, techLeadSessionId)}
+                  advisorTitles={advisorTitles}
                   onTaskAction={onTaskAction}
                   onOpenSession={onOpenSession}
                   onViewReport={onViewReport}

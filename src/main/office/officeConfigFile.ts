@@ -23,7 +23,13 @@ import {
   isOfficeRole
 } from '../../shared/officeTypes'
 import { hubFolderName } from '../../shared/officeTemplates'
-import { DEFAULT_DEVELOPER_CONFIG, DEFAULT_WORKFLOW, defaultOfficeSettingsFile } from '../../shared/officeWorkflow'
+import {
+  DEFAULT_DEVELOPER_CONFIG,
+  DEFAULT_ROUTING,
+  DEFAULT_WORKFLOW,
+  LEGACY_DEFAULT_INTAKE,
+  defaultOfficeSettingsFile
+} from '../../shared/officeWorkflow'
 
 /** A path longer than this is a paste accident, not a folder the user chose. */
 const MAX_PATH_CHARS = 500
@@ -177,7 +183,25 @@ export function parseWorkflow(value: unknown): OfficeWorkflow {
         .slice(0, ROUTING_RULES_MAX)
     : DEFAULT_WORKFLOW.routing
   const reviewer = isAdvisorRole(value.reviewer) ? value.reviewer : ''
-  return { intake, disabledRoles, routing, reviewer }
+  const testBeforeDone = typeof value.testBeforeDone === 'boolean' ? value.testBeforeDone : DEFAULT_WORKFLOW.testBeforeDone
+  return { intake, testBeforeDone, disabledRoles, routing, reviewer }
+}
+
+/**
+ * D103: files written before v3 held the old fixed intake (BA, SA, DBA) as a default nobody chose: it becomes "the
+ * Tech Lead decides" (empty). Their routing gains the Tester's rule, which did not exist yet.
+ */
+function migrateWorkflow(workflow: OfficeWorkflow, version: unknown): OfficeWorkflow {
+  if (typeof version === 'number' && version >= 3) return workflow
+  const legacyIntake =
+    workflow.intake.length === LEGACY_DEFAULT_INTAKE.length && workflow.intake.every((role, index) => role === LEGACY_DEFAULT_INTAKE[index])
+  const testerRule = DEFAULT_ROUTING.find((rule) => rule.role === 'tester')
+  const hasTester = workflow.routing.some((rule) => rule.role === 'tester')
+  return {
+    ...workflow,
+    intake: legacyIntake ? [] : workflow.intake,
+    routing: hasTester || testerRule === undefined ? workflow.routing : [...workflow.routing, testerRule]
+  }
 }
 
 function parseRepoIds(value: unknown): readonly string[] {
@@ -193,11 +217,13 @@ function parseRepoIds(value: unknown): readonly string[] {
 }
 
 /** The parsed config.json. Never throws: a garbled file means "all defaults", not a broken Office. */
-export function parseOfficeSettings(raw: unknown): OfficeSettingsFile {
+export function parseOfficeSettings(raw: unknown, options: { readonly migrate: boolean } = { migrate: true }): OfficeSettingsFile {
   if (!isRecord(raw)) return defaultOfficeSettings()
   const customRoles = parseCustomRoles(raw.customRoles)
   const known = new Set<string>(customRoles.map((role) => role.id))
-  const workflow = parseWorkflow(raw.workflow)
+  // Only a stored file is migrated; an IPC save (validateOfficeSettings) is already the current shape.
+  const parsedWorkflow = parseWorkflow(raw.workflow)
+  const workflow = options.migrate ? migrateWorkflow(parsedWorkflow, raw.version) : parsedWorkflow
   // A rule, intake entry or reviewer naming a custom role that no longer exists is dropped.
   const exists = (role: OfficeAdvisorRole): boolean => !isCustomRole(role) || known.has(role)
   return {
@@ -209,6 +235,7 @@ export function parseOfficeSettings(raw: unknown): OfficeSettingsFile {
     customRoles,
     workflow: {
       intake: workflow.intake.filter(exists),
+      testBeforeDone: workflow.testBeforeDone,
       disabledRoles: workflow.disabledRoles,
       routing: workflow.routing.filter((rule) => exists(rule.role)),
       reviewer: workflow.reviewer !== '' && exists(workflow.reviewer) ? workflow.reviewer : ''
@@ -220,7 +247,7 @@ export function parseOfficeSettings(raw: unknown): OfficeSettingsFile {
 
 /** The file text: versioned, 2-space JSON, trailing newline (the shape the other Office files use). */
 export function serializeOfficeSettings(settings: OfficeSettingsFile): string {
-  return `${JSON.stringify({ version: 2, ...settings }, null, 2)}\n`
+  return `${JSON.stringify({ version: 3, ...settings }, null, 2)}\n`
 }
 
 /** The field's rule as a plain sentence, used only in thrown messages. */
@@ -276,5 +303,5 @@ export function validateOfficeSettings(raw: unknown): OfficeSettingsFile {
   if (!Array.isArray(raw.repoIds)) throw new Error('Repos must be a list of repo ids.')
   if (typeof raw.reportSound !== 'boolean') throw new Error('reportSound must be true or false.')
 
-  return parseOfficeSettings(raw)
+  return parseOfficeSettings(raw, { migrate: false })
 }

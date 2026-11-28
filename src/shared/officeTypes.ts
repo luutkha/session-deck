@@ -2,8 +2,8 @@
 // user-defined advisers (ONE main session each) and Developers (many, they do the tasks). Only types and constants live
 // here: no Node, no DOM.
 
-/** The roles SessionDeck ships. Tech Lead and Developer are fixed (the orchestration depends on them). */
-export const OFFICE_ROLES = ['ba', 'sa', 'techlead', 'dba', 'developer'] as const
+/** The roles SessionDeck ships. Tech Lead and Developer are fixed (the orchestration depends on them). D103: tester. */
+export const OFFICE_ROLES = ['ba', 'sa', 'techlead', 'dba', 'tester', 'developer'] as const
 export type BuiltinOfficeRole = (typeof OFFICE_ROLES)[number]
 
 /** D102: a role the user added in the template editor. Always an adviser (never does tasks). */
@@ -11,13 +11,13 @@ export type CustomOfficeRole = `custom-${string}`
 export type OfficeRole = BuiltinOfficeRole | CustomOfficeRole
 
 /** The built-in roles that advise: exactly one main session each, never more. */
-export const ADVISOR_ROLES = ['ba', 'sa', 'techlead', 'dba'] as const
+export const ADVISOR_ROLES = ['ba', 'sa', 'techlead', 'dba', 'tester'] as const
 export type BuiltinAdvisorRole = (typeof ADVISOR_ROLES)[number]
 /** Every adviser role: the built-in ones and the user's custom ones. */
 export type OfficeAdvisorRole = BuiltinAdvisorRole | CustomOfficeRole
 
 /** Built-in advisers the user may switch off in the workflow editor (the Tech Lead cannot be switched off). */
-export const OPTIONAL_ADVISOR_ROLES = ['ba', 'sa', 'dba'] as const
+export const OPTIONAL_ADVISOR_ROLES = ['ba', 'sa', 'dba', 'tester'] as const
 export type OptionalAdvisorRole = (typeof OPTIONAL_ADVISOR_ROLES)[number]
 
 /** A custom role id: `custom-` then 1..40 lowercase letters, digits or dashes. */
@@ -84,8 +84,13 @@ export interface OfficeRoutingRule {
 
 /** D102: how the office works on a new task. */
 export interface OfficeWorkflow {
-  /** Advisers the Tech Lead consults on a new task, in this order (default ba, sa, dba). */
+  /**
+   * D103: advisers the Tech Lead ALWAYS consults on a new task, in this order (default none). Every other active
+   * adviser is consulted only when the Tech Lead decides the task needs it ("Tech Lead decides").
+   */
   readonly intake: readonly OfficeAdvisorRole[]
+  /** D103: a task a developer worked on needs a passing Tester report before it can be done (ignored while the Tester is off). */
+  readonly testBeforeDone: boolean
   /** Built-in advisers switched off: no session, not asked. */
   readonly disabledRoles: readonly OptionalAdvisorRole[]
   /** Topic routing for the Tech Lead's questions, first match wins. */
@@ -194,6 +199,26 @@ export interface OfficeTaskReport {
 
 export type OfficeTaskAction = 'retry' | 'nudge' | 'cancel'
 
+/** D103: the Tester's latest verdict on a task (office_test_report). */
+export interface OfficeTestResult {
+  readonly verdict: 'pass' | 'fail'
+  readonly summary: string
+  readonly at: number
+}
+
+/** D103: Jarvis building the knowledge hubs from one folder. */
+export type OfficeKnowledgeStatus = 'building' | 'ready'
+
+export interface OfficeKnowledgeEntry {
+  /** The scanned folder (absolute). */
+  readonly folder: string
+  readonly status: OfficeKnowledgeStatus
+  readonly startedAt: number
+  readonly finishedAt?: number
+  /** What Jarvis says it wrote (one short paragraph). */
+  readonly summary?: string
+}
+
 /** What the window shows of a task. */
 export interface OfficeTaskView {
   readonly id: string
@@ -210,6 +235,10 @@ export interface OfficeTaskView {
   /** The last step (absent = nothing to retry). */
   readonly lastStep?: { readonly label: string; readonly sessionId: string; readonly at: number }
   readonly report?: OfficeTaskReport
+  /** D103: the advisers the Tech Lead consulted for this task (office_ask with task_id), in order, no repeats. */
+  readonly consulted?: readonly OfficeAdvisorRole[]
+  /** D103: the Tester's latest verdict. */
+  readonly test?: OfficeTestResult
 }
 
 export interface OfficeSessionView {
@@ -265,4 +294,6 @@ export interface OfficeSnapshot {
   readonly repos: readonly OfficeRepoView[]
   /** D102: every repo SessionDeck knows (Code mode), to pick from. */
   readonly availableRepos: readonly OfficeRepoView[]
+  /** D103: knowledge builds, newest first (one entry per folder). */
+  readonly knowledge: readonly OfficeKnowledgeEntry[]
 }

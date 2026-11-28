@@ -3,7 +3,7 @@
 // knowledge/question hubs, the task store, the service, the shared MCP host and the Office tools, and pushes a snapshot
 // to the window on every change. All IO/timers/ids come in through deps + OfficeWiringIo, so tests run on fakes and
 // never touch Electron.
-import { dirname } from 'node:path'
+import { basename, dirname, isAbsolute } from 'node:path'
 import type {
   OfficeAdvisorRole,
   OfficeAnswerInput,
@@ -26,13 +26,19 @@ import type { LaunchExtras } from '../app/startOptions'
 import type { SessionController } from '../app/sessionController'
 import type { SessionStore } from '../store/SessionStore'
 import { validateOfficeSettings } from './officeConfigFile'
-import type { OfficeTask, OfficeTaskStore, OfficeToolDeps, OfficeSessionsApi } from './officeContract'
+import type { OfficeKnowledgeApi, OfficeTask, OfficeTaskStore, OfficeToolDeps, OfficeSessionsApi } from './officeContract'
 import { createKnowledgeHub } from './knowledgeHub'
+import { buildKnowledgeInstruction, createKnowledgeStore, KNOWLEDGE_FOLDER_MAX, type KnowledgeTarget } from './officeKnowledge'
 import { officeFileId, type OfficeRoleBrief } from './officeLaunch'
 import { createOfficeMcpHost, type OfficeLaunchOptions } from './officeMcpHost'
 import { createOfficeService } from './officeService'
 import { activeTaskIdFor, buildOfficeSnapshot, officeStateText } from './officeSnapshot'
-import { buildTechLeadTaskPrompt, type OfficeTaskPromptContext } from './officeTaskPrompt'
+import {
+  buildTechLeadTaskPrompt,
+  type OfficeTaskAdviser,
+  type OfficeTaskAdviserHint,
+  type OfficeTaskPromptContext
+} from './officeTaskPrompt'
 import { createOfficeTasks } from './officeTasks'
 import { createOfficeTools } from './officeTools'
 import { createQuestionHub } from './questionHub'
@@ -69,6 +75,12 @@ const OFFICE_REPOS_MAX = 50
 /** A task in one of these states is owned by its developer, so a nudge goes to the person doing the work. */
 const DEVELOPER_OWNED_STATUSES: readonly OfficeTaskStatus[] = ['assigned', 'in-progress', 'review']
 
+/** Two knowledge builds are for the same folder when the paths differ only in case or a trailing separator. */
+function sameFolder(a: string, b: string): boolean {
+  const key = (path: string): string => path.trim().replace(/[\\/]+$/, '').toLowerCase()
+  return key(a) === key(b)
+}
+
 export interface OfficeWiringDeps {
   readonly userDataDir: string
   readonly store: SessionStore
@@ -83,6 +95,8 @@ export interface OfficeWiringDeps {
   readonly addRepo: (folder: string) => Promise<{ readonly id: string; readonly name: string; readonly path: string }>
   /** D102: a new branch + worktree of the repo with no session (a developer is started there). */
   readonly createWorktree: (repoId: string, name: string) => Promise<{ readonly worktreeId: string; readonly path: string }>
+  /** D103: gives Jarvis an instruction (opens/wakes it; queued behind a running turn). */
+  readonly askJarvis: (message: string) => Promise<void>
   readonly onError: (where: string, error: unknown) => void
   readonly appVersion: string
 }
@@ -94,6 +108,8 @@ export interface OfficeWiring {
   snapshot(): Promise<OfficeSnapshot>
   /** The real person sends a task to the Office team (IPC.officeSubmitTask); stored in 'planning', handed to the Tech Lead. */
   submitTask(input: OfficeSubmitTaskInput): Promise<OfficeSnapshot>
+  /** D103: what Jarvis's office_build_knowledge / office_knowledge_done tools call. */
+  readonly knowledge: OfficeKnowledgeApi
   stop(): Promise<void>
 }
 
@@ -202,6 +218,7 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
   const tasksPath = io.join(officeDir, 'tasks.json')
   const questionsPath = io.join(officeDir, 'questions.json')
   const developersPath = io.join(officeDir, 'developers.json')
+  const knowledgePath = io.join(officeDir, 'knowledge.json')
   const reportsDir = io.join(officeDir, 'reports')
   const defaultHubRoot = io.join(officeDir, 'hubs')
   const workspaceDir = io.join(officeDir, 'workspace')
@@ -317,12 +334,14 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     const settings = readSettings()
     const tasks = await officeTasks.list()
     const questions = await questionHub.list()
+    const knowledge = await knowledgeStore.list()
     knownTasks = tasks
     return buildOfficeSnapshot({
       sessions: deps.store.get().sessions,
       runtimeOf: deps.getRuntime,
       tasks,
       questions,
+      knowledge,
       settings,
       resolvedHubRoot: resolvedHubRoot(settings, defaultHubRoot),
       resolvedQuestionHubPath: resolvedQuestionPath(settings, questionsPath),
@@ -366,6 +385,17 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
       knownTasks = tasks
       pushNow()
     }
+  })
+
+  /** D103: the record of the knowledge builds, one file; every change is pushed to the window like a task change. */
+  const knowledgeStore = createKnowledgeStore({
+    getPath: () => knowledgePath,
+    readFile: (path) => io.readFile(path),
+    writeFile: (path, data) => io.writeFile(path, data),
+    mkdirFor,
+    now: io.now,
+    onError: (message) => deps.onError('office knowledge', message),
+    onChange: () => pushNow()
   })
 
   const questionHub = createQuestionHub({
@@ -483,26 +513,33 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
 
   const readReport = (taskId: string): Promise<string> => readTaskReport(reportDeps, taskId)
 
-  /** What the Tech Lead's brief needs from the workflow, with the titles the person gave the advisers. */
+  /**
+   * D103: "Tech Lead decides". Every active adviser (except the Tech Lead itself) is a possible consult, with the
+   * keywords that point at it; the workflow's intake list is only the "always consult" set, which is empty by default.
+   */
   const promptContextFor = (task: OfficeTask): OfficeTaskPromptContext => {
     const settings = readSettings()
     const active = activeAdvisorRoles(settings)
-    const adviser = (role: OfficeAdvisorRole): { role: OfficeAdvisorRole; title: string } => ({
-      role,
-      title: template(role).title
-    })
-    const intake = settings.workflow.intake.filter((role) => active.includes(role)).map(adviser)
+    const named = (role: OfficeAdvisorRole): OfficeTaskAdviser => ({ role, title: template(role).title })
+    const adviser = (role: OfficeAdvisorRole): OfficeTaskAdviserHint => {
+      const roleTemplate = template(role)
+      const keywords = settings.workflow.routing.filter((rule) => rule.role === role).flatMap((rule) => rule.keywords)
+      return { role, title: roleTemplate.title, summary: roleTemplate.summary, keywords }
+    }
+    const advisers = active.filter((role) => role !== 'techlead').map(adviser)
+    const alwaysConsult = settings.workflow.intake.filter((role) => active.includes(role)).map(named)
+    const testerActive = active.includes('tester')
     const reviewerRole = settings.workflow.reviewer
-    const reviewer = reviewerRole !== '' && active.includes(reviewerRole) ? adviser(reviewerRole) : undefined
-    const routing = settings.workflow.routing
-      .filter((rule) => active.includes(rule.role))
-      .map((rule) => ({ title: template(rule.role).title, keywords: rule.keywords }))
+    const reviewer = reviewerRole !== '' && active.includes(reviewerRole) ? named(reviewerRole) : undefined
     const repo = task.repoId === undefined ? undefined : officeRepos().find((candidate) => candidate.id === task.repoId)
     return {
-      intake,
+      advisers,
+      alwaysConsult,
+      // A switched-off Tester cannot pass anything, so its gate is off with it (same rule as the Office tools).
+      testBeforeDone: settings.workflow.testBeforeDone && testerActive,
+      testerActive,
       ...(reviewer !== undefined ? { reviewer } : {}),
-      ...(repo !== undefined ? { repo } : {}),
-      routing
+      ...(repo !== undefined ? { repo } : {})
     }
   }
 
@@ -571,6 +608,13 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     reviewer: () => {
       const role = readSettings().workflow.reviewer
       return role !== '' && advisorRoles().includes(role) ? role : ''
+    },
+    // D103: a switched-off Tester cannot pass anything, so its gate is off with it.
+    testBeforeDone: () => readSettings().workflow.testBeforeDone && advisorRoles().includes('tester'),
+    developerFolder: (sessionId) => deps.store.get().sessions.find((session) => session.id === sessionId)?.cwd,
+    ensureTester: async () => {
+      const tester = await service.ensureAdvisor('tester')
+      return { sessionId: tester.id, name: tester.name }
     }
   }
 
@@ -777,6 +821,70 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     await settingsStore.write({ ...settings, repoIds: settings.repoIds.filter((id) => id !== repoId) })
   }
 
+  // ---- D103: knowledge builds (Jarvis scans one folder into every adviser's hub) -----------------------------------
+  /** A build scans a real folder, named by a full path; anything else would send Jarvis to a folder we cannot vouch for. */
+  const checkedBuildFolder = async (raw: string): Promise<string> => {
+    const folder = raw.trim()
+    if (!isAbsolute(folder) || !(await io.exists(folder))) throw new Error(`The folder ${folder} does not exist.`)
+    return folder
+  }
+
+  /** One role's knowledge destination: every active adviser, and the Developer (its hub holds the coding conventions). */
+  const knowledgeTargetFor = async (role: OfficeRole): Promise<KnowledgeTarget> => {
+    const roleTemplate = template(role)
+    return {
+      role,
+      title: roleTemplate.title,
+      summary: roleTemplate.summary,
+      hubPath: await knowledgeHub.ensure(roleTemplate.hubFolder)
+    }
+  }
+
+  /**
+   * D103: what Jarvis's office_build_knowledge calls. Every active adviser plus the Developer gets a hub: the notes are
+   * written for each role's own questions, so each role starts from what it needs.
+   */
+  const startKnowledgeBuild = async (rawFolder: string): Promise<string> => {
+    const folder = await checkedBuildFolder(rawFolder)
+    const targets: KnowledgeTarget[] = []
+    for (const role of advisorRoles()) targets.push(await knowledgeTargetFor(role))
+    targets.push(await knowledgeTargetFor('developer'))
+    // Marked building only once every hub exists: a failed hub must not leave a build on the screen that never ran.
+    await knowledgeStore.start(folder)
+    return buildKnowledgeInstruction({ folder, targets })
+  }
+
+  /** D103: what Jarvis's office_knowledge_done calls; the notice names the folder so the person knows what is ready. */
+  const finishKnowledgeBuild = async (rawFolder: string, summary: string): Promise<string> => {
+    const recorded = await knowledgeStore.finish(rawFolder, summary)
+    deps.notify('Office: knowledge ready', basename(recorded.folder))
+    return 'Recorded. The advisers will read the new notes from their INDEX.md.'
+  }
+
+  /**
+   * D103: the Build knowledge button and IPC. It only asks Jarvis to run the build: office_build_knowledge marks the
+   * folder building when Jarvis starts, so a request that never reaches Jarvis leaves no false "building" on screen.
+   */
+  const askJarvisToBuildKnowledge = async (folder: string): Promise<void> => {
+    const entries = await knowledgeStore.list()
+    if (entries.some((entry) => entry.status === 'building' && sameFolder(entry.folder, folder))) {
+      throw new Error('Jarvis is already building the knowledge for this folder.')
+    }
+    const checked = await checkedBuildFolder(folder)
+    try {
+      await deps.askJarvis(
+        `Build the Office knowledge from ${checked}: call office_build_knowledge with that folder and follow its instructions, then call office_knowledge_done.`
+      )
+    } catch (error) {
+      throw new Error(`Could not reach Jarvis: ${errorMessage(error)}`)
+    }
+  }
+
+  const knowledgeApi: OfficeKnowledgeApi = {
+    startBuild: (folder) => startKnowledgeBuild(folder),
+    finishBuild: (folder, summary) => finishKnowledgeBuild(folder, summary)
+  }
+
   // ---- lifecycle -------------------------------------------------------------------------------------------------
   return {
     async start(): Promise<void> {
@@ -962,6 +1070,21 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
               return fail(error)
             }
           })
+          ipcMain.handle(IPC.officeBuildKnowledge, async (_event, rawFolder: unknown): Promise<OfficeSnapshot> => {
+            asked = true
+            try {
+              // Trim before the rule so a field of spaces is refused as empty rather than sent as a folder name.
+              const folder = assertNonEmptyString(
+                typeof rawFolder === 'string' ? rawFolder.trim() : rawFolder,
+                'folder',
+                KNOWLEDGE_FOLDER_MAX
+              )
+              await askJarvisToBuildKnowledge(folder)
+              return await buildSnapshot()
+            } catch (error) {
+              return fail(error)
+            }
+          })
         })
         .catch((error: unknown) => deps.onError('office IPC', error))
     },
@@ -976,6 +1099,9 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
       asked = true
       return submitTask(input)
     },
+
+    // D103: Jarvis builds every adviser's knowledge hub from a folder (office_knowledge.ts holds the rules).
+    knowledge: knowledgeApi,
 
     async stop(): Promise<void> {
       if (unsubscribe !== null) {

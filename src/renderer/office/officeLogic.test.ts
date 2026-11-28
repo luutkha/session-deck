@@ -1,6 +1,7 @@
 // Office mode (D101): unit tests for the Office screen's pure logic.
 import { describe, expect, it } from 'vitest'
 import type {
+  OfficeKnowledgeEntry,
   OfficeQuestion,
   OfficeSettingsFile,
   OfficeTaskStatus,
@@ -9,8 +10,10 @@ import type {
 import {
   TASK_COLUMNS,
   childTasks,
+  consultedLabel,
   formatAgo,
   groupTasks,
+  knowledgeFor,
   openQuestionCount,
   reportsList,
   splitQuestions,
@@ -63,7 +66,13 @@ function makeSettings(overrides: Partial<OfficeSettingsFile> = {}): OfficeSettin
     developer: { model: '', extraInstructions: '' },
     templates: {},
     customRoles: [],
-    workflow: { intake: ['ba', 'sa', 'dba'], disabledRoles: [], routing: [], reviewer: '' },
+    workflow: {
+      intake: ['ba', 'sa', 'dba'],
+      testBeforeDone: false,
+      disabledRoles: [],
+      routing: [],
+      reviewer: ''
+    },
     repoIds: [],
     reportSound: true,
     ...overrides
@@ -468,5 +477,49 @@ describe('childTasks and topLevelTasks', () => {
     expect(childTasks(tasks, 'parent').map((task) => task.id)).toEqual(['sub-1', 'sub-2'])
     expect(childTasks(tasks, 'missing')).toEqual([])
     expect(topLevelTasks(tasks).map((task) => task.id)).toEqual(['parent', 'other'])
+  })
+})
+
+function makeKnowledge(overrides: Partial<OfficeKnowledgeEntry> = {}): OfficeKnowledgeEntry {
+  return { folder: 'C:\\work\\app', status: 'ready', startedAt: 1, ...overrides }
+}
+
+describe('knowledgeFor', () => {
+  it('finds the build of a repo folder', () => {
+    const entries = [makeKnowledge({ folder: 'C:\\work\\app' }), makeKnowledge({ folder: 'D:\\other' })]
+    expect(knowledgeFor(entries, 'C:\\work\\app')?.folder).toBe('C:\\work\\app')
+  })
+
+  it('matches the way Windows compares folders: case and a trailing separator do not matter', () => {
+    const entries = [makeKnowledge({ folder: 'C:\\Work\\App\\' })]
+    expect(knowledgeFor(entries, 'c:\\work\\app')).toBe(entries[0])
+    expect(knowledgeFor(entries, 'C:\\WORK\\APP\\\\')).toBe(entries[0])
+  })
+
+  it('is undefined when the folder was never built', () => {
+    expect(knowledgeFor([makeKnowledge()], 'D:\\other')).toBeUndefined()
+    expect(knowledgeFor([], 'C:\\work\\app')).toBeUndefined()
+    expect(knowledgeFor([makeKnowledge({ folder: '  ' })], '   ')).toBeUndefined()
+  })
+})
+
+describe('consultedLabel', () => {
+  it('is null when nobody was asked, so the card stays small', () => {
+    expect(consultedLabel(undefined)).toBeNull()
+    expect(consultedLabel([])).toBeNull()
+  })
+
+  it('upper-cases the role ids when the office has no titles to pass', () => {
+    expect(consultedLabel(['ba', 'sa'])).toBe('Asked: BA, SA')
+    expect(consultedLabel(['tester'])).toBe('Asked: TESTER')
+    expect(consultedLabel(['custom-ux'])).toBe('Asked: CUSTOM-UX')
+  })
+
+  it('prefers the titles passed in, and falls back per role', () => {
+    expect(consultedLabel(['ba', 'custom-ux'], { ba: 'Business Analyst', 'custom-ux': 'UX Expert' })).toBe(
+      'Asked: Business Analyst, UX Expert'
+    )
+    expect(consultedLabel(['ba', 'sa'], { ba: ' Business Analyst ' })).toBe('Asked: Business Analyst, SA')
+    expect(consultedLabel(['ba'], { ba: '   ' })).toBe('Asked: BA')
   })
 })

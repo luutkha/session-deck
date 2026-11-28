@@ -11,7 +11,8 @@ import type {
   OfficeTaskOrigin,
   OfficeTaskReport,
   OfficeTaskStatus,
-  OfficeTaskStep
+  OfficeTaskStep,
+  OfficeTestResult
 } from '../../shared/officeTypes'
 import type { QuestionHub } from './questionHub'
 
@@ -43,6 +44,10 @@ export interface OfficeTask {
   readonly lastStep?: OfficeTaskStep
   /** D102: the completion report (user tasks only). */
   readonly report?: OfficeTaskReport
+  /** D103: advisers consulted for this task, in order, no repeats. */
+  readonly consulted?: readonly OfficeAdvisorRole[]
+  /** D103: the Tester's latest verdict. */
+  readonly test?: OfficeTestResult
 }
 
 export interface OfficeTaskCreateInput {
@@ -63,6 +68,9 @@ export interface OfficeTaskPatch {
   readonly lastStep?: OfficeTaskStep
   readonly report?: OfficeTaskReport
   readonly repoId?: string
+  /** D103: appended to `consulted` when not already in it. */
+  readonly consulted?: OfficeAdvisorRole
+  readonly test?: OfficeTestResult
 }
 
 export interface OfficeTaskStore {
@@ -124,11 +132,28 @@ export interface OfficeToolDeps {
   readonly repos: () => readonly { readonly id: string; readonly name: string; readonly path: string }[]
   /** D102: the workflow's reviewer ('' = none). */
   readonly reviewer: () => OfficeAdvisorRole | ''
+  /** D103: the workflow requires a passing Tester report before done (false while the Tester is off). */
+  readonly testBeforeDone: () => boolean
+  /** D103: the folder a developer session works in (its worktree), undefined when unknown. */
+  readonly developerFolder: (sessionId: string) => string | undefined
+  /** D103: the Tester's main session (created or revived); rejects when the Tester is switched off. */
+  readonly ensureTester: () => Promise<{ readonly sessionId: string; readonly name: string }>
   /** Resolves a developer by name or id (undefined when none or ambiguous). */
   readonly findDeveloper: (nameOrId: string) => OfficeDeveloperInfo | undefined
   /** The Tech Lead's main session id, if it exists (developers report there). */
   readonly techLeadSession: () => string | undefined
   readonly log: (tool: string, detail: string) => void
+}
+
+/**
+ * D103: knowledge building, as Jarvis's two tools see it. Jarvis scans the folder with its own file tools and writes
+ * the notes itself; Office only says where each role's notes go and records when it started and finished.
+ */
+export interface OfficeKnowledgeApi {
+  /** Marks the folder as building and returns the instructions Jarvis follows (every adviser's hub path and focus). Throws for a folder that does not exist. */
+  startBuild(folder: string): Promise<string>
+  /** Marks the folder ready with Jarvis's short summary of what it wrote. */
+  finishBuild(folder: string, summary: string): Promise<string>
 }
 
 /** D102: what creating a developer takes (IPC, tool, service). */

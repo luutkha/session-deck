@@ -1,8 +1,10 @@
-// E2E: Office mode (D101) against the built app, with a FAKE claude (no plan cost).
+// E2E: Office mode (D101, D102, D103) against the built app, with a FAKE claude (no plan cost).
 // Proves: the Office mode button and screen, "Start team" creates exactly ONE session per adviser role (a second start
 // reuses them), each Office session is launched with its own MCP config + role prompt file, the shared Office MCP server
 // gives each role its own tool list (decided by the headers in that session's config), a Tech Lead tool call reaches the
 // task store and the Question hub, and the real person's answer is stored.
+// D103 adds: the Tester's own tools and the request/report flow, the test-before-done gate, Jarvis building every
+// adviser's knowledge from a folder, and the full Office setup screen (presets, role cards, always-consult pins).
 // Run: npx electron-vite build && node scripts/e2e-office.cjs   (screenshot: E2E_SHOT_DIR=<dir>)
 const fs = require('node:fs')
 const { execFileSync } = require('node:child_process')
@@ -60,8 +62,7 @@ setInterval(() => {}, 1 << 30)
   )
 }
 
-async function rpc(config, method, params) {
-  const server = config.mcpServers.office
+async function rpcServer(server, method, params) {
   const response = await fetch(server.url, {
     method: 'POST',
     headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...server.headers },
@@ -69,6 +70,18 @@ async function rpc(config, method, params) {
   })
   const text = await response.text()
   return text.length > 0 ? JSON.parse(text) : null
+}
+
+/** One Office role's MCP server (the key is "office"; Jarvis's config uses another server key). */
+async function rpc(config, method, params) {
+  return rpcServer(config.mcpServers.office, method, params)
+}
+
+/** The text a tools/call answered with, so a check reads the instruction Jarvis gets rather than raw JSON. */
+function toolText(response) {
+  const content = response?.result?.content
+  if (!Array.isArray(content)) return ''
+  return content.map((part) => (typeof part.text === 'string' ? part.text : '')).join('\n')
 }
 
 async function main() {
@@ -125,31 +138,31 @@ async function main() {
 
     // ---------- start the team (through the button, like the user)
     await click(`[...document.querySelectorAll('[data-office-view] button')].find((b) => b.innerText.trim() === 'Start team')`, 'Start team')
-    const four = await waitFor(async () => {
+    const five = await waitFor(async () => {
       const snap = await ev('window.api.officeState()')
       return snap.advisors.every((a) => a.session !== undefined) ? snap : null
     }, 30000, 500)
-    t.check('Start team gives each of the 4 advisers a session', !!four && four.advisors.length === 4)
+    t.check('Start team gives each of the 5 advisers a session', !!five && five.advisors.length === 5)
 
     // ---------- one main session per role: starting again reuses them
     const before = (await ev('window.api.getStore()')).data.sessions.filter((s) => s.officeRole !== undefined).length
     await ev('window.api.officeStartAdvisors()')
     const after = (await ev('window.api.getStore()')).data.sessions.filter((s) => s.officeRole !== undefined).length
-    t.check('a second start does not create more sessions (one per role)', before === 4 && after === 4)
+    t.check('a second start does not create more sessions (one per role)', before === 5 && after === 5)
     const roles = (await ev('window.api.getStore()')).data.sessions.map((s) => s.officeRole).filter(Boolean).sort().join(',')
-    t.check('the sessions are ba, dba, sa and techlead', roles === 'ba,dba,sa,techlead')
+    t.check('the sessions are ba, dba, sa, techlead and tester', roles === 'ba,dba,sa,techlead,tester')
 
     // ---------- launch files: each fake claude got --mcp-config and --append-system-prompt-file
     const launched = await waitFor(() => {
       const files = fs.readdirSync(argsDir).filter((f) => f.startsWith('args-'))
-      return files.length >= 4 ? files.map((f) => JSON.parse(fs.readFileSync(path.join(argsDir, f), 'utf8'))) : null
+      return files.length >= 5 ? files.map((f) => JSON.parse(fs.readFileSync(path.join(argsDir, f), 'utf8'))) : null
     }, 30000, 500)
-    t.check('4 Claude processes were launched', !!launched && launched.length >= 4)
+    t.check('5 Claude processes were launched', !!launched && launched.length >= 5)
     const withMcp = (launched || []).filter((a) => a.includes('--mcp-config') && a.includes('--append-system-prompt-file'))
-    t.check('every Office session got an MCP config and a role prompt file', withMcp.length === (launched || []).length && withMcp.length >= 4)
+    t.check('every Office session got an MCP config and a role prompt file', withMcp.length === (launched || []).length && withMcp.length >= 5)
 
     // ---------- the folder-trust question is answered for every Office session (otherwise they all sit on it)
-    const trusted = await waitFor(() => (fs.readdirSync(argsDir).filter((f) => f.startsWith('trusted-')).length >= 4 ? true : null), 30000, 500)
+    const trusted = await waitFor(() => (fs.readdirSync(argsDir).filter((f) => f.startsWith('trusted-')).length >= 5 ? true : null), 30000, 500)
     t.check('every Office session got its folder-trust question answered', !!trusted)
 
     // ---------- the shared MCP server tells roles apart by their config headers
@@ -347,15 +360,199 @@ async function main() {
     const askTool = (await rpc(byRole.techlead, 'tools/list', {})).result.tools.find((x) => x.name === 'office_ask')
     const askEnum = askTool?.inputSchema?.properties?.role?.enum || []
     t.check('D102: the Tech Lead can ask the custom role, not the switched-off one', askEnum.includes('custom-qa') && !askEnum.includes('dba'), askEnum.join(','))
-    await click(`document.querySelector('[data-office-settings-toggle]')`, 'Settings toggle')
-    await click(`document.querySelector('[data-office-settings-tab="roles"]')`, 'Roles tab')
-    const roleItem = await waitFor(() => ev(`!!document.querySelector('[data-office-role-item="custom-qa"]') || null`), 8000, 200)
+    await click(`document.querySelector('[data-office-tab="setup"]')`, 'Setup tab')
+    const roleItem = await waitFor(() => ev(`!!document.querySelector('[data-office-role-card="custom-qa"]') || null`), 8000, 200)
     t.check('D102: the template editor lists the custom role', !!roleItem)
+    await click(`document.querySelector('[data-office-tab="team"]')`, 'Team tab')
 
     // ---------- Office sessions never play attention sounds
     const officeIds = new Set((await ev('window.api.getStore()')).data.sessions.filter((s) => s.officeRole !== undefined).map((s) => s.id))
     const officeSessionSounds = (await ev('window.__sounds')).filter((s) => officeIds.has(s.sessionId))
     t.check('D102: no attention sound came from an Office session', officeSessionSounds.length === 0, JSON.stringify(officeSessionSounds))
+
+    // ======================================================================== D103 (Office v3)
+    const d103Store = async () => (await ev('window.api.getStore()')).data
+    const waitRunning = (sessionId) => waitFor(async () => ((await ev('window.api.getStore()')).runtime || []).find((r) => r.sessionId === sessionId)?.run === 'running' ? true : null, 30000, 400)
+    // A fresh fake claude answers its trust menu before it reads input: wait until it is ready, then assign work.
+    const waitReady = (sessionId) => waitFor(async () => (/fake claude ready/.test(await replayOf(sessionId)) ? true : null), 30000, 300)
+    // The setup Save is disabled while the hook is busy or nothing changed: wait for it instead of clicking a dead button.
+    const saveSetup = async (label) => {
+      await waitFor(() => ev(`(() => { const button = document.querySelector('[data-office-setup-save]'); return button && !button.disabled ? true : null })()`), 8000, 200)
+      await click(`document.querySelector('[data-office-setup-save]')`, label)
+    }
+
+    // ---------- the Tester has its own tools, chosen by the header in its MCP config
+    const testerTools = await names('tester')
+    t.check('D103: the Tech Lead can request a test', lead.includes('office_request_test'), lead.join(','))
+    t.check('D103: the Tester has office_test_report and no task-control tools',
+      testerTools.includes('office_test_report') && !testerTools.includes('office_assign') && !testerTools.includes('office_create_task'), testerTools.join(','))
+
+    // ---------- a task, a developer, a test request, and the Tester's verdict on the task card
+    const flowCreated = await call(byRole.techlead, 'office_create_task', { title: 'Build the pricing page', description: 'Three plans and a yearly toggle.', repo_id: officeRepo.id })
+    snap = await ev('window.api.officeState()')
+    const flowTask = snap.tasks.find((x) => x.title === 'Build the pricing page')
+    t.check('D103: the Tech Lead creates a task to test', !!flowTask && !isError(flowCreated), JSON.stringify(flowCreated).slice(0, 250))
+    const flowDevCreated = await call(byRole.techlead, 'office_create_developer', { name: 'Linus', repo_id: officeRepo.id })
+    const flowDev = await waitFor(async () => (await d103Store()).sessions.find((s) => s.officeRole === 'developer' && s.name === 'Linus') || null, 15000, 300)
+    t.check('D103: office_create_developer makes the developer', !isError(flowDevCreated) && !!flowDev, JSON.stringify(flowDevCreated).slice(0, 250))
+    await waitRunning(flowDev.id)
+    await waitReady(flowDev.id)
+    const assigned = await call(byRole.techlead, 'office_assign', { task_id: flowTask.id, developer: 'Linus' })
+    const requested = await call(byRole.techlead, 'office_request_test', { task_id: flowTask.id })
+    t.check('D103: the Tech Lead assigns the task and asks the Tester', !isError(assigned) && !isError(requested), JSON.stringify({ assigned, requested }).slice(0, 400))
+    const testerSession = await waitFor(async () => (await d103Store()).sessions.find((s) => s.officeRole === 'tester') || null, 15000, 300)
+    // office_request_test sends the Tester the developer's session cwd (its worktree folder).
+    const devFolder = flowDev?.cwd
+    const testerPrompt = await waitFor(async () => {
+      if (testerSession === null) return null
+      const replay = await replayOf(testerSession.id)
+      const folderSeen = devFolder === undefined || replay.toLowerCase().includes(devFolder.toLowerCase())
+      return replay.includes('[Office] Test task') && folderSeen ? true : null
+    }, 60000, 500)
+    t.check('D103: the Tester gets the task and the developer folder', !!testerPrompt, devFolder)
+    const failedReport = await call(byRole.tester, 'office_test_report', { task_id: flowTask.id, verdict: 'fail', summary: 'npm test: 2 failures in pricing.test.ts.' })
+    t.check('D103: the Tester can report a failure', !isError(failedReport), JSON.stringify(failedReport).slice(0, 250))
+    snap = await waitFor(async () => {
+      const state = await ev('window.api.officeState()')
+      return state.tasks.find((x) => x.id === flowTask.id)?.test?.verdict === 'fail' ? state : null
+    }, 8000, 250)
+    t.check('D103: the failed verdict is stored on the task', snap?.tasks.find((x) => x.id === flowTask.id)?.test?.verdict === 'fail')
+    const failCard = await waitFor(() => ev(`(() => { const card = document.querySelector('[data-office-task=${js(flowTask.id)}]'); return card && card.querySelector('[data-office-task-test="fail"]') ? true : null })()`), 8000, 250)
+    t.check('D103: the task card shows the failing test', !!failCard)
+    const passedReport = await call(byRole.tester, 'office_test_report', { task_id: flowTask.id, verdict: 'pass', summary: 'npm test: all 42 pass after the fix.' })
+    t.check('D103: the Tester can report a pass', !isError(passedReport), JSON.stringify(passedReport).slice(0, 250))
+    snap = await waitFor(async () => {
+      const state = await ev('window.api.officeState()')
+      return state.tasks.find((x) => x.id === flowTask.id)?.test?.verdict === 'pass' ? state : null
+    }, 8000, 250)
+    t.check('D103: the passing verdict replaces the failure', snap?.tasks.find((x) => x.id === flowTask.id)?.test?.verdict === 'pass')
+    const passCard = await waitFor(() => ev(`(() => { const card = document.querySelector('[data-office-task=${js(flowTask.id)}]'); return card && card.querySelector('[data-office-task-test="pass"]') ? true : null })()`), 8000, 250)
+    t.check('D103: the task card shows the passing test', !!passCard)
+
+    // ---------- the test gate: a developer's task cannot be done without a passing test
+    snap = await ev('window.api.officeState()')
+    snap = await ev(`window.api.officeSetSettings(${js({ ...snap.settings, workflow: { ...snap.settings.workflow, testBeforeDone: true } })})`)
+    t.check('D103: the workflow can require a test before done', snap.settings.workflow.testBeforeDone === true)
+    await call(byRole.techlead, 'office_create_task', { title: 'Add invoice totals', description: 'Total each invoice line.', repo_id: officeRepo.id })
+    snap = await ev('window.api.officeState()')
+    const gateTask = snap.tasks.find((x) => x.title === 'Add invoice totals')
+    t.check('D103: the gate task exists', !!gateTask)
+    const gateDevCreated = await call(byRole.techlead, 'office_create_developer', { name: 'Grace', repo_id: officeRepo.id })
+    const gateDev = await waitFor(async () => (await d103Store()).sessions.find((s) => s.officeRole === 'developer' && s.name === 'Grace') || null, 15000, 300)
+    t.check('D103: the gate task has its developer', !isError(gateDevCreated) && !!gateDev)
+    await waitRunning(gateDev.id)
+    await waitReady(gateDev.id)
+    await call(byRole.techlead, 'office_assign', { task_id: gateTask.id, developer: 'Grace' })
+    const noTest = await call(byRole.techlead, 'office_set_task_status', { task_id: gateTask.id, status: 'done' })
+    t.check('D103: done is refused while the developer task has no passing test',
+      isError(noTest) || /office_request_test|passing test|Tester/i.test(JSON.stringify(noTest)), JSON.stringify(noTest).slice(0, 300))
+    await call(byRole.tester, 'office_test_report', { task_id: gateTask.id, verdict: 'pass', summary: 'npm test: 42 passing.' })
+    const withTest = await call(byRole.techlead, 'office_set_task_status', { task_id: gateTask.id, status: 'done' })
+    t.check('D103: after the passing report the Tech Lead can close it', !isError(withTest), JSON.stringify(withTest).slice(0, 300))
+    snap = await ev('window.api.officeState()')
+    t.check('D103: the gate task is done', snap.tasks.find((x) => x.id === gateTask.id)?.status === 'done')
+
+    // ---------- Jarvis builds every adviser's knowledge from the office repo folder
+    // Build from the path the Office row knows (Code mode resolves it), so the row and the build agree on the folder.
+    const knowledgeFolder = officeRepo.path
+    const buildAsked = await ev(`window.api.officeBuildKnowledge(${js(knowledgeFolder)}).then(() => ({ ok: true }), (e) => ({ ok: false, message: String((e && e.message) || e) }))`)
+    t.check('D103: Build knowledge asks Jarvis', buildAsked.ok === true, JSON.stringify(buildAsked).slice(0, 250))
+    const jarvisSession = await waitFor(async () => (await d103Store()).sessions.find((s) => s.role === 'jarvis') || null, 30000, 500)
+    t.check('D103: Build knowledge starts Jarvis', !!jarvisSession)
+    const jarvisPrompt = jarvisSession === null ? null : await waitFor(async () => {
+      const replay = await replayOf(jarvisSession.id)
+      return /Build the Office knowledge/.test(replay) ? true : null
+    }, 60000, 500)
+    t.check('D103: Jarvis receives the build instruction', !!jarvisPrompt)
+    // Jarvis's file uses the "sessiondeck" server key; the Office sessions' files use "office".
+    const jarvisConfig = await waitFor(() => {
+      for (const file of fs.readdirSync(argsDir).filter((f) => f.startsWith('args-'))) {
+        const argv = JSON.parse(fs.readFileSync(path.join(argsDir, file), 'utf8'))
+        const at = argv.indexOf('--mcp-config')
+        if (at < 0) continue
+        try {
+          const config = JSON.parse(fs.readFileSync(argv[at + 1], 'utf8'))
+          if (config.mcpServers?.sessiondeck !== undefined) return config.mcpServers.sessiondeck
+        } catch { /* the file may be rewritten: read the next one */ }
+      }
+      return null
+    }, 15000, 300)
+    t.check('D103: Jarvis launched with its own MCP config', !!jarvisConfig)
+    const build = await rpcServer(jarvisConfig, 'tools/call', { name: 'office_build_knowledge', arguments: { folder: knowledgeFolder } })
+    const instruction = toolText(build)
+    t.check('D103: office_build_knowledge lists every active adviser hub and office_knowledge_done',
+      !isError(build) && ['techlead', 'ba', 'sa', 'tester'].every((role) => instruction.includes(`(${role}): hub \``)) && instruction.includes('office_knowledge_done') && !instruction.includes('(dba): hub'),
+      instruction.slice(0, 300))
+    const buildingEntry = await waitFor(async () => {
+      const state = await ev('window.api.officeState()')
+      return state.knowledge.find((k) => k.folder.toLowerCase() === knowledgeFolder.toLowerCase() && k.status === 'building') || null
+    }, 8000, 250)
+    t.check('D103: the knowledge entry is building', !!buildingEntry)
+    const buildingRow = await waitFor(() => ev(`(() => { const row = document.querySelector('[data-office-repo=${js(officeRepo.id)}]'); return row && row.querySelector('[data-office-knowledge-status="building"]') ? true : null })()`), 8000, 250)
+    t.check('D103: the repo row shows Jarvis building the knowledge', !!buildingRow)
+    const buildAgain = await ev(`window.api.officeBuildKnowledge(${js(knowledgeFolder)}).then(() => 'asked', (e) => String((e && e.message) || e))`)
+    t.check('D103: a second build while building is refused', /already building/i.test(buildAgain), buildAgain)
+    const done = await rpcServer(jarvisConfig, 'tools/call', { name: 'office_knowledge_done', arguments: { folder: knowledgeFolder, summary: 'Wrote overview notes.' } })
+    t.check('D103: office_knowledge_done is accepted', !isError(done), toolText(done).slice(0, 250))
+    const readyEntry = await waitFor(async () => {
+      const state = await ev('window.api.officeState()')
+      return state.knowledge.find((k) => k.folder.toLowerCase() === knowledgeFolder.toLowerCase() && k.status === 'ready') || null
+    }, 8000, 250)
+    t.check('D103: the knowledge entry is ready', !!readyEntry)
+    const readyRow = await waitFor(() => ev(`(() => { const row = document.querySelector('[data-office-repo=${js(officeRepo.id)}]'); const status = row && row.querySelector('[data-office-knowledge-status="ready"]'); return status && /Knowledge built/.test(status.innerText) ? true : null })()`), 8000, 250)
+    t.check('D103: the repo row says the knowledge is built', !!readyRow)
+
+    // ---------- the Office setup screen: presets, role cards, the Tester's job description and the pin
+    await click(`document.querySelector('[data-office-tab="setup"]')`, 'Setup tab')
+    const setupScreen = await waitFor(() => ev(`(() => {
+      const current = document.querySelector('[data-office-preset-current]')
+      const pressed = [...document.querySelectorAll('[data-office-preset][aria-pressed="true"]')].map((n) => n.getAttribute('data-office-preset'))
+      return {
+        presets: [...document.querySelectorAll('[data-office-preset]')].map((n) => n.getAttribute('data-office-preset')),
+        current: current ? current.getAttribute('data-office-preset-current') : null,
+        pressed,
+        cards: ['techlead', 'ba', 'sa', 'dba', 'tester'].filter((role) => document.querySelector('[data-office-role-card="' + role + '"]'))
+      }
+    })()`), 8000, 200)
+    t.check('D103: the setup screen shows the three presets and marks the current workflow',
+      !!setupScreen && ['lean', 'standard', 'full'].every((id) => setupScreen.presets.includes(id)) && setupScreen.current !== null &&
+      (setupScreen.current === 'custom' ? setupScreen.pressed.length === 0 : setupScreen.pressed.length === 1 && setupScreen.pressed[0] === setupScreen.current),
+      JSON.stringify(setupScreen))
+    t.check('D103: the setup screen has a card for every built-in adviser', !!setupScreen && setupScreen.cards.length === 5, setupScreen?.cards.join(','))
+    await click(`document.querySelector('[data-office-preset="lean"]')`, 'Lean preset')
+    await saveSetup('Save the Lean preset')
+    const lean = await waitFor(async () => {
+      const state = await ev('window.api.officeState()')
+      return state.settings.workflow.disabledRoles.length === 4 ? state : null
+    }, 15000, 300)
+    const leanRoles = lean ? lean.advisors.map((a) => a.role) : []
+    t.check('D103: the Lean preset leaves only the Tech Lead (and custom advisers)',
+      !!lean && leanRoles.includes('techlead') && leanRoles.every((role) => role === 'techlead' || role.startsWith('custom-')), leanRoles.join(','))
+    await click(`document.querySelector('[data-office-preset="standard"]')`, 'Standard preset')
+    await saveSetup('Save the Standard preset')
+    const standard = await waitFor(async () => {
+      const state = await ev('window.api.officeState()')
+      return state.settings.workflow.disabledRoles.length === 0 ? state : null
+    }, 15000, 300)
+    const standardRoles = standard ? standard.advisors.map((a) => a.role) : []
+    t.check('D103: the Standard preset brings ba, sa, dba and tester back',
+      ['ba', 'sa', 'dba', 'tester'].every((role) => standardRoles.includes(role)), standardRoles.join(','))
+    await click(`document.querySelector('[data-office-role-edit="tester"]')`, 'Edit the Tester card')
+    const testerJob = await waitFor(() => ev(`(() => { const field = document.querySelector('[data-office-role-dialog] [data-office-role-prompt]'); return field && field.value.length > 0 ? true : null })()`), 8000, 200)
+    t.check('D103: the Tester card opens its job description', !!testerJob)
+    await app.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+    await app.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+    await sleep(400)
+    await click(`document.querySelector('[data-office-pipeline-adviser="ba"]')`, 'Pin the BA adviser')
+    await saveSetup('Save the pin')
+    const pinned = await waitFor(async () => {
+      const state = await ev('window.api.officeState()')
+      return state.settings.workflow.intake.includes('ba') ? state : null
+    }, 15000, 300)
+    t.check('D103: pinning an adviser saves it as always consulted', !!pinned, pinned?.settings.workflow.intake.join(','))
+    await click(`document.querySelector('[data-office-tab="team"]')`, 'Team tab')
+    const teamShown = await waitFor(() => ev(`document.querySelector('[data-office-tab="team"]')?.getAttribute('aria-selected') === 'true' ? true : null`), 8000, 200)
+    t.check('D103: the Team screen is back at the end', !!teamShown)
 
     // ---------- screenshot
     if (process.env.E2E_SHOT_DIR) {

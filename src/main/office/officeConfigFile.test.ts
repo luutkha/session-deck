@@ -72,6 +72,7 @@ describe('officeConfigFile', () => {
 
   it('drops workflow entries that name a custom role that does not exist, and the Tech Lead from intake', () => {
     const parsed = parseOfficeSettings({
+      version: 3,
       customRoles: [{ id: 'custom-qa', title: 'QA' }],
       workflow: {
         intake: ['techlead', 'ba', 'custom-qa', 'custom-gone'],
@@ -86,10 +87,28 @@ describe('officeConfigFile', () => {
     })
     expect(parsed.workflow).toEqual({
       intake: ['ba', 'custom-qa'],
+      testBeforeDone: false,
       disabledRoles: ['dba'],
       routing: [{ role: 'custom-qa', keywords: ['test'] }],
       reviewer: ''
     })
+  })
+
+  it('D103: a pre-v3 file with the old default intake becomes "Tech Lead decides" and gains the Tester rule', () => {
+    const parsed = parseOfficeSettings({ version: 2, workflow: { intake: ['ba', 'sa', 'dba'], routing: [{ role: 'sa', keywords: ['aws'] }] } })
+    expect(parsed.workflow.intake).toEqual([])
+    expect(parsed.workflow.routing.map((rule) => rule.role)).toEqual(['sa', 'tester'])
+    expect(parsed.workflow.testBeforeDone).toBe(false)
+  })
+
+  it('D103: a chosen intake, a v3 file and an IPC save are never migrated', () => {
+    expect(parseOfficeSettings({ version: 2, workflow: { intake: ['sa'] } }).workflow.intake).toEqual(['sa'])
+    expect(parseOfficeSettings({ version: 3, workflow: { intake: ['ba', 'sa', 'dba'], routing: [] } }).workflow).toMatchObject({
+      intake: ['ba', 'sa', 'dba'],
+      routing: []
+    })
+    const saved = validateOfficeSettings(full({ workflow: { ...DEFAULT_WORKFLOW, intake: ['ba', 'sa', 'dba'], routing: [], testBeforeDone: true } }))
+    expect(saved.workflow).toMatchObject({ intake: ['ba', 'sa', 'dba'], routing: [], testBeforeDone: true })
   })
 
   it('keeps unique repo ids and the report sound flag', () => {
@@ -108,7 +127,7 @@ describe('officeConfigFile', () => {
     }
     const text = serializeOfficeSettings(settings)
     expect(text.endsWith('\n')).toBe(true)
-    expect(text).toContain('"version": 2')
+    expect(text).toContain('"version": 3')
     expect(parseOfficeSettings(JSON.parse(text))).toEqual(settings)
   })
 

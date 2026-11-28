@@ -18,14 +18,59 @@ export const DEFAULT_ROUTING: readonly OfficeRoutingRule[] = [
     role: 'sa',
     keywords: ['deploy', 'docker', 'kubernetes', 'k8s', 'ci/cd', 'pipeline', 'server', 'aws', 'azure', 'gcp', 'network', 'hosting', 'environment', 'infra']
   },
-  { role: 'ba', keywords: ['requirement', 'acceptance', 'user story', 'scope', 'business rule', 'stakeholder'] }
+  { role: 'ba', keywords: ['requirement', 'acceptance', 'user story', 'scope', 'business rule', 'stakeholder'] },
+  { role: 'tester', keywords: ['test', 'qa', 'bug', 'regression', 'edge case', 'coverage', 'e2e'] }
 ]
 
+/** D103: nobody is consulted by default; the Tech Lead decides per task which advisers it needs. */
 export const DEFAULT_WORKFLOW: OfficeWorkflow = {
-  intake: ['ba', 'sa', 'dba'],
+  intake: [],
+  testBeforeDone: false,
   disabledRoles: [],
   routing: DEFAULT_ROUTING,
   reviewer: ''
+}
+
+/** The D102 default intake: a v2 file that still holds exactly this was never chosen by the person (D103 migration). */
+export const LEGACY_DEFAULT_INTAKE: readonly OfficeAdvisorRole[] = ['ba', 'sa', 'dba']
+
+export type OfficeWorkflowPreset = 'lean' | 'standard' | 'full'
+
+export const WORKFLOW_PRESETS: readonly { readonly id: OfficeWorkflowPreset; readonly title: string; readonly summary: string }[] = [
+  { id: 'lean', title: 'Lean', summary: 'Tech Lead and developers only. No adviser reviews, no test gate.' },
+  { id: 'standard', title: 'Standard', summary: 'Every adviser available; the Tech Lead consults only those a task needs.' },
+  { id: 'full', title: 'Full', summary: 'Every adviser; the BA always reviews a new task and the Tester must pass the work before done.' }
+]
+
+/**
+ * D103: the workflow a preset stands for. Routing keywords and custom roles are kept (they are the person's own
+ * words); a preset only switches advisers, the always-consult list, the test gate and the reviewer.
+ */
+export function applyWorkflowPreset(workflow: OfficeWorkflow, preset: OfficeWorkflowPreset): OfficeWorkflow {
+  switch (preset) {
+    case 'lean':
+      return { ...workflow, intake: [], testBeforeDone: false, disabledRoles: ['ba', 'sa', 'dba', 'tester'], reviewer: '' }
+    case 'standard':
+      return { ...workflow, intake: [], testBeforeDone: false, disabledRoles: [], reviewer: '' }
+    case 'full':
+      return { ...workflow, intake: ['ba'], testBeforeDone: true, disabledRoles: [], reviewer: '' }
+  }
+}
+
+/** The preset these settings match exactly, or undefined (the person customised it). */
+export function matchingPreset(workflow: OfficeWorkflow): OfficeWorkflowPreset | undefined {
+  const same = (a: readonly string[], b: readonly string[]): boolean =>
+    a.length === b.length && [...a].sort().every((value, index) => value === [...b].sort()[index])
+  return WORKFLOW_PRESETS.map((preset) => preset.id).find((id) => {
+    const target = applyWorkflowPreset(workflow, id)
+    return (
+      same(workflow.intake, target.intake) &&
+      workflow.intake.join() === target.intake.join() &&
+      workflow.testBeforeDone === target.testBeforeDone &&
+      same(workflow.disabledRoles, target.disabledRoles) &&
+      workflow.reviewer === target.reviewer
+    )
+  })
 }
 
 export const DEFAULT_DEVELOPER_CONFIG: OfficeDeveloperConfig = { model: '', extraInstructions: '' }
@@ -49,7 +94,7 @@ export function defaultOfficeSettingsFile(): OfficeSettingsFile {
  * built-in advisers not switched off, then the custom roles.
  */
 export function activeAdvisorRoles(settings: Pick<OfficeSettingsFile, 'workflow' | 'customRoles'>): readonly OfficeAdvisorRole[] {
-  const builtin = (['ba', 'sa', 'dba'] as const).filter((role) => !settings.workflow.disabledRoles.includes(role))
+  const builtin = (['ba', 'sa', 'dba', 'tester'] as const).filter((role) => !settings.workflow.disabledRoles.includes(role))
   return ['techlead', ...builtin, ...settings.customRoles.map((role) => role.id)]
 }
 

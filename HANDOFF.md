@@ -1,9 +1,9 @@
 # SessionDeck handoff
 
-Current state of the product and the code, in one page. Updated 2026-11-08.
+Current state of the product and the code, in one page. Updated 2026-11-29.
 
 Where the details live:
-- **What the user decided:** `docs/DECISIONS.md` (D01–D61, working rules W01–W13).
+- **What the user decided:** `docs/DECISIONS.md` (D01–D103, working rules W01–W13).
 - **Every feature (rules, code path, tests):** `docs/FEATURES.md`.
 - **How to build a change:** `docs/IMPLEMENTATION.md`.
 - **Which file does what:** `docs/CODEMAP.md`.
@@ -14,6 +14,7 @@ Where the details live:
 
 ## 1. State
 
+- **Office v3 (D103, 2026-11-29):** the Tech Lead decides per task which advisers to consult (possibly none; `workflow.intake` is only an "always consult" list, empty by default) and records them on the task; a built-in Tester adviser runs the tests in the developer's folder and reports pass/fail, with an optional gate before done; Jarvis builds every adviser's knowledge hub from a folder (Build knowledge per repo, or ask Jarvis); a full Office setup screen with Lean / Standard / Full presets, role cards and a pipeline (always-consult pins, test gate, reviewer). The bottom Settings keeps only the paths, the model and the report sound (FEATURES OFC-10, OFC-12..14). Built by OpenCode sessions on `deepseek-v4.1-flash` in two waves. Known gaps: no real Claude/Jarvis run of a knowledge build or a Tester run yet, so the prompts may need tuning from the user's feedback; `consulted` is recorded only when the Tech Lead passes `task_id` to `office_ask`.
 - **Office v2 (D102, 2026-11-29):** structured question batches and a real hold, task right-click actions, completion reports, office repos + one worktree per developer, developer settings, template/workflow editor with custom adviser roles, Office sounds only for questions/reports (FEATURES OFC-3, OFC-6..11). `e2e-office` 49/49. Known gaps: no real Claude run of the whole flow yet (prompts may need tuning from the user's feedback); a worktree whose developer session fails to start is left in Code mode for the user to remove; a nudge on a task with no step yet becomes its last step.
 
 - **D67 many sessions, round 3**: renderer applies runtime events in 100 ms batches and memoizes tabs (40 sessions, 62 events/s: 95% -> 62% busy, 32 -> 124 fps); git runs at most 4 processes at once and fresh reads wait for a post-request run; bench has agent-event/profile modes. **D68:** Auto effects switch to Reduced while 10+ sessions are busy (back at 6): 15 events/s 57% -> 39% busy. Not pushed.
@@ -118,6 +119,7 @@ Feature domains (IDs in `FEATURES.md`):
 
 | Date | Round | Decisions | Key commits |
 |---|---|---|---|
+| 2026-11-29 | Office v3: the Tech Lead decides per task which advisers to consult (always-consult list empty by default; v2 files with the old BA/SA/DBA intake migrate to none) and records them on the task; a built-in Tester adviser runs the tests in the developer's folder and reports pass/fail, with an optional gate before done; Jarvis builds every adviser's knowledge hub from a folder (Build knowledge per repo, notes under `project/<slug>/`, `manual/` and secrets untouched); a full Office setup screen (Lean / Standard / Full presets, role cards with ready-made advisers, pipeline with always-consult pins, test gate, reviewer). Built by OpenCode sessions on `deepseek-v4.1-flash` in two waves | D103 | this commit |
 | 2026-11-29 | Office v2: structured questions (one card per task) and a real hold until every answer is in; right-click Retry / Nudge / Cancel on tasks; completion reports for the user's tasks (notice, sound, inbox, viewer); office repos with a new worktree per developer; developer model + instructions (global and per developer); template editor with custom adviser roles; workflow editor (advisers on/off, intake order, routing, reviewer); Office sessions silent, sounds only for questions/reports. Built by 7 OpenCode sessions in 2 waves on `deepseek-v4.1-flash`. `e2e-office` 49/49, unit 5,761. Not verified: a real Claude Tech Lead running the whole flow | D102 | this commit |
 | 2026-11-28 | Office mode for Claude Code: a team of Claude sessions (BA, SA, Tech Lead, DBA = one main session each; developers = many). Third UI mode, Office screen, task board, knowledge hubs, Question hub, per-role MCP tools, `e2e-office.cjs` 15/15 | D101 | this commit |
 | 2026-11-20 | Viewer enhancements (live reload, find, zoom, tables, more ways to open) + OpenCode version in Settings | D74 | this commit |

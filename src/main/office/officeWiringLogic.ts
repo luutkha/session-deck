@@ -5,7 +5,7 @@
 // to replace any of it.
 import { randomBytes, randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises'
 import type { IncomingHttpHeaders } from 'node:http'
 import { join, resolve, sep } from 'node:path'
 import { errorMessage, isRecord } from '../../shared/guards'
@@ -40,6 +40,8 @@ export interface OfficeWiringIo {
   readFileSync(path: string): string | null
   writeFile(path: string, text: string): Promise<void>
   readdir(path: string): Promise<readonly string[]>
+  /** true only when a folder exists at the path (a knowledge build scans a folder, not a file). */
+  exists(path: string): Promise<boolean>
   mkdir(path: string): Promise<void>
   writeFileSync(path: string, data: string): void
   mkdirSync(path: string): void
@@ -84,6 +86,14 @@ export function createDefaultIo(appVersion: string): OfficeWiringIo {
       } catch (error) {
         if (isMissingFile(error)) return []
         throw error
+      }
+    },
+    // A file at the path is not a folder to scan; anything unreadable is "does not exist" for the caller's message.
+    exists: async (path) => {
+      try {
+        return (await stat(path)).isDirectory()
+      } catch {
+        return false
       }
     },
     mkdir: (path) => mkdir(path, { recursive: true }).then(() => undefined),

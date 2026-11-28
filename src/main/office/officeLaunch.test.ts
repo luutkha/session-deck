@@ -76,6 +76,32 @@ describe('office launch files', () => {
     }
   })
 
+  it('tells the Tech Lead to decide per task which advisers it needs and to use the Tester', () => {
+    const techlead = officeToolGuide('techlead', brief('techlead'))
+    expect(techlead).toContain('Decide per task which advisers you really need')
+    expect(techlead).toContain('a small, clear task may need none')
+    expect(techlead).toContain('pass task_id to office_ask')
+    expect(techlead).toContain('office_request_test')
+    expect(techlead).toContain('required before done')
+    expect(techlead).toContain('failures go back to the developer')
+  })
+
+  it('gives the Tester its own guide: test the developer folder, never edit, end with a verdict', () => {
+    const tester = officeToolGuide('tester', brief('tester'))
+    expect(tester).toContain('You are the Tester')
+    for (const tool of ['office_ask', 'office_list_tasks', 'office_test_report']) expect(tester).toContain(tool)
+    expect(tester).not.toContain('office_create_task')
+    expect(tester).toContain('"[Office] Test task"')
+    expect(tester).toContain('developer folder')
+    expect(tester).toContain('acceptance criterion')
+    expect(tester).toContain('edge cases')
+    expect(tester).toContain('Never edit code or commit')
+    expect(tester).toContain('pass or fail')
+    expect(tester).toContain('commands you ran')
+    expect(tester).toContain('steps to reproduce')
+    expect(tester).toContain('own session text')
+  })
+
   it('tells the Tech Lead to raise all questions at once, wait out a hold and close with a report', () => {
     const techlead = officeToolGuide('techlead', brief('techlead'))
     expect(techlead).toContain('office_list_repos')

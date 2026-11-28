@@ -1,9 +1,10 @@
-// Office mode (D102): the Repositories section. The office works on the repos listed here; a new task picks one and its
-// developer gets its own worktree. "Add repository" remembers any git folder, the second picker reuses a Code-mode repo.
+// Office mode (D102, D103): the Repositories section. The office works on the repos listed here; a new task picks one
+// and its developer gets its own worktree. "Add repository" remembers any git folder, the second picker reuses a
+// Code-mode repo. D103: each row builds the advisers' knowledge from that folder through Jarvis.
 
 import { useState, type ReactElement } from 'react'
-import { FolderGit2, Plus, Trash2 } from 'lucide-react'
-import type { OfficeRepoView } from '../../shared/officeTypes'
+import { FolderGit2, Loader2, Plus, Trash2 } from 'lucide-react'
+import type { OfficeKnowledgeEntry, OfficeRepoView } from '../../shared/officeTypes'
 import {
   Select,
   SelectContent,
@@ -12,19 +13,66 @@ import {
   SelectValue
 } from '@/components/ui/select'
 import { Button } from '@/components/ui/button'
+import { useSharedNow } from '../state/useClock'
+import { formatAgo, knowledgeFor } from './officeLogic'
+
+/** Refresh "built 5 min ago" on the same 30 s cadence as the rest of the app. */
+const NOW_REFRESH_MS = 30_000
 
 export interface OfficeReposProps {
   readonly repos: readonly OfficeRepoView[]
   readonly availableRepos: readonly OfficeRepoView[]
+  /** D103: every knowledge build, newest first (OfficeSnapshot.knowledge). */
+  readonly knowledge: readonly OfficeKnowledgeEntry[]
   readonly busy: boolean
   readonly onAddRepo: (folder: string) => Promise<void>
   readonly onRemoveRepo: (repoId: string) => Promise<void>
+  readonly onBuildKnowledge: (folder: string) => Promise<void>
+}
+
+/** The one-line build state of a repo: never built, building now, or ready with its age and Jarvis's summary. */
+function KnowledgeState({
+  entry,
+  now
+}: {
+  readonly entry: OfficeKnowledgeEntry | undefined
+  readonly now: number
+}): ReactElement {
+  if (entry === undefined) {
+    return (
+      <span data-office-knowledge-status="none" className="text-[10px] text-muted-foreground/60">
+        No knowledge yet
+      </span>
+    )
+  }
+  if (entry.status === 'building') {
+    return (
+      <span
+        data-office-knowledge-status="building"
+        className="flex items-center gap-1 text-[10px] text-muted-foreground/80"
+      >
+        <Loader2 className="size-2.5 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+        Jarvis is building the knowledge…
+      </span>
+    )
+  }
+  return (
+    <span
+      data-office-knowledge-status="ready"
+      className="text-[10px] text-muted-foreground/80"
+      // The summary is a paragraph, so it belongs in the tooltip and not on the row.
+      title={entry.summary}
+    >
+      Knowledge built {formatAgo(now, entry.finishedAt ?? entry.startedAt)}
+    </span>
+  )
 }
 
 export function OfficeRepos(props: OfficeReposProps): ReactElement {
-  const { repos, availableRepos, busy, onAddRepo, onRemoveRepo } = props
+  const { repos, availableRepos, knowledge, busy, onAddRepo, onRemoveRepo, onBuildKnowledge } = props
   // '' is the empty choice: Radix shows the placeholder then and no item may have an empty value.
   const [reuseChoice, setReuseChoice] = useState<string>('')
+  const now = useSharedNow(NOW_REFRESH_MS)
 
   const officeIds = new Set(repos.map((repo) => repo.id))
   const candidates = availableRepos.filter((repo) => !officeIds.has(repo.id))
@@ -69,36 +117,63 @@ export function OfficeRepos(props: OfficeReposProps): ReactElement {
           </p>
         ) : (
           <ul className="flex flex-col gap-1">
-            {repos.map((repo) => (
-              <li
-                key={repo.id}
-                data-office-repo={repo.id}
-                className="flex min-w-0 items-center gap-2 rounded-md border border-border/60 bg-background/60 px-2.5 py-1.5"
-              >
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[12px] font-medium leading-snug">
-                    {repo.name}
-                  </span>
-                  <span className="block truncate text-[10px] text-muted-foreground/70" title={repo.path}>
-                    {repo.path}
-                  </span>
-                </span>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
-                  className="shrink-0 text-muted-foreground hover:text-destructive"
-                  aria-label={`Remove ${repo.name}`}
-                  title="Remove from the office (the folder stays on disk)"
-                  disabled={busy}
-                  onClick={(): void => {
-                    void onRemoveRepo(repo.id)
-                  }}
+            {repos.map((repo) => {
+              const build = knowledgeFor(knowledge, repo.path)
+              const building = build?.status === 'building'
+              return (
+                <li
+                  key={repo.id}
+                  data-office-repo={repo.id}
+                  className="flex min-w-0 items-center gap-2 rounded-md border border-border/60 bg-background/60 px-2.5 py-1.5"
                 >
-                  <Trash2 className="size-3" aria-hidden="true" />
-                </Button>
-              </li>
-            ))}
+                  <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                    <span className="block truncate text-[12px] font-medium leading-snug">
+                      {repo.name}
+                    </span>
+                    <span className="block truncate text-[10px] text-muted-foreground/70" title={repo.path}>
+                      {repo.path}
+                    </span>
+                    <KnowledgeState entry={build} now={now} />
+                  </span>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="xs"
+                    data-office-build-knowledge={repo.id}
+                    className="shrink-0"
+                    title={
+                      build === undefined
+                        ? "Ask Jarvis to scan this repository into every adviser's knowledge hub"
+                        : 'Ask Jarvis to scan this repository again'
+                    }
+                    // A second build while Jarvis is still writing would interleave the notes.
+                    disabled={busy || building}
+                    onClick={(): void => {
+                      void onBuildKnowledge(repo.path)
+                    }}
+                  >
+                    {building ? (
+                      <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                    ) : null}
+                    {build === undefined ? 'Build knowledge' : 'Rebuild'}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    className="shrink-0 text-muted-foreground hover:text-destructive"
+                    aria-label={`Remove ${repo.name}`}
+                    title="Remove from the office (the folder stays on disk)"
+                    disabled={busy}
+                    onClick={(): void => {
+                      void onRemoveRepo(repo.id)
+                    }}
+                  >
+                    <Trash2 className="size-3" aria-hidden="true" />
+                  </Button>
+                </li>
+              )
+            })}
           </ul>
         )}
 
@@ -141,6 +216,12 @@ export function OfficeRepos(props: OfficeReposProps): ReactElement {
 
         <p className="text-[11px] text-muted-foreground">
           A task with a repository gives its developer a branch and worktree of it.
+        </p>
+
+        {/* D103: the manual/ note is the promise that matters: Jarvis must never overwrite the person's own notes. */}
+        <p className="text-[11px] text-muted-foreground">
+          Jarvis scans the repository and writes notes for every adviser into its knowledge hub. Your own notes in
+          each hub&apos;s manual/ folder are kept.
         </p>
       </div>
     </section>

@@ -3,6 +3,7 @@
 import type {
   OfficeAdvisorRole,
   OfficeDeveloperConfig,
+  OfficeKnowledgeEntry,
   OfficeQuestion,
   OfficeRepoView,
   OfficeSessionView,
@@ -35,6 +36,8 @@ export interface OfficeSnapshotInput {
   /** D102 */
   readonly repos?: readonly OfficeRepoView[]
   readonly availableRepos?: readonly OfficeRepoView[]
+  /** D103: knowledge builds, any order (the snapshot sorts newest first). */
+  readonly knowledge?: readonly OfficeKnowledgeEntry[]
 }
 
 /**
@@ -87,7 +90,10 @@ function taskView(task: OfficeTask): OfficeTaskView {
     ...(task.lastStep !== undefined
       ? { lastStep: { label: task.lastStep.label, sessionId: task.lastStep.sessionId, at: task.lastStep.at } }
       : {}),
-    ...(task.report !== undefined ? { report: task.report } : {})
+    ...(task.report !== undefined ? { report: task.report } : {}),
+    // D103: only list advisers when there are some, so an old task's view stays as small as before.
+    ...(task.consulted !== undefined && task.consulted.length > 0 ? { consulted: task.consulted } : {}),
+    ...(task.test !== undefined ? { test: task.test } : {})
   }
 }
 
@@ -135,6 +141,7 @@ export function buildOfficeSnapshot(input: OfficeSnapshotInput): OfficeSnapshot 
     resolvedHubRoot: input.resolvedHubRoot,
     resolvedQuestionHubPath: input.resolvedQuestionHubPath,
     repos: input.repos ?? [],
-    availableRepos: input.availableRepos ?? []
+    availableRepos: input.availableRepos ?? [],
+    knowledge: [...(input.knowledge ?? [])].sort((a, b) => b.startedAt - a.startedAt)
   }
 }

@@ -34,6 +34,8 @@ import { collectFleetDigest, collectWatchRows, planPhaseOf } from './digestTools
 import { createWatchService, DEFAULT_WATCH_LIMITS, type WatchLimits } from './watchService'
 import { createPlanService } from './planService'
 import { createPlanTools } from './planTools'
+import { createOfficeJarvisTools } from './officeJarvisTools'
+import type { OfficeKnowledgeApi } from '../office/officeContract'
 import { resolveSession } from './targets'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -59,6 +61,8 @@ export interface JarvisWiringDeps {
   /** A desktop notice (a schedule started). */
   readonly notify: (title: string, body: string) => void
   readonly onError: (where: string, error: unknown) => void
+  /** D103: Office's knowledge API (Office starts after Jarvis, so it is looked up when a tool runs). */
+  readonly office?: () => OfficeKnowledgeApi | undefined
 }
 
 export interface JarvisWiring {
@@ -68,6 +72,8 @@ export interface JarvisWiring {
   launchExtrasFor(session: Session): LaunchExtras
   /** D101: runs one of Jarvis's own tools (send_prompt, wait_for_session, get_last_answer ...) by name, so Office mode types into sessions through the very same path. Rejects with the tool's message on failure. */
   runTool(name: string, args: Readonly<Record<string, unknown>>): Promise<string>
+  /** D103: gives Jarvis an instruction as a prompt (opens/wakes it, retries while its folder-trust question shows). */
+  ask(message: string): Promise<void>
   /** D54: a hook event of any session; a finished Jarvis turn (Claude) sends its reply text to the windows. */
   onHookEvent(event: HookEvent): void
   registerIpc(): void
@@ -307,7 +313,12 @@ export function createJarvisWiring(deps: JarvisWiringDeps): JarvisWiring {
       return fresh ? 'Starting a new Jarvis conversation in a few seconds.' : 'Restarting Jarvis in a few seconds; the conversation continues.'
     }
   }
-  const served: readonly McpTool[] = [...tools, ...createPlanTools(plans, log), restartTool]
+  const served: readonly McpTool[] = [
+    ...tools,
+    ...createPlanTools(plans, log),
+    restartTool,
+    ...createOfficeJarvisTools(() => deps.office?.())
+  ]
   const server = createMcpHttpServer({ token, tools: () => served, version: deps.appVersion })
 
   function findJarvis(): Session | undefined {
@@ -363,6 +374,7 @@ export function createJarvisWiring(deps: JarvisWiringDeps): JarvisWiring {
       if (tool === undefined) throw new Error(`Unknown tool "${name}".`)
       return tool.run(args)
     },
+    ask: (message: string): Promise<void> => deliverToJarvis(message),
     async start(): Promise<void> {
       await mkdir(paths.dir, { recursive: true })
       // The log is a convenience: keep it bounded by starting over when it grows past the limit.

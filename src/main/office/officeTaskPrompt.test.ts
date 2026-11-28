@@ -1,23 +1,38 @@
-// Office mode (D102): checks the task prompt handed to the Tech Lead. It must identify the task, carry the person's
-// words and follow the configured workflow (intake advisers, routing, repo, reviewer) with the Office tools the Tech
-// Lead is expected to call, or a real session would invent its own flow.
+// Office mode (D102, D103): checks the task prompt handed to the Tech Lead. It must identify the task, carry the
+// person's words and follow the configured workflow (which advisers exist, the always-consult list, the repo, the
+// Tester gate, the reviewer) with the Office tools the Tech Lead is expected to call, or a real session would invent
+// its own flow.
 import { describe, expect, it } from 'vitest'
 import { buildTechLeadTaskPrompt, type OfficeTaskPromptContext } from './officeTaskPrompt'
 
 const TASK = { id: 't-42', title: 'Add dark mode', description: 'Follow the operating system theme in the whole app.' }
 
-/** What the shipped workflow yields: BA, SA and DBA in that order, the default topic routing, no reviewer or repo. */
+/** What the standard workflow yields: every adviser available, nobody automatic, the Tester on but its gate off. */
 function context(overrides: Partial<OfficeTaskPromptContext> = {}): OfficeTaskPromptContext {
   return {
-    intake: [
-      { role: 'ba', title: 'Business Analyst' },
-      { role: 'sa', title: 'Solution Architect' },
-      { role: 'dba', title: 'Database Administrator' }
+    advisers: [
+      {
+        role: 'ba',
+        title: 'Business Analyst',
+        summary: 'Turns the task into clear requirements and acceptance criteria.',
+        keywords: ['requirement', 'acceptance', 'scope']
+      },
+      {
+        role: 'sa',
+        title: 'Solution Architect',
+        summary: 'Owns architecture, infrastructure and the non-functional needs.',
+        keywords: ['deploy', 'docker']
+      },
+      {
+        role: 'tester',
+        title: 'Tester',
+        summary: 'Owns quality: test scenarios, running the tests and the verdict.',
+        keywords: ['test', 'qa', 'regression']
+      }
     ],
-    routing: [
-      { title: 'Database Administrator', keywords: ['database', 'sql'] },
-      { title: 'Solution Architect', keywords: ['deploy', 'docker'] }
-    ],
+    alwaysConsult: [],
+    testBeforeDone: false,
+    testerActive: true,
     ...overrides
   }
 }
@@ -44,31 +59,42 @@ describe('buildTechLeadTaskPrompt', () => {
     for (const tool of REQUIRED_TOOLS) expect(prompt).toContain(tool)
   })
 
-  it('consults the intake advisers in the configured order with office_ask', () => {
-    const prompt = buildTechLeadTaskPrompt(
-      TASK,
-      context({ intake: [{ role: 'custom-ux', title: 'UX Reviewer' }, { role: 'sa', title: 'Solution Architect' }] })
+  it('lists every adviser with its title, role, summary and keyword hints, and lets the Tech Lead choose', () => {
+    const prompt = buildTechLeadTaskPrompt(TASK, context())
+    expect(prompt).toContain(
+      'Business Analyst (ba): Turns the task into clear requirements and acceptance criteria. [hints: requirement, acceptance, scope]'
     )
-    const ux = prompt.indexOf('Ask the UX Reviewer with office_ask')
-    const sa = prompt.indexOf('Ask the Solution Architect with office_ask')
-    expect(ux).toBeGreaterThan(-1)
-    expect(sa).toBeGreaterThan(ux)
-    expect(prompt).not.toContain('Business Analyst')
+    expect(prompt).toContain('Solution Architect (sa): Owns architecture, infrastructure and the non-functional needs.')
+    expect(prompt).toContain('Tester (tester): Owns quality: test scenarios, running the tests and the verdict.')
+    expect(prompt).toContain('Consult only those; a small, clear task may need none.')
+    expect(prompt).toContain('Pass task_id to office_ask')
   })
 
-  it('writes the requirements itself when no adviser review is configured', () => {
-    const prompt = buildTechLeadTaskPrompt(TASK, context({ intake: [] }))
-    expect(prompt).toContain('No adviser review is configured; write the requirements yourself.')
-    expect(prompt).not.toContain('with office_ask to review the task')
+  it('leaves the choice to the Tech Lead when no adviser is active', () => {
+    const prompt = buildTechLeadTaskPrompt(TASK, context({ advisers: [], testerActive: false }))
+    expect(prompt).toContain('No other adviser is active; write the requirements and the solution yourself.')
+    expect(prompt).not.toContain('Consult only those')
   })
 
-  it('routes questions with one line per adviser and its keywords', () => {
-    const prompt = buildTechLeadTaskPrompt(
+  it('always consults the configured list first, in order, and stays quiet when it is empty', () => {
+    const always = buildTechLeadTaskPrompt(
       TASK,
-      context({ routing: [{ title: 'Database Administrator', keywords: ['database', 'sql', 'index'] }] })
+      context({
+        alwaysConsult: [
+          { role: 'ba', title: 'Business Analyst' },
+          { role: 'tester', title: 'Tester' }
+        ]
+      })
     )
-    expect(prompt).toContain('Database Administrator: database, sql, index')
-    expect(prompt).not.toContain('Solution Architect: deploy')
+    const line = always.split('\n').find((item) => item.includes('Always consult first')) ?? ''
+    expect(line).toContain('Business Analyst (ba)')
+    expect(line.indexOf('Business Analyst')).toBeLessThan(line.indexOf('Tester'))
+    expect(line).toContain(TASK.id)
+    expect(line).toContain('office_ask')
+
+    expect(buildTechLeadTaskPrompt(TASK, context()).split('\n').some((item) => item.includes('Always consult'))).toBe(
+      false
+    )
   })
 
   it('names the repo and asks for repo_id, or says developers work in the Office folder', () => {
@@ -100,6 +126,21 @@ describe('buildTechLeadTaskPrompt', () => {
     expect(questionStep).toContain('on hold')
   })
 
+  it('sends done work to the Tester, and calls the verdict required when the test gate is on', () => {
+    const openGate = buildTechLeadTaskPrompt(TASK, context())
+    const openStep = openGate.split('\n').find((line) => line.includes('office_request_test')) ?? ''
+    expect(openStep).toContain('developer reports done')
+    expect(openStep).toContain('Send any failure back to the developer')
+    expect(openStep).not.toContain('required before done')
+
+    const gated = buildTechLeadTaskPrompt(TASK, context({ testBeforeDone: true }))
+    const gatedStep = gated.split('\n').find((line) => line.includes('office_request_test')) ?? ''
+    expect(gatedStep).toContain('required before done')
+
+    const noTester = buildTechLeadTaskPrompt(TASK, context({ testerActive: false }))
+    expect(noTester).not.toContain('office_request_test')
+  })
+
   it('adds the reviewer step only when the workflow names one', () => {
     const plain = buildTechLeadTaskPrompt(TASK, context())
     expect(plain).not.toContain('review the result')
@@ -122,14 +163,16 @@ describe('buildTechLeadTaskPrompt', () => {
     expect(closeStep).toContain('follow-ups')
   })
 
-  it('stays under 1500 characters for a normal task with the full workflow', () => {
+  it('stays under 1800 characters for a normal task with the full workflow', () => {
     const prompt = buildTechLeadTaskPrompt(
       TASK,
       context({
+        alwaysConsult: [{ role: 'ba', title: 'Business Analyst' }],
+        testBeforeDone: true,
         repo: { id: 'repo-7', name: 'SessionDeck', path: 'C:\\code\\session-deck' },
         reviewer: { role: 'sa', title: 'Solution Architect' }
       })
     )
-    expect(prompt.length).toBeLessThan(1500)
+    expect(prompt.length).toBeLessThan(1800)
   })
 })

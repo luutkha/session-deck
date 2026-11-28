@@ -10,6 +10,7 @@ const TITLES: Readonly<Record<OfficeRole, string>> = {
   sa: 'Solution Architect',
   techlead: 'Tech Lead',
   dba: 'Database Administrator',
+  tester: 'Tester',
   developer: 'Developer'
 }
 

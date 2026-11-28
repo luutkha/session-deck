@@ -1,14 +1,22 @@
-// Office mode (D101, D102): the Office task store's pure rules. The Tech Lead owns one list of tasks and moves each one
-// through planning -> assigned -> in-progress -> review -> done; D102 adds where a task came from, its parent, its repo,
-// the hold state, its last step (Retry) and the completion report. No IO here, only parsing the stored file, adding a
-// task and patching one.
+// Office mode (D101, D102, D103): the Office task store's pure rules. The Tech Lead owns one list of tasks and moves
+// each one through planning -> assigned -> in-progress -> review -> done; D102 adds where a task came from, its parent,
+// its repo, the hold state, its last step (Retry) and the completion report; D103 adds the advisers consulted for it and
+// the Tester's verdict. No IO here, only parsing the stored file, adding a task and patching one.
 import { isRecord } from '../../shared/guards'
 import type {
   OfficeTask,
   OfficeTaskCreateInput,
   OfficeTaskPatch
 } from './officeContract'
-import type { OfficeTaskOrigin, OfficeTaskReport, OfficeTaskStep, OfficeTaskStatus } from '../../shared/officeTypes'
+import type {
+  OfficeAdvisorRole,
+  OfficeTaskOrigin,
+  OfficeTaskReport,
+  OfficeTaskStep,
+  OfficeTaskStatus,
+  OfficeTestResult
+} from '../../shared/officeTypes'
+import { isAdvisorRole } from '../../shared/officeTypes'
 
 export const TASK_TITLE_MAX = 120
 export const TASK_DESCRIPTION_MAX = 8000
@@ -22,6 +30,10 @@ export const TASK_ID_MAX = 100
 export const TASK_STEP_LABEL_MAX = 120
 export const TASK_STEP_PROMPT_MAX = 20000
 export const TASK_REPORT_SUMMARY_MAX = 500
+/** D103: no office has this many advisers, so the cap only guards against a hand-edited file. */
+export const TASK_CONSULTED_MAX = 20
+/** D103: the Tester's verdict is evidence, not a report: a short paragraph is enough. */
+export const TASK_TEST_SUMMARY_MAX = 2000
 
 export const TASK_STATUSES: readonly OfficeTaskStatus[] = [
   'planning',
@@ -83,6 +95,32 @@ function parseReport(value: unknown): OfficeTaskReport | undefined {
   return { summary, at: value.at, read: value.read === true }
 }
 
+/**
+ * D103: the advisers stored for a task, in order and without repeats. An unknown role or a non-array is dropped
+ * silently: the task is still useful without the list.
+ */
+function parseConsulted(value: unknown): readonly OfficeAdvisorRole[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const roles: OfficeAdvisorRole[] = []
+  for (const entry of value) {
+    if (!isAdvisorRole(entry) || roles.includes(entry)) continue
+    roles.push(entry)
+    if (roles.length === TASK_CONSULTED_MAX) break
+  }
+  return roles.length > 0 ? roles : undefined
+}
+
+/** D103: the Tester's stored verdict, or undefined when any part is broken (the task itself stays). */
+function parseTest(value: unknown): OfficeTestResult | undefined {
+  if (!isRecord(value)) return undefined
+  if (value.verdict !== 'pass' && value.verdict !== 'fail') return undefined
+  if (typeof value.summary !== 'string') return undefined
+  if (typeof value.at !== 'number' || !Number.isFinite(value.at)) return undefined
+  const summary = value.summary.trim().slice(0, TASK_TEST_SUMMARY_MAX)
+  if (summary.length === 0) return undefined
+  return { verdict: value.verdict, summary, at: value.at }
+}
+
 /** One parsed stored entry, or null when it is broken: a bad entry is dropped, never the whole file. */
 function parseTask(raw: unknown): OfficeTask | null {
   if (!isRecord(raw)) return null
@@ -117,6 +155,8 @@ function parseTask(raw: unknown): OfficeTask | null {
   const heldFrom = parseHeldFrom(raw.heldFrom)
   const lastStep = parseStep(raw.lastStep)
   const report = parseReport(raw.report)
+  const consulted = parseConsulted(raw.consulted)
+  const test = parseTest(raw.test)
 
   return {
     id: id.trim(),
@@ -132,7 +172,9 @@ function parseTask(raw: unknown): OfficeTask | null {
     ...(repoId !== undefined ? { repoId } : {}),
     ...(heldFrom !== undefined ? { heldFrom } : {}),
     ...(lastStep !== undefined ? { lastStep } : {}),
-    ...(report !== undefined ? { report } : {})
+    ...(report !== undefined ? { report } : {}),
+    ...(consulted !== undefined ? { consulted } : {}),
+    ...(test !== undefined ? { test } : {})
   }
 }
 
@@ -207,8 +249,9 @@ export function addTask(
 }
 
 /**
- * Applies the Tech Lead's patch: status, developer session, hold state, last step, report, repo and/or one note. A
- * finished task cannot be reopened (that would lose why it ended); a blank developer session or repo clears it.
+ * Applies the Tech Lead's patch: status, developer session, hold state, last step, report, repo, one consulted adviser,
+ * the Tester's verdict and/or one note. A finished task cannot be reopened (that would lose why it ended); a blank
+ * developer session or repo clears it.
  */
 export function patchTask(
   list: readonly OfficeTask[],
@@ -268,6 +311,20 @@ export function patchTask(
     if (report === undefined) throw new Error('A task report needs a summary and a time.')
   }
 
+  // D103: the task remembers who advised it, so the screen can show it; asking the same adviser twice adds nothing.
+  let consulted = current.consulted
+  if (patch.consulted !== undefined) {
+    if (!isAdvisorRole(patch.consulted)) throw new Error(`Unknown adviser role ${String(patch.consulted)}.`)
+    const roles = consulted ?? []
+    consulted = roles.includes(patch.consulted) ? roles : [...roles, patch.consulted].slice(0, TASK_CONSULTED_MAX)
+  }
+
+  let test = current.test
+  if (patch.test !== undefined) {
+    test = parseTest(patch.test)
+    if (test === undefined) throw new Error('A test result needs a verdict (pass or fail), a summary and a time.')
+  }
+
   const task: OfficeTask = {
     id: current.id,
     title: current.title,
@@ -282,7 +339,9 @@ export function patchTask(
     ...(repoId !== undefined && repoId.length > 0 ? { repoId } : {}),
     ...(heldFrom !== undefined ? { heldFrom } : {}),
     ...(lastStep !== undefined ? { lastStep } : {}),
-    ...(report !== undefined ? { report } : {})
+    ...(report !== undefined ? { report } : {}),
+    ...(consulted !== undefined && consulted.length > 0 ? { consulted } : {}),
+    ...(test !== undefined ? { test } : {})
   }
   return { list: list.map((item) => (item.id === current.id ? task : item)), task }
 }

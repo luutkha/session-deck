@@ -35,6 +35,8 @@ export interface UseOfficeResult {
   ) => Promise<void>
   readonly addRepo: (folder: string) => Promise<void>
   readonly removeRepo: (repoId: string) => Promise<void>
+  /** D103: marks the repo folder as building and asks Jarvis to scan it into every adviser's knowledge hub. */
+  readonly buildKnowledge: (folder: string) => Promise<void>
 }
 
 /** A thrown value must always read as a sentence in the banner, even when it carried no message. */
@@ -146,6 +148,10 @@ export function useOffice(): UseOfficeResult {
     (repoId: string): Promise<void> => run(() => window.api.officeRemoveRepo(repoId)),
     [run]
   )
+  const buildKnowledge = useCallback(
+    (folder: string): Promise<void> => run(() => window.api.officeBuildKnowledge(folder)),
+    [run]
+  )
 
   // Reading a report is not a mutation of the screen's data, so it does not raise the busy flag; the dialog shows its
   // own loading state. The banner error is still set, and the rejection is rethrown so the dialog can show it too.
@@ -174,6 +180,7 @@ export function useOffice(): UseOfficeResult {
     readReport,
     setDeveloperConfig,
     addRepo,
-    removeRepo
+    removeRepo,
+    buildKnowledge
   }
 }

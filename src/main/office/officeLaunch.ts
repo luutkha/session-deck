@@ -61,6 +61,7 @@ const ROLE_OPENING: Readonly<Record<OfficeRole, string>> = {
   sa: 'You are the Solution Architect: you answer questions about architecture and infrastructure.',
   techlead: 'You are the Tech Lead: you own the tasks and the developers.',
   dba: 'You are the Database Administrator: you answer questions about the schema and the data.',
+  tester: 'You are the Tester: you write test scenarios, run the tests in the developer\'s folder and give a pass/fail verdict.',
   developer: 'You are a Developer: you implement one assigned task at a time.'
 }
 
@@ -102,13 +103,25 @@ export function officeToolGuide(role: OfficeRole, template: OfficeRoleBrief): st
     return [
       `${who} ${SERVER_LINE}`,
       '- office_list_repos lists the office repos; give office_create_task and office_create_developer a repo_id so each developer gets its own worktree.',
+      '- Decide per task which advisers you really need (a small, clear task may need none); pass task_id to office_ask so the person sees who was consulted.',
       '- office_create_task turns the solution into a developer task with acceptance criteria; office_create_developer starts a developer and office_assign gives it a task.',
       '- office_set_task_status and office_resume_task move a task through assigned, in-progress, review and done.',
-      '- office_ask: ask another adviser; it returns their answer.',
+      '- When a developer reports done, use office_request_test so the Tester runs the work; when the test gate is on it is required before done, and failures go back to the developer.',
       "- office_raise_question sends ALL of the task's questions at once: single, multi, confirm or text, with options and your recommendation.",
       '- A task on hold waits for the office to say the answers are in; never work on it before that. office_list_questions shows the questions and answers.',
       '- A task the user submitted is closed with office_set_task_status done and a markdown report: summary, what changed, branches/worktrees and files, tests, follow-ups.',
       '- Advisers answer in their own session text; read the answer and act on it. Keep answers short and concrete.'
+    ].join('\n')
+  }
+  if (role === 'tester') {
+    return [
+      `${who} ${SERVER_LINE}`,
+      '- You have office_ask (the Tech Lead or the Business Analyst), office_list_tasks and office_test_report.',
+      '- A "[Office] Test task" request gives you a developer folder: go there, find how the project runs its tests, and run the relevant ones and the build.',
+      '- Check every acceptance criterion and the edge cases a user would hit against what you actually observed.',
+      '- Never edit code or commit: describe what must change and the developer fixes it.',
+      '- End with office_test_report: pass or fail, the commands you ran, and each failure with the steps to reproduce it.',
+      '- Questions from the Tech Lead are typed into your session: answer them there, in your own session text.'
     ].join('\n')
   }
   return [

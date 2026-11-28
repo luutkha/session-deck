@@ -48,7 +48,7 @@ import { claudeConfigDir } from './app/transcript'
 import { readdir, stat } from 'node:fs/promises'
 import { IPC } from '../shared/ipc'
 import { createJarvisWiring } from './jarvis/jarvisWiring'
-import { createOfficeWiring } from './office/officeWiring'
+import { createOfficeWiring, type OfficeWiring } from './office/officeWiring'
 import { renderScreenText } from './jarvis/screenText'
 import { errorMessage } from '../shared/guards'
 import { asChecklist, asPreset, assertNonEmptyString, assertStatusDef } from './app/ipcValidation'
@@ -600,10 +600,14 @@ if (!gotTheLock) {
 
     // D58: Jarvis opens terminal links through the same service as a click.
     const jarvisLinks = createAppLinkService((id) => store.get().sessions.find((s) => s.id === id)?.cwd ?? null)
+    // D103: set once Office exists (created after Jarvis, which needs it only when a tool runs).
+    let officeRef: OfficeWiring | null = null
     const jarvis = createJarvisWiring({
       userDataDir: userData,
       store,
       controller,
+      // D103: Office is created right after Jarvis; its knowledge API is looked up when a Jarvis tool runs.
+      office: () => officeRef?.knowledge,
       tools: {
         getRuntime: (id) => runtime.get(id),
         store,
@@ -754,8 +758,10 @@ if (!gotTheLock) {
       createWorktree: async (repoId, name) => {
         const worktree = await code.createBareWorktree(repoId, name)
         return { worktreeId: worktree.id, path: worktree.path }
-      }
+      },
+      askJarvis: (message) => jarvis.ask(message)
     })
+    officeRef = office
 
     // Code mode (D31): repos, worktrees, changes and diffs.
     // D60: an e2e run lists the pages it would open instead of opening a browser on the PC (inert when unset).

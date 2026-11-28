@@ -43,7 +43,8 @@ const TITLES: Readonly<Record<OfficeAdvisorRole, string>> = {
   ba: 'Business Analyst',
   sa: 'Solution Architect',
   techlead: 'Tech Lead',
-  dba: 'Database Administrator'
+  dba: 'Database Administrator',
+  tester: 'Tester'
 }
 
 /** The workflow's advisers in view order: Tech Lead first, then the built-ins. */
@@ -198,6 +199,21 @@ describe('buildOfficeSnapshot', () => {
       origin: 'user'
     })
     expect('createdAt' in snapshot.tasks[0]).toBe(false)
+  })
+
+  it('copies the consulted advisers (only when there are some) and the Tester verdict', () => {
+    const test = { verdict: 'fail' as const, summary: '2 tests failed', at: NOW }
+    const snapshot = buildOfficeSnapshot(
+      input({
+        tasks: [
+          task({ id: 'plain', updatedAt: 10, consulted: [] }),
+          task({ id: 'advised', updatedAt: 20, consulted: ['ba', 'tester'], test })
+        ]
+      })
+    )
+    expect(snapshot.tasks[0]).toMatchObject({ id: 'advised', consulted: ['ba', 'tester'], test })
+    expect('consulted' in snapshot.tasks[1]).toBe(false)
+    expect('test' in snapshot.tasks[1]).toBe(false)
   })
 
   it('lists open questions first, then answered, newest first in each group', () => {

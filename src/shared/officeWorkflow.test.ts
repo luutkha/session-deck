@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_WORKFLOW, activeAdvisorRoles, defaultOfficeSettingsFile, routeByWorkflow } from './officeWorkflow'
+import {
+  DEFAULT_WORKFLOW,
+  activeAdvisorRoles,
+  applyWorkflowPreset,
+  defaultOfficeSettingsFile,
+  matchingPreset,
+  routeByWorkflow
+} from './officeWorkflow'
 import { resolveTemplate } from './officeTemplates'
 import type { OfficeCustomRole } from './officeTypes'
 
@@ -15,12 +22,32 @@ const qa: OfficeCustomRole = {
 describe('officeWorkflow', () => {
   it('lists the Tech Lead first, then enabled built-ins, then custom roles', () => {
     const settings = { ...defaultOfficeSettingsFile(), customRoles: [qa] }
-    expect(activeAdvisorRoles(settings)).toEqual(['techlead', 'ba', 'sa', 'dba', 'custom-qa'])
+    expect(activeAdvisorRoles(settings)).toEqual(['techlead', 'ba', 'sa', 'dba', 'tester', 'custom-qa'])
     expect(activeAdvisorRoles({ ...settings, workflow: { ...DEFAULT_WORKFLOW, disabledRoles: ['ba', 'dba'] } })).toEqual([
       'techlead',
       'sa',
+      'tester',
       'custom-qa'
     ])
+  })
+
+  it('D103: nobody is always consulted by default; presets switch advisers, intake, test gate and reviewer only', () => {
+    expect(DEFAULT_WORKFLOW.intake).toEqual([])
+    const custom = { ...DEFAULT_WORKFLOW, routing: [{ role: 'sa' as const, keywords: ['aws'] }] }
+    const lean = applyWorkflowPreset(custom, 'lean')
+    expect(lean).toMatchObject({ intake: [], testBeforeDone: false, disabledRoles: ['ba', 'sa', 'dba', 'tester'], reviewer: '' })
+    expect(lean.routing).toEqual(custom.routing)
+    expect(applyWorkflowPreset(custom, 'full')).toMatchObject({ intake: ['ba'], testBeforeDone: true, disabledRoles: [] })
+    expect(matchingPreset(DEFAULT_WORKFLOW)).toBe('standard')
+    expect(matchingPreset(lean)).toBe('lean')
+    expect(matchingPreset({ ...DEFAULT_WORKFLOW, intake: ['sa'] })).toBeUndefined()
+  })
+
+  it('D103: the Tester is a built-in adviser with a job description', () => {
+    const tester = resolveTemplate('tester', { hubRoot: '', questionHubPath: '', templates: {} })
+    expect(tester.singleton).toBe(true)
+    expect(tester.systemPrompt).toMatch(/run the relevant ones/)
+    expect(tester.systemPrompt).toMatch(/never change product code/)
   })
 
   it('routes by the first matching rule of an active adviser', () => {

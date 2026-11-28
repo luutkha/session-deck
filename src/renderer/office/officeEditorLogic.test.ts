@@ -1,4 +1,5 @@
-// Office mode (D102): unit tests for the Settings editors' pure logic (templates, custom adviser roles, workflow).
+// Office mode (D102, D103): unit tests for the setup screen's pure logic (templates, custom adviser roles, presets,
+// the always-consult list, the Tester gate and the role cards).
 import { describe, expect, it } from 'vitest'
 import type { OfficeCustomRole, OfficeSettingsFile } from '../../shared/officeTypes'
 import { CUSTOM_ROLE_RE, CUSTOM_ROLES_MAX } from '../../shared/officeTypes'
@@ -6,21 +7,31 @@ import { DEFAULT_OFFICE_TEMPLATES } from '../../shared/officeTemplates'
 import { defaultOfficeSettingsFile } from '../../shared/officeWorkflow'
 import {
   DEV_INSTRUCTIONS_MAX,
+  DEVELOPER_MODEL_MAX,
+  EDITOR_ROLE_ORDER,
+  ROLE_PRESETS,
   TEMPLATE_PROMPT_MAX,
   TEMPLATE_SUMMARY_MAX,
   TEMPLATE_TITLE_MAX,
   addCustomRole,
+  addRolePreset,
+  applyPreset,
+  currentPreset,
   customRoleId,
   editorProblems,
   effectiveTemplate,
   moveIntake,
   removeCustomRole,
   resetTemplate,
+  roleCards,
+  setAlwaysConsult,
   setIntake,
   setReviewer,
   setRoutingKeywords,
+  setTestBeforeDone,
   setTemplateOverride,
   toggleAdviser,
+  toggleAlwaysConsult,
   updateCustomRole
 } from './officeEditorLogic'
 
@@ -135,6 +146,7 @@ describe('removeCustomRole', () => {
       },
       workflow: {
         intake: ['ba', 'custom-qa'],
+        testBeforeDone: false,
         disabledRoles: [],
         routing: [
           { role: 'custom-qa', keywords: ['qa'] },
@@ -241,7 +253,7 @@ describe('effectiveTemplate', () => {
 describe('toggleAdviser', () => {
   it('switches an adviser off and removes it from intake and reviewer', () => {
     const settings = makeSettings({
-      workflow: { intake: ['ba', 'sa'], disabledRoles: [], routing: [], reviewer: 'sa' }
+      workflow: { intake: ['ba', 'sa'], testBeforeDone: false, disabledRoles: [], routing: [], reviewer: 'sa' }
     })
     const next = toggleAdviser(settings, 'sa', false)
     expect(next.workflow.disabledRoles).toEqual(['sa'])
@@ -266,7 +278,7 @@ describe('toggleAdviser', () => {
 
 describe('moveIntake', () => {
   const settings = makeSettings({
-    workflow: { intake: ['ba', 'sa', 'dba'], disabledRoles: [], routing: [], reviewer: '' }
+    workflow: { intake: ['ba', 'sa', 'dba'], testBeforeDone: false, disabledRoles: [], routing: [], reviewer: '' }
   })
 
   it('moves a role up and down', () => {
@@ -297,7 +309,7 @@ describe('setRoutingKeywords', () => {
 
   it('replaces an existing rule in place', () => {
     const settings = makeSettings({
-      workflow: { intake: [], disabledRoles: [], routing: [{ role: 'ba', keywords: ['old'] }], reviewer: '' }
+      workflow: { intake: [], testBeforeDone: false, disabledRoles: [], routing: [{ role: 'ba', keywords: ['old'] }], reviewer: '' }
     })
     const next = setRoutingKeywords(settings, 'ba', 'new')
     expect(next.workflow.routing).toEqual([{ role: 'ba', keywords: ['new'] }])
@@ -305,7 +317,7 @@ describe('setRoutingKeywords', () => {
 
   it('removes the rule when the field is empty', () => {
     const settings = makeSettings({
-      workflow: { intake: [], disabledRoles: [], routing: [{ role: 'ba', keywords: ['scope'] }], reviewer: '' }
+      workflow: { intake: [], testBeforeDone: false, disabledRoles: [], routing: [{ role: 'ba', keywords: ['scope'] }], reviewer: '' }
     })
     const next = setRoutingKeywords(settings, 'ba', ' , ')
     expect(next.workflow.routing).toEqual([])
@@ -316,6 +328,207 @@ describe('setReviewer', () => {
   it('sets and clears the reviewer', () => {
     expect(setReviewer(makeSettings(), 'sa').workflow.reviewer).toBe('sa')
     expect(setReviewer(setReviewer(makeSettings(), 'sa'), '').workflow.reviewer).toBe('')
+  })
+})
+
+describe('D103: the Tester is a built-in adviser', () => {
+  it('sits in the editor order and in the role cards', () => {
+    expect(EDITOR_ROLE_ORDER).toContain('tester')
+    expect(roleCards(makeSettings()).map((card) => card.role)).toEqual([
+      'techlead',
+      'ba',
+      'sa',
+      'dba',
+      'tester',
+      'developer'
+    ])
+  })
+
+  it('switches off like the other optional advisers and can be left out of the reviewer', () => {
+    const settings = makeSettings({
+      workflow: { intake: [], testBeforeDone: true, disabledRoles: [], routing: [], reviewer: 'tester' }
+    })
+    const off = toggleAdviser(settings, 'tester', false)
+    expect(off.workflow.disabledRoles).toEqual(['tester'])
+    expect(off.workflow.reviewer).toBe('')
+    // The test gate stays as the person set it: main ignores it while the Tester is off, and switching it back on
+    // must not silently drop a rule they chose.
+    expect(off.workflow.testBeforeDone).toBe(true)
+  })
+})
+
+describe('setAlwaysConsult', () => {
+  it('keeps the order, removes duplicates and never pins the Tech Lead', () => {
+    const next = setAlwaysConsult(makeSettings(), ['sa', 'techlead', 'custom-qa', 'sa', 'tester'])
+    expect(next.workflow.intake).toEqual(['sa', 'tester'])
+  })
+
+  it('accepts an empty list, the shipped default', () => {
+    const settings = setAlwaysConsult(makeSettings(), ['ba'])
+    expect(setAlwaysConsult(settings, []).workflow.intake).toEqual([])
+  })
+})
+
+describe('toggleAlwaysConsult', () => {
+  it('pins an adviser at the end and unpins it in place', () => {
+    const pinned = toggleAlwaysConsult(makeSettings(), 'dba')
+    expect(pinned.workflow.intake).toEqual(['dba'])
+    const more = toggleAlwaysConsult(pinned, 'sa')
+    expect(more.workflow.intake).toEqual(['dba', 'sa'])
+    expect(toggleAlwaysConsult(more, 'dba').workflow.intake).toEqual(['sa'])
+  })
+
+  it('ignores the Tech Lead and returns the same settings when nothing changes', () => {
+    const settings = makeSettings()
+    expect(toggleAlwaysConsult(settings, 'techlead')).toBe(settings)
+  })
+})
+
+describe('setTestBeforeDone', () => {
+  it('turns the test gate on and off, and keeps the settings when unchanged', () => {
+    const on = setTestBeforeDone(makeSettings(), true)
+    expect(on.workflow.testBeforeDone).toBe(true)
+    expect(setTestBeforeDone(on, false).workflow.testBeforeDone).toBe(false)
+    expect(setTestBeforeDone(on, true)).toBe(on)
+  })
+})
+
+describe('workflow presets', () => {
+  it('applies a preset to the settings and reads it back', () => {
+    const lean = applyPreset(makeSettings(), 'lean')
+    expect(lean.workflow.disabledRoles).toEqual(['ba', 'sa', 'dba', 'tester'])
+    expect(currentPreset(lean)).toBe('lean')
+
+    const full = applyPreset(makeSettings(), 'full')
+    expect(full.workflow).toMatchObject({ intake: ['ba'], testBeforeDone: true, disabledRoles: [], reviewer: '' })
+    expect(currentPreset(full)).toBe('full')
+  })
+
+  it('reports the shipped workflow as Standard and a hand-made mix as custom', () => {
+    expect(currentPreset(makeSettings())).toBe('standard')
+    expect(currentPreset(toggleAlwaysConsult(makeSettings(), 'sa'))).toBeUndefined()
+  })
+
+  it('keeps the person\'s routing keywords and custom roles', () => {
+    const settings = makeSettings({
+      customRoles: [makeCustomRole('custom-qa', { title: 'QA' })],
+      workflow: {
+        intake: ['custom-qa'],
+        testBeforeDone: true,
+        disabledRoles: [],
+        routing: [{ role: 'custom-qa', keywords: ['qa'] }],
+        reviewer: 'sa'
+      }
+    })
+    const lean = applyPreset(settings, 'lean')
+    expect(lean.customRoles).toHaveLength(1)
+    expect(lean.workflow.routing).toEqual([{ role: 'custom-qa', keywords: ['qa'] }])
+    expect(lean.workflow.intake).toEqual([])
+    expect(lean.workflow.reviewer).toBe('')
+  })
+})
+
+describe('ROLE_PRESETS', () => {
+  it('offers five complete adviser presets with unique ids', () => {
+    expect(ROLE_PRESETS.map((preset) => preset.title)).toEqual([
+      'Security Engineer',
+      'UX Designer',
+      'DevOps Engineer',
+      'Product Owner',
+      'Technical Writer'
+    ])
+    expect(new Set(ROLE_PRESETS.map((preset) => preset.id)).size).toBe(ROLE_PRESETS.length)
+  })
+
+  it('writes a 6-10 line job description that ends with the knowledge-hub paragraph', () => {
+    for (const preset of ROLE_PRESETS) {
+      const lines = preset.systemPrompt.split('\n')
+      expect(lines.length).toBeGreaterThanOrEqual(6)
+      expect(lines.length).toBeLessThanOrEqual(10)
+      expect(preset.systemPrompt).toContain('Knowledge hub: ')
+      expect(preset.systemPrompt).toContain('{{HUB}}')
+      expect(preset.title.length).toBeLessThanOrEqual(TEMPLATE_TITLE_MAX)
+      expect(preset.summary.length).toBeLessThanOrEqual(TEMPLATE_SUMMARY_MAX)
+      expect(preset.systemPrompt.length).toBeLessThanOrEqual(TEMPLATE_PROMPT_MAX)
+    }
+  })
+})
+
+describe('addRolePreset', () => {
+  it('adds a preset as a custom adviser with a unique id and the default ask ladder', () => {
+    const next = addRolePreset(makeSettings(), 'security-engineer')
+    expect(next.customRoles).toHaveLength(1)
+    expect(next.customRoles[0]).toMatchObject({
+      id: 'custom-security-engineer',
+      title: 'Security Engineer',
+      mayAsk: ['techlead']
+    })
+    expect(next.customRoles[0]?.systemPrompt).toBe(ROLE_PRESETS[0]?.systemPrompt)
+    expect(next.customRoles[0]?.hubFolder).toBe('custom-security-engineer')
+    expect(effectiveTemplate(next, 'custom-security-engineer').singleton).toBe(true)
+  })
+
+  it('does not reuse an id and ignores an unknown preset', () => {
+    const once = addRolePreset(makeSettings(), 'ux-designer')
+    const twice = addRolePreset(once, 'ux-designer')
+    expect(twice.customRoles.map((role) => role.id)).toEqual(['custom-ux-designer', 'custom-ux-designer-2'])
+    expect(addRolePreset(twice, 'nope')).toBe(twice)
+  })
+
+  it('adds nothing when the roster is full', () => {
+    const settings = makeSettings({
+      customRoles: Array.from({ length: CUSTOM_ROLES_MAX }, (_unused, index) =>
+        makeCustomRole(`custom-role-${String(index)}` as OfficeCustomRole['id'], { title: `Role ${String(index)}` })
+      )
+    })
+    expect(addRolePreset(settings, 'technical-writer')).toBe(settings)
+  })
+
+  it('never produces an editor problem', () => {
+    const settings = addRolePreset(makeSettings(), 'devops-engineer')
+    expect(editorProblems(settings)).toEqual([])
+  })
+})
+
+describe('roleCards', () => {
+  it('describes each role with its kind, state and override flag', () => {
+    const settings = makeSettings({
+      customRoles: [makeCustomRole('custom-qa', { title: 'QA', summary: 'Owns the test plan.' })],
+      templates: { sa: { title: 'Architect' } },
+      workflow: { intake: [], testBeforeDone: false, disabledRoles: ['dba'], routing: [], reviewer: '' }
+    })
+    const cards = roleCards(settings)
+    const byRole = new Map(cards.map((card) => [card.role, card]))
+
+    expect(byRole.get('techlead')).toMatchObject({ kind: 'fixed', enabled: true, overridden: false })
+    expect(byRole.get('ba')).toMatchObject({ kind: 'optional', enabled: true })
+    expect(byRole.get('dba')).toMatchObject({ kind: 'optional', enabled: false })
+    expect(byRole.get('tester')).toMatchObject({ kind: 'optional', enabled: true })
+    expect(byRole.get('sa')).toMatchObject({ title: 'Architect', overridden: true })
+    expect(byRole.get('custom-qa')).toMatchObject({
+      kind: 'custom',
+      title: 'QA',
+      summary: 'Owns the test plan.',
+      enabled: true,
+      overridden: false
+    })
+    expect(byRole.get('developer')).toMatchObject({ kind: 'developer', enabled: true })
+  })
+
+  it('puts the custom roles between the built-in advisers and the Developer', () => {
+    const settings = makeSettings({
+      customRoles: [makeCustomRole('custom-qa', { title: 'QA' }), makeCustomRole('custom-ops', { title: 'Ops' })]
+    })
+    expect(roleCards(settings).map((card) => card.role)).toEqual([
+      'techlead',
+      'ba',
+      'sa',
+      'dba',
+      'tester',
+      'custom-qa',
+      'custom-ops',
+      'developer'
+    ])
   })
 })
 
@@ -359,5 +572,18 @@ describe('editorProblems', () => {
     expect(editorProblems(settings)).toContain(
       `Developer instructions must be ${String(DEV_INSTRUCTIONS_MAX)} characters or fewer.`
     )
+  })
+
+  it('flags an unusable developer model name', () => {
+    const tooLong = makeSettings({ developer: { model: 'm'.repeat(DEVELOPER_MODEL_MAX + 1), extraInstructions: '' } })
+    expect(editorProblems(tooLong)).toContain(
+      `The developer model name must be ${String(DEVELOPER_MODEL_MAX)} characters or fewer.`
+    )
+    const illegal = makeSettings({ developer: { model: 'claude sonnet', extraInstructions: '' } })
+    expect(editorProblems(illegal)).toContain(
+      'The developer model name may use letters, digits and . _ : [ ] - only.'
+    )
+    const ok = makeSettings({ developer: { model: 'claude-sonnet-4-5[1m]', extraInstructions: '' } })
+    expect(editorProblems(ok)).toEqual([])
   })
 })

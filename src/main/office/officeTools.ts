@@ -1,7 +1,8 @@
-// Office mode (D101, D102): the MCP tools an Office session gets, selected by the caller's role. Every role may ask the
-// advisers its template allows and list the tasks; a developer reports on its own task; only the Tech Lead creates,
-// assigns and controls tasks, runs developers and raises questions for the real person. All IO comes from
-// OfficeToolDeps, so the tools are tested with fakes.
+// Office mode (D101, D102, D103): the MCP tools an Office session gets, selected by the caller's role. Every role may
+// ask the advisers its template allows and list the tasks (recording on the task who was consulted); a developer reports
+// on its own task; only the Tech Lead creates, assigns and controls tasks, runs developers, requests a test and raises
+// questions for the real person; the Tester reports its verdict. All IO comes from OfficeToolDeps, so the tools are
+// tested with fakes.
 import { isRecord } from '../../shared/guards'
 import type {
   OfficeAdvisorRole,
@@ -43,6 +44,22 @@ const LIST_TEXT_MAX = 120
 const ANSWER_TEXT_MAX = 1500
 const NOTE_QUESTION_MAX = 200
 const LOG_TEXT_MAX = 80
+
+/** D103: the consulted note names the adviser and enough of the question to recognise it, not the whole prompt. */
+const CONSULT_NOTE_MAX = 120
+/** D103: the developer's last reports are the context the Tester needs, not the whole log. */
+const TEST_RECENT_NOTES = 3
+/** The acceptance summary the Tester writes; the cap keeps one runaway report out of the task file. */
+const TEST_SUMMARY_MAX = 8000
+/** D103: what the task keeps of the summary; the note is shorter still, it is one log line. */
+const TEST_SUMMARY_SAVED_MAX = 2000
+const TEST_NOTE_MAX = 300
+const TEST_VERDICTS = ['pass', 'fail'] as const
+type TestVerdict = (typeof TEST_VERDICTS)[number]
+
+/** What the Tester is asked to do after the evidence has been laid out for it. */
+const TEST_INSTRUCTION =
+  'Find how this project runs its tests, run the relevant ones (and the full suite and the build when the change is broad), check every acceptance criterion, try the edge cases. Do not edit code or commit. Then call office_test_report with verdict pass or fail, the commands you ran and the failures.'
 
 function allowedText(allowed: readonly OfficeRole[]): string {
   return allowed.length === 0 ? 'no one' : allowed.join(', ')
@@ -89,6 +106,14 @@ function taskStatusArg(args: Readonly<Record<string, unknown>>): OfficeTaskStatu
   return status as OfficeTaskStatus
 }
 
+function testVerdictArg(args: Readonly<Record<string, unknown>>): TestVerdict {
+  const verdict = text(args, 'verdict').trim()
+  if (!(TEST_VERDICTS as readonly string[]).includes(verdict)) {
+    throw new Error(`"verdict" must be one of ${TEST_VERDICTS.join(', ')}.`)
+  }
+  return verdict as TestVerdict
+}
+
 /** Reads the task first so a failed tool call gives the model one plain message instead of a store/format mix. */
 async function requireTask(deps: OfficeToolDeps, taskId: string): Promise<OfficeTask> {
   const task = await deps.tasks.get(taskId)
@@ -127,6 +152,9 @@ function taskLine(names: ReadonlyMap<string, string>, task: OfficeTask, onHold: 
   if (task.parentId !== undefined) parts.push(`parent ${task.parentId}`)
   if (onHold) parts.push('on hold')
   if (task.developerSession !== undefined) parts.push(`developer ${developerNameOf(names, task.developerSession)}`)
+  // D103: the person can see whether the work was tested and who the Tech Lead asked, without opening the task.
+  if (task.test !== undefined) parts.push(`tested ${task.test.verdict}`)
+  if (task.consulted !== undefined && task.consulted.length > 0) parts.push(`consulted: ${task.consulted.join(', ')}`)
   return parts.join(', ')
 }
 
@@ -135,6 +163,19 @@ function assignmentPrompt(task: OfficeTask, instructions: string | undefined): s
   const lines = [`[Office] Task ${task.id}: ${task.title}`, '', task.description]
   if (instructions !== undefined) lines.push('', 'Instructions:', instructions)
   lines.push('', REPORT_INSTRUCTION)
+  return lines.join('\n')
+}
+
+/**
+ * The test request: the task, where the work is and what the developer reported, so the Tester can run the project's
+ * own commands in the right folder instead of asking back.
+ */
+function testRequestPrompt(task: OfficeTask, folder: string, instructions: string | undefined): string {
+  const lines = [`[Office] Test task ${task.id}: ${task.title}`, '', task.description, '', `Developer folder: ${folder}`]
+  const recent = task.notes.slice(-TEST_RECENT_NOTES)
+  if (recent.length > 0) lines.push('', 'Recent reports from the developer:', ...recent.map((note) => `- ${note}`))
+  if (instructions !== undefined) lines.push('', 'Instructions:', instructions)
+  lines.push('', TEST_INSTRUCTION)
   return lines.join('\n')
 }
 
@@ -229,17 +270,22 @@ function askTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
   const titled = advisorTitledList(advisors, deps)
   return {
     name: 'office_ask',
-    description: `Asks one of the office advisers (${titled}) a question and returns their answer. Use it when you need a decision or information from another role before you can continue. Your role's template lists which roles you may ask; asking yourself or a role outside that list fails. The answer is prefixed with the adviser's title.`,
+    description: `Asks one of the office advisers (${titled}) a question and returns their answer. Use it when you need a decision or information from another role before you can continue. Your role's template lists which roles you may ask; asking yourself or a role outside that list fails. The answer is prefixed with the adviser's title. Consult only the advisers a task needs, not all of them; pass task_id so the task records who was consulted and the person can see why.`,
     inputSchema: schema(
       {
         role: { type: 'string', enum: [...advisors], description: 'The adviser role to ask.' },
-        question: { type: 'string', description: 'The question, with the context the adviser needs to answer it.' }
+        question: { type: 'string', description: 'The question, with the context the adviser needs to answer it.' },
+        task_id: {
+          type: 'string',
+          description: 'The task this question is for (optional); the task then records that this adviser was consulted.'
+        }
       },
       ['role', 'question']
     ),
     run: async (args) => {
       const role = advisorRoleArg(args, deps)
       const question = text(args, 'question').trim()
+      const taskId = optionalText(args, 'task_id')?.trim()
       const allowed = deps.template(caller.role).mayAsk
       if (role === caller.role) {
         throw new Error(`You cannot ask yourself (${caller.role}); ask ${allowedText(allowed)} instead.`)
@@ -248,8 +294,17 @@ function askTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
         throw new Error(`${caller.role} may not ask ${role}; ask ${allowedText(allowed)} instead.`)
       }
 
+      // Read the task before asking: a successful answer should not be lost to a lookup done afterwards.
+      const task = taskId === undefined ? undefined : await deps.tasks.get(taskId)
       deps.log('office_ask', `${caller.role} asks ${role}: ${clip(question, LOG_TEXT_MAX)}`)
       const answer = await deps.askRole(role, caller.role, question)
+      // The person's task view only needs the fact and a hint of the question; the store adds the role once.
+      if (task !== undefined) {
+        await deps.tasks.update(task.id, {
+          consulted: role,
+          note: `Consulted ${deps.template(role).title}: ${clip(question, CONSULT_NOTE_MAX)}`
+        })
+      }
       return `${deps.template(role).title} answers: ${answer.trim()}`
     }
   }
@@ -474,10 +529,107 @@ function assignTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
   }
 }
 
+function requestTestTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
+  return {
+    name: 'office_request_test',
+    description:
+      'Asks the Tester to test a task a developer worked on: it receives the task, its acceptance criteria, the developer\'s folder and its latest reports, runs the project\'s tests there and reports a pass/fail verdict with office_test_report. The task must have a developer and must not be on hold for the real person. Use it before closing the task when the workflow requires a passing test, and whenever the change deserves a real check.',
+    inputSchema: schema(
+      {
+        task_id: { type: 'string', description: 'The task to test.' },
+        instructions: { type: 'string', description: 'What the Tester should focus on, in your words (optional).' }
+      },
+      ['task_id']
+    ),
+    run: async (args) => {
+      const taskId = text(args, 'task_id').trim()
+      const instructions = optionalText(args, 'instructions')?.trim()
+      const task = await requireTask(deps, taskId)
+      if (task.developerSession === undefined) {
+        throw new Error(`Task ${task.id} has no developer work to test yet.`)
+      }
+      // Same hold as office_assign: the person's answer may change what is being tested.
+      if (await taskIsOnHold(deps, task)) {
+        throw new Error(
+          `Task ${task.id} is pending the real person's answer; resume it with office_resume_task before requesting a test.`
+        )
+      }
+
+      // A rejection here is the real reason (e.g. the Tester is switched off), so it is passed on as it is.
+      const tester = await deps.ensureTester()
+      const folder = deps.developerFolder(task.developerSession)
+      if (folder === undefined) throw new Error("The developer's folder is not known.")
+
+      await deps.sendStep(
+        task.id,
+        tester.sessionId,
+        'Test request to Tester',
+        testRequestPrompt(task, folder, instructions)
+      )
+      await deps.tasks.update(task.id, { note: 'Test requested from the Tester' })
+      deps.log('office_request_test', `${caller.role} asked ${tester.name} to test ${task.id}`)
+      return `Asked ${tester.name} to test task ${task.id}; the verdict will arrive with office_test_report.`
+    }
+  }
+}
+
+function testReportTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
+  return {
+    name: 'office_test_report',
+    description:
+      'Reports the Tester\'s verdict on a task: "pass" or "fail" plus the evidence (what you ran and what happened). The verdict is saved on the task and the Tech Lead is told what to do next. A failed verdict means the developer should fix it and the task be tested again. Use the exact commands you ran and the real failures; never edit code or commit.',
+    inputSchema: schema(
+      {
+        task_id: { type: 'string', description: 'The task you tested.' },
+        verdict: { type: 'string', enum: [...TEST_VERDICTS], description: 'pass when every acceptance criterion holds, otherwise fail.' },
+        summary: {
+          type: 'string',
+          description: `The evidence: commands run, what passed, what failed (test name, message, how to reproduce). Up to ${TEST_SUMMARY_MAX} characters.`
+        }
+      },
+      ['task_id', 'verdict', 'summary']
+    ),
+    run: async (args) => {
+      const taskId = text(args, 'task_id').trim()
+      const verdict = testVerdictArg(args)
+      const summary = text(args, 'summary').trim()
+      if (summary.length > TEST_SUMMARY_MAX) {
+        throw new Error(`"summary" must be at most ${TEST_SUMMARY_MAX} characters.`)
+      }
+      const task = await requireTask(deps, taskId)
+      const label = verdict === 'pass' ? 'PASS' : 'FAIL'
+      const updated = await deps.tasks.update(task.id, {
+        test: { verdict, summary: summary.slice(0, TEST_SUMMARY_SAVED_MAX), at: Date.now() },
+        note: `Tested by Tester: ${label} — ${clip(summary, TEST_NOTE_MAX)}`
+      })
+
+      deps.log('office_test_report', `${caller.role} reported ${label} on ${task.id}`)
+      const techLead = deps.techLeadSession()
+      let told = false
+      if (techLead !== undefined) {
+        const next =
+          verdict === 'fail'
+            ? 'Send the failures to the developer and request a new test after the fix.'
+            : 'You may close the task when everything else is done.'
+        // The verdict stands even when the Tech Lead's session is gone; the task and its note keep it.
+        try {
+          await deps.sendStep(task.id, techLead, 'Tester verdict', `[Office] Tester verdict on ${task.id}: ${label}\n${summary}\n${next}`)
+          told = true
+        } catch {
+          // A failed send must not fail the report.
+        }
+      }
+      return told
+        ? `Recorded task ${updated.id}: ${label}. The Tech Lead was told.`
+        : `Recorded task ${updated.id}: ${label}.`
+    }
+  }
+}
+
 function setTaskStatusTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
   return {
     name: 'office_set_task_status',
-    description: `Sets a task's status directly (${TASK_STATUSES.join(', ')}) and optionally adds a note. Closing a task the user submitted ("done") needs a report (markdown: summary, what changed, branches/worktrees and files, tests run, follow-ups) and, when the workflow names a reviewer, a note starting "Reviewed by <role>: ". While the task is on hold for the real person's answers only "cancelled" can be set. "pending-question" cannot be set by hand; raise a question instead.`,
+    description: `Sets a task's status directly (${TASK_STATUSES.join(', ')}) and optionally adds a note. Closing a task the user submitted ("done") needs a report (markdown: summary, what changed, branches/worktrees and files, tests run, follow-ups) and, when the workflow names a reviewer, a note starting "Reviewed by <role>: ". When the workflow requires a test before done, a task a developer worked on also needs a passing Tester verdict (office_request_test). While the task is on hold for the real person's answers only "cancelled" can be set. "pending-question" cannot be set by hand; raise a question instead.`,
     inputSchema: schema(
       {
         task_id: { type: 'string', description: 'The task id.' },
@@ -503,15 +655,9 @@ function setTaskStatusTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool 
       }
 
       if (status === 'done') {
-        if (task.origin === 'user') {
-          if (report === undefined || report.length === 0) {
-            throw new Error(
-              'A task the user submitted needs a report: pass "report" with a markdown summary, what changed, the branches/worktrees and files, the tests run and the follow-ups.'
-            )
-          }
-          if (report.length > REPORT_MARKDOWN_MAX) {
-            throw new Error(`A task the user submitted needs a report: "report" must be at most ${REPORT_MARKDOWN_MAX} characters.`)
-          }
+        // D103: the workflow may require the Tester's verdict on any task a developer worked on.
+        if (deps.testBeforeDone() && task.developerSession !== undefined && task.test?.verdict !== 'pass') {
+          throw new Error(`Task ${task.id} needs a passing test from the Tester first: use office_request_test.`)
         }
 
         const reviewer = deps.reviewer()
@@ -521,6 +667,17 @@ function setTaskStatusTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool 
           throw new Error(
             `Task ${task.id} must be reviewed by ${reviewer} before it is done: ask ${reviewer} with office_ask, then record the review with office_set_task_status note "Reviewed by ${reviewer}: ...".`
           )
+        }
+
+        if (task.origin === 'user') {
+          if (report === undefined || report.length === 0) {
+            throw new Error(
+              'A task the user submitted needs a report: pass "report" with a markdown summary, what changed, the branches/worktrees and files, the tests run and the follow-ups.'
+            )
+          }
+          if (report.length > REPORT_MARKDOWN_MAX) {
+            throw new Error(`A task the user submitted needs a report: "report" must be at most ${REPORT_MARKDOWN_MAX} characters.`)
+          }
         }
       }
 
@@ -680,6 +837,10 @@ export function createOfficeTools(caller: OfficeCaller, deps: OfficeToolDeps): r
     return [askTool(caller, deps), listTasksTool(caller, deps), reportTool(caller, deps)]
   }
 
+  if (caller.role === 'tester') {
+    return [askTool(caller, deps), listTasksTool(caller, deps), testReportTool(caller, deps)]
+  }
+
   if (caller.role === 'techlead') {
     return [
       askTool(caller, deps),
@@ -689,6 +850,7 @@ export function createOfficeTools(caller: OfficeCaller, deps: OfficeToolDeps): r
       listReposTool(caller, deps),
       listDevelopersTool(caller, deps),
       assignTool(caller, deps),
+      requestTestTool(caller, deps),
       setTaskStatusTool(caller, deps),
       raiseQuestionTool(caller, deps),
       listQuestionsTool(caller, deps),

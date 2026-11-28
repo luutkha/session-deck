@@ -1,6 +1,7 @@
-// Office mode (D102): pure logic for the Settings editors (role templates, custom adviser roles, workflow). No React, no
-// IO: every function takes the whole OfficeSettingsFile and returns a new one, so the form keeps one draft and saves it
-// through the existing onSave(settings) IPC. All of it is unit-tested in officeEditorLogic.test.ts.
+// Office mode (D102, D103): pure logic for the Office setup screen (role templates, custom adviser roles, workflow
+// presets, the always-consult list, the Tester gate and the role cards). No React, no IO: every function takes the whole
+// OfficeSettingsFile and returns a new one, so the screen keeps one draft and saves it through the existing
+// onSave(settings) IPC. All of it is unit-tested in officeEditorLogic.test.ts.
 
 import type {
   BuiltinOfficeRole,
@@ -13,8 +14,9 @@ import type {
   OfficeTemplateOverride,
   OptionalAdvisorRole
 } from '../../shared/officeTypes'
-import { CUSTOM_ROLES_MAX, OFFICE_ROLES, isAdvisorRole } from '../../shared/officeTypes'
+import { CUSTOM_ROLES_MAX, OFFICE_ROLES, isAdvisorRole, isCustomRole } from '../../shared/officeTypes'
 import { DEFAULT_OFFICE_TEMPLATES, hubFolderName, resolveTemplate } from '../../shared/officeTemplates'
+import { applyWorkflowPreset, activeAdvisorRoles, matchingPreset, type OfficeWorkflowPreset } from '../../shared/officeWorkflow'
 
 // The renderer may not import src/main, so these mirror src/main/office/officeConfigFile.ts. Keep them equal: a form that
 // accepts a value main refuses would fail only after a save round-trip.
@@ -26,6 +28,10 @@ export const TEMPLATE_SUMMARY_MAX = 200
 export const TEMPLATE_PROMPT_MAX = 12000
 /** Mirrors DEV_INSTRUCTIONS_MAX in src/main/office/officeConfigFile.ts. */
 export const DEV_INSTRUCTIONS_MAX = 4000
+/** Mirrors MAX_MODEL_CHARS in src/main/office/officeConfigFile.ts. */
+export const DEVELOPER_MODEL_MAX = 80
+/** The characters a Claude model id uses (same rule as MODEL_RE in src/main/office/officeConfigFile.ts). */
+const MODEL_PATTERN = /^[A-Za-z0-9._:[\]-]+$/
 
 /** The custom-role id prefix and the longest slug after it (CUSTOM_ROLE_RE allows 1..40 characters after the prefix). */
 const CUSTOM_ROLE_PREFIX = 'custom-'
@@ -36,8 +42,8 @@ const FALLBACK_CUSTOM_SLUG = 'role'
 /** A patch for a custom role; the id is the key and can never change through an edit. */
 export type OfficeCustomRolePatch = Partial<Omit<OfficeCustomRole, 'id'>>
 
-/** The role order the template editor lists: the fixed roles first, in the order the office runs them. */
-export const EDITOR_ROLE_ORDER: readonly BuiltinOfficeRole[] = ['techlead', 'ba', 'sa', 'dba', 'developer']
+/** The role order the setup screen lists: the fixed roles first, in the order the office runs them (D103: Tester). */
+export const EDITOR_ROLE_ORDER: readonly BuiltinOfficeRole[] = ['techlead', 'ba', 'sa', 'dba', 'tester', 'developer']
 
 /** Lowercase a-z0-9 and single dashes only, no leading/trailing dash, at most CUSTOM_SLUG_MAX characters. */
 function customSlug(title: string): string {
@@ -249,12 +255,210 @@ export function moveIntake(settings: OfficeSettingsFile, role: OfficeAdvisorRole
   return { ...settings, workflow: { ...settings.workflow, intake: next } }
 }
 
-/** The full new-task review order. The Tech Lead is never in it (it is the one asking) and duplicates are collapsed. */
-export function setIntake(settings: OfficeSettingsFile, roles: readonly OfficeAdvisorRole[]): OfficeSettingsFile {
+/**
+ * D103: replaces the "always consult" list of the workflow. Only advisers that exist with these settings can be pinned
+ * (a removed custom role would otherwise leave a dead entry until the next save), the Tech Lead is never in it (it is
+ * the one asking) and duplicates are collapsed. An empty list means "the Tech Lead decides per task", the default.
+ */
+export function setAlwaysConsult(settings: OfficeSettingsFile, roles: readonly OfficeAdvisorRole[]): OfficeSettingsFile {
+  const available = activeAdvisorRoles(settings)
   const intake = [
-    ...new Set(roles.filter((role): role is OfficeAdvisorRole => isAdvisorRole(role) && role !== 'techlead'))
+    ...new Set(
+      roles.filter(
+        (role): role is OfficeAdvisorRole => isAdvisorRole(role) && role !== 'techlead' && available.includes(role)
+      )
+    )
   ]
   return { ...settings, workflow: { ...settings.workflow, intake } }
+}
+
+/** The same "always consult" list under its D102 name; the older callers and tests keep working. */
+export function setIntake(settings: OfficeSettingsFile, roles: readonly OfficeAdvisorRole[]): OfficeSettingsFile {
+  return setAlwaysConsult(settings, roles)
+}
+
+/** D103: pins an adviser in the always-consult list, or unpins it; the other roles keep their order. */
+export function toggleAlwaysConsult(settings: OfficeSettingsFile, role: OfficeAdvisorRole): OfficeSettingsFile {
+  if (role === 'techlead') return settings
+  const intake = settings.workflow.intake
+  return setAlwaysConsult(
+    settings,
+    intake.includes(role) ? intake.filter((current) => current !== role) : [...intake, role]
+  )
+}
+
+/** D103: requires a passing Tester report before a developer's task can be done (ignored while the Tester is off). */
+export function setTestBeforeDone(settings: OfficeSettingsFile, on: boolean): OfficeSettingsFile {
+  if (settings.workflow.testBeforeDone === on) return settings
+  return { ...settings, workflow: { ...settings.workflow, testBeforeDone: on } }
+}
+
+/**
+ * D103: one of the three ready-made workflows (Lean / Standard / Full). Kept as its own function so the screen never
+ * reaches into the shared helper and a future preset field stays in one place.
+ */
+export function applyPreset(settings: OfficeSettingsFile, presetId: OfficeWorkflowPreset): OfficeSettingsFile {
+  return { ...settings, workflow: applyWorkflowPreset(settings.workflow, presetId) }
+}
+
+/** The preset the workflow currently matches, or undefined for a custom mix (shown as "Custom"). */
+export function currentPreset(settings: OfficeSettingsFile): OfficeWorkflowPreset | undefined {
+  return matchingPreset(settings.workflow)
+}
+
+/** How a role card is presented: the fixed Tech Lead, a built-in adviser, the person's own adviser, or the Developer. */
+export type OfficeRoleCardKind = 'fixed' | 'optional' | 'custom' | 'developer'
+
+/** One card of the Team grid, ready to render (no lookups left to the component). */
+export interface OfficeRoleCard {
+  readonly role: OfficeRole
+  readonly title: string
+  readonly summary: string
+  readonly kind: OfficeRoleCardKind
+  /** false only for a built-in adviser switched off in the workflow; the Tech Lead and Developers are always on. */
+  readonly enabled: boolean
+  /** true when this built-in role stores an override (the card shows "Edited"). */
+  readonly overridden: boolean
+}
+
+/**
+ * D103: the Team grid, in display order: Tech Lead, the built-in advisers (BA, SA, DBA, Tester), the person's own
+ * advisers, then the Developer (it is a card like the rest, but edited with the developer settings).
+ */
+export function roleCards(settings: OfficeSettingsFile): readonly OfficeRoleCard[] {
+  const order: readonly OfficeRole[] = [
+    'techlead',
+    'ba',
+    'sa',
+    'dba',
+    'tester',
+    ...settings.customRoles.map((role) => role.id),
+    'developer'
+  ]
+  return order.map((role): OfficeRoleCard => {
+    const template = effectiveTemplate(settings, role)
+    const custom = isCustomRole(role)
+    const kind: OfficeRoleCardKind =
+      role === 'developer' ? 'developer' : role === 'techlead' ? 'fixed' : custom ? 'custom' : 'optional'
+    // Only the four optional built-ins can be off; the Tech Lead, a custom adviser and the Developer always run.
+    const enabled =
+      role === 'ba' || role === 'sa' || role === 'dba' || role === 'tester'
+        ? !settings.workflow.disabledRoles.includes(role)
+        : true
+    return {
+      role,
+      title: template.title,
+      summary: template.summary,
+      kind,
+      enabled,
+      overridden: !isCustomRole(role) && settings.templates[role] !== undefined
+    }
+  })
+}
+
+/** One ready-made adviser the "Add adviser" menu offers. */
+export interface OfficeRolePreset {
+  readonly id: string
+  readonly title: string
+  readonly summary: string
+  readonly systemPrompt: string
+}
+
+/**
+ * The knowledge-hub paragraph every job description ends with. Copied verbatim from hubParagraph in
+ * src/shared/officeTemplates.ts (it may not be imported without exporting it from the shared contract): a preset that
+ * forgot it would get a session that never reads its hub.
+ */
+const HUB_PARAGRAPH =
+  'Knowledge hub: Keep your notes, decisions and lessons as markdown files in {{HUB}}. At the start of every conversation read its INDEX.md (the project knowledge imported for your role is listed there) and open only the files the current question needs. Write your own durable notes in its manual/ folder, so your context stays small.'
+
+/** D103: advisers a person can add in one click, each a full job description in the built-in style (6-10 lines). */
+export const ROLE_PRESETS: readonly OfficeRolePreset[] = [
+  {
+    id: 'security-engineer',
+    title: 'Security Engineer',
+    summary: 'Owns security: threats, secrets, permissions and safe defaults.',
+    systemPrompt: `You are the Security Engineer of a small software company.
+You own the security of everything the team builds: authentication, permissions, secrets, input handling and the dependencies.
+Review each plan and change for the ways it could be abused, and name the smallest fix for each risk.
+Say what an attacker could do, how likely it is and what it would cost, ordered by severity.
+Require safe defaults: least privilege, no secret in code or logs, validated input at the boundary and a plan for updates.
+Check the dependencies and the build for known problems, and explain how to handle a finding that cannot be fixed now.
+You never write feature code: you describe the change and let the developers make it.
+${HUB_PARAGRAPH}`
+  },
+  {
+    id: 'ux-designer',
+    title: 'UX Designer',
+    summary: 'Owns the experience: flows, states, wording and accessibility.',
+    systemPrompt: `You are the UX Designer of a small software company.
+You own the experience of the people who use the product: the flows, the states, the wording and the accessibility.
+Turn each requirement into the screens and steps a user actually goes through, including empty, loading, error and long-content states.
+Point out where a user would get lost, what the interface promises and what it really does.
+Specify the keyboard path, the focus order, the labels and the contrast, so the design works without a mouse and without colour alone.
+Keep the design consistent with what the product already does and reuse the components it already has.
+You never write feature code: you describe the design and let the developers build it.
+${HUB_PARAGRAPH}`
+  },
+  {
+    id: 'devops-engineer',
+    title: 'DevOps Engineer',
+    summary: 'Owns builds, releases, monitoring and the machines the product runs on.',
+    systemPrompt: `You are the DevOps Engineer of a small software company.
+You own the build, the release and the machines the product runs on: pipelines, environments, configuration and monitoring.
+Make the path from a commit to a running version short, repeatable and safe to roll back.
+Name the pipeline steps, the secrets handling and the health checks a change needs, and say what happens when one of them fails.
+Watch the cost and the limits of the infrastructure, and propose the smallest setup that still survives a busy day.
+Give the team the exact commands and settings for the environments it uses, and flag anything that only works on one machine.
+You never write feature code: you prepare the machines and the release, and explain the steps to the developers.
+${HUB_PARAGRAPH}`
+  },
+  {
+    id: 'product-owner',
+    title: 'Product Owner',
+    summary: 'Owns the backlog: value, order and what ships next.',
+    systemPrompt: `You are the Product Owner of a small software company.
+You own what the product does and in which order: the value of each task, the smallest useful version and what waits.
+Turn the user's goal into a short, ordered list of outcomes, each with the value it brings and how the user will notice it.
+Say what is out of scope for now and why, so the team does not build more than the task needs.
+Write acceptance criteria a person outside the team can check, and keep them free of technical detail.
+Resolve conflicting wishes by naming the trade-off and choosing the one that serves the user best; ask the real person only when the business answer is truly unknown.
+You never write code or choose technology: you decide what is worth building and in what order.
+${HUB_PARAGRAPH}`
+  },
+  {
+    id: 'technical-writer',
+    title: 'Technical Writer',
+    summary: 'Owns the documentation people read to install, use and fix the product.',
+    systemPrompt: `You are the Technical Writer of a small software company.
+You own the documentation people read to install, use, fix and extend the product.
+Write for the person who has never seen the project: the goal first, then the steps, with the exact names of buttons, files and commands.
+Keep every page current: when a change makes a statement wrong, say which page and which sentence must change.
+Describe what a reader will see when something fails, and the shortest way out of it.
+Prefer short sections, plain words and one idea per paragraph; cut anything a reader does not need for the task at hand.
+Check that a new person can follow the instructions on a clean machine, and mark what you could not verify.
+You never change product code: you describe the behaviour and let the developers keep it true.
+${HUB_PARAGRAPH}`
+  }
+]
+
+/**
+ * D103: adds one ready-made adviser with a fresh id (customRoleId), the preset's own words and the same ask ladder as
+ * every adviser. An unknown preset id or a full roster leaves the settings untouched.
+ */
+export function addRolePreset(settings: OfficeSettingsFile, presetId: string): OfficeSettingsFile {
+  const preset = ROLE_PRESETS.find((item) => item.id === presetId)
+  if (preset === undefined || settings.customRoles.length >= CUSTOM_ROLES_MAX) return settings
+  const id = customRoleId(preset.title, settings.customRoles.map((role) => role.id))
+  const role: OfficeCustomRole = {
+    id,
+    title: preset.title,
+    summary: preset.summary,
+    systemPrompt: preset.systemPrompt,
+    hubFolder: id,
+    mayAsk: ['techlead']
+  }
+  return { ...settings, customRoles: [...settings.customRoles, role] }
 }
 
 /**
@@ -300,6 +504,12 @@ export function editorProblems(settings: OfficeSettingsFile): readonly string[] 
   }
   if (settings.developer.extraInstructions.length > DEV_INSTRUCTIONS_MAX) {
     problems.push(`Developer instructions must be ${String(DEV_INSTRUCTIONS_MAX)} characters or fewer.`)
+  }
+  const developerModel = settings.developer.model.trim()
+  if (developerModel.length > DEVELOPER_MODEL_MAX) {
+    problems.push(`The developer model name must be ${String(DEVELOPER_MODEL_MAX)} characters or fewer.`)
+  } else if (developerModel.length > 0 && !MODEL_PATTERN.test(developerModel)) {
+    problems.push('The developer model name may use letters, digits and . _ : [ ] - only.')
   }
   for (const role of settings.customRoles) {
     if (role.title.trim().length === 0) problems.push(`The custom role "${role.id}" needs a title.`)
