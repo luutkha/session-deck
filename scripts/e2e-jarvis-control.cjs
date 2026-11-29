@@ -33,7 +33,7 @@ async function main() {
     const visiblePanes = () => ev('Array.from(document.querySelectorAll(".terminal-pane__viewport")).filter((v) => { const r = v.getBoundingClientRect(); return r.width > 0 && r.height > 0 }).length')
 
     const names = (await rpc('tools/list', {})).result.tools.map((x) => x.name)
-    t.check('tools/list offers the D55 tools (103 in all with D58 + D60 + D74 + D86 + D91 + D103 + D105)', names.length === 103 && ['get_screen_state', 'set_grid', 'update_settings', 'bulk_action', 'queue_change', 'office_submit_task', 'office_task_action', 'office_answer_question'].every((n) => names.includes(n)), String(names.length))
+    t.check('tools/list offers the D55 tools (115 in all with D58 + D60 + D74 + D86 + D91 + D103 + D105 + D109)', names.length === 115 && ['get_screen_state', 'set_grid', 'update_settings', 'bulk_action', 'queue_change', 'office_submit_task', 'office_task_action', 'office_answer_question', 'office_update_settings', 'office_set_role'].every((n) => names.includes(n)), String(names.length))
 
     // Three shell sessions in one folder.
     for (const name of ['ctl one', 'ctl two', 'ctl three']) await tool('create_session', { folder, name, agent: 'shell' })
@@ -144,6 +144,72 @@ async function main() {
     await ev('[...document.querySelectorAll("[role=alertdialog] button")].find((b) => b.innerText.trim() === "Cancel")?.click()')
     const answered = await removal
     t.check('status_change remove asks Yes/No; Cancel keeps the status', !!asked && /did not allow/.test(answered.text) && (await store()).data.statuses.some((s) => s.name === 'Ctl status'), answered.text)
+
+    // ======================================================================== D109 (Jarvis controls Office mode)
+    // The user's complaint: "jarvis can not changes the template of adviser, i asked it and see nothing changes on the UI".
+    // Every call below goes over the real MCP endpoint; the checks read the real Office snapshot and the real window.
+    const officeState = () => ev('window.api.officeState()')
+    const officeText = await tool('office_get_state')
+    t.check('D109: office_get_state describes the office and names the Tech Lead', !officeText.error && /Tech Lead/.test(officeText.text), officeText.text)
+
+    // Open the Office screen FIRST, so the title change can only reach it through the app's own ev:officeChanged push.
+    r = await tool('switch_mode', { mode: 'office' })
+    const officeBefore = await waitFor(() => ev(`(() => { const v = document.querySelector('[data-office-view]'); return v && v.innerText.includes('Business Analyst') ? v.innerText : null })()`), 8000, 200)
+    t.check('D109: switch_mode office opens the Office screen with the BA template', !r.error && !!officeBefore, r.text)
+    const baSet = await tool('office_set_role', { role: 'ba', title: 'Product Owner' })
+    const afterRole = await officeState()
+    const baAdvisor = afterRole.advisors.find((a) => a.role === 'ba')
+    t.check('D109: office_set_role sets the BA title in the advisers and in settings.templates.ba',
+      !baSet.error && baAdvisor?.title === 'Product Owner' && afterRole.settings.templates.ba?.title === 'Product Owner',
+      `${baSet.text} | ${JSON.stringify(afterRole.settings.templates.ba)}`)
+    // The user's case: the WINDOW must follow on its own (this is what did not happen before D109).
+    const baOnScreen = await waitFor(() => ev(`(() => { const v = document.querySelector('[data-office-view]'); return v && v.innerText.includes('Product Owner') ? true : null })()`), 8000, 200)
+    t.check('D109: the Office screen shows "Product Owner" without being asked (ev:officeChanged)', !!baOnScreen)
+
+    // ---- a settings patch, then an invalid one that changes nothing
+    r = await tool('office_update_settings', { patch: { workflow: { approvePlan: true }, budget: { perTaskUsd: 3 } } })
+    const patched = await officeState()
+    t.check('D109: office_update_settings saves the workflow and budget patch',
+      !r.error && patched.settings.workflow.approvePlan === true && patched.settings.budget.perTaskUsd === 3, r.text)
+    r = await tool('office_update_settings', { patch: { budget: { perTaskUsd: -1 } } })
+    const afterBadPatch = await officeState()
+    t.check('D109: office_update_settings refuses a negative budget and leaves the settings unchanged',
+      r.error && afterBadPatch.settings.budget.perTaskUsd === 3, r.text)
+
+    // ---- a custom role, then its delete through the person's Yes/No dialog
+    r = await tool('office_set_role', { role: 'custom-security', title: 'Security Reviewer', agent: 'opencode' })
+    const customRole = (await officeState()).settings.customRoles.find((x) => x.id === 'custom-security')
+    t.check('D109: office_set_role creates a custom role on opencode',
+      !r.error && customRole?.title === 'Security Reviewer' && customRole?.agent === 'opencode', `${r.text} | ${JSON.stringify(customRole)}`)
+    const deletion = tool('office_reset_role', { role: 'custom-security' })
+    const deleteDialog = await waitFor(() => ev(`(() => { const d = document.querySelector('[role=alertdialog]'); return d && /custom-security/.test(d.innerText) ? d.innerText : null })()`), 8000, 200)
+    await ev(`[...document.querySelectorAll('[role=alertdialog] button')].find((b) => b.innerText.trim() === 'Delete')?.click()`)
+    const deleted = await deletion
+    const customGone = await waitFor(async () => (!(await officeState()).settings.customRoles.some((x) => x.id === 'custom-security') ? true : null), 8000, 200)
+    t.check('D109: office_reset_role asks Yes/No first; Delete deletes the custom role',
+      !!deleteDialog && !deleted.error && customGone === true,
+      `${String(deleteDialog ?? '').replace(/\s+/g, ' ').slice(0, 160)} | ${deleted.text}`)
+
+    // ---- export to a temp path, then preview the same file: nothing left to change
+    const configPath = path.join(folder, 'office-config.json')
+    r = await tool('office_config_file', { action: 'export', path: configPath })
+    let exportedKind = null
+    try { exportedKind = JSON.parse(fs.readFileSync(configPath, 'utf8')).kind } catch { /* the check reports the tool answer */ }
+    t.check('D109: office_config_file export writes a sessiondeck-office-config file',
+      !r.error && exportedKind === 'sessiondeck-office-config', `${r.text} ${String(exportedKind)}`)
+    r = await tool('office_config_file', { action: 'preview_import', path: configPath })
+    t.check('D109: preview_import of that file would change nothing', !r.error && /Nothing would change/.test(r.text), r.text)
+
+    // ---- cleanup: the BA back to its template (built-in role, so no confirm), the switches and the budget off
+    const baReset = await tool('office_reset_role', { role: 'ba' })
+    const cleaned = await tool('office_update_settings', { patch: { workflow: { approvePlan: false }, budget: { perTaskUsd: 0, perDayUsd: 0 } } })
+    const finalSnap = await officeState()
+    t.check('D109: cleanup resets the BA and turns the switches and the budget off',
+      !baReset.error && !cleaned.error && finalSnap.settings.templates.ba?.title !== 'Product Owner' &&
+        finalSnap.settings.workflow.approvePlan === false && finalSnap.settings.budget.perTaskUsd === 0 &&
+        finalSnap.settings.budget.perDayUsd === 0,
+      `${baReset.text} | ${cleaned.text}`)
+    await tool('switch_mode', { mode: 'ops' })
   } catch (error) {
     t.check('run completed without exception', false, String(error && error.stack || error))
   } finally {

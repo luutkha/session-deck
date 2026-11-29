@@ -2,7 +2,8 @@
 // OfficeSettingsFile is edited by these sections (presets, the Team cards, the workflow pipeline, the workflow prompt)
 // and saved in one go through the existing onSave(settings) IPC. D106: Export writes the advisers and the flow to one
 // file; Import previews what would change and applies it to the current draft. The footer stays in view; a main push
-// replaces the draft only while it is clean, so a background snapshot cannot wipe the person's unsaved work.
+// replaces the draft only while it is clean, so a background snapshot cannot wipe the person's unsaved work; a dirty
+// draft gets a notice with a button to take the new settings instead (D109).
 
 import { useEffect, useRef, useState, type ReactElement } from 'react'
 import { CheckCircle2, Download, Layers, Sparkles, Upload } from 'lucide-react'
@@ -22,7 +23,15 @@ import { cn } from '@/lib/utils'
 import { OfficePipeline } from './OfficePipeline'
 import { OfficeRoleCards } from './OfficeRoleCards'
 import { OfficeWorkflowPrompt } from './OfficeWorkflowPrompt'
-import { applyImportedConfig, applyPreset, currentPreset, editorProblems } from './officeEditorLogic'
+import {
+  applyImportedConfig,
+  applyPreset,
+  currentPreset,
+  discardDraft,
+  editorProblems,
+  nextDraftOnSnapshot,
+  sameOfficeSettings
+} from './officeEditorLogic'
 import { validateSettingsForm } from './officeLogic'
 
 export interface OfficeSetupProps {
@@ -38,14 +47,6 @@ export interface OfficeSetupProps {
   readonly onImport: () => Promise<OfficeConfigImportPreview | null>
 }
 
-/**
- * The settings object is plain data built by main's parser (same keys, same order), so a JSON comparison is an exact
- * dirty check without a hand-written deep compare that would miss a field added later.
- */
-function sameSettings(left: OfficeSettingsFile, right: OfficeSettingsFile): boolean {
-  return JSON.stringify(left) === JSON.stringify(right)
-}
-
 export function OfficeSetup({
   settings,
   repos,
@@ -55,23 +56,33 @@ export function OfficeSetup({
   onImport
 }: OfficeSetupProps): ReactElement {
   const [draft, setDraft] = useState<OfficeSettingsFile>(settings)
-  // The settings the draft was last synced with: tells "nothing was edited" apart from "main pushed while editing".
-  const syncedSettings = useRef<OfficeSettingsFile>(settings)
+  // D109: the settings the draft was made from, and whether an outside change is being kept out of a dirty draft.
+  const baseSettings = useRef<OfficeSettingsFile>(settings)
+  const [conflict, setConflict] = useState<boolean>(false)
   // D106: the file Import read, waiting for Apply or Cancel, and the one line Export/Import report.
   const [importPreview, setImportPreview] = useState<OfficeConfigImportPreview | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
 
   useEffect((): void => {
-    const previous = syncedSettings.current
-    syncedSettings.current = settings
-    setDraft((current) => (sameSettings(current, previous) ? settings : current))
-  }, [settings])
+    const next = nextDraftOnSnapshot(baseSettings.current, draft, settings)
+    baseSettings.current = next.base
+    setDraft(next.draft)
+    setConflict(next.conflict)
+  }, [settings, draft])
+
+  /** D109: puts the draft (and its base) on the settings main has now; the person chose to lose their edits. */
+  function discardEdits(): void {
+    const reset = discardDraft(settings)
+    baseSettings.current = reset.base
+    setDraft(reset.draft)
+    setConflict(reset.conflict)
+  }
 
   // The same limits main enforces on save (paths, model, templates, developer settings), as plain sentences.
   const validation = validateSettingsForm(draft)
   const problems = editorProblems(draft)
   const errors = validation === null ? problems : [validation, ...problems]
-  const changed = !sameSettings(draft, settings)
+  const changed = !sameOfficeSettings(draft, settings)
   const canSave = errors.length === 0 && changed && !busy
   const preset = currentPreset(draft)
   const presetTitle = preset === undefined ? 'Custom' : (WORKFLOW_PRESETS.find((item) => item.id === preset)?.title ?? 'Custom')
@@ -108,7 +119,10 @@ export function OfficeSetup({
       return
     }
     // The draft follows the applied file right away; main's push then confirms it (the draft is clean by then).
-    setDraft(next)
+    const applied = discardDraft(next)
+    baseSettings.current = applied.base
+    setDraft(applied.draft)
+    setConflict(applied.conflict)
     setNotice('Imported')
   }
 
@@ -288,6 +302,27 @@ export function OfficeSetup({
         data-office-setup-footer=""
         className="sticky bottom-0 z-10 flex flex-col gap-2 border-t border-border bg-background/95 px-4 py-2.5 backdrop-blur-sm"
       >
+        {conflict ? (
+          <div
+            role="status"
+            data-office-setup-conflict=""
+            className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-card/40 px-2.5 py-1.5"
+          >
+            <p className="min-w-0 flex-1 text-[11px] text-muted-foreground">
+              Office settings were changed elsewhere (e.g. by Jarvis). Discard my edits to see them.
+            </p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              data-office-setup-conflict-reset=""
+              onClick={discardEdits}
+            >
+              Discard my edits
+            </Button>
+          </div>
+        ) : null}
+
         {errors.length > 0 ? (
           <div role="alert" data-office-setup-problems="" className="flex flex-col gap-0.5">
             {errors.map((problem, index): ReactElement => (
@@ -316,7 +351,7 @@ export function OfficeSetup({
             size="sm"
             data-office-setup-discard=""
             disabled={!changed || busy}
-            onClick={(): void => setDraft(settings)}
+            onClick={discardEdits}
           >
             Discard
           </Button>

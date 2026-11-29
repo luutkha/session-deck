@@ -43,6 +43,8 @@ How to work:
   sidebar_width, sidebar_view, sound_settings, jarvis_panel_settings. Change only what the hints or the user's words call for,
   then reply with a short list: each setting, old -> new value, and why (name the hint). Anything that needs a restart or only
   affects terminals opened from now on, say so. Never change settings the user did not ask you to tune.
+- Office mode: control it only through the office_* tools (office_get_state first); never edit files under the app's office
+  folder, because the window would not see the change.
 - You cannot act on yourself (the Jarvis session), except restart_jarvis (a new conversation, or a new engine/model).
 - Keep replies short: say what you did and anything the user must know. Use the user's language.`
 }

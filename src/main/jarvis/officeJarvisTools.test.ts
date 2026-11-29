@@ -1,9 +1,9 @@
-// Office mode (D103, D105): unit tests for Jarvis's Office tools. Office is looked up at call time, because it is
+// Office mode (D103, D105, D109): unit tests for Jarvis's Office tools. Office is looked up at call time, because it is
 // created after Jarvis; the tools only trim what the model gave and hand it to the Office API. Land and cancel are the
-// two actions the person answers Yes/No for.
+// two task actions the person answers Yes/No for; D109 adds the rest of the Office screen and its own confirmations.
 import { describe, expect, it, vi } from 'vitest'
 import type { OfficeTaskAction } from '../../shared/officeTypes'
-import { OFFICE_TASK_ACTIONS } from '../../shared/officeTypes'
+import { OFFICE_DEVELOPER_AGENTS, OFFICE_TASK_ACTIONS } from '../../shared/officeTypes'
 import type { OfficeJarvisDeps } from '../office/officeContract'
 import type { ConfirmRequest } from './jarvisTools'
 import { createOfficeJarvisTools } from './officeJarvisTools'
@@ -28,6 +28,39 @@ function setup() {
     async (questionId: string, selected: readonly string[], text: string): Promise<string> =>
       `answered ${questionId} (${selected.join(',')}) ${text}`
   )
+  const getState = vi.fn(async (): Promise<string> => 'Office state')
+  const getSettings = vi.fn(async (): Promise<string> => '{"budget":{}}')
+  const updateSettings = vi.fn(
+    async (patch: Readonly<Record<string, unknown>>): Promise<string> => `changed ${Object.keys(patch).join(',')}`
+  )
+  const setRole = vi.fn(
+    async (role: string, fields: Readonly<Record<string, unknown>>): Promise<string> => `set ${role} ${JSON.stringify(fields)}`
+  )
+  const resetRole = vi.fn(async (role: string): Promise<string> => `reset ${role}`)
+  const startTeam = vi.fn(async (): Promise<string> => 'team started')
+  const freshAdvisor = vi.fn(async (role: string): Promise<string> => `fresh ${role}`)
+  const createDeveloper = vi.fn(
+    async (name: string, repo?: string, agent?: string): Promise<string> => `developer ${name} ${repo ?? ''} ${agent ?? ''}`
+  )
+  const setDeveloperConfig = vi.fn(
+    async (developer: string, config: { readonly model: string; readonly extraInstructions: string } | null): Promise<string> =>
+      config === null ? `defaults ${developer}` : `config ${developer} ${config.model}`
+  )
+  const cleanupDeveloper = vi.fn(async (developer: string): Promise<string> => `cleanup ${developer}`)
+  const addRepo = vi.fn(async (folder: string): Promise<string> => `added ${folder}`)
+  const removeRepo = vi.fn(async (repo: string): Promise<string> => `removed ${repo}`)
+  const importIssues = vi.fn(async (repo: string): Promise<string> => `imported ${repo}`)
+  const planFeedback = vi.fn(async (task: string, text: string): Promise<string> => `feedback ${task} ${text}`)
+  const setPriority = vi.fn(async (task: string, priority: number): Promise<string> => `priority ${task} ${priority}`)
+  const readReport = vi.fn(async (task: string): Promise<string> => `report ${task}`)
+  const saveTaskTemplate = vi.fn(async (task: string): Promise<string> => `template ${task}`)
+  const taskTemplates = vi.fn(
+    async (deleteId?: string): Promise<string> => (deleteId === undefined ? 'templates' : `deleted ${deleteId}`)
+  )
+  const releaseNotes = vi.fn(async (days: number): Promise<string> => `notes ${days}`)
+  const dismissErrors = vi.fn(async (): Promise<string> => 'errors cleared')
+  const exportConfig = vi.fn(async (path: string): Promise<string> => `exported ${path}`)
+  const importConfig = vi.fn(async (path: string, apply: boolean): Promise<string> => `${apply ? 'applied' : 'preview'} ${path}`)
   const api: OfficeJarvisDeps = {
     startBuild,
     finishBuild,
@@ -35,7 +68,29 @@ function setup() {
     listTasks,
     taskAction,
     listQuestions,
-    answerQuestion
+    answerQuestion,
+    getState,
+    getSettings,
+    updateSettings,
+    setRole,
+    resetRole,
+    startTeam,
+    freshAdvisor,
+    createDeveloper,
+    setDeveloperConfig,
+    cleanupDeveloper,
+    addRepo,
+    removeRepo,
+    importIssues,
+    planFeedback,
+    setPriority,
+    readReport,
+    saveTaskTemplate,
+    taskTemplates,
+    releaseNotes,
+    dismissErrors,
+    exportConfig,
+    importConfig
   }
   const confirm = vi.fn(async (_request: ConfirmRequest): Promise<boolean> => true)
   const tools = createOfficeJarvisTools(() => api, confirm)
@@ -44,11 +99,45 @@ function setup() {
     if (found === undefined) throw new Error(`the ${name} tool is missing`)
     return found
   }
-  return { tools, api, confirm, tool, startBuild, finishBuild, submitTask, listTasks, taskAction, listQuestions, answerQuestion }
+  return {
+    tools,
+    api,
+    confirm,
+    tool,
+    startBuild,
+    finishBuild,
+    submitTask,
+    listTasks,
+    taskAction,
+    listQuestions,
+    answerQuestion,
+    getState,
+    getSettings,
+    updateSettings,
+    setRole,
+    resetRole,
+    startTeam,
+    freshAdvisor,
+    createDeveloper,
+    setDeveloperConfig,
+    cleanupDeveloper,
+    addRepo,
+    removeRepo,
+    importIssues,
+    planFeedback,
+    setPriority,
+    readReport,
+    saveTaskTemplate,
+    taskTemplates,
+    releaseNotes,
+    dismissErrors,
+    exportConfig,
+    importConfig
+  }
 }
 
 describe('createOfficeJarvisTools', () => {
-  it('has the two knowledge tools and the five team tools', () => {
+  it('has the two knowledge tools, the five team tools and the D109 controls', () => {
     const { tools } = setup()
     expect(tools.map((tool) => tool.name)).toEqual([
       'office_build_knowledge',
@@ -57,7 +146,19 @@ describe('createOfficeJarvisTools', () => {
       'office_list_tasks',
       'office_task_action',
       'office_list_questions',
-      'office_answer_question'
+      'office_answer_question',
+      'office_get_state',
+      'office_get_settings',
+      'office_update_settings',
+      'office_set_role',
+      'office_reset_role',
+      'office_team',
+      'office_repo',
+      'office_task_more',
+      'office_task_templates',
+      'office_release_notes',
+      'office_dismiss_errors',
+      'office_config_file'
     ])
     for (const tool of tools) {
       expect(tool.description.length).toBeGreaterThan(20)
@@ -265,7 +366,14 @@ describe('Office is looked up at call time', () => {
       office_knowledge_done: { folder: 'C:\\work\\app', summary: 'done' },
       office_submit_task: { title: 'Build API', description: 'Add it.' },
       office_task_action: { task: 't1', action: 'land' },
-      office_answer_question: { question_id: 'q1', text: 'yes' }
+      office_answer_question: { question_id: 'q1', text: 'yes' },
+      office_update_settings: { patch: {} },
+      office_set_role: { role: 'ba', title: 'Business Analyst' },
+      office_reset_role: { role: 'ba' },
+      office_team: { action: 'start' },
+      office_repo: { action: 'add', folder: 'C:\\work\\repo' },
+      office_task_more: { action: 'read_report', task: 't1' },
+      office_config_file: { action: 'export', path: 'C:\\work\\office.json' }
     }
     for (const tool of tools) {
       await expect(tool.run(args[tool.name] ?? {})).rejects.toThrow('Office mode is not running.')
@@ -288,9 +396,322 @@ describe('Office is looked up at call time', () => {
       listTasks: async () => 'open tasks',
       taskAction: async () => 'done',
       listQuestions: async () => 'no questions',
-      answerQuestion: async () => 'answered'
+      answerQuestion: async () => 'answered',
+      getState: async () => 'state',
+      getSettings: async () => '{}',
+      updateSettings: async () => 'changed',
+      setRole: async () => 'set',
+      resetRole: async () => 'reset',
+      startTeam: async () => 'started',
+      freshAdvisor: async () => 'fresh',
+      createDeveloper: async () => 'developer',
+      setDeveloperConfig: async () => 'config',
+      cleanupDeveloper: async () => 'cleanup',
+      addRepo: async () => 'added',
+      removeRepo: async () => 'removed',
+      importIssues: async () => 'imported',
+      planFeedback: async () => 'feedback',
+      setPriority: async () => 'priority',
+      readReport: async () => 'report',
+      saveTaskTemplate: async () => 'template',
+      taskTemplates: async () => 'templates',
+      releaseNotes: async () => 'notes',
+      dismissErrors: async () => 'cleared',
+      exportConfig: async () => 'exported',
+      importConfig: async () => 'imported'
     }
     expect(await submit?.run({ title: 'Build', description: 'Do it.' })).toBe('Task t1 sent to the Tech Lead.')
     expect(submitTask).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('office_get_state, office_get_settings and office_update_settings', () => {
+  it('returns the state and the settings as Office gives them', async () => {
+    const { tool, getState, getSettings } = setup()
+    expect(await tool('office_get_state').run({})).toBe('Office state')
+    expect(await tool('office_get_settings').run({})).toBe('{"budget":{}}')
+    expect(getState).toHaveBeenCalledTimes(1)
+    expect(getSettings).toHaveBeenCalledTimes(1)
+  })
+
+  it('passes the settings patch through and rejects one that is not an object', async () => {
+    const { tool, updateSettings } = setup()
+    const patch = { workflow: { approvePlan: true }, budget: { perTaskUsd: 5 } }
+    expect(await tool('office_update_settings').run({ patch })).toBe('changed workflow,budget')
+    expect(updateSettings.mock.calls[0]).toEqual([patch])
+    await expect(tool('office_update_settings').run({ patch: ['workflow'] })).rejects.toThrow(
+      '"patch" must be an object, like {"workflow": {"approvePlan": true}}.'
+    )
+    await expect(tool('office_update_settings').run({})).rejects.toThrow('"patch" is required.')
+    expect(updateSettings).toHaveBeenCalledTimes(1)
+  })
+
+  it('tells the model to change settings through the tool, not the files', () => {
+    const { tool } = setup()
+    expect(tool('office_update_settings').description).toContain('instead of editing the office files')
+  })
+})
+
+describe('office_set_role and office_reset_role', () => {
+  it('maps snake_case to the contract and sets only the fields given', async () => {
+    const { tool, setRole } = setup()
+    const answer = await tool('office_set_role').run({
+      role: ' sa ',
+      title: ' Solution Architect ',
+      summary: ' Owns the design. ',
+      system_prompt: ' You design. ',
+      hub_folder: ' sa ',
+      may_ask: ['ba', ' ba ', ' ', 'dba'],
+      agent: 'opencode',
+      model: ' sonnet '
+    })
+    expect(answer).toContain('set sa')
+    expect(setRole.mock.calls[0]).toEqual([
+      'sa',
+      {
+        title: 'Solution Architect',
+        summary: 'Owns the design.',
+        systemPrompt: 'You design.',
+        hubFolder: 'sa',
+        mayAsk: ['ba', 'dba'],
+        agent: 'opencode',
+        model: 'sonnet'
+      }
+    ])
+    await tool('office_set_role').run({ role: 'custom-writer', title: 'Writer' })
+    expect(setRole.mock.calls[1]).toEqual(['custom-writer', { title: 'Writer' }])
+  })
+
+  it('rejects an agent that is not one of the contract values', async () => {
+    const { tool, setRole } = setup()
+    await expect(tool('office_set_role').run({ role: 'ba', agent: 'gpt' })).rejects.toThrow(
+      `"agent" must be one of ${OFFICE_DEVELOPER_AGENTS.join(', ')}.`
+    )
+    expect(setRole).not.toHaveBeenCalled()
+  })
+
+  it('resets a built-in role without asking', async () => {
+    const { tool, resetRole, confirm } = setup()
+    expect(await tool('office_reset_role').run({ role: ' ba ' })).toBe('reset ba')
+    expect(confirm).not.toHaveBeenCalled()
+    expect(resetRole.mock.calls[0]).toEqual(['ba'])
+  })
+
+  it('asks before deleting a custom role and stops on a No', async () => {
+    const { tool, resetRole, confirm } = setup()
+    confirm.mockResolvedValueOnce(false)
+    expect(await tool('office_reset_role').run({ role: 'custom-writer' })).toBe('The user declined.')
+    expect(confirm.mock.calls[0]?.[0].confirmLabel).toBe('Delete')
+    expect(confirm.mock.calls[0]?.[0].message).toContain('custom-writer')
+    expect(resetRole).not.toHaveBeenCalled()
+  })
+
+  it('deletes a custom role on a Yes', async () => {
+    const { tool, resetRole } = setup()
+    expect(await tool('office_reset_role').run({ role: 'custom-writer' })).toBe('reset custom-writer')
+    expect(resetRole.mock.calls[0]).toEqual(['custom-writer'])
+  })
+})
+
+describe('office_team', () => {
+  it('starts the team', async () => {
+    const { tool, startTeam } = setup()
+    expect(await tool('office_team').run({ action: 'start' })).toBe('team started')
+    expect(startTeam).toHaveBeenCalledTimes(1)
+  })
+
+  it('gives an adviser a fresh conversation', async () => {
+    const { tool, freshAdvisor } = setup()
+    expect(await tool('office_team').run({ action: 'fresh_adviser', role: ' sa ' })).toBe('fresh sa')
+    expect(freshAdvisor.mock.calls[0]).toEqual(['sa'])
+  })
+
+  it('creates a developer with the name, repo and agent given', async () => {
+    const { tool, createDeveloper } = setup()
+    expect(await tool('office_team').run({ action: 'create_developer', name: ' Ada ', repo: ' app ', agent: 'opencode' })).toBe(
+      'developer Ada app opencode'
+    )
+    expect(createDeveloper.mock.calls[0]).toEqual(['Ada', 'app', 'opencode'])
+    await tool('office_team').run({ action: 'create_developer', name: 'Bob' })
+    expect(createDeveloper.mock.calls[1]).toEqual(['Bob', undefined, undefined])
+  })
+
+  it('sets a developer model and extra instructions, or resets them', async () => {
+    const { tool, setDeveloperConfig } = setup()
+    expect(
+      await tool('office_team').run({
+        action: 'developer_settings',
+        developer: ' Ada ',
+        model: ' sonnet ',
+        extra_instructions: ' Be quick. '
+      })
+    ).toBe('config Ada sonnet')
+    expect(setDeveloperConfig.mock.calls[0]).toEqual(['Ada', { model: 'sonnet', extraInstructions: 'Be quick.' }])
+    expect(await tool('office_team').run({ action: 'developer_settings', developer: 'Ada', reset: true })).toBe('defaults Ada')
+    expect(setDeveloperConfig.mock.calls[1]).toEqual(['Ada', null])
+  })
+
+  it('asks before cleaning up a developer and stops on a No', async () => {
+    const { tool, cleanupDeveloper, confirm } = setup()
+    confirm.mockResolvedValueOnce(false)
+    expect(await tool('office_team').run({ action: 'cleanup_developer', developer: 'Ada' })).toBe('The user declined.')
+    expect(confirm.mock.calls[0]?.[0].confirmLabel).toBe('Clean up')
+    expect(cleanupDeveloper).not.toHaveBeenCalled()
+  })
+
+  it('cleans up a developer on a Yes', async () => {
+    const { tool, cleanupDeveloper } = setup()
+    expect(await tool('office_team').run({ action: 'cleanup_developer', developer: 'Ada' })).toBe('cleanup Ada')
+    expect(cleanupDeveloper.mock.calls[0]).toEqual(['Ada'])
+  })
+
+  it('rejects an unknown action and a missing argument', async () => {
+    const { tool, startTeam, freshAdvisor } = setup()
+    await expect(tool('office_team').run({ action: 'hire' })).rejects.toThrow(
+      '"action" must be one of start, fresh_adviser, create_developer, developer_settings, cleanup_developer.'
+    )
+    await expect(tool('office_team').run({ action: 'fresh_adviser' })).rejects.toThrow('"role" is required.')
+    expect(startTeam).not.toHaveBeenCalled()
+    expect(freshAdvisor).not.toHaveBeenCalled()
+  })
+})
+
+describe('office_repo', () => {
+  it('adds a repo folder', async () => {
+    const { tool, addRepo } = setup()
+    expect(await tool('office_repo').run({ action: 'add', folder: ' C:\\work\\app ' })).toBe('added C:\\work\\app')
+    expect(addRepo.mock.calls[0]).toEqual(['C:\\work\\app'])
+  })
+
+  it('imports issues without asking', async () => {
+    const { tool, importIssues, confirm } = setup()
+    expect(await tool('office_repo').run({ action: 'import_issues', repo: ' app ' })).toBe('imported app')
+    expect(confirm).not.toHaveBeenCalled()
+    expect(importIssues.mock.calls[0]).toEqual(['app'])
+  })
+
+  it('asks before removing a repo and stops on a No', async () => {
+    const { tool, removeRepo, confirm } = setup()
+    confirm.mockResolvedValueOnce(false)
+    expect(await tool('office_repo').run({ action: 'remove', repo: 'app' })).toBe('The user declined.')
+    expect(confirm.mock.calls[0]?.[0].confirmLabel).toBe('Remove')
+    expect(removeRepo).not.toHaveBeenCalled()
+  })
+
+  it('removes a repo on a Yes', async () => {
+    const { tool, removeRepo } = setup()
+    expect(await tool('office_repo').run({ action: 'remove', repo: 'app' })).toBe('removed app')
+    expect(removeRepo.mock.calls[0]).toEqual(['app'])
+  })
+
+  it('rejects an unknown action, a missing folder and a missing repo', async () => {
+    const { tool, addRepo, removeRepo } = setup()
+    await expect(tool('office_repo').run({ action: 'sync' })).rejects.toThrow(
+      '"action" must be one of add, remove, import_issues.'
+    )
+    await expect(tool('office_repo').run({ action: 'add' })).rejects.toThrow('"folder" is required.')
+    await expect(tool('office_repo').run({ action: 'remove' })).rejects.toThrow('"repo" is required.')
+    expect(addRepo).not.toHaveBeenCalled()
+    expect(removeRepo).not.toHaveBeenCalled()
+  })
+})
+
+describe('office_task_more', () => {
+  it('asks the Tech Lead to change a plan', async () => {
+    const { tool, planFeedback } = setup()
+    expect(await tool('office_task_more').run({ action: 'plan_feedback', task: ' t1 ', text: ' Split it. ' })).toBe(
+      'feedback t1 Split it.'
+    )
+    expect(planFeedback.mock.calls[0]).toEqual(['t1', 'Split it.'])
+  })
+
+  it('sets a priority', async () => {
+    const { tool, setPriority } = setup()
+    expect(await tool('office_task_more').run({ action: 'priority', task: 't1', priority: 3 })).toBe('priority t1 3')
+    expect(setPriority.mock.calls[0]).toEqual(['t1', 3])
+  })
+
+  it('reads the report and saves a template', async () => {
+    const { tool, readReport, saveTaskTemplate } = setup()
+    expect(await tool('office_task_more').run({ action: 'read_report', task: 't1' })).toBe('report t1')
+    expect(await tool('office_task_more').run({ action: 'save_template', task: 't1' })).toBe('template t1')
+    expect(readReport.mock.calls[0]).toEqual(['t1'])
+    expect(saveTaskTemplate.mock.calls[0]).toEqual(['t1'])
+  })
+
+  it('rejects an unknown action, a missing task and a bad priority', async () => {
+    const { tool, planFeedback, setPriority } = setup()
+    await expect(tool('office_task_more').run({ action: 'archive', task: 't1' })).rejects.toThrow(
+      '"action" must be one of plan_feedback, priority, read_report, save_template.'
+    )
+    await expect(tool('office_task_more').run({ action: 'read_report' })).rejects.toThrow('"task" is required.')
+    await expect(tool('office_task_more').run({ action: 'priority', task: 't1', priority: 4 })).rejects.toThrow(
+      '"priority" must be 0 (none), 1 (low), 2 (normal) or 3 (high).'
+    )
+    await expect(tool('office_task_more').run({ action: 'priority', task: 't1' })).rejects.toThrow('"priority" is required.')
+    expect(planFeedback).not.toHaveBeenCalled()
+    expect(setPriority).not.toHaveBeenCalled()
+  })
+})
+
+describe('office_task_templates, office_release_notes and office_dismiss_errors', () => {
+  it('lists templates or deletes one', async () => {
+    const { tool, taskTemplates } = setup()
+    expect(await tool('office_task_templates').run({})).toBe('templates')
+    expect(await tool('office_task_templates').run({ delete_id: ' tpl1 ' })).toBe('deleted tpl1')
+    expect(taskTemplates.mock.calls[0]).toEqual([undefined])
+    expect(taskTemplates.mock.calls[1]).toEqual(['tpl1'])
+  })
+
+  it('builds release notes for 30 days by default and clips to 365', async () => {
+    const { tool, releaseNotes } = setup()
+    expect(await tool('office_release_notes').run({})).toBe('notes 30')
+    expect(await tool('office_release_notes').run({ days: 7 })).toBe('notes 7')
+    expect(await tool('office_release_notes').run({ days: 400 })).toBe('notes 365')
+    expect(releaseNotes.mock.calls.map((call) => call[0])).toEqual([30, 7, 365])
+  })
+
+  it('clears the error banner', async () => {
+    const { tool, dismissErrors } = setup()
+    expect(await tool('office_dismiss_errors').run({})).toBe('errors cleared')
+    expect(dismissErrors).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('office_config_file', () => {
+  it('exports and previews without asking', async () => {
+    const { tool, exportConfig, importConfig, confirm } = setup()
+    expect(await tool('office_config_file').run({ action: 'export', path: ' C:\\cfg.json ' })).toBe('exported C:\\cfg.json')
+    expect(await tool('office_config_file').run({ action: 'preview_import', path: 'C:\\cfg.json' })).toBe(
+      'preview C:\\cfg.json'
+    )
+    expect(confirm).not.toHaveBeenCalled()
+    expect(exportConfig.mock.calls[0]).toEqual(['C:\\cfg.json'])
+    expect(importConfig.mock.calls[0]).toEqual(['C:\\cfg.json', false])
+  })
+
+  it('asks before applying and stops on a No', async () => {
+    const { tool, importConfig, confirm } = setup()
+    confirm.mockResolvedValueOnce(false)
+    expect(await tool('office_config_file').run({ action: 'apply_import', path: 'C:\\cfg.json' })).toBe('The user declined.')
+    expect(confirm.mock.calls[0]?.[0].confirmLabel).toBe('Apply')
+    expect(importConfig).not.toHaveBeenCalled()
+  })
+
+  it('applies on a Yes', async () => {
+    const { tool, importConfig } = setup()
+    expect(await tool('office_config_file').run({ action: 'apply_import', path: 'C:\\cfg.json' })).toBe(
+      'applied C:\\cfg.json'
+    )
+    expect(importConfig.mock.calls[0]).toEqual(['C:\\cfg.json', true])
+  })
+
+  it('rejects an unknown action and a missing path', async () => {
+    const { tool, exportConfig } = setup()
+    await expect(tool('office_config_file').run({ action: 'save', path: 'C:\\cfg.json' })).rejects.toThrow(
+      '"action" must be one of export, preview_import, apply_import.'
+    )
+    await expect(tool('office_config_file').run({ action: 'export' })).rejects.toThrow('"path" is required.')
+    expect(exportConfig).not.toHaveBeenCalled()
   })
 })

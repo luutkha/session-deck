@@ -29,9 +29,11 @@ import {
   developerAgent,
   developerModelHint,
   developerModelPlaceholder,
+  discardDraft,
   editorProblems,
   effectiveTemplate,
   moveIntake,
+  nextDraftOnSnapshot,
   removeCustomRole,
   resetTemplate,
   roleCards,
@@ -874,5 +876,57 @@ describe('D108: an adviser picks its agent and model', () => {
     expect(byRole.get('techlead')?.agent).toBe('claude')
     expect(byRole.get('custom-qa')?.agent).toBe('cursor')
     expect(byRole.get('developer')?.agent).toBeUndefined()
+  })
+})
+
+describe('D109: the setup screen follows an outside change', () => {
+  it('replaces a clean draft and its base with the new settings', () => {
+    const base = makeSettings()
+    const incoming = makeSettings({ model: 'sonnet' })
+    const next = nextDraftOnSnapshot(base, base, incoming)
+    expect(next.base).toBe(incoming)
+    expect(next.draft).toBe(incoming)
+    expect(next.conflict).toBe(false)
+  })
+
+  it('keeps a dirty draft and its base and flags the conflict', () => {
+    const base = makeSettings()
+    const draft = setBudgets(base, { perTaskUsd: 5 })
+    const incoming = makeSettings({ model: 'sonnet' })
+    const next = nextDraftOnSnapshot(base, draft, incoming)
+    expect(next.base).toBe(base)
+    expect(next.draft).toBe(draft)
+    expect(next.conflict).toBe(true)
+  })
+
+  it('changes nothing when the incoming settings equal the base', () => {
+    const base = makeSettings()
+    const draft = setBudgets(base, { perTaskUsd: 5 })
+    const next = nextDraftOnSnapshot(base, draft, makeSettings())
+    expect(next.base).toBe(base)
+    expect(next.draft).toBe(draft)
+    expect(next.conflict).toBe(false)
+  })
+
+  it('follows a snapshot that already equals the dirty draft (the person saved it)', () => {
+    const base = makeSettings()
+    const draft = setBudgets(base, { perTaskUsd: 5 })
+    const saved = setBudgets(makeSettings(), { perTaskUsd: 5 })
+    const next = nextDraftOnSnapshot(base, draft, saved)
+    expect(next.base).toBe(saved)
+    expect(next.draft).toBe(saved)
+    expect(next.conflict).toBe(false)
+  })
+
+  it('resets to the new settings after a conflict', () => {
+    const base = makeSettings()
+    const draft = setBudgets(base, { perTaskUsd: 5 })
+    const incoming = makeSettings({ model: 'sonnet' })
+    expect(nextDraftOnSnapshot(base, draft, incoming).conflict).toBe(true)
+
+    const reset = discardDraft(incoming)
+    expect(reset).toEqual({ base: incoming, draft: incoming, conflict: false })
+    // A later push of the same snapshot then changes nothing.
+    expect(nextDraftOnSnapshot(reset.base, reset.draft, incoming)).toEqual(reset)
   })
 })

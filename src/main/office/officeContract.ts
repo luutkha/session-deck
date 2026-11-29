@@ -217,6 +217,59 @@ export interface OfficeJarvisApi {
   listQuestions(): Promise<string>
   /** Answers one question (option ids and/or text, as the Question hub takes them). */
   answerQuestion(questionId: string, selected: readonly string[], text: string): Promise<string>
+
+  // ---- D109: everything else the Office screen can do, so Jarvis controls the whole Office ----------------------
+  /** One readable overview: advisers (agent, model, session state), developers, task counts, repos, errors, phone page. */
+  getState(): Promise<string>
+  /** The Office settings as pretty JSON (what office_update_settings changes). */
+  getSettings(): Promise<string>
+  /**
+   * Merges a partial settings object into the current settings (top-level keys replace; `workflow`, `developer`,
+   * `budget` and `remoteAnswers` merge one level; `templates` merges per role, a role set to null resets it), validates it
+   * with the same rules as the Setup screen, saves it and refreshes the window. Returns what changed.
+   */
+  updateSettings(patch: Readonly<Record<string, unknown>>): Promise<string>
+  /** Creates or edits a role: a built-in role's override, or a custom role (id `custom-...`, created when new). */
+  setRole(role: string, fields: Readonly<Record<string, unknown>>): Promise<string>
+  /** Resets a built-in role to the shipped template, or deletes a custom role. */
+  resetRole(role: string): Promise<string>
+  /** Starts (or revives) every adviser. */
+  startTeam(): Promise<string>
+  /** Starts the adviser on a new conversation (its hub stays). */
+  freshAdvisor(role: string): Promise<string>
+  /** A new developer; repo = an office repo id or name; agent = claude | opencode | cursor (default: Developer settings). */
+  createDeveloper(name: string, repo?: string, agent?: string): Promise<string>
+  /**
+   * One developer's model and/or extra instructions; a field left out keeps its current value (null = back to the
+   * Developer settings).
+   */
+  setDeveloperConfig(developer: string, config: { readonly model?: string; readonly extraInstructions?: string } | null): Promise<string>
+  /** Closes a finished developer (folder and branch stay). */
+  cleanupDeveloper(developer: string): Promise<string>
+  /** Adds a git repo folder to the office (and to Code mode). */
+  addRepo(folder: string): Promise<string>
+  /** Removes a repo from the office list only. */
+  removeRepo(repo: string): Promise<string>
+  /** Imports the repo's open GitHub issues into the backlog. */
+  importIssues(repo: string): Promise<string>
+  /** Asks the Tech Lead to change a waiting plan. */
+  planFeedback(task: string, text: string): Promise<string>
+  /** 0 none, 1 low, 2 normal, 3 high. */
+  setPriority(task: string, priority: number): Promise<string>
+  /** The task's completion report (markdown), marked read. */
+  readReport(task: string): Promise<string>
+  /** Saves the task as a task template. */
+  saveTaskTemplate(task: string): Promise<string>
+  /** Lists (no id) or deletes (id) task templates. */
+  taskTemplates(deleteId?: string): Promise<string>
+  /** Release notes for the last `days` days (saved under office/release-notes). */
+  releaseNotes(days: number): Promise<string>
+  /** Clears the Office error banner. */
+  dismissErrors(): Promise<string>
+  /** Writes the shareable Office config (templates and flow) to a file path Jarvis names. */
+  exportConfig(path: string): Promise<string>
+  /** Reads an Office config file: without apply it lists the changes; with apply it saves them. */
+  importConfig(path: string, apply: boolean): Promise<string>
 }
 
 /**

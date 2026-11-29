@@ -42,4 +42,10 @@ describe('jarvis launch', () => {
   it('says the app runs Cursor sessions too (D81)', () => {
     expect(jarvisSystemPrompt([])).toContain('Claude Code, OpenCode, Cursor and shell sessions')
   })
+
+  it('says to change Office only through its tools, never its files (D109)', () => {
+    const prompt = jarvisSystemPrompt([])
+    expect(prompt).toContain('office_get_state first')
+    expect(prompt).toContain("never edit files under the app's office")
+  })
 })

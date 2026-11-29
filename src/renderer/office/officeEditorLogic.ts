@@ -43,6 +43,45 @@ const OPENCODE_MODEL_PATTERN = /^[A-Za-z0-9._:/[\]-]+$/
 /** D108: an adviser that names no agent runs on Claude; no model means its agent's own default. */
 export const DEFAULT_ADVISOR_AGENT: OfficeDeveloperAgent = 'claude'
 
+/**
+ * The settings object is plain data built by main's parser (same keys, same order), so a JSON comparison is an exact
+ * dirty check without a hand-written deep compare that would miss a field added later.
+ */
+export function sameOfficeSettings(left: OfficeSettingsFile, right: OfficeSettingsFile): boolean {
+  return JSON.stringify(left) === JSON.stringify(right)
+}
+
+/** D109: what a draft and the settings it was made from become when main pushes a new snapshot. */
+export interface OfficeDraftUpdate {
+  /** The settings the draft now matches when it is clean; a snapshot equal to it is "nothing new". */
+  readonly base: OfficeSettingsFile
+  readonly draft: OfficeSettingsFile
+  /** true: the person has unsaved edits and an outside change was kept out, so the screen offers to discard them. */
+  readonly conflict: boolean
+}
+
+/**
+ * D109: main (or Jarvis through its Office tools) saved new settings while the screen was open. A clean draft follows
+ * the snapshot at once; a draft with unsaved edits stays, and the conflict is reported instead of wiping the edits.
+ * A snapshot equal to the base is not a change at all, so it leaves both the draft and any earlier conflict alone.
+ */
+export function nextDraftOnSnapshot(
+  base: OfficeSettingsFile,
+  draft: OfficeSettingsFile,
+  incoming: OfficeSettingsFile
+): OfficeDraftUpdate {
+  if (sameOfficeSettings(incoming, base)) return { base, draft, conflict: false }
+  if (sameOfficeSettings(draft, base) || sameOfficeSettings(draft, incoming)) {
+    return { base: incoming, draft: incoming, conflict: false }
+  }
+  return { base, draft, conflict: true }
+}
+
+/** D109: "Discard my edits": the draft and its base both become the snapshot main has now. */
+export function discardDraft(settings: OfficeSettingsFile): OfficeDraftUpdate {
+  return { base: settings, draft: settings, conflict: false }
+}
+
 /** The custom-role id prefix and the longest slug after it (CUSTOM_ROLE_RE allows 1..40 characters after the prefix). */
 const CUSTOM_ROLE_PREFIX = 'custom-'
 const CUSTOM_SLUG_MAX = 40

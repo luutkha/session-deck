@@ -1,7 +1,8 @@
 // Office mode (D101, D103): the Office settings form of the Team screen. One draft OfficeSettingsFile holds the general
 // settings (hub folders, model, report sound) and a single Save sends the whole object through the existing
 // onSave(settings) IPC. Roles and the workflow moved to the Office setup screen (OfficeSetup). A push from main replaces
-// the draft only while the form is clean, so a background snapshot cannot wipe what the person is typing.
+// the draft only while the form is clean, so a background snapshot cannot wipe what the person is typing; a dirty draft
+// gets a notice with a button to take the new settings instead (D109).
 
 import { useEffect, useRef, useState, type FormEvent, type ReactElement } from 'react'
 import type { OfficeRemoteView, OfficeSettingsFile } from '../../shared/officeTypes'
@@ -10,7 +11,14 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { OfficeRemoteCard } from './OfficeRemoteCard'
-import { editorProblems, setBudgets, setCleanupDevelopers } from './officeEditorLogic'
+import {
+  discardDraft,
+  editorProblems,
+  nextDraftOnSnapshot,
+  sameOfficeSettings,
+  setBudgets,
+  setCleanupDevelopers
+} from './officeEditorLogic'
 import { OFFICE_BUDGET_MAX_USD, validateSettingsForm } from './officeLogic'
 
 export interface OfficeSettingsFormProps {
@@ -23,32 +31,33 @@ export interface OfficeSettingsFormProps {
   readonly onSave: (settings: OfficeSettingsFile) => Promise<void>
 }
 
-/**
- * The settings object is plain data built by main's parser (same keys, same order), so a JSON comparison is an exact
- * dirty check without a hand-written deep compare that would miss a field added later.
- */
-function sameSettings(left: OfficeSettingsFile, right: OfficeSettingsFile): boolean {
-  return JSON.stringify(left) === JSON.stringify(right)
-}
-
 export function OfficeSettingsForm(props: OfficeSettingsFormProps): ReactElement {
   const { settings, resolvedHubRoot, resolvedQuestionHubPath, remote, busy, onSave } = props
   const [draft, setDraft] = useState<OfficeSettingsFile>(settings)
-  // The settings the draft was last synced with. Comparing the draft to this (not to the incoming push) is what tells
-  // "the person changed nothing" apart from "main pushed a new settings while there are unsaved edits".
-  const syncedSettings = useRef<OfficeSettingsFile>(settings)
+  // D109: the settings the draft was made from, and whether an outside change is being kept out of a dirty draft.
+  const baseSettings = useRef<OfficeSettingsFile>(settings)
+  const [conflict, setConflict] = useState<boolean>(false)
 
   useEffect((): void => {
-    const previous = syncedSettings.current
-    syncedSettings.current = settings
-    setDraft((current) => (sameSettings(current, previous) ? settings : current))
-  }, [settings])
+    const next = nextDraftOnSnapshot(baseSettings.current, draft, settings)
+    baseSettings.current = next.base
+    setDraft(next.draft)
+    setConflict(next.conflict)
+  }, [settings, draft])
+
+  /** D109: puts the draft (and its base) on the settings main has now; the person chose to lose their edits. */
+  function discardEdits(): void {
+    const reset = discardDraft(settings)
+    baseSettings.current = reset.base
+    setDraft(reset.draft)
+    setConflict(reset.conflict)
+  }
 
   const validation = validateSettingsForm(draft)
   // Templates kept from a hand-edited file can still be invalid; Save must not make that worse (main would refuse it).
   const problems = editorProblems(draft)
   const errors = validation === null ? problems : [validation, ...problems]
-  const changed = !sameSettings(draft, settings)
+  const changed = !sameOfficeSettings(draft, settings)
   const canSave = errors.length === 0 && changed && !busy
 
   async function submit(event: FormEvent<HTMLFormElement>): Promise<void> {
@@ -203,6 +212,27 @@ export function OfficeSettingsForm(props: OfficeSettingsFormProps): ReactElement
       </div>
 
       <div className="flex flex-col gap-2 border-t border-border/60 px-3 py-2">
+        {conflict ? (
+          <div
+            role="status"
+            data-office-settings-conflict=""
+            className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-card/40 px-2.5 py-1.5"
+          >
+            <p className="min-w-0 flex-1 text-[11px] text-muted-foreground">
+              Office settings were changed elsewhere (e.g. by Jarvis). Discard my edits to see them.
+            </p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              data-office-settings-conflict-reset=""
+              onClick={discardEdits}
+            >
+              Discard my edits
+            </Button>
+          </div>
+        ) : null}
+
         {errors.length > 0 ? (
           <div role="alert" data-office-settings-problems="" className="flex flex-col gap-0.5">
             {errors.map((problem, index): ReactElement => (
@@ -222,7 +252,7 @@ export function OfficeSettingsForm(props: OfficeSettingsFormProps): ReactElement
             variant="ghost"
             size="sm"
             disabled={!changed || busy}
-            onClick={(): void => setDraft(settings)}
+            onClick={discardEdits}
           >
             Discard changes
           </Button>

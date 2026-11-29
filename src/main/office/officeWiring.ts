@@ -26,7 +26,7 @@ import type {
   OfficeTaskTemplate
 } from '../../shared/officeTypes'
 import { activeAdvisorRoles } from '../../shared/officeWorkflow'
-import { isAdvisorRole, isOfficeRole } from '../../shared/officeTypes'
+import { isAdvisorRole, isCustomRole, isOfficeRole } from '../../shared/officeTypes'
 import type { MergeResult, RuntimeState, Session, TimelineTurn } from '../../shared/types'
 import { IPC } from '../../shared/ipc'
 import { errorMessage, isRecord } from '../../shared/guards'
@@ -36,8 +36,9 @@ import type { LaunchExtras } from '../app/startOptions'
 import type { SessionController } from '../app/sessionController'
 import type { SessionStore } from '../store/SessionStore'
 import { validateOfficeSettings } from './officeConfigFile'
-import { buildConfigExport, describeConfigChanges, parseConfigImport } from './officeConfigTransfer'
+import { applyConfigImport, buildConfigExport, describeConfigChanges, parseConfigImport } from './officeConfigTransfer'
 import type {
+  OfficeDeveloperInfo,
   OfficeJarvisApi,
   OfficeKnowledgeApi,
   OfficeTask,
@@ -153,6 +154,97 @@ function runGitSync(cwd: string, args: readonly string[]): string | null {
   } catch {
     return null
   }
+}
+
+/** D109: the state overview lists every status, in the order the board shows them. */
+const TASK_STATUSES: readonly OfficeTaskStatus[] = [
+  'backlog',
+  'planning',
+  'assigned',
+  'in-progress',
+  'pending-question',
+  'review',
+  'done',
+  'cancelled'
+]
+
+/** D109: Jarvis returns the release notes; a whole month of reports would bury the rest of its answer. */
+const RELEASE_NOTES_TEXT_MAX = 6000
+
+/** D109: settings sections Jarvis merges one level deep instead of replacing whole. */
+const SETTINGS_SECTIONS = ['workflow', 'developer', 'budget', 'remoteAnswers'] as const
+
+/** D109: the role fields setRole takes, with the snake_case spellings models tend to write. */
+const ROLE_FIELDS: Readonly<Record<string, string>> = {
+  title: 'title',
+  summary: 'summary',
+  systemPrompt: 'systemPrompt',
+  system_prompt: 'systemPrompt',
+  hubFolder: 'hubFolder',
+  hub_folder: 'hubFolder',
+  mayAsk: 'mayAsk',
+  may_ask: 'mayAsk',
+  agent: 'agent',
+  model: 'model'
+}
+
+function sameJson(a: unknown, b: unknown): boolean {
+  return JSON.stringify(a) === JSON.stringify(b)
+}
+
+function onOff(value: boolean): string {
+  return value ? 'on' : 'off'
+}
+
+/**
+ * D109: one settings patch merged into the current file: a top-level key replaces its value, the workflow, developer,
+ * budget and remote answers merge one level (a field left out keeps its value), and templates merge per role (null
+ * deletes that role's override). The result is only a candidate: saveSettings validates it like the Setup screen does.
+ */
+function mergeSettingsPatch(
+  current: OfficeSettingsFile,
+  patch: Readonly<Record<string, unknown>>
+): Record<string, unknown> {
+  const next: Record<string, unknown> = { ...current }
+  for (const [key, value] of Object.entries(patch)) {
+    if (!isRecord(value)) {
+      next[key] = value
+      continue
+    }
+    if ((SETTINGS_SECTIONS as readonly string[]).includes(key)) {
+      if (key === 'workflow') next.workflow = { ...current.workflow, ...value }
+      else if (key === 'developer') next.developer = { ...current.developer, ...value }
+      else if (key === 'budget') next.budget = { ...current.budget, ...value }
+      else next.remoteAnswers = { ...current.remoteAnswers, ...value }
+      continue
+    }
+    if (key === 'templates') {
+      const templates: Record<string, unknown> = { ...current.templates }
+      for (const [role, override] of Object.entries(value)) {
+        if (override === null) delete templates[role]
+        else templates[role] = override
+      }
+      next.templates = templates
+      continue
+    }
+    next[key] = value
+  }
+  return next
+}
+
+/** D109: the role field names setRole accepts, refusing a typo instead of silently ignoring it. */
+function asRoleFields(fields: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(fields)) {
+    const name = ROLE_FIELDS[key]
+    if (name === undefined) {
+      throw new Error(
+        `Unknown role field "${key}": use title, summary, systemPrompt, hubFolder, mayAsk, agent or model.`
+      )
+    }
+    out[name] = value
+  }
+  return out
 }
 
 export interface OfficeWiringDeps {
@@ -373,6 +465,9 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     })
   }
 
+  /** D109: a role's title for Import's change lines (an id the settings no longer know reads as itself). */
+  const titleOf = (role: string): string => (isOfficeRole(role) ? template(role).title : role)
+
   /** D102: the workflow decides which advisers exist; every Office surface lists exactly these, in this order. */
   const advisorRoles = (): readonly OfficeAdvisorRole[] => activeAdvisorRoles(readSettings())
 
@@ -388,6 +483,20 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
       const repo = repos.find((candidate) => candidate.id === id)
       return repo === undefined ? [] : [repo]
     })
+  }
+
+  /** D109: a repo by id or case-insensitive name; Jarvis cannot be expected to remember opaque ids. */
+  const findOfficeRepo = (reference: string): OfficeRepoView | undefined => {
+    const wanted = reference.trim()
+    return officeRepos().find(
+      (candidate) => candidate.id === wanted || candidate.name.trim().toLowerCase() === wanted.toLowerCase()
+    )
+  }
+
+  const requireOfficeRepo = (reference: string): OfficeRepoView => {
+    const repo = findOfficeRepo(reference)
+    if (repo === undefined) throw new Error('That repository is not one of the office repos.')
+    return repo
   }
 
   // ---- D102: per-developer settings (<userData>/office/developers.json) --------------------------------------------
@@ -857,6 +966,20 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
       // officeRemote already reported it through its onError (one banner line, not two).
       remotePort = 0
     }
+  }
+
+  /**
+   * D109: the one save path for settings. The Setup screen and Jarvis both write through here, so the validation, the
+   * phone page and the window's refresh can never drift apart.
+   */
+  const saveSettings = async (next: unknown): Promise<OfficeSettingsFile> => {
+    const settings = validateOfficeSettings(next)
+    await settingsStore.write(settings)
+    // D104: the phone page follows its own switch, so a save applies without an app restart.
+    await reconcileRemote()
+    // D106: every other window and listener hears about a settings save too (Import applies through here).
+    pushNow()
+    return settings
   }
 
   /**
@@ -1475,6 +1598,19 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     return serialLand(key, () => landTaskOnce(task, worktreeId))
   }
 
+  /** D109: a task by id or exact title (case-insensitive); an ambiguous title is refused, not guessed. */
+  const resolveTask = async (reference: string): Promise<OfficeTask> => {
+    const wanted = reference.trim()
+    const tasks = await officeTasks.list()
+    let matches = tasks.filter((task) => task.id === wanted)
+    if (matches.length === 0) {
+      matches = tasks.filter((task) => task.title.trim().toLowerCase() === wanted.toLowerCase())
+    }
+    if (matches.length === 0) throw new Error(`No task with the id or exact title "${wanted}".`)
+    if (matches.length > 1) throw new Error(`More than one task is titled "${wanted}"; give its id instead.`)
+    return matches[0]
+  }
+
   const taskAction = async (taskId: string, action: OfficeTaskAction): Promise<void> => {
     const task = await officeTasks.get(taskId)
     if (task === undefined) throw new Error(`No task with id ${taskId}.`)
@@ -1885,21 +2021,36 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     }
   }
 
+  /** D109: a developer by id or name, with the same rule the Tech Lead's own tools use. */
+  const resolveDeveloper = (reference: string): OfficeDeveloperInfo => {
+    const developer = findDeveloper(sessionsApi.developers(), reference)
+    if (developer === undefined) throw new Error(`No developer matches "${reference.trim()}".`)
+    return developer
+  }
+
+  /** D109: one adviser's row in getState: what it is, what it runs on and what its session does now. */
+  const adviserLine = (advisor: OfficeSnapshot['advisors'][number]): string => {
+    const model = template(advisor.role).model
+    return `- ${advisor.title} [${advisor.role}]: agent ${advisor.agent ?? 'claude'}, model ${
+      model === '' ? 'default' : model
+    }, ${advisor.session?.state ?? 'no session'}`
+  }
+
+  /** D109: the task counts of getState, zero included, so a missing status is never ambiguous. */
+  const taskCounts = (tasks: OfficeSnapshot['tasks']): string =>
+    TASK_STATUSES.map((status) => `${status} ${String(tasks.filter((task) => task.status === status).length)}`).join(
+      ', '
+    )
+
   /**
    * D105: what Jarvis's Office tools call. Jarvis names a task by id or exact title and a repo by id or name, because a
-   * model cannot be expected to remember opaque ids; every refusal is one plain sentence.
+   * model cannot be expected to remember opaque ids; every refusal is one plain sentence. D109: everything the Office
+   * screen can do is here too, through the same functions the IPC handlers use, so the window always follows.
    */
   const jarvisApi: OfficeJarvisApi = {
     async submitTask(input) {
       const wanted = input.repo?.trim() ?? ''
-      let repoId: string | undefined
-      if (wanted.length > 0) {
-        const repo = officeRepos().find(
-          (candidate) => candidate.id === wanted || candidate.name.trim().toLowerCase() === wanted.toLowerCase()
-        )
-        if (repo === undefined) throw new Error('That repository is not one of the office repos.')
-        repoId = repo.id
-      }
+      const repoId = wanted.length > 0 ? requireOfficeRepo(wanted).id : undefined
       const { task } = await submitTaskWithId({
         title: input.title.trim(),
         description: input.description.trim(),
@@ -1932,15 +2083,7 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     },
 
     async taskAction(reference, action) {
-      const wanted = reference.trim()
-      const tasks = await officeTasks.list()
-      let matches = tasks.filter((task) => task.id === wanted)
-      if (matches.length === 0) {
-        matches = tasks.filter((task) => task.title.trim().toLowerCase() === wanted.toLowerCase())
-      }
-      if (matches.length === 0) throw new Error(`No task with the id or exact title "${wanted}".`)
-      if (matches.length > 1) throw new Error(`More than one task is titled "${wanted}"; give its id instead.`)
-      const task = matches[0]
+      const task = await resolveTask(reference)
       await taskAction(task.id, action)
       return `Task ${task.id}: ${action} done.`
     },
@@ -1965,6 +2108,330 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     async answerQuestion(questionId, selected, text) {
       await applyAnswers([{ questionId, selected, text }])
       return `Answer saved for question ${questionId}.`
+    },
+
+    // ---- D109: the rest of the Office screen --------------------------------------------------------------------
+    async getState() {
+      const snapshot = await buildSnapshot()
+      const settings = snapshot.settings
+      const lines: string[] = ['Office state', 'Advisers:']
+      for (const advisor of snapshot.advisors) lines.push(adviserLine(advisor))
+
+      lines.push('Developers:')
+      if (snapshot.developers.length === 0) lines.push('- none')
+      for (const developer of snapshot.developers) {
+        const task =
+          developer.taskId === undefined
+            ? undefined
+            : snapshot.tasks.find((candidate) => candidate.id === developer.taskId)
+        lines.push(
+          `- ${developer.name} [${developer.sessionId}]: agent ${developer.agent ?? 'claude'}, ${developer.state}${
+            task !== undefined ? `, task ${task.id}: ${task.title}` : ''
+          }`
+        )
+      }
+
+      lines.push(`Tasks: ${taskCounts(snapshot.tasks)}`)
+      lines.push(
+        `Repos: ${
+          snapshot.repos.length === 0
+            ? 'none'
+            : snapshot.repos.map((repo) => `${repo.name} (${repo.path})`).join(', ')
+        }`
+      )
+      lines.push(`Open questions: ${String(snapshot.questions.filter((question) => question.status === 'open').length)}`)
+
+      lines.push('Errors (newest 3):')
+      if (snapshot.errors.length === 0) lines.push('- none')
+      for (const error of snapshot.errors.slice(0, 3)) lines.push(`- ${error.where}: ${error.message}`)
+
+      const remote = snapshot.remote
+      const remoteState = remote.enabled
+        ? `on — ${remote.urls.length > 0 ? remote.urls.join(', ') : 'starting'}${
+            remote.error !== undefined ? ` (${remote.error})` : ''
+          }`
+        : 'off'
+      lines.push(`Phone page: ${remoteState}`)
+      lines.push(
+        `Budgets: $${settings.budget.perTaskUsd.toFixed(2)} per task, $${settings.budget.perDayUsd.toFixed(2)} per day`
+      )
+
+      const workflow = settings.workflow
+      const roleTitles = (roles: readonly OfficeAdvisorRole[]): string =>
+        roles.length > 0 ? roles.map((role) => template(role).title).join(', ') : 'none'
+      lines.push(
+        `Workflow: approve plan ${onOff(workflow.approvePlan)}, test gate ${onOff(
+          workflow.testBeforeDone
+        )}, review before merge ${onOff(workflow.reviewBeforeLand)}, reviewer ${
+          workflow.reviewer === '' ? 'none' : template(workflow.reviewer).title
+        }, always consult ${roleTitles(workflow.intake)}, advisers off ${roleTitles(workflow.disabledRoles)}`
+      )
+      return lines.join('\n')
+    },
+
+    async getSettings() {
+      return JSON.stringify(readSettings(), null, 2)
+    },
+
+    async updateSettings(patch) {
+      const current = readSettings()
+      const known: Record<string, unknown> = { ...current }
+      const unknown = Object.keys(patch).filter((key) => !Object.hasOwn(known, key))
+      if (unknown.length > 0) throw new Error(`Unknown Office settings keys: ${unknown.join(', ')}.`)
+      const saved = await saveSettings(mergeSettingsPatch(current, patch))
+      const before: Record<string, unknown> = { ...current }
+      const after: Record<string, unknown> = { ...saved }
+      const changed = Object.keys(patch).filter((key) => !sameJson(before[key], after[key]))
+      if (changed.length === 0) return 'Nothing changed.'
+      return `Saved: ${changed.join(', ')}.`
+    },
+
+    async setRole(rawRole, fields) {
+      const wanted = rawRole.trim()
+      if (!isOfficeRole(wanted)) {
+        throw new Error(`Unknown role "${wanted}": use a built-in role id or a custom-... id.`)
+      }
+      const changes = asRoleFields(fields)
+      if (wanted === 'developer' && ('agent' in changes || 'model' in changes)) {
+        throw new Error(
+          'The Developer agent and model are in the Developer settings: use updateSettings with "developer".'
+        )
+      }
+      const settings = readSettings()
+
+      if (isCustomRole(wanted)) {
+        const existing = settings.customRoles.find((candidate) => candidate.id === wanted)
+        if (existing === undefined) {
+          if (typeof changes.title !== 'string' || changes.title.trim() === '') {
+            throw new Error('A new custom role needs a title.')
+          }
+          const created: Record<string, unknown> = {
+            id: wanted,
+            title: changes.title,
+            summary: changes.summary ?? '',
+            systemPrompt: changes.systemPrompt ?? '',
+            hubFolder: changes.hubFolder ?? wanted,
+            mayAsk: changes.mayAsk ?? ['techlead'],
+            ...(changes.agent !== undefined ? { agent: changes.agent } : {}),
+            ...(changes.model !== undefined ? { model: changes.model } : {})
+          }
+          await saveSettings({ ...settings, customRoles: [...settings.customRoles, created] })
+          return `Created custom role "${String(changes.title)}" (${wanted}).`
+        }
+        const next: Record<string, unknown> = { ...existing, ...changes }
+        if (sameJson(existing, next)) return 'Nothing changed.'
+        await saveSettings({
+          ...settings,
+          customRoles: settings.customRoles.map((candidate) => (candidate.id === wanted ? next : candidate))
+        })
+        return `Updated custom role "${existing.title}": ${Object.keys(changes).join(', ')}.`
+      }
+
+      const before = settings.templates[wanted]
+      const next: Record<string, unknown> = { ...(before ?? {}), ...changes }
+      if (sameJson(before ?? {}, next)) return 'Nothing changed.'
+      await saveSettings({ ...settings, templates: { ...settings.templates, [wanted]: next } })
+      return `Updated ${template(wanted).title}: ${Object.keys(changes).join(', ')}.`
+    },
+
+    async resetRole(rawRole) {
+      const wanted = rawRole.trim()
+      if (!isOfficeRole(wanted)) {
+        throw new Error(`Unknown role "${wanted}": use a built-in role id or a custom-... id.`)
+      }
+      const settings = readSettings()
+
+      if (isCustomRole(wanted)) {
+        const existing = settings.customRoles.find((candidate) => candidate.id === wanted)
+        if (existing === undefined) throw new Error(`There is no custom role "${wanted}".`)
+        const workflow = {
+          ...settings.workflow,
+          intake: settings.workflow.intake.filter((role) => role !== wanted),
+          routing: settings.workflow.routing.filter((rule) => rule.role !== wanted),
+          reviewer: settings.workflow.reviewer === wanted ? ('' as const) : settings.workflow.reviewer
+        }
+        await saveSettings({
+          ...settings,
+          customRoles: settings.customRoles.filter((candidate) => candidate.id !== wanted),
+          workflow
+        })
+        return `Deleted custom role "${existing.title}".`
+      }
+
+      if (settings.templates[wanted] === undefined) return 'Nothing to reset.'
+      const title = template(wanted).title
+      const templates = { ...settings.templates }
+      delete templates[wanted]
+      await saveSettings({ ...settings, templates })
+      return `Reset ${title} to the default template.`
+    },
+
+    async startTeam() {
+      await service.ensureAllAdvisors()
+      const snapshot = await buildSnapshot()
+      const lines = snapshot.advisors.map(
+        (advisor) => `${advisor.title} (${advisor.role}): ${advisor.session?.state ?? 'no session'}`
+      )
+      return ['Advisers:', ...lines].join('\n')
+    },
+
+    async freshAdvisor(rawRole) {
+      const wanted = rawRole.trim()
+      if (!isAdvisorRole(wanted)) throw new Error('That role is not an active adviser.')
+      try {
+        await freshAdvisor(wanted)
+      } catch (error) {
+        // A fresh conversation that could not start is the person's business: the banner keeps it after the toast.
+        reportError('Fresh adviser', error)
+        throw plainError(error)
+      }
+      return `Started a fresh conversation for ${template(wanted).title}.`
+    },
+
+    async createDeveloper(name, repo, agent) {
+      const wantedName = assertNonEmptyString(name, 'developer name', 60)
+      const repoMatch = repo === undefined || repo.trim() === '' ? undefined : requireOfficeRepo(repo)
+      const wantedAgent = asDeveloperAgent(agent)
+      const created = await service.createDeveloper({
+        name: wantedName,
+        ...(repoMatch !== undefined ? { repoId: repoMatch.id } : {}),
+        ...(wantedAgent !== undefined ? { agent: wantedAgent } : {})
+      })
+      const where = repoMatch === undefined ? '' : ` in a worktree of ${repoMatch.name}`
+      return `Developer "${created.name}" started${where} (${created.id}).`
+    },
+
+    async setDeveloperConfig(developer, config) {
+      const found = resolveDeveloper(developer)
+      // A field Jarvis leaves out keeps its current value: setting only the model must not wipe the instructions.
+      const current = readDeveloperConfigs().get(found.sessionId)
+      const merged =
+        config === null
+          ? null
+          : {
+              model: config.model ?? current?.model ?? '',
+              extraInstructions: config.extraInstructions ?? current?.extraInstructions ?? ''
+            }
+      await setDeveloperConfig(found.sessionId, merged === null ? null : validateDeveloperConfig(merged))
+      return config === null
+        ? `Settings reset to the Developer settings for ${found.name}.`
+        : `Settings saved for ${found.name}.`
+    },
+
+    async cleanupDeveloper(developer) {
+      const found = resolveDeveloper(developer)
+      await cleanupDeveloper(found.sessionId)
+      return `Closed developer ${found.name}.`
+    },
+
+    async addRepo(rawFolder) {
+      const folder = assertNonEmptyString(rawFolder.trim(), 'folder', MAX_PATH_LENGTH)
+      await addRepo(folder)
+      // A repo list is settings, so nothing else would tell an open window about it.
+      pushNow()
+      return `Added ${basename(folder)} to the office repos.`
+    },
+
+    async removeRepo(reference) {
+      const repo = requireOfficeRepo(reference)
+      await removeRepo(repo.id)
+      pushNow()
+      return `Removed the repo ${repo.name}.`
+    },
+
+    async importIssues(reference) {
+      const repo = requireOfficeRepo(reference)
+      await importIssues(repo.id)
+      return `Imported the GitHub issues of ${repo.name}.`
+    },
+
+    async planFeedback(reference, text) {
+      const task = await resolveTask(reference)
+      // Trimmed before the rule, so a field of spaces is refused as empty instead of sent as a feedback.
+      const feedback = assertNonEmptyString(text.trim(), 'plan feedback', 4000)
+      await requestPlanChanges(task.id, feedback)
+      return `Feedback sent to the Tech Lead for task ${task.id}.`
+    },
+
+    async setPriority(reference, priority) {
+      const task = await resolveTask(reference)
+      const level = asTaskPriority(priority)
+      await setTaskPriority(task.id, level)
+      return `Task ${task.id}: priority ${String(level)}.`
+    },
+
+    async readReport(reference) {
+      const task = await resolveTask(reference)
+      return readReport(task.id)
+    },
+
+    async saveTaskTemplate(reference) {
+      const task = await resolveTask(reference)
+      await saveTemplate(task.id)
+      return `Saved task ${task.id} as a task template.`
+    },
+
+    async taskTemplates(deleteId) {
+      const wanted = deleteId?.trim() ?? ''
+      if (wanted.length > 0) {
+        if (!readTemplates().some((template) => template.id === wanted)) {
+          throw new Error(`No task template with id ${wanted}.`)
+        }
+        await deleteTemplate(wanted)
+        return `Deleted task template ${wanted}.`
+      }
+      const templates = readTemplates()
+      if (templates.length === 0) return 'No task templates.'
+      return templates
+        .map((template) => {
+          const repo = template.repoId === undefined ? undefined : findOfficeRepo(template.repoId)
+          return `${template.id} ${template.title}${repo !== undefined ? ` (${repo.name})` : ''}`
+        })
+        .join('\n')
+    },
+
+    async releaseNotes(days) {
+      const notes = await releaseNotes(asReleaseDays(days))
+      const markdown =
+        notes.markdown.length > RELEASE_NOTES_TEXT_MAX
+          ? `${notes.markdown.slice(0, RELEASE_NOTES_TEXT_MAX)}\u2026`
+          : notes.markdown
+      return `Saved to ${notes.path} (${String(notes.taskCount)} ${
+        notes.taskCount === 1 ? 'task' : 'tasks'
+      }).\n\n${markdown}`
+    },
+
+    async dismissErrors() {
+      errors = []
+      pushNow()
+      return 'Errors dismissed.'
+    },
+
+    async exportConfig(rawPath) {
+      const file = assertNonEmptyString(rawPath.trim(), 'export path', MAX_PATH_LENGTH)
+      if (!isAbsolute(file)) throw new Error('The export path must be absolute.')
+      const folder = dirname(file)
+      if (!(await io.exists(folder))) throw new Error(`The folder ${folder} does not exist.`)
+      await io.writeFile(file, `${JSON.stringify(buildConfigExport(readSettings(), io.now()), null, 2)}\n`)
+      return `Config saved to ${file}.`
+    },
+
+    async importConfig(rawPath, apply) {
+      const file = assertNonEmptyString(rawPath.trim(), 'import path', MAX_PATH_LENGTH)
+      const text = await io.readFile(file)
+      if (text === null) throw new Error(`The file ${file} could not be read.`)
+      let raw: unknown
+      try {
+        raw = JSON.parse(text) as unknown
+      } catch {
+        throw new Error(`The file ${file} is not valid JSON.`)
+      }
+      const config = parseConfigImport(raw)
+      const current = readSettings()
+      const lines = describeConfigChanges(current, config, titleOf)
+      if (!apply) return lines.length > 0 ? lines.join('\n') : 'Nothing would change.'
+      await saveSettings(applyConfigImport(current, config))
+      return `Imported: ${lines.length > 0 ? lines.join('\n') : 'nothing changed.'}`
     }
   }
 
@@ -2061,8 +2528,6 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
               return result.canceled || result.filePaths.length === 0 ? null : result.filePaths[0] ?? null
             }
           }
-          /** A role's title for Import's change lines (an id the settings no longer know reads as itself). */
-          const titleOf = (role: string): string => (isOfficeRole(role) ? template(role).title : role)
           ipcMain.handle(IPC.officeState, async (): Promise<OfficeSnapshot> => {
             asked = true
             try {
@@ -2170,11 +2635,7 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
           ipcMain.handle(IPC.officeSetSettings, async (_event, raw: unknown): Promise<OfficeSnapshot> => {
             asked = true
             try {
-              await settingsStore.write(validateOfficeSettings(raw))
-              // D104: the phone page follows its own switch, so a save applies without an app restart.
-              await reconcileRemote()
-              // D106: every other window and listener hears about a settings save too (Import applies through here).
-              pushNow()
+              await saveSettings(raw)
               return await buildSnapshot()
             } catch (error) {
               return fail(error)
