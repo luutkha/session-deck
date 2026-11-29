@@ -140,11 +140,16 @@ function parseOverride(value: unknown): OfficeTemplateOverride | undefined {
   const systemPrompt = parseText(value.systemPrompt, TEMPLATE_PROMPT_MAX)
   const hubFolder = parseText(value.hubFolder, TEMPLATE_TITLE_MAX)
   const mayAsk = parseRoles(value.mayAsk)
+  // D108: a bad agent or model is dropped, so the template keeps its default instead of a value we cannot run.
+  const agent = parseDeveloperAgent(value.agent)
+  const model = parseModel(value.model)
   if (title.length > 0) out.title = title
   if (summary.length > 0) out.summary = summary
   if (systemPrompt.length > 0) out.systemPrompt = systemPrompt
   if (hubFolder.length > 0) out.hubFolder = hubFolderName(hubFolder)
   if (mayAsk !== undefined) out.mayAsk = mayAsk
+  if (agent !== undefined) out.agent = agent
+  if (model.length > 0) out.model = model
   return Object.keys(out).length > 0 ? out : undefined
 }
 
@@ -162,13 +167,18 @@ export function parseCustomRole(value: unknown): OfficeCustomRole | null {
   if (!isRecord(value) || !isCustomRole(value.id)) return null
   const title = parseText(value.title, TEMPLATE_TITLE_MAX)
   if (title.length === 0) return null
+  // D108: absent or bad means the default (Claude, its own model).
+  const agent = parseDeveloperAgent(value.agent)
+  const model = parseModel(value.model)
   return {
     id: value.id,
     title,
     summary: parseText(value.summary, TEMPLATE_SUMMARY_MAX),
     systemPrompt: parseText(value.systemPrompt, TEMPLATE_PROMPT_MAX),
     hubFolder: hubFolderName(parseText(value.hubFolder, TEMPLATE_TITLE_MAX) || value.id),
-    mayAsk: parseRoles(value.mayAsk) ?? ['techlead']
+    mayAsk: parseRoles(value.mayAsk) ?? ['techlead'],
+    ...(agent !== undefined ? { agent } : {}),
+    ...(model.length > 0 ? { model } : {})
   }
 }
 
@@ -358,6 +368,19 @@ function modelProblem(value: unknown): string | null {
   return null
 }
 
+/** D108: a template's agent; absent means the default (Claude), anything unknown is refused. */
+function templateAgentProblem(value: unknown): string | null {
+  if (value === undefined || value === null) return null
+  return parseDeveloperAgent(value) === undefined
+    ? `must be one of ${OFFICE_DEVELOPER_AGENTS.map((item) => `"${item}"`).join(', ')}`
+    : null
+}
+
+/** D108: a template's model follows the developer model rule; absent means the agent's own default (''). */
+function templateModelProblem(value: unknown): string | null {
+  return value === undefined || value === null ? null : modelProblem(value)
+}
+
 /**
  * The strict rule for the Developer section (Settings and Import share it): the parser normalises a good object, but
  * a value that would silently change how developers run is refused with a plain message.
@@ -411,11 +434,34 @@ export function validateOfficeSettings(raw: unknown): OfficeSettingsFile {
   if (modelFieldProblem !== null) throw new Error(`Invalid Office model: it ${modelFieldProblem}.`)
   validateDeveloperSettings(raw.developer)
   if (!isRecord(raw.templates)) throw new Error('Templates must be an object.')
+  // D108: an agent or model we cannot run is refused with the role named, never silently ignored.
+  for (const role of OFFICE_ROLES) {
+    const override = raw.templates[role]
+    if (override === undefined || override === null) continue
+    if (!isRecord(override)) throw new Error(`The ${role} template must be an object.`)
+    const overrideAgentProblem = templateAgentProblem(override.agent)
+    if (overrideAgentProblem !== null) {
+      throw new Error(`Invalid template agent for ${role}: it ${overrideAgentProblem}.`)
+    }
+    const overrideModelProblem = templateModelProblem(override.model)
+    if (overrideModelProblem !== null) {
+      throw new Error(`Invalid template model for ${role}: it ${overrideModelProblem}.`)
+    }
+  }
   if (!Array.isArray(raw.customRoles)) throw new Error('Custom roles must be a list.')
   if (raw.customRoles.length > CUSTOM_ROLES_MAX) throw new Error(`At most ${CUSTOM_ROLES_MAX} custom roles.`)
   for (const role of raw.customRoles) {
-    if (parseCustomRole(role) === null) {
+    const parsedRole = isRecord(role) ? parseCustomRole(role) : null
+    if (parsedRole === null || !isRecord(role)) {
       throw new Error('Every custom role needs an id like "custom-qa" and a title.')
+    }
+    const roleAgentProblem = templateAgentProblem(role.agent)
+    if (roleAgentProblem !== null) {
+      throw new Error(`Invalid agent for custom role "${parsedRole.title}": it ${roleAgentProblem}.`)
+    }
+    const roleModelProblem = templateModelProblem(role.model)
+    if (roleModelProblem !== null) {
+      throw new Error(`Invalid model for custom role "${parsedRole.title}": it ${roleModelProblem}.`)
     }
   }
   if (!isRecord(raw.workflow)) throw new Error('The workflow must be an object.')

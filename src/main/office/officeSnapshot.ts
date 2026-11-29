@@ -33,6 +33,8 @@ export interface OfficeSnapshotInput {
   readonly resolvedHubRoot: string
   readonly resolvedQuestionHubPath: string
   readonly templateTitle: (role: OfficeAdvisorRole) => string
+  /** D108: the agent a role's template asks for (the session shows the one it actually runs on). */
+  readonly advisorAgent: (role: OfficeAdvisorRole) => OfficeDeveloperAgent
   /**
    * D102: the advisers the workflow has now, in view order. Only these are listed, so a session of a role the user
    * switched off disappears from the screen instead of looking active.
@@ -183,10 +185,9 @@ function questionOrder(question: OfficeQuestion): number {
 }
 
 /**
- * D106: the agent a developer card shows; Office developers run on Claude, OpenCode or Cursor (a leftover reads as
- * Claude).
+ * D106/D108: the agent a session runs on; Office sessions use Claude, OpenCode or Cursor (a leftover reads as Claude).
  */
-function developerAgent(session: Session): OfficeDeveloperAgent {
+function sessionAgent(session: Session): OfficeDeveloperAgent {
   return session.agent === 'opencode' || session.agent === 'cursor' ? session.agent : 'claude'
 }
 
@@ -208,13 +209,14 @@ export function buildOfficeSnapshot(input: OfficeSnapshotInput): OfficeSnapshot 
       return {
         role,
         title: input.templateTitle(role),
+        // D108: what the template asks for; the session below says what actually runs.
+        agent: input.advisorAgent(role),
         ...(session !== undefined
           ? {
-              session: sessionView(
-                session,
-                input.runtimeOf(session.id),
-                activeTaskIdFor(input.tasks, session.id)
-              )
+              session: {
+                ...sessionView(session, input.runtimeOf(session.id), activeTaskIdFor(input.tasks, session.id)),
+                agent: sessionAgent(session)
+              }
             }
           : {})
       }
@@ -224,7 +226,7 @@ export function buildOfficeSnapshot(input: OfficeSnapshotInput): OfficeSnapshot 
       return {
         ...sessionView(session, input.runtimeOf(session.id), activeTaskIdFor(input.tasks, session.id)),
         // D106: the agent it was created with (absent = Claude).
-        agent: developerAgent(session),
+        agent: sessionAgent(session),
         // D102: the card shows the overrides and the worktree its own branch lives in, when there are any.
         ...(config !== undefined ? { config } : {}),
         ...(session.worktreeId !== undefined ? { worktreeId: session.worktreeId } : {}),

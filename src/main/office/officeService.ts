@@ -49,14 +49,24 @@ export function createOfficeService(deps: OfficeServiceDeps): OfficeService {
     }
 
     const run = (async (): Promise<OfficeSessionInfo> => {
+      const wantedAgent = deps.template(role).agent
       const existing = deps.sessions.findAdvisor(role)
       if (existing !== undefined) {
-        // A closed or sleeping main session is the role's session; waking it is cheaper than launching a second one.
-        if (existing.state === 'closed' || existing.state === 'sleeping') deps.sessions.revive(existing.id)
-        return existing
+        // D108: an adviser whose template changed agent starts again on the new one; its knowledge hub stays.
+        if ((existing.agent ?? 'claude') !== wantedAgent) deps.sessions.remove(existing.id)
+        else {
+          // A closed or sleeping main session is the role's session; waking it is cheaper than launching a second one.
+          if (existing.state === 'closed' || existing.state === 'sleeping') deps.sessions.revive(existing.id)
+          return existing
+        }
       }
       await ensureHub(role)
-      return deps.sessions.createSession({ role, name: deps.template(role).title, cwd: deps.advisorCwd() })
+      return deps.sessions.createSession({
+        role,
+        name: deps.template(role).title,
+        cwd: deps.advisorCwd(role),
+        agent: wantedAgent
+      })
     })()
 
     pending.set(role, run)

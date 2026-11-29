@@ -9,6 +9,7 @@ import type {
   OfficeAdvisorRole,
   OfficeAnswerInput,
   OfficeConfigImportPreview,
+  OfficeDeveloperAgent,
   OfficeDeveloperConfig,
   OfficeErrorEntry,
   OfficeQuestion,
@@ -440,16 +441,25 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
   }
 
   /**
+   * D106-D108: the Office agent a stored session runs on. A stored value outside the Office agents (or none at all)
+   * reads as Claude, so a session saved before D106 still starts as it did.
+   */
+  const officeAgentOf = (session: { readonly agent?: Session['agent'] }): OfficeDeveloperAgent =>
+    session.agent === 'opencode' || session.agent === 'cursor' ? session.agent : 'claude'
+
+  /**
    * D102: how one session starts. A developer gets its own model and extra instructions (its own override, then the
-   * Developer settings, then the Office model); an adviser gets the Office model and may read the office repos.
+   * Developer settings, then the Office model); an adviser gets its template's model (D108) and may read the office
+   * repos.
    */
   const launchOptionsFor = (session: { readonly id: string; readonly role: OfficeRole }): OfficeLaunchOptions => {
     const settings = readSettings()
+    const stored = deps.store.get().sessions.find((candidate) => candidate.id === session.id)
+    const agent = stored === undefined ? 'claude' : officeAgentOf(stored)
     if (session.role === 'developer') {
       const own = readDeveloperConfigs().get(session.id)
       // D107: a model name belongs to one agent. The Developer settings' model applies only to developers on that
       // settings' agent, and the Office (Claude) model only to Claude developers; others use their agent's default.
-      const agent = deps.store.get().sessions.find((candidate) => candidate.id === session.id)?.agent ?? 'claude'
       const defaultAgent = settings.developer.agent ?? 'claude'
       const sharedModel = agent === defaultAgent ? settings.developer.model : ''
       return {
@@ -458,8 +468,12 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
         addDirs: []
       }
     }
-    // Advisers answer from the real code but never edit it, so their repos are readable folders only.
-    return { model: settings.model, extraInstructions: '', addDirs: officeRepos().map((repo) => repo.path) }
+    // D108: the adviser's own model wins; '' means the Office model on Claude and its agent's own default otherwise.
+    return {
+      model: template(session.role).model || (agent === 'claude' ? settings.model : ''),
+      extraInstructions: '',
+      addDirs: officeRepos().map((repo) => repo.path)
+    }
   }
 
   /** The template fields the host's tool guide needs; the role's title and summary are the user's own words. */
@@ -525,6 +539,7 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
       resolvedHubRoot: resolvedHubRoot(settings, defaultHubRoot),
       resolvedQuestionHubPath: resolvedQuestionPath(settings, questionsPath),
       templateTitle: (role) => template(role).title,
+      advisorAgent: (role) => template(role).agent,
       advisorRoles: advisorRoles(),
       developerConfigs: readDeveloperConfigs(),
       repos: officeRepos(),
@@ -620,18 +635,31 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
       const found = matches.find((session) => session.closedAt === undefined) ?? matches[0]
       return found === undefined
         ? undefined
-        : { id: found.id, name: found.name, state: officeStateText(found, deps.getRuntime(found.id)) }
+        : {
+            id: found.id,
+            name: found.name,
+            state: officeStateText(found, deps.getRuntime(found.id)),
+            agent: officeAgentOf(found)
+          }
     },
     createSession(input) {
       const created = deps.controller.createSession({
         cwd: input.cwd,
         name: input.name,
-        // D106: a developer runs on the agent it was asked for, else the Developer settings' agent; advisers stay Claude.
-        agent: input.agent ?? (input.role === 'developer' ? readSettings().developer.agent ?? 'claude' : 'claude'),
+        // D106: a developer runs on the agent it was asked for, else the Developer settings' agent; D108: an adviser
+        // runs on the agent its template asks for.
+        agent:
+          input.agent ??
+          (input.role === 'developer' ? readSettings().developer.agent ?? 'claude' : template(input.role).agent),
         officeRole: input.role,
         ...(input.worktreeId !== undefined ? { worktreeId: input.worktreeId } : {})
       })
-      return { id: created.id, name: created.name, state: officeStateText(created, deps.getRuntime(created.id)) }
+      return {
+        id: created.id,
+        name: created.name,
+        state: officeStateText(created, deps.getRuntime(created.id)),
+        agent: officeAgentOf(created)
+      }
     },
     revive(id) {
       const session = deps.store.get().sessions.find((candidate) => candidate.id === id)
@@ -640,6 +668,9 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
       if (session.closedAt !== undefined) deps.controller.reopenSession(id)
       else if (runtime?.sleeping === true) deps.controller.wakeSession(id)
       else if (runtime === undefined || runtime.run !== 'running') deps.controller.resumeInBackground(id)
+    },
+    remove(id) {
+      deps.removeSession(id)
     },
     developers() {
       return deps.store
@@ -681,7 +712,20 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     template,
     ensureHub: (role) => knowledgeHub.ensure(template(role).hubFolder),
     sessions: sessionsApi,
-    advisorCwd: () => workspaceDir,
+    // D108: a non-Claude adviser (Cursor's .cursor/mcp.json, OpenCode's instructions) keeps its files in its own folder
+    // under the workspace, so that folder must exist before its session starts. Developers without a repo keep the root.
+    advisorCwd: (role?: OfficeAdvisorRole) => {
+      if (role === undefined) return workspaceDir
+      const roleTemplate = template(role)
+      if (roleTemplate.agent === 'claude') return workspaceDir
+      const folder = io.join(workspaceDir, roleTemplate.hubFolder)
+      try {
+        io.mkdirSync(folder)
+      } catch (error) {
+        deps.onError('office adviser folder', error)
+      }
+      return folder
+    },
     advisorRoles,
     createWorktree: deps.createWorktree,
     // D102: the folder of the worktree a developer was started in (Code mode's own record).
@@ -1966,9 +2010,8 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     launchExtrasFor(session: Session): LaunchExtras {
       if (session.officeRole === undefined) return {}
       const agent = session.agent ?? 'claude'
-      // D106: a developer may run on OpenCode, D107: or Cursor; an adviser with another agent starts plain.
+      // D106: a developer may run on OpenCode, D107: or Cursor, D108: and so may an adviser.
       if (agent === 'opencode' || agent === 'cursor') {
-        if (session.officeRole !== 'developer') return {}
         const extras = host.launchExtrasFor({ id: session.id, role: session.officeRole, agent, cwd: session.cwd })
         // D104: without its config the session would run with none of the Office tools while looking like an office one.
         // D107: for Cursor that is either the server or its project files (the host reported which).

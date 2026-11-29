@@ -18,7 +18,7 @@ import type {
   OfficeTemplateOverride,
   OptionalAdvisorRole
 } from '../../shared/officeTypes'
-import { CUSTOM_ROLES_MAX, OFFICE_ROLES, isAdvisorRole, isCustomRole } from '../../shared/officeTypes'
+import { ADVISOR_ROLES, CUSTOM_ROLES_MAX, OFFICE_ROLES, isAdvisorRole, isCustomRole } from '../../shared/officeTypes'
 import { DEFAULT_OFFICE_TEMPLATES, hubFolderName, resolveTemplate } from '../../shared/officeTemplates'
 import { DEFAULT_WORKFLOW_PROMPT, WORKFLOW_PROMPT_MAX, effectiveWorkflowPrompt } from '../../shared/officeWorkflowPrompt'
 import { applyWorkflowPreset, activeAdvisorRoles, matchingPreset, type OfficeWorkflowPreset } from '../../shared/officeWorkflow'
@@ -40,6 +40,8 @@ export const DEVELOPER_MODEL_MAX = 80
 const MODEL_PATTERN = /^[A-Za-z0-9._:[\]=\-]+$/
 /** D106: an OpenCode model is "provider/model", so it also uses the slash. */
 const OPENCODE_MODEL_PATTERN = /^[A-Za-z0-9._:/[\]-]+$/
+/** D108: an adviser that names no agent runs on Claude; no model means its agent's own default. */
+export const DEFAULT_ADVISOR_AGENT: OfficeDeveloperAgent = 'claude'
 
 /** The custom-role id prefix and the longest slug after it (CUSTOM_ROLE_RE allows 1..40 characters after the prefix). */
 const CUSTOM_ROLE_PREFIX = 'custom-'
@@ -146,6 +148,9 @@ function cleanOverride(role: BuiltinOfficeRole, raw: OfficeTemplateOverride): Of
     const next = [...new Set<OfficeRole>(mayAsk)]
     if (!sameRoleSet(next, base.mayAsk)) out.mayAsk = next
   }
+  // D108: the shipped agent (Claude) and an empty model are the defaults, so they are never stored.
+  if (raw.agent !== undefined && raw.agent !== DEFAULT_ADVISOR_AGENT) out.agent = raw.agent
+  if (typeof raw.model === 'string' && raw.model.trim().length > 0) out.model = raw.model
   return out
 }
 
@@ -352,6 +357,45 @@ export function developerAgent(settings: OfficeSettingsFile): OfficeDeveloperAge
   return configAgent(settings.developer)
 }
 
+/** D108: the agent an adviser's template asks for in the draft; no entry = Claude (the shipped default). */
+export function advisorAgent(settings: OfficeSettingsFile, role: OfficeAdvisorRole): OfficeDeveloperAgent {
+  if (isCustomRole(role)) {
+    return settings.customRoles.find((item) => item.id === role)?.agent ?? DEFAULT_ADVISOR_AGENT
+  }
+  return settings.templates[role]?.agent ?? DEFAULT_ADVISOR_AGENT
+}
+
+/** D108: an adviser's model in the draft; '' = its agent's default (the Office model on Claude). */
+export function advisorModel(settings: OfficeSettingsFile, role: OfficeAdvisorRole): string {
+  if (isCustomRole(role)) return settings.customRoles.find((item) => item.id === role)?.model ?? ''
+  return settings.templates[role]?.model ?? ''
+}
+
+/**
+ * D108: sets an adviser's agent. A built-in role stores it in its override, and cleanOverride drops the shipped
+ * default again; a custom role is edited in place.
+ */
+export function setAdvisorAgent(
+  settings: OfficeSettingsFile,
+  role: OfficeAdvisorRole,
+  agent: OfficeDeveloperAgent
+): OfficeSettingsFile {
+  return isCustomRole(role)
+    ? updateCustomRole(settings, role, { agent })
+    : setTemplateOverride(settings, role, { agent })
+}
+
+/** D108: sets an adviser's model ('' = its agent's default), stored like the agent. */
+export function setAdvisorModel(
+  settings: OfficeSettingsFile,
+  role: OfficeAdvisorRole,
+  model: string
+): OfficeSettingsFile {
+  return isCustomRole(role)
+    ? updateCustomRole(settings, role, { model })
+    : setTemplateOverride(settings, role, { model })
+}
+
 /** D106: the Developer settings' agent; the choice is stored explicitly so the form shows it. */
 export function setDeveloperAgent(
   settings: OfficeSettingsFile,
@@ -369,16 +413,30 @@ export function developerModelProblem(
   model: string,
   agent: OfficeDeveloperAgent
 ): string | null {
+  return agentModelProblem(model, agent, 'developer')
+}
+
+/** D108: an adviser's model follows the same per-agent rules as a developer's. */
+export function advisorModelProblem(model: string, agent: OfficeDeveloperAgent): string | null {
+  return agentModelProblem(model, agent, 'adviser')
+}
+
+/** The shared check behind both model fields; `who` is the word the message names. */
+function agentModelProblem(
+  model: string,
+  agent: OfficeDeveloperAgent,
+  who: 'developer' | 'adviser'
+): string | null {
   const trimmed = model.trim()
   if (trimmed.length > DEVELOPER_MODEL_MAX) {
-    return `The developer model name must be ${String(DEVELOPER_MODEL_MAX)} characters or fewer.`
+    return `The ${who} model name must be ${String(DEVELOPER_MODEL_MAX)} characters or fewer.`
   }
   if (trimmed.length === 0) return null
   const pattern = agent === 'opencode' ? OPENCODE_MODEL_PATTERN : MODEL_PATTERN
   if (pattern.test(trimmed)) return null
   return agent === 'opencode'
-    ? 'The developer model name may use letters, digits and . _ : / [ ] - only.'
-    : 'The developer model name may use letters, digits and . _ : [ ] = - only.'
+    ? `The ${who} model name may use letters, digits and . _ : / [ ] - only.`
+    : `The ${who} model name may use letters, digits and . _ : [ ] = - only.`
 }
 
 /** D107: the hint under a developer model field, per agent. */
@@ -478,6 +536,8 @@ export interface OfficeRoleCard {
   readonly enabled: boolean
   /** true when this built-in role stores an override (the card shows "Edited"). */
   readonly overridden: boolean
+  /** D108: the agent of an adviser card; absent for the Developer (it has its own settings). */
+  readonly agent?: OfficeDeveloperAgent
 }
 
 /**
@@ -504,13 +564,16 @@ export function roleCards(settings: OfficeSettingsFile): readonly OfficeRoleCard
       role === 'ba' || role === 'sa' || role === 'dba' || role === 'tester'
         ? !settings.workflow.disabledRoles.includes(role)
         : true
+    // D108: the Developer card shows its own agent in the Developer settings, not here.
+    const agent = role === 'developer' ? undefined : advisorAgent(settings, role)
     return {
       role,
       title: template.title,
       summary: template.summary,
       kind,
       enabled,
-      overridden: !isCustomRole(role) && settings.templates[role] !== undefined
+      overridden: !isCustomRole(role) && settings.templates[role] !== undefined,
+      ...(agent !== undefined ? { agent } : {})
     }
   })
 }
@@ -667,6 +730,15 @@ export function editorProblems(settings: OfficeSettingsFile): readonly string[] 
   const developerModelProblemText = developerModelProblem(settings.developer.model, developerAgent(settings))
   if (developerModelProblemText !== null) {
     problems.push(developerModelProblemText)
+  }
+  // D108: every adviser's model follows its own agent's rules; one line per distinct problem is enough.
+  const adviserRoles: readonly OfficeAdvisorRole[] = [
+    ...ADVISOR_ROLES,
+    ...settings.customRoles.map((role) => role.id)
+  ]
+  for (const role of adviserRoles) {
+    const problem = advisorModelProblem(advisorModel(settings, role), advisorAgent(settings, role))
+    if (problem !== null && !problems.includes(problem)) problems.push(problem)
   }
   if (effectiveWorkflowPrompt(settings.workflowPrompt).length > WORKFLOW_PROMPT_MAX) {
     problems.push(`The workflow prompt must be ${String(WORKFLOW_PROMPT_MAX)} characters or fewer.`)

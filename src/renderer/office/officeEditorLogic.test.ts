@@ -9,6 +9,7 @@ import { defaultOfficeSettingsFile } from '../../shared/officeWorkflow'
 import {
   DEV_INSTRUCTIONS_MAX,
   DEVELOPER_MODEL_MAX,
+  DEFAULT_ADVISOR_AGENT,
   EDITOR_ROLE_ORDER,
   OFFICE_AGENT_LABELS,
   ROLE_PRESETS,
@@ -17,6 +18,9 @@ import {
   TEMPLATE_TITLE_MAX,
   addCustomRole,
   addRolePreset,
+  advisorAgent,
+  advisorModel,
+  advisorModelProblem,
   applyImportedConfig,
   applyPreset,
   configAgent,
@@ -31,6 +35,8 @@ import {
   removeCustomRole,
   resetTemplate,
   roleCards,
+  setAdvisorAgent,
+  setAdvisorModel,
   setAlwaysConsult,
   setApprovePlan,
   setBudgets,
@@ -784,5 +790,89 @@ describe('developer agent', () => {
       "Empty uses the Office model; when that is empty too, Claude's default."
     )
     expect(developerModelPlaceholder('cursor')).toBe('sonnet-4')
+  })
+})
+
+describe('D108: an adviser picks its agent and model', () => {
+  it('defaults every adviser to Claude with no model of its own', () => {
+    expect(DEFAULT_ADVISOR_AGENT).toBe('claude')
+    for (const role of ['techlead', 'ba', 'sa', 'dba', 'tester'] as const) {
+      expect(advisorAgent(makeSettings(), role)).toBe('claude')
+      expect(advisorModel(makeSettings(), role)).toBe('')
+    }
+  })
+
+  it('stores the agent and model of a built-in adviser in its override', () => {
+    const opencode = setAdvisorAgent(makeSettings(), 'techlead', 'opencode')
+    expect(opencode.templates.techlead).toEqual({ agent: 'opencode' })
+    expect(advisorAgent(opencode, 'techlead')).toBe('opencode')
+    const modeled = setAdvisorModel(opencode, 'techlead', 'opencode-go/deepseek-v4.1-flash')
+    expect(modeled.templates.techlead).toEqual({ agent: 'opencode', model: 'opencode-go/deepseek-v4.1-flash' })
+    expect(advisorModel(modeled, 'techlead')).toBe('opencode-go/deepseek-v4.1-flash')
+  })
+
+  it('drops the defaults again, so a built-in override stays minimal', () => {
+    const edited = setAdvisorModel(setAdvisorAgent(makeSettings(), 'ba', 'cursor'), 'ba', 'sonnet-4')
+    expect(edited.templates.ba).toEqual({ agent: 'cursor', model: 'sonnet-4' })
+    // Back to Claude keeps the model, which still differs from the default.
+    const backToClaude = setAdvisorAgent(edited, 'ba', 'claude')
+    expect(backToClaude.templates.ba).toEqual({ model: 'sonnet-4' })
+    const cleared = setAdvisorModel(backToClaude, 'ba', '')
+    expect(cleared.templates.ba).toBeUndefined()
+  })
+
+  it('stores the agent and model on a custom role and reads them back', () => {
+    const settings = makeSettings({ customRoles: [makeCustomRole('custom-qa')] })
+    const opencode = setAdvisorAgent(settings, 'custom-qa', 'opencode')
+    expect(opencode.customRoles[0]?.agent).toBe('opencode')
+    expect(advisorAgent(opencode, 'custom-qa')).toBe('opencode')
+    const modeled = setAdvisorModel(opencode, 'custom-qa', 'opencode-go/deepseek-v4.1-flash')
+    expect(modeled.customRoles[0]?.model).toBe('opencode-go/deepseek-v4.1-flash')
+    expect(advisorModel(modeled, 'custom-qa')).toBe('opencode-go/deepseek-v4.1-flash')
+    expect(advisorAgent(modeled, 'ba')).toBe('claude')
+  })
+
+  it('leaves the settings alone for a custom role that is not there', () => {
+    const settings = makeSettings()
+    expect(setAdvisorAgent(settings, 'custom-gone', 'opencode')).toBe(settings)
+    expect(setAdvisorModel(settings, 'custom-gone', 'sonnet-4')).toBe(settings)
+  })
+
+  it('validates an adviser model per agent', () => {
+    expect(advisorModelProblem('opencode-go/deepseek-v4.1-flash', 'opencode')).toBeNull()
+    expect(advisorModelProblem('opencode-go/deepseek-v4.1-flash', 'claude')).toBe(
+      'The adviser model name may use letters, digits and . _ : [ ] = - only.'
+    )
+    expect(advisorModelProblem('claude-opus-4-8[context=1m]', 'cursor')).toBeNull()
+    expect(advisorModelProblem('sonnet 4', 'cursor')).toBe(
+      'The adviser model name may use letters, digits and . _ : [ ] = - only.'
+    )
+    expect(advisorModelProblem('m'.repeat(DEVELOPER_MODEL_MAX + 1), 'opencode')).toBe(
+      `The adviser model name must be ${String(DEVELOPER_MODEL_MAX)} characters or fewer.`
+    )
+    expect(advisorModelProblem('', 'claude')).toBeNull()
+  })
+
+  it('flags an adviser model its agent refuses before Save', () => {
+    const opencode = setAdvisorModel(
+      setAdvisorAgent(makeSettings(), 'sa', 'opencode'),
+      'sa',
+      'opencode-go/deepseek-v4.1-flash'
+    )
+    expect(editorProblems(opencode)).toEqual([])
+    const claude = setAdvisorModel(makeSettings(), 'sa', 'opencode-go/deepseek-v4.1-flash')
+    expect(editorProblems(claude)).toContain('The adviser model name may use letters, digits and . _ : [ ] = - only.')
+  })
+
+  it('puts each adviser card\'s agent on the card, but not on the Developer', () => {
+    const settings = setAdvisorAgent(
+      makeSettings({ customRoles: [makeCustomRole('custom-qa')] }),
+      'custom-qa',
+      'cursor'
+    )
+    const byRole = new Map(roleCards(settings).map((card) => [card.role, card]))
+    expect(byRole.get('techlead')?.agent).toBe('claude')
+    expect(byRole.get('custom-qa')?.agent).toBe('cursor')
+    expect(byRole.get('developer')?.agent).toBeUndefined()
   })
 })

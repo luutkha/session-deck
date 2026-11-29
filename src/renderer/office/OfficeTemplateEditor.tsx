@@ -4,20 +4,36 @@
 
 import { useEffect, useState, type ReactElement } from 'react'
 import type { CustomOfficeRole, OfficeRole, OfficeSettingsFile, OfficeTemplateOverride } from '../../shared/officeTypes'
-import { isCustomRole } from '../../shared/officeTypes'
+import { OFFICE_DEVELOPER_AGENTS, isCustomRole } from '../../shared/officeTypes'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue
+} from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 import {
+  DEFAULT_ADVISOR_AGENT,
   EDITOR_ROLE_ORDER,
+  OFFICE_AGENT_LABELS,
   TEMPLATE_PROMPT_MAX,
   TEMPLATE_SUMMARY_MAX,
   TEMPLATE_TITLE_MAX,
+  advisorAgent,
+  advisorModel,
+  advisorModelProblem,
+  developerModelHint,
+  developerModelPlaceholder,
   effectiveTemplate,
   resetTemplate,
+  setAdvisorAgent,
+  setAdvisorModel,
   setTemplateOverride,
   updateCustomRole
 } from './officeEditorLogic'
@@ -48,6 +64,11 @@ export function OfficeTemplateEditor({ settings, role, onChange, onRemove }: Off
   const mayAsk = customRole?.mayAsk ?? template.mayAsk
   const builtinRole = isCustomRole(role) ? null : role
   const overridden = builtinRole !== null && settings.templates[builtinRole] !== undefined
+  // D108: advisers pick their agent and model here; the Developer template has its own settings dialog.
+  const adviser = role === 'developer' ? null : role
+  const agentValue = adviser === null ? DEFAULT_ADVISOR_AGENT : advisorAgent(settings, adviser)
+  const modelValue = adviser === null ? '' : advisorModel(settings, adviser)
+  const modelProblem = adviser === null ? null : advisorModelProblem(modelValue, agentValue)
 
   function patchTemplate(patch: OfficeTemplateOverride): void {
     if (isCustomRole(role)) {
@@ -146,6 +167,66 @@ export function OfficeTemplateEditor({ settings, role, onChange, onRemove }: Off
           />
         </div>
       </div>
+
+      {adviser !== null ? (
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div className="flex flex-col gap-1">
+            <Label htmlFor="office-role-agent" className="text-[12px] font-medium">
+              Agent
+            </Label>
+            <Select
+              value={agentValue}
+              onValueChange={(value: string): void => {
+                const picked = OFFICE_DEVELOPER_AGENTS.find((choice) => choice === value)
+                if (adviser !== null && picked !== undefined) onChange(setAdvisorAgent(settings, adviser, picked))
+              }}
+            >
+              <SelectTrigger
+                id="office-role-agent"
+                size="sm"
+                data-office-role-agent=""
+                aria-label="Adviser agent"
+                className="h-8 w-44 text-xs"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent position="popper">
+                {OFFICE_DEVELOPER_AGENTS.map((choice): ReactElement => (
+                  <SelectItem key={choice} value={choice} className="text-xs">
+                    {OFFICE_AGENT_LABELS[choice]}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <p className="text-[10px] text-muted-foreground">
+              Changing the agent gives this adviser a new session on its next start; its knowledge hub stays.
+            </p>
+          </div>
+          <div className="flex flex-col gap-1">
+            <Label htmlFor="office-role-model" className="text-[12px] font-medium">
+              Model (optional)
+            </Label>
+            <Input
+              id="office-role-model"
+              type="text"
+              value={modelValue}
+              onChange={(event): void => {
+                if (adviser !== null) onChange(setAdvisorModel(settings, adviser, event.target.value))
+              }}
+              placeholder={developerModelPlaceholder(agentValue)}
+              aria-label="Adviser model"
+              data-office-role-model=""
+              className="h-8 text-xs"
+            />
+            <p className="text-[10px] text-muted-foreground">{developerModelHint(agentValue)}</p>
+            {modelProblem !== null ? (
+              <p role="alert" className="text-[10px] text-destructive">
+                {modelProblem}
+              </p>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
 
       <div className="flex flex-col gap-1">
         <Label htmlFor="office-role-summary" className="text-[12px] font-medium">

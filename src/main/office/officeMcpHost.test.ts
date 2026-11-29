@@ -288,6 +288,39 @@ describe('office MCP host', () => {
     expect(extras).toEqual({ cursorArgs: ['--approve-mcps'] })
   })
 
+  it('passes the readable folders to a Cursor session as --add-dir arguments (D108)', async () => {
+    const fake = setup({
+      launchOptionsFor: () => ({ model: '', extraInstructions: '', addDirs: ['C:/repos/one', '  ', 'C:/repos/two'] })
+    })
+    const host = createOfficeMcpHost(fake.deps)
+    await host.start()
+
+    const extras = host.launchExtrasFor({
+      id: 'tl-1',
+      role: 'techlead',
+      agent: 'cursor',
+      cwd: 'C:/office/workspace/techlead'
+    })
+
+    expect(extras).toEqual({
+      cursorArgs: ['--approve-mcps', '--add-dir', 'C:/repos/one', '--add-dir', 'C:/repos/two']
+    })
+  })
+
+  it('runs an adviser on OpenCode or Cursor, not only a developer (D108)', async () => {
+    const fake = setup()
+    const host = createOfficeMcpHost(fake.deps)
+    await host.start()
+
+    const opencode = host.launchExtrasFor({ id: 'ba-1', role: 'ba', agent: 'opencode', cwd: 'C:/work/ba' })
+    expect(opencode.opencodeConfig).toBeDefined()
+    expect(opencode.claudeArgs).toBeUndefined()
+
+    const cursor = host.launchExtrasFor({ id: 'tl-1', role: 'techlead', agent: 'cursor', cwd: 'C:/work/tl' })
+    expect(cursor.cursorArgs?.[0]).toBe('--approve-mcps')
+    expect(cursor.opencodeConfig).toBeUndefined()
+  })
+
   it("keeps a person's own Cursor servers and every other key when the Office entry is merged in", async () => {
     const fake = setup()
     const mcpPath = join('C:/wt/ada', '.cursor', 'mcp.json')

@@ -30,8 +30,8 @@ export interface OfficeLaunchOptions {
 }
 
 /**
- * D106: an Office session as its launch needs it: a developer may run on OpenCode or Cursor, every adviser stays on
- * Claude. D107: `cwd` is where a Cursor developer's project files go.
+ * D106: an Office session as its launch needs it: a developer or an adviser may run on OpenCode or Cursor (D108).
+ * D107: `cwd` is where a Cursor session's project files go.
  */
 export interface OfficeLaunchSession {
   readonly id: string
@@ -250,9 +250,10 @@ export function createOfficeMcpHost(deps: OfficeMcpHostDeps): OfficeLaunchHost {
       return {}
     }
     // D107: the project server shows as "needs approval", which --approve-mcps answers; the model has no place in the
-    // project files, so it travels as an argument.
+    // project files, so it travels as an argument. D108: an adviser reads the office repos through --add-dir, as on Claude.
     const model = options.model.trim()
-    return { cursorArgs: ['--approve-mcps', ...(model.length > 0 ? ['--model', model] : [])] }
+    const addDirs = options.addDirs.filter((dir) => dir.trim().length > 0).flatMap((dir) => ['--add-dir', dir])
+    return { cursorArgs: ['--approve-mcps', ...(model.length > 0 ? ['--model', model] : []), ...addDirs] }
   }
 
   function claudeArgsFor(session: { readonly id: string; readonly role: OfficeRole }): readonly string[] {
@@ -276,6 +277,7 @@ export function createOfficeMcpHost(deps: OfficeMcpHostDeps): OfficeLaunchHost {
       // D107: a Cursor session reads the shared server and its prompt from its own folder.
       if (session.agent === 'cursor') return cursorExtrasFor(session)
       // D106: OpenCode takes the same prompt file as its instructions and the shared server through its own config.
+      // D108: it has no --add-dir flag; an adviser reaches the office repos by path instead.
       const options = optionsFor(session)
       const files = writeLaunchFiles(session, options, false)
       // Without its instructions file the session would have neither the role prompt nor the Office tools.

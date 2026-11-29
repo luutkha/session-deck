@@ -590,10 +590,36 @@ describe('createOfficeWiring launchExtrasFor', () => {
     expect([...files.keys()].some((path) => path.endsWith('dev-1.md'))).toBe(true)
   })
 
-  it('keeps an adviser with a leftover OpenCode agent plain (only developers run on OpenCode)', async () => {
+  it('gives an OpenCode adviser the Office config too (D108)', async () => {
+    const { wiring, files } = setup()
+    await wiring.start()
+
+    const extras = wiring.launchExtrasFor(
+      session({ id: 'ba-1', name: 'BA', officeRole: 'ba', agent: 'opencode', cwd: 'C:\\office\\workspace\\ba' })
+    )
+
+    expect(extras.claudeArgs).toBeUndefined()
+    const config = extras.opencodeConfig as {
+      mcp: Record<string, { type: string; headers: Record<string, string> }>
+      instructions: readonly string[]
+    }
+    expect(config.mcp.office?.type).toBe('remote')
+    expect(config.mcp.office?.headers['x-office-role']).toBe('ba')
+    expect(config.mcp.office?.headers['x-office-session']).toBe('ba-1')
+    expect([...files.keys()].some((path) => path.endsWith('ba-1.md'))).toBe(true)
+  })
+
+  it('gives an adviser --approve-mcps and its project files when it runs on Cursor (D108)', async () => {
     const { wiring } = setup()
     await wiring.start()
-    expect(wiring.launchExtrasFor(session({ id: 'a-1', name: 'BA', officeRole: 'ba', agent: 'opencode' }))).toEqual({})
+
+    const extras = wiring.launchExtrasFor(
+      session({ id: 'a-2', name: 'SA', officeRole: 'sa', agent: 'cursor', cwd: 'C:\\office\\workspace\\sa' })
+    )
+
+    expect(extras.cursorArgs?.[0]).toBe('--approve-mcps')
+    expect(extras.claudeArgs).toBeUndefined()
+    expect(extras.opencodeConfig).toBeUndefined()
   })
 
   it('gives a Cursor developer --approve-mcps and writes its project files into its folder', async () => {
@@ -627,14 +653,6 @@ describe('createOfficeWiring launchExtrasFor', () => {
 
     files.set(CONFIG_PATH, settingsText({ model: 'opus', developer: { model: 'gpt-5', extraInstructions: '', agent: 'cursor' } }))
     expect(wiring.launchExtrasFor(cursorDev).cursorArgs).toEqual(['--approve-mcps', '--model', 'gpt-5'])
-  })
-
-  it('keeps an adviser with a leftover Cursor agent plain (only developers run on Cursor)', async () => {
-    const { wiring, gitCalls } = setup()
-    await wiring.start()
-
-    expect(wiring.launchExtrasFor(session({ id: 'a-2', name: 'SA', officeRole: 'sa', agent: 'cursor' }))).toEqual({})
-    expect(gitCalls).toEqual([])
   })
 
   it('keeps the Cursor files out of git through the repo exclude file', async () => {
@@ -1583,6 +1601,71 @@ describe('createOfficeWiring developers', () => {
 
     expect(created.length).toBeGreaterThan(0)
     expect(created.every((entry) => entry.agent === 'claude')).toBe(true)
+  })
+
+  it('starts a BA on OpenCode when its template asks for it (D108)', async () => {
+    const { wiring, files, created, dirs } = setup()
+    files.set(
+      CONFIG_PATH,
+      settingsText({ templates: { ba: { agent: 'opencode', model: 'anthropic/claude-sonnet-4' } } })
+    )
+    await wiring.start()
+
+    const snapshot = (await invoke(IPC.officeStartAdvisors)) as OfficeSnapshot
+
+    const ba = created.find((entry) => entry.officeRole === 'ba')
+    expect(ba).toMatchObject({ agent: 'opencode', cwd: join(USER_DATA, 'office', 'workspace', 'ba') })
+    expect(dirs).toContain(join(USER_DATA, 'office', 'workspace', 'ba'))
+    expect(snapshot.advisors.find((advisor) => advisor.role === 'ba')?.agent).toBe('opencode')
+    // Its launch carries the shared Office server, and the template's model, in OpenCode's config.
+    const extras = wiring.launchExtrasFor(
+      session({
+        id: 'created-1',
+        name: 'Business Analyst',
+        officeRole: 'ba',
+        agent: 'opencode',
+        cwd: join(USER_DATA, 'office', 'workspace', 'ba')
+      })
+    )
+    const config = extras.opencodeConfig as { model?: string; mcp: Record<string, unknown> }
+    expect(config.mcp.office).toBeDefined()
+    expect(config.model).toBe('anthropic/claude-sonnet-4')
+  })
+
+  it('starts a Cursor Tech Lead in its own workspace folder and gives it the repos (D108)', async () => {
+    const { wiring, files, created } = setup({ repos: [repo('r1', 'shop', 'C:\\src\\shop')] })
+    files.set(CONFIG_PATH, settingsText({ repoIds: ['r1'], templates: { techlead: { agent: 'cursor' } } }))
+    await wiring.start()
+
+    await invoke(IPC.officeStartAdvisors)
+
+    const techLeadSession = created.find((entry) => entry.officeRole === 'techlead')
+    expect(techLeadSession).toMatchObject({
+      agent: 'cursor',
+      cwd: join(USER_DATA, 'office', 'workspace', 'techlead')
+    })
+    const extras = wiring.launchExtrasFor(
+      session({
+        id: 'created-1',
+        name: 'Tech Lead',
+        officeRole: 'techlead',
+        agent: 'cursor',
+        cwd: join(USER_DATA, 'office', 'workspace', 'techlead')
+      })
+    )
+    expect(extras.cursorArgs).toEqual(['--approve-mcps', '--add-dir', 'C:\\src\\shop'])
+  })
+
+  it('replaces the BA session when its agent changes from Claude to OpenCode (D108)', async () => {
+    const oldBa = session({ id: 'ba-old', name: 'Business Analyst', officeRole: 'ba' })
+    const { wiring, files, created, removedSessions } = setup({ sessions: [oldBa] })
+    files.set(CONFIG_PATH, settingsText({ templates: { ba: { agent: 'opencode' } } }))
+    await wiring.start()
+
+    await invoke(IPC.officeStartAdvisors)
+
+    expect(removedSessions).toContain('ba-old')
+    expect(created.find((entry) => entry.officeRole === 'ba')?.agent).toBe('opencode')
   })
 })
 

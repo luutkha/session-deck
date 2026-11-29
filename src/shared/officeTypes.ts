@@ -55,6 +55,13 @@ export interface OfficeRoleTemplate {
   readonly hubFolder: string
   /** Roles this role may ask when it has a question (developer asks techlead; techlead asks sa/dba/ba). */
   readonly mayAsk: readonly OfficeRole[]
+  /**
+   * D108: the agent an adviser's session runs on (default 'claude'). The Developer template ignores it: developers use
+   * the Developer settings (D106).
+   */
+  readonly agent: OfficeDeveloperAgent
+  /** D108: the adviser's model ('' = the Office model on Claude, the agent's own default otherwise). */
+  readonly model: string
 }
 
 /** A partial change to a built-in role's template ('' or absent = keep the default). */
@@ -64,6 +71,10 @@ export interface OfficeTemplateOverride {
   readonly systemPrompt?: string
   readonly hubFolder?: string
   readonly mayAsk?: readonly OfficeRole[]
+  /** D108 */
+  readonly agent?: OfficeDeveloperAgent
+  /** D108 */
+  readonly model?: string
 }
 
 /** D102: a role the user added. An adviser: one main session, answers questions, never does tasks. */
@@ -74,6 +85,10 @@ export interface OfficeCustomRole {
   readonly systemPrompt: string
   readonly hubFolder: string
   readonly mayAsk: readonly OfficeRole[]
+  /** D108: absent = 'claude'. */
+  readonly agent?: OfficeDeveloperAgent
+  /** D108: absent or '' = the default model of its agent. */
+  readonly model?: string
 }
 
 /** D102: one routing rule: a question mentioning any keyword goes to that adviser. */
@@ -509,6 +524,8 @@ export interface OfficeSnapshot {
     readonly role: OfficeAdvisorRole
     readonly title: string
     readonly session?: OfficeSessionView
+    /** D108: the agent its template asks for (the session shows the one it actually runs on). */
+    readonly agent?: OfficeDeveloperAgent
   }[]
   readonly developers: readonly OfficeSessionView[]
   readonly tasks: readonly OfficeTaskView[]

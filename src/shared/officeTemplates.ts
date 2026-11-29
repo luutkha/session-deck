@@ -2,8 +2,15 @@
 // template. Pure: no Node, no DOM, no IO. The prompts are job descriptions, not summaries, because the session reads one
 // at launch and nothing else tells it how the office works.
 import { isRecord } from './guards'
-import type { BuiltinOfficeRole, CustomOfficeRole, OfficeConfig, OfficeRole, OfficeRoleTemplate } from './officeTypes'
-import { isCustomRole, isOfficeRole } from './officeTypes'
+import type {
+  BuiltinOfficeRole,
+  CustomOfficeRole,
+  OfficeConfig,
+  OfficeDeveloperAgent,
+  OfficeRole,
+  OfficeRoleTemplate
+} from './officeTypes'
+import { OFFICE_DEVELOPER_AGENTS, isCustomRole, isOfficeRole } from './officeTypes'
 
 /** The literal placeholder renderPrompt replaces with the role's hub path. */
 export const HUB_PLACEHOLDER = '{{HUB}}'
@@ -23,6 +30,8 @@ export const DEFAULT_OFFICE_TEMPLATES: Readonly<Record<BuiltinOfficeRole, Office
     singleton: true,
     hubFolder: 'ba',
     mayAsk: ['techlead'],
+    agent: 'claude',
+    model: '',
     systemPrompt: `You are the Business Analyst of a small software company.
 You turn the user's task into clear, testable requirements before any code is written.
 Ask the user clarifying questions when the goal, the users or the constraints are unclear.
@@ -41,6 +50,8 @@ ${hubParagraph}`
     singleton: true,
     hubFolder: 'sa',
     mayAsk: ['techlead'],
+    agent: 'claude',
+    model: '',
     systemPrompt: `You are the Solution Architect of a small software company.
 You own the architecture and the infrastructure: the stack, the deployment, the environments, security and the non-functional needs.
 Review the requirements from the Business Analyst and the plan from the Tech Lead, and point out what will fail in production.
@@ -59,6 +70,8 @@ ${hubParagraph}`
     singleton: true,
     hubFolder: 'techlead',
     mayAsk: ['sa', 'dba', 'ba'],
+    agent: 'claude',
+    model: '',
     systemPrompt: `You are the Tech Lead of a small software company.
 When the user sends a task, collect the opinions of the Business Analyst, the Solution Architect and the DBA before you decide anything.
 Write the solution yourself: the approach, the alternatives you rejected and the reason.
@@ -78,6 +91,8 @@ ${hubParagraph}`
     singleton: true,
     hubFolder: 'dba',
     mayAsk: ['techlead'],
+    agent: 'claude',
+    model: '',
     systemPrompt: `You are the Database Administrator of a small software company.
 You own the database: the schema, the migrations, the indexes, the queries and the safety of the data.
 Design the schema from the requirements, making the keys, the constraints and the relationships explicit.
@@ -95,6 +110,8 @@ ${hubParagraph}`
     singleton: true,
     hubFolder: 'tester',
     mayAsk: ['techlead', 'ba'],
+    agent: 'claude',
+    model: '',
     systemPrompt: `You are the Tester (QA engineer) of a small software company, and you work like a seasoned professional in the testing field.
 You own quality: you decide whether a change is ready, and you back that decision with evidence.
 From the requirements and acceptance criteria, write test scenarios: the happy path, boundaries, invalid input, error handling, concurrency, permissions, data migration and regression risks.
@@ -113,6 +130,8 @@ ${hubParagraph}`
     singleton: false,
     hubFolder: 'developer',
     mayAsk: ['techlead'],
+    agent: 'claude',
+    model: '',
     systemPrompt: `You are a Developer of a small software company.
 You implement exactly one task that the Tech Lead assigned to you, in your own code workspace.
 Read the task, its acceptance criteria and your knowledge hub before you change anything.
@@ -128,6 +147,16 @@ ${hubParagraph}`
 /** A non-empty string override, or the fallback. Empty/whitespace-only values mean "keep the default". */
 function textOverride(value: unknown, fallback: string): string {
   return typeof value === 'string' && value.trim().length > 0 ? value : fallback
+}
+
+/** D108: an agent override is accepted only when we can launch it; anything else keeps the default. */
+function agentOverride(value: unknown, fallback: OfficeDeveloperAgent): OfficeDeveloperAgent {
+  return (OFFICE_DEVELOPER_AGENTS as readonly unknown[]).includes(value) ? (value as OfficeDeveloperAgent) : fallback
+}
+
+/** D108: a model override trimmed; '' (absent, empty or not text) means the agent's own default. */
+function modelOverride(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : ''
 }
 
 /**
@@ -157,7 +186,9 @@ function customTemplate(role: CustomOfficeRole, config: OfficeConfig): OfficeRol
       `You are the ${title} of a small software company. Answer the Tech Lead's questions in your area with one concrete recommendation and its trade-offs.\n${hubParagraph}`
     ),
     hubFolder: hubFolderName(textOverride(def?.hubFolder, role)),
-    mayAsk: rolesOverride(def?.mayAsk, ['techlead'])
+    mayAsk: rolesOverride(def?.mayAsk, ['techlead']),
+    agent: agentOverride(def?.agent, 'claude'),
+    model: modelOverride(def?.model)
   }
 }
 
@@ -179,7 +210,10 @@ export function resolveTemplate(role: OfficeRole, config: OfficeConfig): OfficeR
     systemPrompt: textOverride(override.systemPrompt, base.systemPrompt),
     // Sanitise here too: an override comes from a settings text field and must stay one safe folder name.
     hubFolder: hubFolder === base.hubFolder ? base.hubFolder : hubFolderName(hubFolder),
-    mayAsk: rolesOverride(override.mayAsk, base.mayAsk)
+    mayAsk: rolesOverride(override.mayAsk, base.mayAsk),
+    agent: agentOverride(override.agent, base.agent),
+    // An absent or empty model keeps the default, which is '' (the agent's own default).
+    model: modelOverride(override.model) || base.model
   }
 }
 

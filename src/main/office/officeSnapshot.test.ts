@@ -73,6 +73,7 @@ function input(overrides: Partial<OfficeSnapshotInput> = {}): OfficeSnapshotInpu
     resolvedHubRoot: 'C:\\hubs',
     resolvedQuestionHubPath: 'C:\\questions.json',
     templateTitle: (role) => TITLES[role] ?? role,
+    advisorAgent: () => 'claude',
     advisorRoles: ADVISOR_ROLES,
     developerConfigs: new Map(),
     errors: [],
@@ -112,9 +113,10 @@ describe('buildOfficeSnapshot', () => {
     expect(snapshot.advisors[0]).toEqual({
       role: 'techlead',
       title: 'Tech Lead',
-      session: { sessionId: 'a-tl', name: 'TL', state: 'stopped' }
+      agent: 'claude',
+      session: { sessionId: 'a-tl', name: 'TL', state: 'stopped', agent: 'claude' }
     })
-    expect(snapshot.advisors[2]).toEqual({ role: 'sa', title: 'Solution Architect' })
+    expect(snapshot.advisors[2]).toEqual({ role: 'sa', title: 'Solution Architect', agent: 'claude' })
   })
 
   it('lists the custom advisers the workflow has, and hides a role that is switched off', () => {
@@ -133,7 +135,8 @@ describe('buildOfficeSnapshot', () => {
     expect(snapshot.advisors[1]).toEqual({
       role: 'custom-ux',
       title: 'UX Reviewer',
-      session: { sessionId: 'ux-1', name: 'UX', state: 'stopped' }
+      agent: 'claude',
+      session: { sessionId: 'ux-1', name: 'UX', state: 'stopped', agent: 'claude' }
     })
     expect(snapshot.advisors.some((advisor) => advisor.role === 'sa')).toBe(false)
   })
@@ -148,14 +151,31 @@ describe('buildOfficeSnapshot', () => {
         runtimeOf: (id) => runtime({ sessionId: id, run: id === 'new' ? 'running' : 'exited' })
       })
     )
-    expect(snapshot.advisors[1].session).toEqual({ sessionId: 'new', name: 'New', state: 'idle' })
+    expect(snapshot.advisors[1].session).toEqual({ sessionId: 'new', name: 'New', state: 'idle', agent: 'claude' })
   })
 
   it('falls back to a closed adviser session when it is the only one', () => {
     const snapshot = buildOfficeSnapshot(
       input({ sessions: [session({ id: 'b', name: 'B', officeRole: 'ba', closedAt: NOW })] })
     )
-    expect(snapshot.advisors[1].session).toEqual({ sessionId: 'b', name: 'B', state: 'closed' })
+    expect(snapshot.advisors[1].session).toEqual({ sessionId: 'b', name: 'B', state: 'closed', agent: 'claude' })
+  })
+
+  it('shows the agent a template asks for and the one its session actually runs on (D108)', () => {
+    const snapshot = buildOfficeSnapshot(
+      input({
+        advisorAgent: (role) => (role === 'ba' ? 'opencode' : 'claude'),
+        sessions: [session({ id: 'ba-1', name: 'BA', officeRole: 'ba', agent: 'opencode' })]
+      })
+    )
+    // The template's agent is what the card offers; the session may still be the old one until it is replaced.
+    expect(snapshot.advisors[1]).toMatchObject({
+      role: 'ba',
+      agent: 'opencode',
+      session: { sessionId: 'ba-1', agent: 'opencode' }
+    })
+    expect(snapshot.advisors[0].agent).toBe('claude')
+    expect(snapshot.advisors[2].agent).toBe('claude')
   })
 
   it('lists developers with their state and the first active task', () => {

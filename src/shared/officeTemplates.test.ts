@@ -6,10 +6,22 @@ import {
   renderPrompt,
   resolveTemplate
 } from './officeTemplates'
-import { OFFICE_ROLES, type OfficeConfig, type OfficeRoleTemplate } from './officeTypes'
+import { OFFICE_ROLES, type OfficeConfig, type OfficeCustomRole, type OfficeDeveloperAgent, type OfficeRoleTemplate } from './officeTypes'
 
-function configWith(templates: OfficeConfig['templates']): OfficeConfig {
-  return { hubRoot: '', questionHubPath: '', templates }
+function configWith(templates: OfficeConfig['templates'], customRoles?: readonly OfficeCustomRole[]): OfficeConfig {
+  return { hubRoot: '', questionHubPath: '', templates, ...(customRoles !== undefined ? { customRoles } : {}) }
+}
+
+function customRole(patch: Partial<OfficeCustomRole> = {}): OfficeCustomRole {
+  return {
+    id: 'custom-qa',
+    title: 'QA Engineer',
+    summary: 'Tests.',
+    systemPrompt: 'You test.',
+    hubFolder: 'qa',
+    mayAsk: ['techlead'],
+    ...patch
+  }
 }
 
 describe('default office templates', () => {
@@ -25,6 +37,13 @@ describe('default office templates', () => {
     }
     expect(DEFAULT_OFFICE_TEMPLATES.techlead.singleton).toBe(true)
     expect(DEFAULT_OFFICE_TEMPLATES.developer.singleton).toBe(false)
+  })
+
+  it('D108: every default template runs on Claude with its own default model', () => {
+    for (const role of OFFICE_ROLES) {
+      expect(DEFAULT_OFFICE_TEMPLATES[role].agent, role).toBe('claude')
+      expect(DEFAULT_OFFICE_TEMPLATES[role].model, role).toBe('')
+    }
   })
 
   it('routes each role only to the designed ask targets', () => {
@@ -75,8 +94,30 @@ describe('resolveTemplate', () => {
       summary: 'Leads.',
       systemPrompt: 'You are a custom lead.',
       hubFolder: 'my-lead',
-      mayAsk: ['sa']
+      mayAsk: ['sa'],
+      agent: 'claude',
+      model: ''
     })
+  })
+
+  it('D108: applies an agent and a model the user chose, trimming the model', () => {
+    const config = configWith({ ba: { agent: 'opencode', model: '  anthropic/claude-sonnet-4-5  ' } })
+    const template = resolveTemplate('ba', config)
+    expect(template.agent).toBe('opencode')
+    expect(template.model).toBe('anthropic/claude-sonnet-4-5')
+
+    expect(resolveTemplate('sa', configWith({ sa: { agent: 'cursor', model: 'claude-opus-4-8[context=1m]' } })).agent).toBe(
+      'cursor'
+    )
+  })
+
+  it('D108: an unknown agent keeps Claude, and an empty model keeps the default', () => {
+    const config = configWith({
+      dba: { agent: 'gemini' as unknown as OfficeDeveloperAgent, model: '   ' }
+    })
+    const template = resolveTemplate('dba', config)
+    expect(template.agent).toBe('claude')
+    expect(template.model).toBe('')
   })
 
   it('ignores empty strings and falls back to the default text', () => {
@@ -106,6 +147,26 @@ describe('resolveTemplate', () => {
     const template = resolveTemplate('dba', config)
     expect(template.hubFolder).toBe('my-db')
     expect(template.mayAsk).toEqual(['techlead'])
+  })
+
+  it('D108: a custom role takes its own agent and model, and keeps Claude for an unknown agent', () => {
+    const configured = resolveTemplate(
+      'custom-qa',
+      configWith({}, [customRole({ agent: 'cursor', model: ' claude-opus-4-8[context=1m] ' })])
+    )
+    expect(configured.agent).toBe('cursor')
+    expect(configured.model).toBe('claude-opus-4-8[context=1m]')
+
+    const fallback = resolveTemplate(
+      'custom-qa',
+      configWith({}, [customRole({ agent: 'gemini' as unknown as OfficeDeveloperAgent })])
+    )
+    expect(fallback.agent).toBe('claude')
+    expect(fallback.model).toBe('')
+
+    const missing = resolveTemplate('custom-gone', configWith({}, []))
+    expect(missing.agent).toBe('claude')
+    expect(missing.model).toBe('')
   })
 
   it('does not mutate the defaults', () => {

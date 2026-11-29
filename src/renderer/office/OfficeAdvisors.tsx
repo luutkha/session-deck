@@ -46,6 +46,8 @@ export interface OfficeAdvisorEntry {
   readonly role: OfficeAdvisorRole
   readonly title: string
   readonly session?: OfficeSessionView
+  /** D108: the agent its template asks for; the session shows the one it actually runs on. */
+  readonly agent?: OfficeDeveloperAgent
 }
 
 const TONE_DOT: Readonly<Record<OfficeStateTone, string>> = {
@@ -227,6 +229,15 @@ export function OfficeAdvisors(props: OfficeAdvisorsProps): ReactElement {
                       <span className="min-w-0 flex-1 truncate text-[13px] font-medium tracking-tight">
                         {advisor.title}
                       </span>
+                      {developerAgentBadgeLabel(advisor.agent) !== null ? (
+                        <Badge
+                          variant="outline"
+                          data-office-advisor-agent={advisor.role}
+                          className="h-4 shrink-0 px-1 text-[9px] font-medium leading-none text-muted-foreground"
+                        >
+                          {developerAgentBadgeLabel(advisor.agent)}
+                        </Badge>
+                      ) : null}
                       <Button
                         type="button"
                         variant="ghost"

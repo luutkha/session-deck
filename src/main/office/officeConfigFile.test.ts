@@ -192,6 +192,103 @@ describe('officeConfigFile', () => {
     expect(JSON.parse(text).developer.agent).toBe('claude')
   })
 
+  it('D108: reads the agent and model of template overrides and custom roles; a bad value is dropped', () => {
+    const parsed = parseOfficeSettings({
+      templates: {
+        ba: { title: 'Product Owner', agent: 'opencode', model: '  anthropic/claude-sonnet-4-5  ' },
+        sa: { agent: 'gemini', model: 'bad model' },
+        dba: { model: 'claude-opus-4-8[context=1m]' }
+      },
+      customRoles: [
+        { id: 'custom-qa', title: 'QA', agent: 'cursor', model: ' claude-opus-4-8[context=1m] ' },
+        { id: 'custom-ux', title: 'UX', agent: 'gemini', model: 'bad model' }
+      ]
+    })
+    expect(parsed.templates).toEqual({
+      ba: { title: 'Product Owner', agent: 'opencode', model: 'anthropic/claude-sonnet-4-5' },
+      dba: { model: 'claude-opus-4-8[context=1m]' }
+    })
+    expect(parsed.customRoles).toEqual([
+      {
+        id: 'custom-qa',
+        title: 'QA',
+        summary: '',
+        systemPrompt: '',
+        hubFolder: 'custom-qa',
+        mayAsk: ['techlead'],
+        agent: 'cursor',
+        model: 'claude-opus-4-8[context=1m]'
+      },
+      { id: 'custom-ux', title: 'UX', summary: '', systemPrompt: '', hubFolder: 'custom-ux', mayAsk: ['techlead'] }
+    ])
+    // D108: a file written before agents existed is still valid.
+    expect(parseOfficeSettings({ version: 3, templates: { ba: { title: 'Product Owner' } } }).templates).toEqual({
+      ba: { title: 'Product Owner' }
+    })
+  })
+
+  it('D108: serializes the template and custom role agents and models, and reads them back', () => {
+    const settings: OfficeSettingsFile = {
+      ...base,
+      templates: { ba: { agent: 'opencode', model: 'anthropic/claude-sonnet-4-5' } },
+      customRoles: [
+        {
+          id: 'custom-qa',
+          title: 'QA',
+          summary: '',
+          systemPrompt: '',
+          hubFolder: 'qa',
+          mayAsk: ['techlead'],
+          agent: 'cursor',
+          model: 'claude-opus-4-8[context=1m]'
+        }
+      ]
+    }
+    const text = serializeOfficeSettings(settings)
+    expect(text).toContain('"agent": "opencode"')
+    expect(text).toContain('"agent": "cursor"')
+    expect(parseOfficeSettings(JSON.parse(text))).toEqual(settings)
+  })
+
+  it('D108: validate accepts template and custom role agents and models, naming the role when broken', () => {
+    const saved = validateOfficeSettings(
+      full({
+        templates: { ba: { agent: 'opencode', model: ' anthropic/claude-sonnet-4-5 ' } },
+        customRoles: [{ id: 'custom-qa', title: 'QA', agent: 'cursor', model: 'claude-opus-4-8[context=1m]' }]
+      })
+    )
+    expect(saved.templates).toEqual({ ba: { agent: 'opencode', model: 'anthropic/claude-sonnet-4-5' } })
+    expect(saved.customRoles).toEqual([
+      {
+        id: 'custom-qa',
+        title: 'QA',
+        summary: '',
+        systemPrompt: '',
+        hubFolder: 'custom-qa',
+        mayAsk: ['techlead'],
+        agent: 'cursor',
+        model: 'claude-opus-4-8[context=1m]'
+      }
+    ])
+    // An absent agent/model is the default, not an error.
+    expect(validateOfficeSettings(full({ templates: { ba: { title: 'PO' } } })).templates).toEqual({
+      ba: { title: 'PO' }
+    })
+
+    expect(() => validateOfficeSettings(full({ templates: { ba: { agent: 'gemini' } } }))).toThrow(
+      /Invalid template agent for ba/
+    )
+    expect(() => validateOfficeSettings(full({ templates: { sa: { model: 'bad model' } } }))).toThrow(
+      /Invalid template model for sa/
+    )
+    expect(() =>
+      validateOfficeSettings(full({ customRoles: [{ id: 'custom-qa', title: 'QA', agent: 'gemini' }] }))
+    ).toThrow(/Invalid agent for custom role "QA"/)
+    expect(() =>
+      validateOfficeSettings(full({ customRoles: [{ id: 'custom-qa', title: 'QA', model: 'bad model' }] }))
+    ).toThrow(/Invalid model for custom role "QA"/)
+  })
+
   it('D103: a pre-v3 file with the old default intake becomes "Tech Lead decides" and gains the Tester rule', () => {
     const parsed = parseOfficeSettings({ version: 2, workflow: { intake: ['ba', 'sa', 'dba'], routing: [{ role: 'sa', keywords: ['aws'] }] } })
     expect(parsed.workflow.intake).toEqual([])

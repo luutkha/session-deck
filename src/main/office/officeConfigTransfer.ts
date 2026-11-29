@@ -105,6 +105,26 @@ function titles(roles: readonly OfficeAdvisorRole[], titleOf: (role: string) => 
   return roles.length > 0 ? roles.map((role) => titleOf(role)).join(', ') : 'none'
 }
 
+/** D108: the agent a stored template asks for (absent = Claude), for the change line. */
+function storedAgent(value: unknown): string {
+  return isRecord(value) && typeof value.agent === 'string' ? value.agent : 'claude'
+}
+
+/** D108: a stored model (absent or empty = the agent's own default). */
+function storedModel(value: unknown): string {
+  return isRecord(value) && typeof value.model === 'string' ? value.model : ''
+}
+
+/** D108: what a template change means in words (" (agent opencode, model opus)"); empty when only other fields moved. */
+function templateDetail(before: unknown, after: unknown): string {
+  const details: string[] = []
+  if (storedAgent(before) !== storedAgent(after)) details.push(`agent ${storedAgent(after)}`)
+  if (storedModel(before) !== storedModel(after)) {
+    details.push(storedModel(after) === '' ? 'model default' : `model ${storedModel(after)}`)
+  }
+  return details.length > 0 ? ` (${details.join(', ')})` : ''
+}
+
 /** One "Workflow changed: ..." line per switch that differs, with the value Import would set. */
 function workflowChanges(current: OfficeWorkflow, next: OfficeWorkflow, titleOf: (role: string) => string): string[] {
   const details: string[] = []
@@ -138,8 +158,10 @@ export function describeConfigChanges(
   const lines: string[] = []
 
   for (const role of OFFICE_ROLES) {
-    if (!sameValue(current.templates[role], imported.templates[role])) {
-      lines.push(`${titleOf(role)} template changed`)
+    const before = current.templates[role]
+    const after = imported.templates[role]
+    if (!sameValue(before, after)) {
+      lines.push(`${titleOf(role)} template changed${templateDetail(before, after)}`)
     }
   }
 
@@ -147,7 +169,9 @@ export function describeConfigChanges(
   for (const role of imported.customRoles) {
     const before = currentRoles.get(role.id)
     if (before === undefined) lines.push(`Custom role added: ${role.title}`)
-    else if (!sameValue(before, role)) lines.push(`Custom role changed: ${role.title}`)
+    else if (!sameValue(before, role)) {
+      lines.push(`Custom role changed: ${role.title}${templateDetail(before, role)}`)
+    }
   }
   const importedIds = new Set(imported.customRoles.map((role) => role.id))
   for (const role of current.customRoles) {

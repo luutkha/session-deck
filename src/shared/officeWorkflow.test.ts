@@ -66,7 +66,8 @@ describe('officeWorkflow', () => {
   it('resolves a custom role from its definition, and a missing one to a generic adviser', () => {
     const config = { hubRoot: '', questionHubPath: '', templates: {}, customRoles: [qa] }
     expect(resolveTemplate('custom-qa', config)).toEqual({ role: 'custom-qa', singleton: true, ...{
-      title: 'QA Engineer', summary: 'Owns the test plan.', systemPrompt: 'You are QA.', hubFolder: 'qa', mayAsk: ['techlead']
+      title: 'QA Engineer', summary: 'Owns the test plan.', systemPrompt: 'You are QA.', hubFolder: 'qa', mayAsk: ['techlead'],
+      agent: 'claude', model: ''
     } })
     const generic = resolveTemplate('custom-security-review', config)
     expect(generic.title).toBe('security review')

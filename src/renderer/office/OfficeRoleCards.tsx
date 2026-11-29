@@ -52,6 +52,7 @@ import {
   toggleAdviser,
   type OfficeRoleCardKind
 } from './officeEditorLogic'
+import { developerAgentBadgeLabel } from './officeLogic'
 
 export interface OfficeRoleCardsProps {
   readonly settings: OfficeSettingsFile
@@ -165,6 +166,15 @@ export function OfficeRoleCards({ settings, onChange }: OfficeRoleCardsProps): R
                       className="h-4 shrink-0 px-1 text-[9px] font-medium leading-none text-muted-foreground"
                     >
                       Edited
+                    </Badge>
+                  ) : null}
+                  {developerAgentBadgeLabel(card.agent) !== null ? (
+                    <Badge
+                      variant="outline"
+                      data-office-role-agent-badge={card.role}
+                      className="h-4 shrink-0 px-1 text-[9px] font-medium leading-none text-muted-foreground"
+                    >
+                      {developerAgentBadgeLabel(card.agent)}
                     </Badge>
                   ) : null}
                 </span>

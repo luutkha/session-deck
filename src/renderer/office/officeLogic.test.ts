@@ -336,6 +336,12 @@ describe('developerAgentBadgeLabel', () => {
     expect(developerAgentBadgeLabel('opencode')).toBe('OpenCode')
     expect(developerAgentBadgeLabel('cursor')).toBe('Cursor')
   })
+
+  it('D108: adviser cards reuse the same label, so a Claude adviser shows no badge', () => {
+    expect(developerAgentBadgeLabel('claude')).toBeNull()
+    expect(developerAgentBadgeLabel('opencode')).toBe('OpenCode')
+    expect(developerAgentBadgeLabel('cursor')).toBe('Cursor')
+  })
 })
 
 describe('validateSettingsForm', () => {

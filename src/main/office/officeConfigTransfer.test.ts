@@ -105,6 +105,45 @@ describe('describeConfigChanges', () => {
     ])
   })
 
+  it('D108: carries the agent and model of templates and custom roles, and names them in the change lines', () => {
+    const settings: OfficeSettingsFile = {
+      ...base,
+      templates: { ba: { agent: 'opencode', model: 'anthropic/claude-sonnet-4-5' } },
+      customRoles: [
+        {
+          id: 'custom-qa',
+          title: 'QA Engineer',
+          summary: 'Tests',
+          systemPrompt: 'You test.',
+          hubFolder: 'qa',
+          mayAsk: ['techlead'],
+          agent: 'cursor',
+          model: 'claude-opus-4-8[context=1m]'
+        }
+      ]
+    }
+    const exported = exportOf(settings)
+    expect(exported.templates).toEqual(settings.templates)
+    expect(exported.customRoles).toEqual(settings.customRoles)
+    expect(parseConfigImport(JSON.parse(JSON.stringify(exported)))).toEqual(exported)
+
+    expect(describeConfigChanges(base, exportOf({ ...base, templates: { ba: { agent: 'opencode' } } }), titleOf)).toEqual([
+      'Business Analyst template changed (agent opencode)'
+    ])
+    expect(describeConfigChanges(base, exportOf({ ...base, templates: { sa: { model: 'opus' } } }), titleOf)).toEqual([
+      'Solution Architect template changed (model opus)'
+    ])
+
+    const currentCustom: OfficeSettingsFile = { ...base, customRoles: [settings.customRoles[0]] }
+    const importedCustom = exportOf({
+      ...base,
+      customRoles: [{ ...settings.customRoles[0], agent: 'claude', model: '' }]
+    })
+    expect(describeConfigChanges(currentCustom, importedCustom, titleOf)).toEqual([
+      'Custom role changed: QA Engineer (agent claude, model default)'
+    ])
+  })
+
   it('lists custom roles added, changed and removed, by their titles', () => {
     const keep: OfficeCustomRole = {
       id: 'custom-ux',

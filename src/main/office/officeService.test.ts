@@ -38,6 +38,10 @@ interface SetupOptions {
   readonly worktrees?: Readonly<Record<string, string>>
   /** Makes createWorktree reject with this message. */
   readonly failWorktree?: string
+  /** D108: the agent each role's template asks for (absent = Claude). */
+  readonly agents?: Partial<Record<OfficeRole, OfficeDeveloperAgent>>
+  /** D108: gives every adviser role its own folder under ADVISOR_CWD. */
+  readonly perRoleCwd?: boolean
 }
 
 function setup(options: SetupOptions = {}) {
@@ -49,6 +53,7 @@ function setup(options: SetupOptions = {}) {
   const created: CreatedInput[] = []
   const worktreeCalls: { readonly repoId: string; readonly name: string }[] = []
   const revived: string[] = []
+  const removed: string[] = []
   const errors: string[] = []
   const hubs: OfficeRole[] = []
   const developers: OfficeDeveloperInfo[] = [...(options.developers ?? [])]
@@ -77,6 +82,12 @@ function setup(options: SetupOptions = {}) {
     revive: (id) => {
       revived.push(id)
     },
+    remove: (id) => {
+      removed.push(id)
+      for (const [role, advisor] of advisors) {
+        if (advisor.id === id) advisors.delete(role)
+      }
+    },
     developers: () => developers
   }
 
@@ -89,7 +100,9 @@ function setup(options: SetupOptions = {}) {
       singleton: role !== 'developer',
       systemPrompt: '',
       hubFolder: role,
-      mayAsk: []
+      mayAsk: [],
+      agent: options.agents?.[role] ?? 'claude',
+      model: ''
     }),
     ensureHub: async (role) => {
       hubs.push(role)
@@ -98,7 +111,8 @@ function setup(options: SetupOptions = {}) {
       return `C:\\office\\hubs\\${role}`
     },
     sessions,
-    advisorCwd: () => ADVISOR_CWD,
+    advisorCwd: (role) =>
+      options.perRoleCwd === true && role !== undefined ? `${ADVISOR_CWD}\\${role}` : ADVISOR_CWD,
     advisorRoles: () => advisorRoles,
     createWorktree: async (repoId, name) => {
       if (options.failWorktree !== undefined) throw new Error(options.failWorktree)
@@ -119,6 +133,7 @@ function setup(options: SetupOptions = {}) {
     created,
     worktreeCalls,
     revived,
+    removed,
     errors,
     hubs,
     developers,
@@ -147,7 +162,7 @@ describe('ensureAdvisor', () => {
 
     await h.service.ensureAdvisor('techlead')
 
-    expect(h.created).toEqual([{ role: 'techlead', name: 'Tech Lead', cwd: ADVISOR_CWD }])
+    expect(h.created).toEqual([{ role: 'techlead', name: 'Tech Lead', cwd: ADVISOR_CWD, agent: 'claude' }])
     expect(h.hubs).toEqual(['techlead'])
   })
 
@@ -166,7 +181,9 @@ describe('ensureAdvisor', () => {
     const info = await h.service.ensureAdvisor('custom-researcher')
 
     expect(info).toEqual({ id: 'custom-researcher-1', name: 'custom-researcher', state: 'running' })
-    expect(h.created).toEqual([{ role: 'custom-researcher', name: 'custom-researcher', cwd: ADVISOR_CWD }])
+    expect(h.created).toEqual([
+      { role: 'custom-researcher', name: 'custom-researcher', cwd: ADVISOR_CWD, agent: 'claude' }
+    ])
     expect(h.hubs).toEqual(['custom-researcher'])
   })
 
@@ -208,6 +225,41 @@ describe('ensureAdvisor', () => {
     expect(info).toEqual(existing)
     expect(h.revived).toEqual([])
     expect(h.created).toEqual([])
+  })
+
+  it('reuses an adviser already on the agent its template asks for', async () => {
+    const existing: OfficeSessionInfo = { id: 'ba-3', name: 'Business Analyst', state: 'running', agent: 'opencode' }
+    const h = setup({ existing: { ba: existing }, agents: { ba: 'opencode' } })
+
+    const info = await h.service.ensureAdvisor('ba')
+
+    expect(info).toEqual(existing)
+    expect(h.removed).toEqual([])
+    expect(h.created).toEqual([])
+  })
+
+  it('replaces an adviser whose agent changed with a new session on the wanted agent', async () => {
+    const existing: OfficeSessionInfo = { id: 'ba-old', name: 'Business Analyst', state: 'running', agent: 'claude' }
+    const h = setup({ existing: { ba: existing }, agents: { ba: 'opencode' }, perRoleCwd: true })
+
+    const info = await h.service.ensureAdvisor('ba')
+
+    expect(h.removed).toEqual(['ba-old'])
+    expect(h.revived).toEqual([])
+    expect(h.created).toEqual([
+      { role: 'ba', name: 'Business Analyst', cwd: `${ADVISOR_CWD}\\ba`, agent: 'opencode' }
+    ])
+    expect(info.id).toBe('ba-1')
+  })
+
+  it('starts each adviser in its own role folder (D108)', async () => {
+    const h = setup({ perRoleCwd: true })
+
+    await h.service.ensureAllAdvisors()
+
+    expect(h.created.map((input) => input.cwd)).toEqual(
+      DEFAULT_ADVISOR_ROLES.map((role) => `${ADVISOR_CWD}\\${role}`)
+    )
   })
 
   it('still creates the session when the hub fails, and reports the failure', async () => {

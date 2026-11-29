@@ -257,6 +257,8 @@ export interface OfficeSessionInfo {
   readonly name: string
   /** 'closed' | 'sleeping' | 'running' ... */
   readonly state: string
+  /** D108: the agent the session runs on (absent = 'claude'). */
+  readonly agent?: import('../../shared/officeTypes').OfficeDeveloperAgent
 }
 
 /** What the Office service needs from the session controller / store (wired in index.ts later). */
@@ -273,6 +275,8 @@ export interface OfficeSessionsApi {
   }): OfficeSessionInfo
   /** Brings a closed or sleeping session back. */
   revive(id: string): void
+  /** D108: removes a session for good (an adviser whose agent changed starts a new session on the new agent). */
+  remove(id: string): void
   developers(): readonly OfficeDeveloperInfo[]
 }
 
@@ -283,7 +287,11 @@ export interface OfficeServiceDeps {
   readonly ensureHub: (role: OfficeRole) => Promise<string>
   readonly sessions: OfficeSessionsApi
   /** Folder advisers start in (they do not edit code): the app passes a per-office folder under userData. */
-  readonly advisorCwd: () => string
+  /**
+   * Folder an adviser starts in. D108: per role, because a Cursor adviser keeps its tool file (.cursor/mcp.json) in its
+   * own folder; developers without a repo still use the shared one (role undefined).
+   */
+  readonly advisorCwd: (role?: OfficeAdvisorRole) => string
   /** D102: the advisers that exist now, in start order (Tech Lead first). */
   readonly advisorRoles: () => readonly OfficeAdvisorRole[]
   /** D102: makes a new git worktree of the repo for a developer (branch from the repo's current branch). */

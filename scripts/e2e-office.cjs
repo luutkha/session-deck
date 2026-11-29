@@ -12,6 +12,8 @@
 // and OpenCode developers (an agent chosen when adding one, or the Developer settings default).
 // D107 adds: a Cursor developer (a fake cursor-agent first on PATH, so the run also sees its launch line) and the files it
 // gets in its own folder: .cursor/mcp.json with the Office server and .cursor/rules/sessiondeck-office.mdc, both out of git.
+// D108 adds: an adviser template chooses its agent too; the BA switches to Cursor (its own folder and launch files), the
+// Tech Lead can still ask it, a switch back to Claude replaces the session, and the choice is in the settings Export reads.
 // Run: npx electron-vite build && node scripts/e2e-office.cjs   (screenshot: E2E_SHOT_DIR=<dir>)
 const fs = require('node:fs')
 const { execFileSync } = require('node:child_process')
@@ -1323,6 +1325,120 @@ async function main() {
       return (cora === null || sessions.every((s) => s.id !== cora.id)) ? true : null
     }, 8000, 250)
     t.check('D107: the Cursor developer is removed again', coraGone === true)
+
+    // ======================================================================== D108 (Office v8: advisers choose their agent)
+    // An adviser's template now names its agent (Claude by default). Changing it and starting the team removes the old
+    // session and starts one on the new agent; a Cursor adviser starts in its own folder under the Office workspace, so
+    // its .cursor files are its own. The fake cursor-agent (first on PATH) records the launch line, as in D107.
+
+    // ---------- the BA template asks for Cursor
+    const setBaAgent = (agent) => ev(`(async () => {
+      const settings = (await window.api.officeState()).settings
+      return window.api.officeSetSettings({ ...settings, templates: { ...settings.templates, ba: { ...(settings.templates.ba ?? {}), agent: ${js(agent)} } } })
+    })()`)
+    const baBeforeD108 = (await ev('window.api.getStore()')).data.sessions.find((s) => s.officeRole === 'ba' && s.closedAt === undefined)
+    let d108Snap = await setBaAgent('cursor')
+    const baCursorAdvisor = d108Snap.advisors.find((a) => a.role === 'ba')
+    t.check('D108: the BA template can choose Cursor (snapshot advisor agent)', baCursorAdvisor?.agent === 'cursor', JSON.stringify(baCursorAdvisor))
+
+    // ---------- Start team moves the BA to a new Cursor session in its own folder
+    await ev('window.api.officeStartAdvisors()')
+    const baCursor = await waitFor(async () => {
+      const now = (await ev('window.api.getStore()')).data.sessions.find((s) => s.officeRole === 'ba' && s.closedAt === undefined)
+      return now && now.agent === 'cursor' ? now : null
+    }, 30000, 300)
+    t.check('D108: Start team starts the BA on Cursor', !!baCursor && baCursor.agent === 'cursor' && baCursor.id !== baBeforeD108?.id,
+      JSON.stringify({ before: baBeforeD108?.id, now: baCursor?.id, agent: baCursor?.agent }))
+    const baSessions = (await ev('window.api.getStore()')).data.sessions.filter((s) => s.officeRole === 'ba')
+    t.check('D108: the old Claude BA session is gone from the store',
+      baBeforeD108 === undefined || baSessions.every((s) => s.id !== baBeforeD108.id),
+      baSessions.map((s) => `${s.id}:${s.agent ?? 'claude'}:${s.closedAt === undefined ? 'open' : 'closed'}`).join(', ') || '(none)')
+    const baFolder = typeof baCursor?.cwd === 'string' ? path.normalize(baCursor.cwd) : ''
+    const baWorkspace = path.join(app.userData, 'office', 'workspace', 'ba')
+    t.check('D108: the Cursor BA runs in the BA hub folder under the Office workspace',
+      baFolder !== '' && baFolder.toLowerCase() === path.normalize(baWorkspace).toLowerCase(), `${baFolder || '(none)'} (expected ${baWorkspace})`)
+    const baFiles = baFolder === '' ? null : await waitFor(() => {
+      try {
+        return {
+          mcp: JSON.parse(fs.readFileSync(path.join(baFolder, '.cursor', 'mcp.json'), 'utf8')),
+          rule: fs.readFileSync(path.join(baFolder, '.cursor', 'rules', 'sessiondeck-office.mdc'), 'utf8')
+        }
+      } catch {
+        return null
+      }
+    }, 15000, 250)
+    const baServer = baFiles?.mcp?.mcpServers?.['sessiondeck-office']
+    t.check('D108: .cursor/mcp.json in that folder has x-office-role ba and this session id',
+      baServer?.headers?.['x-office-role'] === 'ba' && baServer?.headers?.['x-office-session'] === baCursor?.id,
+      JSON.stringify(baServer ?? { folder: baFolder }).slice(0, 260))
+    t.check('D108: .cursor/rules/sessiondeck-office.mdc has the alwaysApply front matter and the Business Analyst prompt',
+      typeof baFiles?.rule === 'string' && baFiles.rule.startsWith('---\nalwaysApply: true\n---') && /Business Analyst/.test(baFiles.rule),
+      String(baFiles?.rule ?? `folder ${baFolder || '(none)'}`).slice(0, 180))
+    const baLaunch = await waitFor(() => {
+      if (baFolder === '') return null
+      return cursorLaunches(cursorLog).find((l) => String(l.cwd).toLowerCase() === baFolder.toLowerCase()) ?? null
+    }, 15000, 250)
+    t.check('D108: the Cursor BA launch included --approve-mcps',
+      Array.isArray(baLaunch?.argv) && baLaunch.argv.includes('--approve-mcps'), JSON.stringify(baLaunch?.argv ?? []).slice(0, 300))
+    // D108: an adviser reads the office repos through --add-dir (the office has my-app and second-app by now).
+    const d108RepoPaths = (await office()).repos.map((r) => r.path)
+    const baArgvLower = (baLaunch?.argv ?? []).map((arg) => String(arg).toLowerCase())
+    t.check('D108: ...and --add-dir for every office repo path',
+      d108RepoPaths.length > 0 && Array.isArray(baLaunch?.argv) && baLaunch.argv.includes('--add-dir') &&
+        d108RepoPaths.every((repoPath) => baArgvLower.includes(String(repoPath).toLowerCase())),
+      JSON.stringify({ repos: d108RepoPaths, argv: baLaunch?.argv ?? [] }).slice(0, 400))
+
+    // ---------- the Tech Lead can still ask the BA on its new agent
+    // The fake Cursor never answers, so a timeout or an empty answer is accepted; being refused for an unknown role or
+    // for a missing session is a real failure. The client gives up after 30 s (the app waits 300 s for an answer).
+    const d108Ask = await (async () => {
+      try {
+        const response = await fetch(byRole.techlead.mcpServers.office.url, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...byRole.techlead.mcpServers.office.headers },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 1,
+            method: 'tools/call',
+            params: { name: 'office_ask', arguments: { role: 'ba', question: 'D108: confirm the office reaches the BA on its new agent.' } }
+          }),
+          signal: AbortSignal.timeout(30000)
+        })
+        const text = await response.text()
+        return text.length > 0 ? JSON.parse(text) : null
+      } catch (error) {
+        return { clientStopped: String((error && error.message) || error) }
+      }
+    })()
+    const d108AskText = d108Ask === null ? '' : JSON.stringify(d108Ask)
+    t.check('D108: office_ask from the Tech Lead reaches the BA (a timeout or empty answer is accepted)',
+      !/no session|unknown role|unknown tool/i.test(d108AskText), d108AskText.slice(0, 320))
+
+    // ---------- back to Claude: the Cursor session is replaced by a Claude one
+    const baCursorId = baCursor?.id
+    await setBaAgent('claude')
+    await ev('window.api.officeStartAdvisors()')
+    const baClaude = await waitFor(async () => {
+      const now = (await ev('window.api.getStore()')).data.sessions.find((s) => s.officeRole === 'ba' && s.closedAt === undefined)
+      return now && (now.agent === undefined || now.agent === 'claude') && now.id !== baCursorId ? now : null
+    }, 30000, 300)
+    t.check('D108: setting the BA back to Claude starts a Claude BA again',
+      !!baClaude && (baClaude.agent === undefined || baClaude.agent === 'claude'),
+      JSON.stringify({ id: baClaude?.id, agent: baClaude?.agent, cwd: baClaude?.cwd }))
+    const baCursorGone = await waitFor(async () => {
+      const sessions = (await ev('window.api.getStore()')).data.sessions
+      return baCursorId === undefined || sessions.every((s) => s.id !== baCursorId) ? true : null
+    }, 8000, 250)
+    t.check('D108: the Cursor BA session is gone after the switch back', baCursorGone === true)
+
+    // ---------- Export carries the choice: the settings the exporter reads hold the template agent
+    // The dialog path and the round trip are unit-tested (officeConfigTransfer.test.ts); here the snapshot is checked.
+    d108Snap = await setBaAgent('opencode')
+    t.check('D108: snapshot.settings.templates.ba.agent is opencode', d108Snap.settings.templates?.ba?.agent === 'opencode',
+      JSON.stringify(d108Snap.settings.templates?.ba))
+    d108Snap = await setBaAgent('claude')
+    t.check('D108: the BA template is back to Claude', d108Snap.settings.templates?.ba?.agent === 'claude',
+      JSON.stringify(d108Snap.settings.templates?.ba))
 
     // ---------- screenshot
     if (process.env.E2E_SHOT_DIR) {
