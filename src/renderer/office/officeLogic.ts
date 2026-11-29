@@ -302,6 +302,7 @@ export function formatAgo(now: number, then: number): string {
 export interface OfficeTaskMenuState {
   readonly canRetry: boolean
   readonly canNudge: boolean
+  readonly canReroute: boolean
   readonly canCancel: boolean
   readonly hasReport: boolean
   /** D104: the developer's worktree exists, so its Changes window can open. */
@@ -344,6 +345,7 @@ export function taskMenuState(
   return {
     canRetry: task.lastStep !== undefined && !finished && !onHold,
     canNudge: !finished && !onHold,
+    canReroute: task.stuck !== undefined && !finished,
     canCancel: !finished,
     hasReport: task.report !== undefined,
     canViewChanges: task.worktreeId !== undefined,
@@ -364,6 +366,7 @@ export function taskMenuState(
 export type OfficeTaskMenuItemId =
   | 'retry'
   | 'nudge'
+  | 'reroute'
   | 'open'
   | 'details'
   | 'continue'
@@ -410,6 +413,7 @@ export function taskMenuItems(
       destructive: false
     },
     { id: 'nudge', label: 'Nudge owner', enabled: state.canNudge, destructive: false },
+    { id: 'reroute', label: 'Reroute via PM', enabled: state.canReroute, destructive: false },
     { id: 'open', label: 'Open session', enabled: ownerSessionId !== undefined, destructive: false },
     { id: 'details', label: 'Details', enabled: true, destructive: false }
   ]
@@ -544,6 +548,7 @@ export type OfficeTaskBadgeTone = 'muted' | 'amber' | 'done'
 
 export type OfficeTaskBadgeId =
   | 'paused'
+  | 'stuck'
   | 'blocked'
   | 'hold'
   | 'plan'
@@ -596,6 +601,14 @@ export function taskBadges(task: OfficeTaskView): readonly OfficeTaskBadge[] {
   const badges: OfficeTaskBadge[] = []
   if (task.paused !== undefined) {
     badges.push({ id: 'paused', label: pausedLabel(task.paused), tone: 'amber' })
+  }
+  if (task.stuck !== undefined) {
+    badges.push({
+      id: 'stuck',
+      label: `Stuck: ${task.stuck.role} (${String(task.stuck.count)})`,
+      tone: 'amber',
+      title: task.stuck.message
+    })
   }
   const blocked = task.blockedBy?.length ?? 0
   if (blocked > 0) {

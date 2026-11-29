@@ -3,7 +3,7 @@
 // on its own task; only the Tech Lead creates, assigns and controls tasks, runs developers, requests a test and raises
 // questions for the real person; the Tester reports its verdict. All IO comes from OfficeToolDeps, so the tools are
 // tested with fakes.
-import { isRecord } from '../../shared/guards'
+import { errorMessage, isRecord } from '../../shared/guards'
 import type {
   OfficeAdvisorRole,
   OfficeQuestion,
@@ -427,11 +427,29 @@ function askTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
       // Read the task before asking: a successful answer should not be lost to a lookup done afterwards.
       const task = taskId === undefined ? undefined : await deps.tasks.get(taskId)
       deps.log('office_ask', `${caller.role} asks ${role}: ${clip(question, LOG_TEXT_MAX)}`)
-      const answer = await deps.askRole(role, caller.role, question)
+      let answer = ''
+      try {
+        answer = await deps.askRole(role, caller.role, question)
+      } catch (error) {
+        if (task !== undefined) {
+          const nextCount = (task.stuck?.count ?? 0) + 1
+          const detail = clip(errorMessage(error), CONSULT_NOTE_MAX)
+          const escalation =
+            nextCount >= 2
+              ? ` Auto-escalation armed after ${String(nextCount)} failures: use task action "reroute" to send it back to PM.`
+              : ''
+          await deps.tasks.update(task.id, {
+            stuck: { role, message: detail, at: Date.now(), count: nextCount },
+            note: `Adviser ${deps.template(role).title} did not respond: ${detail}.${escalation}`.trim()
+          })
+        }
+        throw error
+      }
       // The person's task view only needs the fact and a hint of the question; the store adds the role once.
       if (task !== undefined) {
         await deps.tasks.update(task.id, {
           consulted: role,
+          stuck: null,
           note: `Consulted ${deps.template(role).title}: ${clip(question, CONSULT_NOTE_MAX)}`
         })
       }

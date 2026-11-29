@@ -335,7 +335,17 @@ describe('buildPmTaskPrompt', () => {
   it('uses strict one-owner handoff contract', () => {
     const prompt = buildPmTaskPrompt({ id: 't-1', title: 'X', description: 'Y' }, context())
     expect(prompt).toContain('PM handoff contract (strict):')
-    expect(prompt).toContain('HANDOFF role=<pm|techlead|tester|ba|sa|dba|custom-...> task_id=<task-id>')
+    expect(prompt).toContain('HANDOFF role=<pm|techlead|tester|ba|sa|dba|custom-...> task_id=t-1')
     expect(prompt).toContain('Do not produce multi-role tours. One task starts with one owner.')
+  })
+
+  it('clips long PM descriptions to avoid delivery cutoffs and keeps task id in the contract', () => {
+    const prompt = buildPmTaskPrompt(
+      { id: 't-9', title: 'Long task', description: 'x'.repeat(2000) },
+      context()
+    )
+    expect(prompt).toContain('[Description clipped for safe delivery.')
+    expect(prompt).toContain('task_id=t-9')
+    expect(prompt).toContain('CUT_OFF task_id=t-9')
   })
 })

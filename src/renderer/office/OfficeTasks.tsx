@@ -115,6 +115,7 @@ const ACTIONABLE_BADGES: ReadonlySet<OfficeTaskBadgeId> = new Set<OfficeTaskBadg
 const MENU_ICONS: Readonly<Record<OfficeTaskMenuItemId, LucideIcon>> = {
   retry: RotateCcw,
   nudge: Bell,
+  reroute: ListChecks,
   open: ExternalLink,
   report: FileText,
   details: Info,
@@ -225,6 +226,9 @@ function TaskCard(props: TaskCardProps): ReactElement {
         return
       case 'nudge':
         onTaskAction(task.id, 'nudge')
+        return
+      case 'reroute':
+        onTaskAction(task.id, 'reroute')
         return
       case 'open':
         if (ownerSessionId !== undefined) onOpenSession(ownerSessionId)

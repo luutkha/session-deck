@@ -209,7 +209,7 @@ describe('asAnswerInputs', () => {
 
 describe('asTaskAction', () => {
   it('accepts every action the screen offers and refuses anything else', () => {
-    for (const action of ['retry', 'nudge', 'cancel', 'reopen', 'release', 'approve-plan', 'land'] as const) {
+    for (const action of ['retry', 'nudge', 'reroute', 'cancel', 'reopen', 'release', 'approve-plan', 'land'] as const) {
       expect(asTaskAction(action)).toBe(action)
     }
     expect(() => asTaskAction('delete')).toThrow(/retry/)

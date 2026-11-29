@@ -173,6 +173,7 @@ function taskView(task: OfficeTask, ctx: TaskViewContext): OfficeTaskView {
     ...(costUsd !== undefined ? { costUsd } : {}),
     // D105: the pause, the priority, the imported issue, the review mark, the cap and the stale test.
     ...(task.paused !== undefined ? { paused: task.paused } : {}),
+    ...(task.stuck !== undefined ? { stuck: task.stuck } : {}),
     ...(task.priority !== undefined ? { priority: task.priority } : {}),
     ...(task.issue !== undefined ? { issue: task.issue } : {}),
     ...(task.reviewed !== undefined ? { reviewed: task.reviewed } : {}),

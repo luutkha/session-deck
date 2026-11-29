@@ -18,6 +18,7 @@ import type {
   OfficeTaskOrigin,
   OfficeTaskPlan,
   OfficeTaskReport,
+  OfficeTaskStuck,
   OfficeTaskStatus,
   OfficeTaskStep,
   OfficeTestResult
@@ -72,6 +73,7 @@ export interface OfficeTask {
   readonly landed?: OfficeTaskLanded
   /** D105 */
   readonly paused?: OfficeTaskPaused
+  readonly stuck?: OfficeTaskStuck
   readonly priority?: OfficeTaskPriority
   readonly issue?: OfficeTaskIssue
   readonly reviewed?: { readonly at: number }
@@ -130,6 +132,7 @@ export interface OfficeTaskPatch {
   readonly description?: string
   /** D105: null clears it. */
   readonly paused?: OfficeTaskPaused | null
+  readonly stuck?: OfficeTaskStuck | null
   readonly priority?: OfficeTaskPriority
   readonly reviewed?: { readonly at: number }
   readonly budgetUsd?: number

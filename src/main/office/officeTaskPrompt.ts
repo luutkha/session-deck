@@ -61,10 +61,13 @@ export function buildPmTaskPrompt(
   task: { id: string; title: string; description: string; ticketId?: string },
   ctx: OfficeTaskPromptContext
 ): string {
+  const description = clippedPmDescription(task.description)
   const lines = [
     `[Office] New task from the user (id ${task.id}): ${task.title}`,
     '',
-    task.description,
+    `Task id: ${task.id}`,
+    `Task title: ${task.title}`,
+    description,
     '',
     pmContext(task, ctx),
     '',
@@ -77,11 +80,22 @@ export function buildPmTaskPrompt(
     'PM handoff contract (strict):',
     '1. Choose exactly one first target role.',
     '2. Produce one routing line in this exact format:',
-    '   HANDOFF role=<pm|techlead|tester|ba|sa|dba|custom-...> task_id=<task-id> expected="<outcome>" constraints="<constraints>"',
+    `   HANDOFF role=<pm|techlead|tester|ba|sa|dba|custom-...> task_id=${task.id} expected="<outcome>" constraints="<constraints>"`,
     '3. Then send one concise step to that target session using the same expected outcome and constraints.',
-    'Do not produce multi-role tours. One task starts with one owner.'
+    'Do not produce multi-role tours. One task starts with one owner.',
+    '',
+    `Delivery guard: if any part looked cut off, ask for a resend and include "CUT_OFF task_id=${task.id}" in your reply.`
   ]
   return lines.join('\n').trim()
+}
+
+const PM_DESCRIPTION_MAX = 1400
+
+/** Keeps PM briefs compact so terminal delivery is reliable even for long user descriptions. */
+function clippedPmDescription(description: string): string {
+  const text = description.trim()
+  if (text.length <= PM_DESCRIPTION_MAX) return text
+  return `${text.slice(0, PM_DESCRIPTION_MAX)}\n\n[Description clipped for safe delivery. Ask Tech Lead for full details if needed.]`
 }
 
 /** One adviser line: who it is, what it decides, and the topics that point at it. */

@@ -24,6 +24,7 @@ import type {
   OfficeTaskReport,
   OfficeTaskStep,
   OfficeTaskStatus,
+  OfficeTaskStuck,
   OfficeTestResult
 } from '../../shared/officeTypes'
 import { isAdvisorRole } from '../../shared/officeTypes'
@@ -59,6 +60,7 @@ export const TASK_DEPENDS_MAX = 20
 export const TASK_ISSUE_URL_MAX = 500
 export const TASK_TICKET_ID_MAX = 80
 const TASK_INTENTS: readonly OfficeTaskIntent[] = ['build', 'test']
+const TASK_STUCK_MESSAGE_MAX = 500
 
 export const TASK_STATUSES: readonly OfficeTaskStatus[] = [
   'backlog',
@@ -270,6 +272,18 @@ function parseBudgetUsd(value: unknown): number | undefined {
   return value
 }
 
+/** Adviser handoff stuck metadata, or undefined when broken. */
+function parseStuck(value: unknown): OfficeTaskStuck | undefined {
+  if (!isRecord(value)) return undefined
+  if (!isAdvisorRole(value.role)) return undefined
+  if (typeof value.message !== 'string') return undefined
+  if (typeof value.at !== 'number' || !Number.isFinite(value.at)) return undefined
+  if (typeof value.count !== 'number' || !Number.isInteger(value.count) || value.count < 1) return undefined
+  const message = value.message.trim().slice(0, TASK_STUCK_MESSAGE_MAX)
+  if (message.length === 0) return undefined
+  return { role: value.role, message, at: value.at, count: value.count }
+}
+
 /** One parsed stored entry, or null when it is broken: a bad entry is dropped, never the whole file. */
 function parseTask(raw: unknown): OfficeTask | null {
   if (!isRecord(raw)) return null
@@ -328,6 +342,7 @@ function parseTask(raw: unknown): OfficeTask | null {
   const reviewed = parseReviewed(raw.reviewed)
   const budgetUsd = parseBudgetUsd(raw.budgetUsd)
   const testStale = raw.testStale === true
+  const stuck = parseStuck(raw.stuck)
 
   return {
     id: taskId,
@@ -359,7 +374,8 @@ function parseTask(raw: unknown): OfficeTask | null {
     ...(issue !== undefined ? { issue } : {}),
     ...(reviewed !== undefined ? { reviewed } : {}),
     ...(budgetUsd !== undefined ? { budgetUsd } : {}),
-    ...(testStale ? { testStale } : {})
+    ...(testStale ? { testStale } : {}),
+    ...(stuck !== undefined ? { stuck } : {})
   }
 }
 
@@ -619,6 +635,18 @@ export function patchTask(
     paused = undefined
   }
 
+  let stuck = current.stuck
+  if (patch.stuck !== undefined) {
+    if (patch.stuck === null) {
+      stuck = undefined
+    } else {
+      const next = parseStuck(patch.stuck)
+      if (next === undefined) throw new Error('A stuck marker needs role, message, time and count.')
+      stuck = next
+    }
+  }
+  if (status === 'done' || status === 'cancelled') stuck = undefined
+
   let priority = current.priority
   if (patch.priority !== undefined) {
     priority = parsePriority(patch.priority)
@@ -676,6 +704,7 @@ export function patchTask(
     ...(plan !== undefined ? { plan } : {}),
     ...(landed !== undefined ? { landed } : {}),
     ...(paused !== undefined ? { paused } : {}),
+    ...(stuck !== undefined ? { stuck } : {}),
     ...(priority !== undefined ? { priority } : {}),
     ...(current.issue !== undefined ? { issue: current.issue } : {}),
     ...(reviewed !== undefined ? { reviewed } : {}),

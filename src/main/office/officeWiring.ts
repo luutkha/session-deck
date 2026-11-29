@@ -1453,6 +1453,17 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     )
   }
 
+  /** Sends a stuck task back to PM so one owner is chosen again. */
+  const rerouteTask = async (task: OfficeTask): Promise<void> => {
+    if (task.status === 'done' || task.status === 'cancelled') {
+      throw new Error(`Task ${task.id} is ${task.status}; there is nothing to reroute.`)
+    }
+    await officeTasks.update(task.id, { stuck: null, note: 'Reroute requested by the user' })
+    const refreshed = await officeTasks.get(task.id)
+    if (refreshed === undefined) throw new Error(`No task with id ${task.id}.`)
+    await sendBriefToPm(briefDeps, refreshed)
+  }
+
   /** Cancel ends the task in the store first; telling the people working on it is best effort. */
   const cancelTask = async (task: OfficeTask): Promise<void> => {
     const cancelled = await officeTasks.update(task.id, { status: 'cancelled', note: 'Cancelled by the user' })
@@ -1698,6 +1709,7 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
       if (task.lastStep !== undefined) await officeTasks.update(task.id, { lastStep: task.lastStep })
       return
     }
+    if (action === 'reroute') return rerouteTask(task)
     if (action === 'reopen') return reopenTask(task)
     if (action === 'release') return releaseHold(task)
     if (action === 'approve-plan') return approvePlanTask(task)

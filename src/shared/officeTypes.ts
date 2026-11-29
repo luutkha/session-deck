@@ -246,6 +246,7 @@ export interface OfficeTaskReport {
 export type OfficeTaskAction =
   | 'retry'
   | 'nudge'
+  | 'reroute'
   | 'cancel'
   | 'reopen'
   | 'release'
@@ -260,6 +261,7 @@ export type OfficeTaskAction =
 export const OFFICE_TASK_ACTIONS: readonly OfficeTaskAction[] = [
   'retry',
   'nudge',
+  'reroute',
   'cancel',
   'reopen',
   'release',
@@ -276,6 +278,15 @@ export type OfficeTaskPauseReason = 'restart' | 'quota' | 'budget'
 export interface OfficeTaskPaused {
   readonly reason: OfficeTaskPauseReason
   readonly at: number
+}
+
+/** A task handoff to an adviser timed out or failed and needs reroute/escalation. */
+export interface OfficeTaskStuck {
+  readonly role: OfficeAdvisorRole
+  readonly message: string
+  readonly at: number
+  /** Number of consecutive adviser failures tracked for this task. */
+  readonly count: number
 }
 
 /** D105: 0 = none, 1 = low, 2 = normal, 3 = high. */
@@ -420,6 +431,8 @@ export interface OfficeTaskView {
   readonly budgetCapUsd?: number
   /** D105: another branch landed in the same repo after the Tester passed this one: test again. */
   readonly testStale?: boolean
+  /** Adviser handoff timed out/failed; task needs reroute/escalation. */
+  readonly stuck?: OfficeTaskStuck
   /** D106: every repo of a task that spans several (repoId is the first). Absent = only repoId (or none). */
   readonly repoIds?: readonly string[]
 }

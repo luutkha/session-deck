@@ -497,6 +497,7 @@ describe('taskMenuState', () => {
     expect(state).toEqual({
       canRetry: true,
       canNudge: true,
+      canReroute: false,
       canCancel: true,
       hasReport: false,
       canViewChanges: false,
@@ -520,6 +521,7 @@ describe('taskMenuState', () => {
     expect(state).toEqual({
       canRetry: false,
       canNudge: false,
+      canReroute: false,
       canCancel: true,
       hasReport: false,
       canViewChanges: false,
@@ -540,6 +542,7 @@ describe('taskMenuState', () => {
       expect(state).toEqual({
         canRetry: false,
         canNudge: false,
+        canReroute: false,
         canCancel: false,
         hasReport: true,
         canViewChanges: false,
@@ -615,11 +618,12 @@ describe('taskMenuState', () => {
 })
 
 describe('taskMenuItems', () => {
-  it('builds the base menu with retry, nudge, open, details, changes, land, reviewed, template and cancel', () => {
+  it('builds the base menu with retry, nudge, reroute, open, details, changes, land, reviewed, template and cancel', () => {
     const items = taskMenuItems(makeTask({ status: 'planning' }), 'lead')
     expect(items.map((item) => item.id)).toEqual([
       'retry',
       'nudge',
+      'reroute',
       'open',
       'details',
       'changes',
@@ -629,8 +633,17 @@ describe('taskMenuItems', () => {
       'cancel'
     ])
     expect(items.find((item) => item.id === 'open')?.enabled).toBe(true)
+    expect(items.find((item) => item.id === 'reroute')?.enabled).toBe(false)
     expect(items.find((item) => item.id === 'reviewed')?.enabled).toBe(false)
     expect(items.find((item) => item.id === 'cancel')?.destructive).toBe(true)
+  })
+
+  it('enables reroute only when the task is stuck', () => {
+    const stuck = taskMenuItems(
+      makeTask({ status: 'planning', stuck: { role: 'sa', message: 'timed out', at: 1, count: 2 } }),
+      'lead'
+    )
+    expect(stuck.find((item) => item.id === 'reroute')?.enabled).toBe(true)
   })
 
   it('disables open when the office has no owner session', () => {
@@ -814,6 +827,16 @@ describe('taskBadges', () => {
     ])
     expect(taskBadges(makeTask({ paused: { reason: 'quota', at: 1 } }))[0]?.label).toBe('Paused: quota limit')
     expect(taskBadges(makeTask({ paused: { reason: 'budget', at: 1 } }))[0]?.label).toBe('Paused: budget reached')
+  })
+
+  it('shows a stuck adviser badge with failure count and message', () => {
+    const badges = taskBadges(makeTask({ stuck: { role: 'sa', message: 'timed out at 300 s', at: 1, count: 2 } }))
+    expect(badges[0]).toMatchObject({
+      id: 'stuck',
+      label: 'Stuck: sa (2)',
+      tone: 'amber',
+      title: 'timed out at 300 s'
+    })
   })
 
   it('D105: shows a stale test, the review and the priority', () => {

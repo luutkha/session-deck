@@ -37,6 +37,8 @@ interface SetupOptions {
   readonly approvePlan?: boolean
   /** D104: simulates project memory that cannot be written: saveLessons rejects with this message. */
   readonly saveLessonsFails?: string
+  /** Simulates adviser ask timeout/failure from Office wiring. */
+  readonly askRoleFails?: string
 }
 
 function setup(role: OfficeRole, options: SetupOptions = {}) {
@@ -103,6 +105,7 @@ function setup(role: OfficeRole, options: SetupOptions = {}) {
           : [...(current.consulted ?? []), patch.consulted]
       // D105: null clears a pause, which a spread alone cannot do.
       const paused = patch.paused === undefined ? current.paused : patch.paused === null ? undefined : patch.paused
+      const stuck = patch.stuck === undefined ? current.stuck : patch.stuck === null ? undefined : patch.stuck
       const updated: OfficeTask = {
         ...current,
         ...(patch.status !== undefined ? { status: patch.status } : {}),
@@ -116,6 +119,7 @@ function setup(role: OfficeRole, options: SetupOptions = {}) {
         ...(patch.test !== undefined ? { test: patch.test } : {}),
         ...(patch.plan !== undefined ? { plan: patch.plan } : {}),
         ...(paused !== undefined ? { paused } : {}),
+        ...(stuck !== undefined ? { stuck } : {}),
         ...(patch.priority !== undefined ? { priority: patch.priority } : {}),
         ...(patch.reviewed !== undefined ? { reviewed: patch.reviewed } : {}),
         ...(patch.budgetUsd !== undefined ? { budgetUsd: patch.budgetUsd } : {}),
@@ -208,6 +212,7 @@ function setup(role: OfficeRole, options: SetupOptions = {}) {
     },
     advisorRoles: () => options.advisorRoles ?? ['ba', 'sa', 'techlead', 'dba'],
     askRole: async (advisorRole, from, question) => {
+      if (options.askRoleFails !== undefined) throw new Error(options.askRoleFails)
       asks.push({ role: advisorRole, from, question })
       return `Answer from ${advisorRole}`
     },
@@ -504,6 +509,19 @@ describe('office_ask', () => {
 
     expect(tasks[0].consulted).toBeUndefined()
     expect(tasks[0].notes).toEqual([])
+  })
+
+  it('records adviser timeout/failure on the task when task_id is given', async () => {
+    const { run, addTask, tasks } = setup('techlead', { askRoleFails: 'the adviser did not finish within 300 s' })
+    addTask({ id: 't1' })
+
+    await expect(run('office_ask', { role: 'sa', question: 'Which shape?', task_id: 't1' })).rejects.toThrow(
+      'the adviser did not finish within 300 s'
+    )
+    expect(tasks[0].consulted).toBeUndefined()
+    expect(tasks[0].notes).toEqual([
+      'Adviser Solution Architect did not respond: the adviser did not finish within 300 s.'
+    ])
   })
 })
 
@@ -1310,7 +1328,7 @@ describe('tech lead task and developer tools', () => {
 
     await run('office_create_developer', { name: 'Bob', task_id: 't1' })
 
-    expect(createdDevelopers[0]).toEqual({ name: 'Bob', repoId: 'repo-b' })
+    expect(createdDevelopers[0]).toEqual({ name: 'Bob · t1', repoId: 'repo-b' })
   })
 
   it('uses the only repo of a task saved with repoIds', async () => {
@@ -1324,7 +1342,7 @@ describe('tech lead task and developer tools', () => {
 
     await run('office_create_developer', { name: 'Bob', task_id: 't1' })
 
-    expect(createdDevelopers[0]).toEqual({ name: 'Bob', repoId: 'repo-b' })
+    expect(createdDevelopers[0]).toEqual({ name: 'Bob · t1', repoId: 'repo-b' })
   })
 
   it('refuses a developer for a task across several repos until repo_id says which one', async () => {
@@ -1343,7 +1361,7 @@ describe('tech lead task and developer tools', () => {
 
     await run('office_create_developer', { name: 'Bob', task_id: 't1', repo_id: 'repo-b' })
 
-    expect(createdDevelopers[0]).toEqual({ name: 'Bob', repoId: 'repo-b' })
+    expect(createdDevelopers[0]).toEqual({ name: 'Bob · t1', repoId: 'repo-b' })
   })
 
   it("refuses a repo_id that is not one of the task's repositories", async () => {
