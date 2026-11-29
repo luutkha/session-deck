@@ -62,7 +62,9 @@ export function OfficeView({ onOpenSession, worktrees }: OfficeViewProps): React
     setDeveloperConfig,
     addRepo,
     removeRepo,
-    buildKnowledge
+    buildKnowledge,
+    exportConfig,
+    readConfigFile
   } = useOffice()
   const [tab, setTab] = useState<OfficeTab>('team')
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false)
@@ -214,6 +216,7 @@ export function OfficeView({ onOpenSession, worktrees }: OfficeViewProps): React
                 tasks={snapshot.tasks}
                 developers={snapshot.developers}
                 questions={snapshot.questions}
+                repos={snapshot.repos}
                 techLeadSessionId={techLeadSessionId}
                 testGateOn={
                   snapshot.settings.workflow.testBeforeDone &&
@@ -298,7 +301,14 @@ export function OfficeView({ onOpenSession, worktrees }: OfficeViewProps): React
             </div>
 
             <div data-office-setup-panel="" className={tab === 'setup' ? '' : 'hidden'}>
-              <OfficeSetup settings={snapshot.settings} busy={busy} onSave={saveSettings} />
+              <OfficeSetup
+                settings={snapshot.settings}
+                repos={snapshot.repos}
+                busy={busy}
+                onSave={saveSettings}
+                onExport={exportConfig}
+                onImport={readConfigFile}
+              />
             </div>
           </>
         )}

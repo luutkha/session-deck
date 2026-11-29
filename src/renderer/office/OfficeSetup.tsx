@@ -1,25 +1,41 @@
 // Office mode (D103): the "Office setup" screen, reached from the Setup tab of the Office header. ONE draft
-// OfficeSettingsFile is edited by three sections (presets, the Team cards, the workflow pipeline) and saved in one go
-// through the existing onSave(settings) IPC. The footer stays in view; a main push replaces the draft only while it is
-// clean, so a background snapshot cannot wipe the person's unsaved work.
+// OfficeSettingsFile is edited by these sections (presets, the Team cards, the workflow pipeline, the workflow prompt)
+// and saved in one go through the existing onSave(settings) IPC. D106: Export writes the advisers and the flow to one
+// file; Import previews what would change and applies it to the current draft. The footer stays in view; a main push
+// replaces the draft only while it is clean, so a background snapshot cannot wipe the person's unsaved work.
 
 import { useEffect, useRef, useState, type ReactElement } from 'react'
-import { CheckCircle2, Layers, Sparkles } from 'lucide-react'
-import type { OfficeSettingsFile } from '../../shared/officeTypes'
+import { CheckCircle2, Download, Layers, Sparkles, Upload } from 'lucide-react'
+import type { OfficeConfigImportPreview, OfficeRepoView, OfficeSettingsFile } from '../../shared/officeTypes'
 import { WORKFLOW_PRESETS } from '../../shared/officeWorkflow'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle
+} from '@/components/ui/dialog'
 import { cn } from '@/lib/utils'
 import { OfficePipeline } from './OfficePipeline'
 import { OfficeRoleCards } from './OfficeRoleCards'
-import { applyPreset, currentPreset, editorProblems } from './officeEditorLogic'
+import { OfficeWorkflowPrompt } from './OfficeWorkflowPrompt'
+import { applyImportedConfig, applyPreset, currentPreset, editorProblems } from './officeEditorLogic'
 import { validateSettingsForm } from './officeLogic'
 
 export interface OfficeSetupProps {
   readonly settings: OfficeSettingsFile
+  /** D106: the office repos, used by the workflow prompt preview. */
+  readonly repos: readonly OfficeRepoView[]
   readonly busy: boolean
   /** The existing Office settings IPC (window.api.officeSetSettings through useOffice().saveSettings). */
   readonly onSave: (settings: OfficeSettingsFile) => Promise<void>
+  /** D106: asks where to save the exported config; null when the person cancelled. */
+  readonly onExport: () => Promise<string | null>
+  /** D106: asks for a config file and lists what would change; null when the person cancelled. */
+  readonly onImport: () => Promise<OfficeConfigImportPreview | null>
 }
 
 /**
@@ -30,10 +46,20 @@ function sameSettings(left: OfficeSettingsFile, right: OfficeSettingsFile): bool
   return JSON.stringify(left) === JSON.stringify(right)
 }
 
-export function OfficeSetup({ settings, busy, onSave }: OfficeSetupProps): ReactElement {
+export function OfficeSetup({
+  settings,
+  repos,
+  busy,
+  onSave,
+  onExport,
+  onImport
+}: OfficeSetupProps): ReactElement {
   const [draft, setDraft] = useState<OfficeSettingsFile>(settings)
   // The settings the draft was last synced with: tells "nothing was edited" apart from "main pushed while editing".
   const syncedSettings = useRef<OfficeSettingsFile>(settings)
+  // D106: the file Import read, waiting for Apply or Cancel, and the one line Export/Import report.
+  const [importPreview, setImportPreview] = useState<OfficeConfigImportPreview | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
 
   useEffect((): void => {
     const previous = syncedSettings.current
@@ -50,9 +76,93 @@ export function OfficeSetup({ settings, busy, onSave }: OfficeSetupProps): React
   const preset = currentPreset(draft)
   const presetTitle = preset === undefined ? 'Custom' : (WORKFLOW_PRESETS.find((item) => item.id === preset)?.title ?? 'Custom')
 
+  // A failed export/import lands in the hook's banner (the same place every other Setup save error shows).
+  async function exportConfig(): Promise<void> {
+    setNotice(null)
+    try {
+      const path = await onExport()
+      if (path !== null) setNotice(`Saved to ${path}`)
+    } catch {
+      return
+    }
+  }
+
+  async function readConfig(): Promise<void> {
+    setNotice(null)
+    try {
+      const preview = await onImport()
+      if (preview !== null) setImportPreview(preview)
+    } catch {
+      return
+    }
+  }
+
+  /** D106: Import replaces the adviser and flow fields of the CURRENT draft; everything local stays. */
+  async function applyImport(): Promise<void> {
+    if (importPreview === null) return
+    const next = applyImportedConfig(draft, importPreview.config)
+    setImportPreview(null)
+    try {
+      await onSave(next)
+    } catch {
+      return
+    }
+    // The draft follows the applied file right away; main's push then confirms it (the draft is clean by then).
+    setDraft(next)
+    setNotice('Imported')
+  }
+
   return (
     <div data-office-setup="" className="flex flex-col">
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 p-4">
+        <div
+          data-office-setup-header=""
+          className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-card/20 px-3 py-2"
+        >
+          <span className="text-[12px] font-medium tracking-tight">Office setup</span>
+          <span className="text-[11px] text-muted-foreground">
+            Export the advisers and the flow to one file, or bring them in from another PC.
+          </span>
+          {notice !== null ? (
+            <span
+              data-office-setup-notice=""
+              role="status"
+              className="min-w-0 truncate text-[11px] text-muted-foreground"
+              title={notice}
+            >
+              {notice}
+            </span>
+          ) : null}
+          <span className="ml-auto flex items-center gap-1.5">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              data-office-setup-export=""
+              disabled={busy}
+              onClick={(): void => {
+                void exportConfig()
+              }}
+            >
+              <Download className="size-3.5" aria-hidden="true" />
+              Export
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              data-office-setup-import=""
+              disabled={busy}
+              onClick={(): void => {
+                void readConfig()
+              }}
+            >
+              <Upload className="size-3.5" aria-hidden="true" />
+              Import
+            </Button>
+          </span>
+        </div>
+
         <section
           aria-labelledby="office-presets-title"
           className="rounded-xl border border-border bg-card/20"
@@ -118,7 +228,61 @@ export function OfficeSetup({ settings, busy, onSave }: OfficeSetupProps): React
         <OfficeRoleCards settings={draft} onChange={setDraft} />
 
         <OfficePipeline settings={draft} onChange={setDraft} />
+
+        <OfficeWorkflowPrompt settings={draft} repos={repos} onChange={setDraft} />
       </div>
+
+      <Dialog
+        open={importPreview !== null}
+        onOpenChange={(open): void => {
+          if (!open) setImportPreview(null)
+        }}
+      >
+        <DialogContent data-office-import-dialog="" className="sm:max-w-lg">
+          <DialogHeader className="pr-8">
+            <DialogTitle>Import this Office setup?</DialogTitle>
+            <DialogDescription className="break-all">
+              {importPreview?.path ?? ''}
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="flex flex-col gap-1.5">
+            <p className="text-[12px] font-medium">What changes</p>
+            {importPreview === null || importPreview.changes.length === 0 ? (
+              <p data-office-import-no-changes="" className="text-[11px] text-muted-foreground">
+                Nothing would change
+              </p>
+            ) : (
+              <ul data-office-import-changes="" className="flex list-disc flex-col gap-0.5 pl-4 text-[11px] text-muted-foreground">
+                {importPreview.changes.map((change, index): ReactElement => (
+                  <li key={`${String(index)}-${change}`}>{change}</li>
+                ))}
+              </ul>
+            )}
+            <p className="text-[11px] text-muted-foreground">
+              The adviser templates, custom advisers, workflow, workflow prompt and Developer settings are replaced.
+              This PC&apos;s paths, repositories, model, sounds, phone page and budgets stay.
+            </p>
+          </div>
+
+          <DialogFooter>
+            <Button type="button" variant="outline" size="sm" onClick={(): void => setImportPreview(null)}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              data-office-import-apply=""
+              disabled={busy}
+              onClick={(): void => {
+                void applyImport()
+              }}
+            >
+              Apply
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <footer
         data-office-setup-footer=""

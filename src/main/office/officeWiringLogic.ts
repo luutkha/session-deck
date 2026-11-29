@@ -15,6 +15,7 @@ import type { McpTool } from '../jarvis/mcpProtocol'
 import type { OfficeDeveloperInfo } from './officeContract'
 import type {
   OfficeAnswerInput,
+  OfficeDeveloperAgent,
   OfficeDeveloperConfig,
   OfficeQuestion,
   OfficeSettingsFile,
@@ -23,13 +24,14 @@ import type {
   OfficeTaskPriority,
   OfficeTaskTemplate
 } from '../../shared/officeTypes'
-import { OFFICE_TASK_ACTIONS } from '../../shared/officeTypes'
+import { OFFICE_DEVELOPER_AGENTS, OFFICE_TASK_ACTIONS } from '../../shared/officeTypes'
 import { createNodeRemoteServer, type RemoteHandler, type RemoteServer } from './officeRemote'
 import { assertNonEmptyString } from '../app/ipcValidation'
 import { writeFileAtomic } from './safeFile'
 import {
   DEV_INSTRUCTIONS_MAX,
   defaultOfficeSettings,
+  parseDeveloperAgent,
   parseDeveloperConfig,
   parseOfficeSettings,
   serializeOfficeSettings
@@ -400,7 +402,7 @@ export function reportSummary(markdown: string): string {
 const DEVELOPER_SESSION_ID_MAX = 100
 
 /** Office model ids use Claude's --model characters; the rule mirrors officeConfigFile (which does not export it). */
-const DEVELOPER_MODEL_RE = /^[A-Za-z0-9._:[\]-]+$/
+const DEVELOPER_MODEL_RE = /^[A-Za-z0-9._:/[\]-]+$/
 const DEVELOPER_MODEL_MAX = 80
 
 /**
@@ -429,6 +431,19 @@ export function serializeDevelopersFile(developers: ReadonlyMap<string, OfficeDe
 }
 
 /**
+ * D106: the agent an IPC call asks for; absent means "the Developer settings' agent", anything else must be a known
+ * agent (a typo would otherwise start the developer on the wrong one without a word).
+ */
+export function asDeveloperAgent(raw: unknown): OfficeDeveloperAgent | undefined {
+  if (raw === null || raw === undefined) return undefined
+  const agent = parseDeveloperAgent(raw)
+  if (agent !== undefined) return agent
+  throw new Error(
+    `Invalid developer agent: must be one of ${OFFICE_DEVELOPER_AGENTS.map((item) => `"${item}"`).join(', ')}.`
+  )
+}
+
+/**
  * The IPC guard for one developer's settings (D102): the same rules as officeConfigFile's Developer section, but a
  * wrong value is refused with a plain message instead of being quietly reset to the default.
  */
@@ -440,7 +455,7 @@ export function validateDeveloperConfig(raw: unknown): OfficeDeveloperConfig {
     throw new Error(`Invalid developer model: must be at most ${DEVELOPER_MODEL_MAX} characters.`)
   }
   if (model.length > 0 && !DEVELOPER_MODEL_RE.test(model)) {
-    throw new Error('Invalid developer model: may only contain letters, digits and . _ : [ ] -')
+    throw new Error('Invalid developer model: may only contain letters, digits and . _ : / [ ] -')
   }
   if (typeof raw.extraInstructions !== 'string') {
     throw new Error(`Developer instructions must be text of at most ${DEV_INSTRUCTIONS_MAX} characters.`)
@@ -448,25 +463,50 @@ export function validateDeveloperConfig(raw: unknown): OfficeDeveloperConfig {
   if (raw.extraInstructions.length > DEV_INSTRUCTIONS_MAX) {
     throw new Error(`Developer instructions must be text of at most ${DEV_INSTRUCTIONS_MAX} characters.`)
   }
+  // D106: an optional agent; a bad one would start the developer somewhere it cannot run.
+  asDeveloperAgent(raw.agent)
   return parseDeveloperConfig(raw)
 }
 
 // ---- D105: the backlog, priorities and the release notes range ---------------------------------------------------
 
-/** The IPC guard for the New task form's extras: null is none, and only the two known fields are accepted. */
+/** The IPC guard for the New task form's extras: null is none, and only the known fields are accepted. */
 export function asSubmitOptions(raw: unknown): OfficeSubmitOptions {
   if (raw === null || raw === undefined) return {}
   if (!isRecord(raw)) throw new Error('Task options must be an object.')
-  const unknown = Object.keys(raw).filter((key) => key !== 'backlog' && key !== 'priority')
+  const unknown = Object.keys(raw).filter((key) => key !== 'backlog' && key !== 'priority' && key !== 'repoIds')
   if (unknown.length > 0) throw new Error(`Unknown task options: ${unknown.join(', ')}.`)
   if (raw.backlog !== undefined && typeof raw.backlog !== 'boolean') {
     throw new Error('The backlog option must be true or false.')
   }
   const priority = raw.priority === undefined ? undefined : asTaskPriority(raw.priority)
+  const repoIds = raw.repoIds === undefined ? undefined : asSubmitRepoIds(raw.repoIds)
   return {
     ...(typeof raw.backlog === 'boolean' ? { backlog: raw.backlog } : {}),
-    ...(priority !== undefined ? { priority } : {})
+    ...(priority !== undefined ? { priority } : {}),
+    ...(repoIds !== undefined ? { repoIds } : {})
   }
+}
+
+/** D106: a task spans a handful of office repos; their ids are short keys, not text. */
+const SUBMIT_REPO_IDS_MAX = 10
+const SUBMIT_REPO_ID_MAX = 100
+
+/** D106: the repos the New task form picked: 1 to 10 ids, each short and non-empty, with no repeats. */
+function asSubmitRepoIds(raw: unknown): readonly string[] {
+  if (!Array.isArray(raw)) throw new Error('The task repos must be a list of 1 to 10 repo ids.')
+  if (raw.length === 0 || raw.length > SUBMIT_REPO_IDS_MAX) {
+    throw new Error(`The task repos must be a list of 1 to ${SUBMIT_REPO_IDS_MAX} repo ids.`)
+  }
+  const ids: string[] = []
+  for (const entry of raw) {
+    const id = typeof entry === 'string' ? entry.trim() : ''
+    if (id.length === 0 || id.length > SUBMIT_REPO_ID_MAX) {
+      throw new Error(`Every task repo id must be text of 1 to ${SUBMIT_REPO_ID_MAX} characters.`)
+    }
+    if (!ids.includes(id)) ids.push(id)
+  }
+  return ids
 }
 
 /** D105: 0 = none, 1 = low, 2 = normal, 3 = high; a fractional or larger value is a bug, not a priority. */

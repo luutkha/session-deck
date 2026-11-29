@@ -7,6 +7,7 @@ import { basename, dirname, isAbsolute } from 'node:path'
 import type {
   OfficeAdvisorRole,
   OfficeAnswerInput,
+  OfficeConfigImportPreview,
   OfficeDeveloperConfig,
   OfficeErrorEntry,
   OfficeQuestion,
@@ -23,7 +24,7 @@ import type {
   OfficeTaskTemplate
 } from '../../shared/officeTypes'
 import { activeAdvisorRoles } from '../../shared/officeWorkflow'
-import { isAdvisorRole } from '../../shared/officeTypes'
+import { isAdvisorRole, isOfficeRole } from '../../shared/officeTypes'
 import type { MergeResult, RuntimeState, Session, TimelineTurn } from '../../shared/types'
 import { IPC } from '../../shared/ipc'
 import { errorMessage, isRecord } from '../../shared/guards'
@@ -33,6 +34,7 @@ import type { LaunchExtras } from '../app/startOptions'
 import type { SessionController } from '../app/sessionController'
 import type { SessionStore } from '../store/SessionStore'
 import { validateOfficeSettings } from './officeConfigFile'
+import { buildConfigExport, describeConfigChanges, parseConfigImport } from './officeConfigTransfer'
 import type {
   OfficeJarvisApi,
   OfficeKnowledgeApi,
@@ -72,6 +74,7 @@ import { createQuestionHub } from './questionHub'
 import {
   appendLessons,
   asAnswerInputs,
+  asDeveloperAgent,
   asReleaseDays,
   asSubmitOptions,
   asTaskAction,
@@ -161,6 +164,14 @@ export interface OfficeWiringDeps {
   readonly runGh: (cwd: string, args: readonly string[]) => Promise<string>
   /** D104: the timeline turns of a session, for the cost a task's developers spent on it. */
   readonly turnsOf: (sessionId: string) => readonly TimelineTurn[]
+  /**
+   * D106: the file dialogs Export/Import ask for; absent = Electron's own (created lazily with the IPC handlers, so
+   * importing this module never needs Electron). Tests pass fakes.
+   */
+  readonly dialogs?: {
+    readonly chooseSaveFile: (defaultName: string) => Promise<string | null>
+    readonly chooseOpenFile: () => Promise<string | null>
+  }
   readonly onError: (where: string, error: unknown) => void
   readonly appVersion: string
 }
@@ -188,6 +199,8 @@ export interface OfficeSubmitTaskInput {
   readonly description: string
   /** D102: the office repo the task is about (an id from settings.repoIds). */
   readonly repoId?: string
+  /** D106: every office repo the task spans, the repoId above first (the IPC options carry them). */
+  readonly repoIds?: readonly string[]
   /** D105: the New task form's extras (backlog, priority). */
   readonly options?: OfficeSubmitOptions
 }
@@ -239,11 +252,15 @@ export async function submitTaskToTechLead(
   input: OfficeSubmitTaskInput
 ): Promise<OfficeTask> {
   await deps.ensureAdvisors()
+  // D106: a task may span several repos; repoId is always the first one (the store keeps the same order).
+  const repoIds = input.repoIds ?? (input.repoId !== undefined ? [input.repoId] : [])
+  const first = repoIds[0]
   const task = await deps.tasks.create({
     title: input.title,
     description: input.description,
     origin: 'user',
-    ...(input.repoId !== undefined ? { repoId: input.repoId } : {})
+    ...(first !== undefined ? { repoId: first } : {}),
+    ...(repoIds.length > 1 ? { repoIds } : {})
   })
   await sendBriefToTechLead(deps, task)
   return task
@@ -581,7 +598,8 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
       const created = deps.controller.createSession({
         cwd: input.cwd,
         name: input.name,
-        agent: 'claude',
+        // D106: a developer runs on the agent it was asked for, else the Developer settings' agent; advisers stay Claude.
+        agent: input.agent ?? (input.role === 'developer' ? readSettings().developer.agent ?? 'claude' : 'claude'),
         officeRole: input.role,
         ...(input.worktreeId !== undefined ? { worktreeId: input.worktreeId } : {})
       })
@@ -787,7 +805,13 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     const testerActive = active.includes('tester')
     const reviewerRole = settings.workflow.reviewer
     const reviewer = reviewerRole !== '' && active.includes(reviewerRole) ? named(reviewerRole) : undefined
-    const repo = task.repoId === undefined ? undefined : officeRepos().find((candidate) => candidate.id === task.repoId)
+    // D106: the repos in the person's order (repoIds, or the one repoId), skipping an id Code mode no longer has.
+    const repos = officeRepos()
+    const repoIds = task.repoIds ?? (task.repoId !== undefined ? [task.repoId] : [])
+    const taskRepos = repoIds.flatMap((id) => {
+      const match = repos.find((candidate) => candidate.id === id)
+      return match === undefined ? [] : [match]
+    })
     return {
       advisers,
       alwaysConsult,
@@ -795,10 +819,12 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
       testBeforeDone: settings.workflow.testBeforeDone && testerActive,
       testerActive,
       ...(reviewer !== undefined ? { reviewer } : {}),
-      ...(repo !== undefined ? { repo } : {}),
+      repos: taskRepos,
       // D104: the newest lessons only, so the brief stays a message and not a history.
       lessons: readLessons().slice(-LESSONS_IN_BRIEF),
-      approvePlan: settings.workflow.approvePlan
+      approvePlan: settings.workflow.approvePlan,
+      // D106: the person's own flow ('' = the built-in prompt).
+      workflowPrompt: settings.workflowPrompt
     }
   }
 
@@ -819,11 +845,21 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
   ): Promise<{ readonly task: OfficeTask; readonly snapshot: OfficeSnapshot }> => {
     const repoId = input.repoId?.trim()
     const wanted = repoId !== undefined && repoId.length > 0 ? repoId : undefined
+    const options = input.options ?? {}
+    // D106: every repo the task spans; the repoId argument (when given) is the first one. Duplicates collapse.
+    const extraIds: string[] = []
+    for (const raw of options.repoIds ?? []) {
+      const id = raw.trim()
+      if (id.length === 0 || id === wanted || extraIds.includes(id)) continue
+      extraIds.push(id)
+    }
+    const repoIds = wanted !== undefined ? [wanted, ...extraIds] : extraIds
     // Checked before the task exists: a task pointing at a repo the office does not have would mislead the Tech Lead.
-    if (wanted !== undefined && !officeRepos().some((repo) => repo.id === wanted)) {
+    const officeRepoIds = new Set(officeRepos().map((repo) => repo.id))
+    if (repoIds.some((id) => !officeRepoIds.has(id))) {
       throw new Error('That repository is not one of the office repos.')
     }
-    const options = input.options ?? {}
+    const firstRepoId = repoIds[0]
     if (options.backlog === true) {
       // A backlog task must not start the team or spend anything: it waits for the person's Start.
       const task = await officeTasks.create({
@@ -831,7 +867,8 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
         description: input.description,
         origin: 'user',
         backlog: true,
-        ...(wanted !== undefined ? { repoId: wanted } : {}),
+        ...(firstRepoId !== undefined ? { repoId: firstRepoId } : {}),
+        ...(repoIds.length > 1 ? { repoIds } : {}),
         ...(options.priority !== undefined ? { priority: options.priority } : {})
       })
       return { task, snapshot: await buildSnapshot() }
@@ -841,7 +878,8 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
       {
         title: input.title,
         description: input.description,
-        ...(wanted !== undefined ? { repoId: wanted } : {}),
+        ...(firstRepoId !== undefined ? { repoId: firstRepoId } : {}),
+        ...(repoIds.length > 1 ? { repoIds } : {}),
         ...(options.priority !== undefined ? { priority: options.priority } : {})
       }
     )
@@ -1896,9 +1934,22 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     },
 
     launchExtrasFor(session: Session): LaunchExtras {
-      // Only Claude sessions can take the Office MCP config; an OpenCode session with a role (a leftover) starts plain.
       if (session.officeRole === undefined) return {}
-      if ((session.agent ?? 'claude') !== 'claude') return {}
+      const agent = session.agent ?? 'claude'
+      // D106: a developer may run on OpenCode; an adviser with a leftover OpenCode agent (or any other agent) starts plain.
+      if (agent === 'opencode') {
+        if (session.officeRole !== 'developer') return {}
+        const extras = host.launchExtrasFor({ id: session.id, role: session.officeRole, agent: 'opencode' })
+        // D104: without its config the session would run with none of the Office tools while looking like an office one.
+        if (extras.opencodeConfig === undefined) {
+          reportError(
+            'Office MCP server',
+            `${session.name} started without the Office tools: the Office MCP server is not running.`
+          )
+        }
+        return extras
+      }
+      if (agent !== 'claude') return {}
       const claudeArgs = host.launchArgsFor({ id: session.id, role: session.officeRole })
       // D104: an empty list means the host never started, so the session would run with none of the Office tools:
       // it would look like an office session and silently not be one.
@@ -1914,10 +1965,30 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     registerIpc(): void {
       // Loaded lazily so importing this module (tests, tooling) needs no Electron.
       void import('electron')
-        .then(({ ipcMain }) => {
+        .then((electron) => {
+          const { ipcMain } = electron
           const fail = (error: unknown): never => {
             throw plainError(error)
           }
+          // D106: the person's own Save/Open dialogs; tests pass deps.dialogs so Electron is never needed.
+          const dialogs = deps.dialogs ?? {
+            chooseSaveFile: async (defaultName: string): Promise<string | null> => {
+              const result = await electron.dialog.showSaveDialog({
+                defaultPath: defaultName,
+                filters: [{ name: 'Office config', extensions: ['json'] }]
+              })
+              return result.canceled || result.filePath === '' ? null : result.filePath
+            },
+            chooseOpenFile: async (): Promise<string | null> => {
+              const result = await electron.dialog.showOpenDialog({
+                properties: ['openFile'],
+                filters: [{ name: 'Office config', extensions: ['json'] }]
+              })
+              return result.canceled || result.filePaths.length === 0 ? null : result.filePaths[0] ?? null
+            }
+          }
+          /** A role's title for Import's change lines (an id the settings no longer know reads as itself). */
+          const titleOf = (role: string): string => (isOfficeRole(role) ? template(role).title : role)
           ipcMain.handle(IPC.officeState, async (): Promise<OfficeSnapshot> => {
             asked = true
             try {
@@ -1937,7 +2008,13 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
           })
           ipcMain.handle(
             IPC.officeCreateDeveloper,
-            async (_event, rawName: unknown, rawWorktreeId: unknown, rawRepoId: unknown): Promise<OfficeSnapshot> => {
+            async (
+              _event,
+              rawName: unknown,
+              rawWorktreeId: unknown,
+              rawRepoId: unknown,
+              rawAgent: unknown
+            ): Promise<OfficeSnapshot> => {
               asked = true
               try {
                 const name = assertNonEmptyString(rawName, 'developer name', 60)
@@ -1947,13 +2024,16 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
                     : assertNonEmptyString(rawWorktreeId, 'worktree id')
                 const repoId =
                   rawRepoId === null || rawRepoId === undefined ? undefined : assertNonEmptyString(rawRepoId, 'repo id')
+                // D106: the agent the person picked (absent = the Developer settings' agent, applied by createSession).
+                const agent = asDeveloperAgent(rawAgent)
                 if (repoId !== undefined && !officeRepos().some((repo) => repo.id === repoId)) {
                   throw new Error('That repository is not one of the office repos.')
                 }
                 await service.createDeveloper({
                   name,
                   ...(worktreeId !== undefined ? { worktreeId } : {}),
-                  ...(repoId !== undefined ? { repoId } : {})
+                  ...(repoId !== undefined ? { repoId } : {}),
+                  ...(agent !== undefined ? { agent } : {})
                 })
                 return await buildSnapshot()
               } catch (error) {
@@ -2019,6 +2099,8 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
               await settingsStore.write(validateOfficeSettings(raw))
               // D104: the phone page follows its own switch, so a save applies without an app restart.
               await reconcileRemote()
+              // D106: every other window and listener hears about a settings save too (Import applies through here).
+              pushNow()
               return await buildSnapshot()
             } catch (error) {
               return fail(error)
@@ -2187,6 +2269,33 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
             try {
               await cleanupDeveloper(assertNonEmptyString(rawSessionId, 'session id'))
               return await buildSnapshot()
+            } catch (error) {
+              return fail(error)
+            }
+          })
+          // D106: Export writes the templates, the flow and the Developer settings to one .json file the person picked.
+          ipcMain.handle(IPC.officeExportConfig, async (): Promise<string | null> => {
+            asked = true
+            try {
+              const path = await dialogs.chooseSaveFile('sessiondeck-office-config.json')
+              if (path === null) return null
+              await io.writeFile(path, `${JSON.stringify(buildConfigExport(readSettings(), io.now()), null, 2)}\n`)
+              return path
+            } catch (error) {
+              return fail(error)
+            }
+          })
+          // D106: Import reads and checks the file and says what would change; nothing is saved here (officeSetSettings applies it).
+          ipcMain.handle(IPC.officeReadConfigFile, async (): Promise<OfficeConfigImportPreview | null> => {
+            asked = true
+            try {
+              const path = await dialogs.chooseOpenFile()
+              if (path === null) return null
+              const text = await io.readFile(path)
+              if (text === null) throw new Error(`The file ${path} could not be read.`)
+              const config = parseConfigImport(JSON.parse(text) as unknown)
+              const changes = describeConfigChanges(readSettings(), config, titleOf)
+              return { path, config, changes }
             } catch (error) {
               return fail(error)
             }

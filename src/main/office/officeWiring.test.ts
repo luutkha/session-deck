@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { basename, join, resolve, sep } from 'node:path'
 import type { IncomingHttpHeaders } from 'node:http'
-import type { OfficeSettingsFile, OfficeSnapshot } from '../../shared/officeTypes'
+import type { OfficeConfigImportPreview, OfficeSettingsFile, OfficeSnapshot } from '../../shared/officeTypes'
 import { defaultOfficeSettingsFile } from '../../shared/officeWorkflow'
 import type { MergeResult, Repo, RuntimeState, Session, TimelineTurn, Worktree } from '../../shared/types'
 import { IPC } from '../../shared/ipc'
@@ -10,6 +10,7 @@ import type { SessionController } from '../app/sessionController'
 import type { OfficeReportDeps, OfficeWiring, OfficeWiringDeps, OfficeWiringIo } from './officeWiring'
 import { createOfficeWiring, findDeveloper, readTaskReport, saveTaskReport } from './officeWiring'
 import { createOfficeTasks } from './officeTasks'
+import { buildConfigExport } from './officeConfigTransfer'
 import { OFFICE_ROLE_HEADER, OFFICE_SESSION_HEADER } from './officeContract'
 import type { McpTool } from '../jarvis/mcpProtocol'
 
@@ -74,6 +75,7 @@ interface StoredTask {
   readonly developerSession?: string
   readonly parentId?: string
   readonly repoId?: string
+  readonly repoIds?: readonly string[]
   readonly heldFrom?: string
   readonly lastStep?: { readonly sessionId: string; readonly label: string; readonly prompt: string; readonly at: number }
   readonly report?: { readonly summary: string; readonly at: number; readonly read: boolean }
@@ -174,6 +176,10 @@ interface SetupOptions {
   readonly failCreateSession?: string
   /** The timeline turns per session, for a task's cost. */
   readonly turns?: Readonly<Record<string, readonly TimelineTurn[]>>
+  /** D106: the path the fake Save dialog returns (undefined = the person cancelled). */
+  readonly saveFile?: string
+  /** D106: the path the fake Open dialog returns (undefined = the person cancelled). */
+  readonly openFile?: string
 }
 
 function turn(sessionId: string, startedAt: number, costUsd: number | null): TimelineTurn {
@@ -213,6 +219,7 @@ function setup(options: SetupOptions = {}) {
   const remoteListens: { readonly port: number; readonly host: string }[] = []
   const created: { readonly cwd: string; readonly name: string; readonly agent?: string; readonly officeRole?: string; readonly worktreeId?: string }[] = []
   const toolCalls: { readonly name: string; readonly args: Readonly<Record<string, unknown>> }[] = []
+  const saveDefaults: string[] = []
   const listeners: (() => void)[] = []
   let sessions: readonly Session[] = options.sessions ?? []
   let repos: readonly Repo[] = options.repos ?? []
@@ -300,6 +307,7 @@ function setup(options: SetupOptions = {}) {
         id: 'created-1',
         name: input.name,
         cwd: input.cwd,
+        ...(input.agent !== undefined ? { agent: input.agent as Session['agent'] } : {}),
         ...(input.officeRole !== undefined ? { officeRole: input.officeRole as Session['officeRole'] } : {}),
         ...(input.worktreeId !== undefined ? { worktreeId: input.worktreeId } : {})
       })
@@ -405,6 +413,14 @@ function setup(options: SetupOptions = {}) {
       askedJarvis.push(message)
       if (options.failAskJarvis !== undefined) throw new Error(options.failAskJarvis)
     },
+    // D106: the real Save/Open dialogs are Electron's; the tests answer them with the paths they name.
+    dialogs: {
+      chooseSaveFile: async (defaultName) => {
+        saveDefaults.push(defaultName)
+        return options.saveFile ?? null
+      },
+      chooseOpenFile: async () => options.openFile ?? null
+    },
     onError: (where, error) => {
       errors.push(`${where}: ${String(error)}`)
     },
@@ -436,6 +452,7 @@ function setup(options: SetupOptions = {}) {
     remoteListens,
     created,
     toolCalls,
+    saveDefaults,
     stopped: () => stopped,
     remoteStops: () => remoteStops,
     releaseWait: () => releaseWait?.(),
@@ -480,11 +497,14 @@ async function tick(times = 3): Promise<void> {
 async function invoke(channel: string, ...args: unknown[]): Promise<unknown> {
   // A previous test's wiring may have registered its handlers on a later tick; re-register this test's, then let
   // every pending lazy Electron import land so this one (registered last) is the handler that stays.
-  ipcHandlers.clear()
-  activeWiring?.registerIpc()
-  // Under load (the full suite next to an e2e run) the lazy import can take more than a few ticks to land.
-  for (let tick = 0; tick < 10 || (ipcHandlers.get(channel) === undefined && tick < 200); tick += 1) {
-    await new Promise((done) => setTimeout(done, 0))
+  // Twice: under load an older wiring's import can land during the first wait and overwrite this test's handlers;
+  // the second round registers this wiring last again, after every older import has landed.
+  for (let round = 0; round < 2; round += 1) {
+    ipcHandlers.clear()
+    activeWiring?.registerIpc()
+    for (let tick = 0; tick < 10 || (ipcHandlers.get(channel) === undefined && tick < 200); tick += 1) {
+      await new Promise((done) => setTimeout(done, 0))
+    }
   }
   const handler = ipcHandlers.get(channel)
   if (handler === undefined) throw new Error(`IPC ${channel} was not registered`)
@@ -541,10 +561,30 @@ describe('createOfficeWiring launchExtrasFor', () => {
     expect(dirs).toContain(join(USER_DATA, 'office', 'workspace'))
   })
 
-  it('adds nothing for an OpenCode session that carries an Office role', async () => {
+  it('gives an OpenCode developer the Office config (the shared server, its role and session in the headers)', async () => {
+    const { wiring, files } = setup()
+    await wiring.start()
+
+    const extras = wiring.launchExtrasFor(session({ id: 'dev-1', name: 'Dev', officeRole: 'developer', agent: 'opencode' }))
+
+    expect(extras.claudeArgs).toBeUndefined()
+    const config = extras.opencodeConfig as {
+      mcp: Record<string, { type: string; url: string; headers: Record<string, string> }>
+      instructions: readonly string[]
+    }
+    expect(config.mcp.office?.type).toBe('remote')
+    expect(config.mcp.office?.url).toContain('http://127.0.0.1:4321')
+    expect(config.mcp.office?.headers['x-office-role']).toBe('developer')
+    expect(config.mcp.office?.headers['x-office-session']).toBe('dev-1')
+    // The session's prompt file is its instructions; the host wrote it.
+    expect(config.instructions[0]).toContain('dev-1.md')
+    expect([...files.keys()].some((path) => path.endsWith('dev-1.md'))).toBe(true)
+  })
+
+  it('keeps an adviser with a leftover OpenCode agent plain (only developers run on OpenCode)', async () => {
     const { wiring } = setup()
     await wiring.start()
-    expect(wiring.launchExtrasFor(session({ id: 'dev-1', name: 'Dev', officeRole: 'developer', agent: 'opencode' }))).toEqual({})
+    expect(wiring.launchExtrasFor(session({ id: 'a-1', name: 'BA', officeRole: 'ba', agent: 'opencode' }))).toEqual({})
   })
 
   it('adds nothing before start (the host has no port yet)', async () => {
@@ -847,6 +887,79 @@ describe('createOfficeWiring submitTask', () => {
 
     expect(readTasks(files)[0]?.repoId).toBeUndefined()
     expect(String(toolCalls.find((call) => call.name === 'send_prompt')?.args.text)).toContain('No repository is set')
+  })
+
+  it('uses the workflow prompt from the settings, with its placeholders filled', async () => {
+    const { wiring, files, toolCalls } = setup({ sessions: [techLead], repos: [repo('r1', 'shop', 'C:\\src\\shop')] })
+    files.set(
+      CONFIG_PATH,
+      settingsText({
+        repoIds: ['r1'],
+        workflowPrompt: 'Custom flow for {{TASK_TITLE}} in {{REPOS}}\nTask {{TASK_ID}}.'
+      })
+    )
+    await wiring.start()
+
+    await wiring.submitTask({ title: 'Add dark mode', description: 'Follow the system theme.', repoId: 'r1' })
+
+    const prompt = String(toolCalls.find((call) => call.name === 'send_prompt')?.args.text)
+    expect(prompt).toContain('Custom flow for Add dark mode in Repository: shop at C:\\src\\shop (id r1)')
+    expect(prompt).toContain('Task generated-id.')
+    // The built-in steps are not added around a custom prompt: it is the person's whole message.
+    expect(prompt).not.toContain('You own this task and the team.')
+  })
+
+  it('stores every repo of a task that spans several, the repoId argument first, and names them all in the brief', async () => {
+    const { wiring, files, toolCalls } = setup({
+      sessions: [techLead],
+      repos: [repo('r1', 'shop', 'C:\\src\\shop'), repo('r2', 'blog', 'C:\\src\\blog'), repo('r3', 'api', 'C:\\src\\api')]
+    })
+    files.set(CONFIG_PATH, settingsText({ repoIds: ['r1', 'r2', 'r3'] }))
+    await wiring.start()
+
+    await invoke(IPC.officeSubmitTask, 'Sync orders', 'Use the same order in both.', 'r3', {
+      repoIds: ['r1', 'r2', 'r3']
+    })
+
+    const [task] = readTasks(files)
+    expect(task?.repoId).toBe('r3')
+    expect(task?.repoIds).toEqual(['r3', 'r1', 'r2'])
+    const prompt = String(toolCalls.find((call) => call.name === 'send_prompt')?.args.text)
+    expect(prompt).toContain(
+      'Repositories (this task spans them): api at C:\\src\\api (id r3); shop at C:\\src\\shop (id r1); blog at C:\\src\\blog (id r2)'
+    )
+  })
+
+  it('keeps every repo on a backlog task and sends nothing', async () => {
+    const { wiring, files, toolCalls } = setup({
+      sessions: [techLead],
+      repos: [repo('r1', 'shop', 'C:\\src\\shop'), repo('r2', 'blog', 'C:\\src\\blog')]
+    })
+    files.set(CONFIG_PATH, settingsText({ repoIds: ['r1', 'r2'] }))
+    await wiring.start()
+
+    await invoke(IPC.officeSubmitTask, 'Sync orders', 'Later.', null, { repoIds: ['r1', 'r2'], backlog: true })
+
+    const [task] = readTasks(files)
+    expect(task?.status).toBe('backlog')
+    expect(task?.repoId).toBe('r1')
+    expect(task?.repoIds).toEqual(['r1', 'r2'])
+    expect(toolCalls.filter((call) => call.name === 'send_prompt')).toHaveLength(0)
+  })
+
+  it('refuses an unknown repo in the task repos, before storing anything', async () => {
+    const { wiring, files, toolCalls } = setup({
+      sessions: [techLead],
+      repos: [repo('r1', 'shop', 'C:\\src\\shop'), repo('r2', 'blog', 'C:\\src\\blog')]
+    })
+    files.set(CONFIG_PATH, settingsText({ repoIds: ['r1'] }))
+    await wiring.start()
+
+    await expect(
+      invoke(IPC.officeSubmitTask, 'Sync orders', 'Both.', null, { repoIds: ['r1', 'r2'] })
+    ).rejects.toThrow('That repository is not one of the office repos.')
+    expect(readTasks(files)).toEqual([])
+    expect(toolCalls.filter((call) => call.name === 'send_prompt')).toHaveLength(0)
   })
 
   it('notes the failure and throws when the Tech Lead cannot be reached', async () => {
@@ -1340,6 +1453,47 @@ describe('createOfficeWiring developers', () => {
     await expect(invoke(IPC.officeCreateDeveloper, 'Grace', null, 'r2')).rejects.toThrow(
       'That repository is not one of the office repos.'
     )
+  })
+
+  it('creates an OpenCode developer when that agent is asked for, and shows it in the snapshot', async () => {
+    const { wiring, created } = setup()
+    await wiring.start()
+
+    const snapshot = (await invoke(IPC.officeCreateDeveloper, 'Ada', null, null, 'opencode')) as OfficeSnapshot
+
+    expect(created[0]).toMatchObject({ name: 'Ada', agent: 'opencode', officeRole: 'developer' })
+    expect(snapshot.developers[0]?.agent).toBe('opencode')
+  })
+
+  it('refuses an agent the contract does not know', async () => {
+    const { wiring, created } = setup()
+    await wiring.start()
+
+    await expect(invoke(IPC.officeCreateDeveloper, 'Ada', null, null, 'cursor')).rejects.toThrow(
+      /Invalid developer agent/
+    )
+    expect(created).toEqual([])
+  })
+
+  it('starts a Tech Lead developer on the Developer settings agent', async () => {
+    const { wiring, files, created, callTool } = setup({ sessions: [techLead] })
+    files.set(CONFIG_PATH, settingsText({ developer: { model: '', extraInstructions: '', agent: 'opencode' } }))
+    await wiring.start()
+
+    await callTool('techlead', 'tl-1', 'office_create_developer', { name: 'Ada' })
+
+    expect(created.find((entry) => entry.officeRole === 'developer')?.agent).toBe('opencode')
+  })
+
+  it('keeps advisers on Claude even when the Developer settings ask for OpenCode', async () => {
+    const { wiring, files, created } = setup({ sessions: [techLead] })
+    files.set(CONFIG_PATH, settingsText({ developer: { model: '', extraInstructions: '', agent: 'opencode' } }))
+    await wiring.start()
+
+    await invoke(IPC.officeStartAdvisors)
+
+    expect(created.length).toBeGreaterThan(0)
+    expect(created.every((entry) => entry.agent === 'claude')).toBe(true)
   })
 })
 
@@ -2770,5 +2924,71 @@ describe('createOfficeWiring D105 safe files', () => {
     expect(snapshot.errors[0]?.message).toContain('Office tasks file was unreadable')
     // The office still opens with an empty board rather than not opening.
     expect(snapshot.tasks).toEqual([])
+  })
+})
+
+describe('createOfficeWiring D106 config export/import', () => {
+  const EXPORT_PATH = join('C:\\backup', 'office-config.json')
+  const IMPORT_PATH = join('C:\\backup', 'imported.json')
+
+  it('writes the config to the file the person picked and returns its path', async () => {
+    const { wiring, files, saveDefaults } = setup({ saveFile: EXPORT_PATH })
+    files.set(CONFIG_PATH, settingsText({ workflowPrompt: 'My flow: {{TASK_ID}}' }))
+    await wiring.start()
+
+    await expect(invoke(IPC.officeExportConfig)).resolves.toBe(EXPORT_PATH)
+
+    expect(saveDefaults).toEqual(['sessiondeck-office-config.json'])
+    const text = files.get(EXPORT_PATH) ?? ''
+    expect(text.endsWith('\n')).toBe(true)
+    const saved = JSON.parse(text) as {
+      kind: string
+      workflowPrompt: string
+      developer: { agent: string }
+      repoIds?: unknown
+    }
+    expect(saved.kind).toBe('sessiondeck-office-config')
+    expect(saved.workflowPrompt).toBe('My flow: {{TASK_ID}}')
+    expect(saved.developer.agent).toBe('claude')
+    // Paths, repos and budgets belong to one PC, so they never leave it.
+    expect(saved.repoIds).toBeUndefined()
+  })
+
+  it('returns null when the Save dialog is cancelled and writes nothing', async () => {
+    const { wiring, files } = setup()
+    await wiring.start()
+
+    await expect(invoke(IPC.officeExportConfig)).resolves.toBeNull()
+    expect([...files.keys()].some((path) => path.endsWith('office-config.json'))).toBe(false)
+  })
+
+  it('reads a config file and lists what would change, saving nothing', async () => {
+    const { wiring, files } = setup({ openFile: IMPORT_PATH })
+    const imported = buildConfigExport({ ...defaultOfficeSettingsFile(), workflowPrompt: 'New flow' }, 500)
+    files.set(IMPORT_PATH, JSON.stringify(imported))
+    await wiring.start()
+
+    const preview = (await invoke(IPC.officeReadConfigFile)) as OfficeConfigImportPreview
+
+    expect(preview.path).toBe(IMPORT_PATH)
+    expect(preview.config.workflowPrompt).toBe('New flow')
+    expect(preview.changes).toContain('Workflow prompt replaced')
+    // Nothing is applied here: the renderer saves the settings itself.
+    expect(files.get(CONFIG_PATH)).toBeUndefined()
+  })
+
+  it('returns null when the Open dialog is cancelled', async () => {
+    const { wiring } = setup()
+    await wiring.start()
+
+    await expect(invoke(IPC.officeReadConfigFile)).resolves.toBeNull()
+  })
+
+  it('throws a plain error for a file that is not an Office config', async () => {
+    const { wiring, files } = setup({ openFile: IMPORT_PATH })
+    files.set(IMPORT_PATH, '{"kind":"something-else"}')
+    await wiring.start()
+
+    await expect(invoke(IPC.officeReadConfigFile)).rejects.toThrow('This is not a SessionDeck Office config file.')
   })
 })

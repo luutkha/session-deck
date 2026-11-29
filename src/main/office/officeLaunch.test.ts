@@ -6,6 +6,7 @@ import {
   composeOfficePrompt,
   officeLaunchArgs,
   officeMcpConfigText,
+  officeOpencodeConfig,
   officePaths,
   officeToolGuide,
   roleOpening,
@@ -52,6 +53,51 @@ describe('office launch files', () => {
             [OFFICE_SESSION_HEADER]: 'dev-7'
           }
         }
+      }
+    })
+  })
+
+  it('gives OpenCode the same shared server, the prompt as instructions and the model', () => {
+    const config = officeOpencodeConfig(
+      4321,
+      'tok',
+      { role: 'developer', sessionId: 'dev-7' },
+      'C:/data/office/prompts/dev-7.md',
+      'anthropic/claude-sonnet-4'
+    )
+    expect(config).toEqual({
+      mcp: {
+        office: {
+          type: 'remote',
+          url: 'http://127.0.0.1:4321/mcp',
+          headers: {
+            Authorization: 'Bearer tok',
+            [OFFICE_ROLE_HEADER]: 'developer',
+            [OFFICE_SESSION_HEADER]: 'dev-7'
+          },
+          enabled: true
+        }
+      },
+      instructions: ['C:/data/office/prompts/dev-7.md'],
+      model: 'anthropic/claude-sonnet-4'
+    })
+  })
+
+  it('leaves the model out when it is empty, so OpenCode keeps its own default', () => {
+    const config = officeOpencodeConfig(1234, 'tok', { role: 'ba', sessionId: 'ba-1' }, 'ba-1.md', '   ')
+
+    expect('model' in config).toBe(false)
+    expect(config.instructions).toEqual(['ba-1.md'])
+    expect(config.mcp).toEqual({
+      office: {
+        type: 'remote',
+        url: 'http://127.0.0.1:1234/mcp',
+        headers: {
+          Authorization: 'Bearer tok',
+          [OFFICE_ROLE_HEADER]: 'ba',
+          [OFFICE_SESSION_HEADER]: 'ba-1'
+        },
+        enabled: true
       }
     })
   })

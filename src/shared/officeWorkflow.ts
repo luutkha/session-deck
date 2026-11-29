@@ -77,7 +77,7 @@ export function matchingPreset(workflow: OfficeWorkflow): OfficeWorkflowPreset |
   })
 }
 
-export const DEFAULT_DEVELOPER_CONFIG: OfficeDeveloperConfig = { model: '', extraInstructions: '' }
+export const DEFAULT_DEVELOPER_CONFIG: OfficeDeveloperConfig = { model: '', extraInstructions: '', agent: 'claude' }
 
 export function defaultOfficeSettingsFile(): OfficeSettingsFile {
   return {
@@ -92,7 +92,8 @@ export function defaultOfficeSettingsFile(): OfficeSettingsFile {
     reportSound: true,
     remoteAnswers: { enabled: false, port: OFFICE_REMOTE_DEFAULT_PORT },
     budget: { perTaskUsd: 0, perDayUsd: 0 },
-    cleanupDevelopers: true
+    cleanupDevelopers: true,
+    workflowPrompt: ''
   }
 }
 

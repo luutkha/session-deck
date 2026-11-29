@@ -4,6 +4,8 @@ import { IPC } from '../shared/ipc'
 import type {
   OfficeAdvisorRole,
   OfficeAnswerInput,
+  OfficeConfigImportPreview,
+  OfficeDeveloperAgent,
   OfficeDeveloperConfig,
   OfficeReleaseNotes,
   OfficeSettingsFile,
@@ -242,8 +244,13 @@ const api: Api = {
     return ipcRenderer.invoke(IPC.officeStartAdvisors)
   },
 
-  officeCreateDeveloper(name: string, worktreeId: string | null, repoId?: string | null): Promise<OfficeSnapshot> {
-    return ipcRenderer.invoke(IPC.officeCreateDeveloper, name, worktreeId, repoId ?? null)
+  officeCreateDeveloper(
+    name: string,
+    worktreeId: string | null,
+    repoId?: string | null,
+    agent?: OfficeDeveloperAgent | null
+  ): Promise<OfficeSnapshot> {
+    return ipcRenderer.invoke(IPC.officeCreateDeveloper, name, worktreeId, repoId ?? null, agent ?? null)
   },
 
   officeAnswerQuestion(questionId: string, answer: string): Promise<OfficeSnapshot> {
@@ -320,6 +327,14 @@ const api: Api = {
 
   officeSetTaskPriority(taskId: string, priority: OfficeTaskPriority): Promise<OfficeSnapshot> {
     return ipcRenderer.invoke(IPC.officeSetTaskPriority, taskId, priority)
+  },
+
+  officeExportConfig(): Promise<string | null> {
+    return ipcRenderer.invoke(IPC.officeExportConfig)
+  },
+
+  officeReadConfigFile(): Promise<OfficeConfigImportPreview | null> {
+    return ipcRenderer.invoke(IPC.officeReadConfigFile)
   },
 
   onOfficeChanged(cb: (snapshot: OfficeSnapshot) => void): () => void {

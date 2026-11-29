@@ -1,0 +1,183 @@
+// Office mode (D106): Export and Import of the adviser templates and the flow. Pure: the Office settings file stays the
+// source of truth, and Import never carries paths, repos, budgets or the phone page (they belong to one PC, not to a
+// shared setup). The parser reuses officeConfigFile's rules, so a config that opens here would also save there.
+import { errorMessage, isRecord } from '../../shared/guards'
+import type {
+  OfficeAdvisorRole,
+  OfficeConfigExport,
+  OfficeSettingsFile,
+  OfficeWorkflow
+} from '../../shared/officeTypes'
+import { CUSTOM_ROLES_MAX, OFFICE_ROLES } from '../../shared/officeTypes'
+import {
+  filterWorkflowRoles,
+  parseCustomRole,
+  parseCustomRoles,
+  parseTemplates,
+  parseWorkflow,
+  validateDeveloperSettings,
+  validateWorkflowPrompt
+} from './officeConfigFile'
+
+const CONFIG_KIND = 'sessiondeck-office-config' as const
+const CONFIG_VERSION = 1 as const
+
+/** The one message the person sees for "you picked some other JSON file". */
+const NOT_A_CONFIG = 'This is not a SessionDeck Office config file.'
+
+/** What Export writes: the templates, the flow and the Developer settings, and nothing tied to this PC. */
+export function buildConfigExport(settings: OfficeSettingsFile, now: number): OfficeConfigExport {
+  return {
+    kind: CONFIG_KIND,
+    version: CONFIG_VERSION,
+    exportedAt: now,
+    templates: settings.templates,
+    customRoles: settings.customRoles,
+    workflow: settings.workflow,
+    workflowPrompt: settings.workflowPrompt,
+    // A developer always has an agent; an old in-memory file without one is Claude.
+    developer: { ...settings.developer, agent: settings.developer.agent ?? 'claude' }
+  }
+}
+
+/** A part that is read strictly: its own message is kept, prefixed with the part the person has to fix. */
+function readPart<T>(part: string, read: () => T): T {
+  try {
+    return read()
+  } catch (error) {
+    throw new Error(`The Office config file's ${part} part is broken: ${errorMessage(error)}`)
+  }
+}
+
+/**
+ * The parsed file Import read, or a plain Error for a file that is not one of ours. Every part goes through the same
+ * rules as officeConfigFile (a broken part names itself); unknown template roles are dropped, never refused.
+ */
+export function parseConfigImport(raw: unknown): OfficeConfigExport {
+  if (!isRecord(raw) || raw.kind !== CONFIG_KIND || raw.version !== CONFIG_VERSION) {
+    throw new Error(NOT_A_CONFIG)
+  }
+  if (typeof raw.exportedAt !== 'number' || !Number.isFinite(raw.exportedAt)) {
+    throw new Error("The Office config file's export time is broken.")
+  }
+  if (!isRecord(raw.templates)) throw new Error("The Office config file's templates are broken.")
+  if (!Array.isArray(raw.customRoles)) throw new Error("The Office config file's custom roles are broken.")
+  if (raw.customRoles.length > CUSTOM_ROLES_MAX) {
+    throw new Error(`The Office config file's custom roles are broken: at most ${CUSTOM_ROLES_MAX} custom roles.`)
+  }
+  for (const role of raw.customRoles) {
+    if (parseCustomRole(role) === null) {
+      throw new Error('The Office config file\'s custom roles are broken: every role needs an id like "custom-qa" and a title.')
+    }
+  }
+  const customRoles = parseCustomRoles(raw.customRoles)
+  if (!isRecord(raw.workflow)) throw new Error("The Office config file's workflow is broken.")
+  const workflow = filterWorkflowRoles(parseWorkflow(raw.workflow), customRoles)
+  const workflowPrompt = readPart('workflow prompt', () => validateWorkflowPrompt(raw.workflowPrompt))
+  const developer = readPart('Developer settings', () => validateDeveloperSettings(raw.developer))
+  return {
+    kind: CONFIG_KIND,
+    version: CONFIG_VERSION,
+    exportedAt: raw.exportedAt,
+    templates: parseTemplates(raw.templates),
+    customRoles,
+    workflow,
+    workflowPrompt,
+    developer: { ...developer, agent: developer.agent ?? 'claude' }
+  }
+}
+
+/** Two settings parts, compared by value: the same data in another key order is not a change. */
+function sameValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false
+    return a.every((item, index) => sameValue(item, b[index]))
+  }
+  if (!isRecord(a) || !isRecord(b)) return false
+  const keys = Object.keys(a)
+  if (keys.length !== Object.keys(b).length) return false
+  return keys.every((key) => key in b && sameValue(a[key], b[key]))
+}
+
+/** The titles of a role list for one change line, "none" when the list is empty. */
+function titles(roles: readonly OfficeAdvisorRole[], titleOf: (role: string) => string): string {
+  return roles.length > 0 ? roles.map((role) => titleOf(role)).join(', ') : 'none'
+}
+
+/** One "Workflow changed: ..." line per switch that differs, with the value Import would set. */
+function workflowChanges(current: OfficeWorkflow, next: OfficeWorkflow, titleOf: (role: string) => string): string[] {
+  const details: string[] = []
+  if (current.approvePlan !== next.approvePlan) details.push(`approve plan ${next.approvePlan ? 'on' : 'off'}`)
+  if (current.testBeforeDone !== next.testBeforeDone) details.push(`test gate ${next.testBeforeDone ? 'on' : 'off'}`)
+  if (current.reviewBeforeLand !== next.reviewBeforeLand) {
+    details.push(`review changes before merge ${next.reviewBeforeLand ? 'on' : 'off'}`)
+  }
+  if (current.reviewer !== next.reviewer) {
+    details.push(`reviewer ${next.reviewer === '' ? 'none' : titleOf(next.reviewer)}`)
+  }
+  if (!sameValue(current.disabledRoles, next.disabledRoles)) {
+    details.push(`advisers off: ${titles(next.disabledRoles, titleOf)}`)
+  }
+  if (!sameValue(current.intake, next.intake)) {
+    details.push(`always consult: ${titles(next.intake, titleOf)}`)
+  }
+  if (!sameValue(current.routing, next.routing)) details.push('topic routing changed')
+  return details.map((detail) => `Workflow changed: ${detail}`)
+}
+
+/**
+ * The plain lines Import shows before applying anything: one per changed area, empty when the file changes nothing.
+ * `titleOf` names a role the way the Office screen does (its template title).
+ */
+export function describeConfigChanges(
+  current: OfficeSettingsFile,
+  imported: OfficeConfigExport,
+  titleOf: (role: string) => string
+): readonly string[] {
+  const lines: string[] = []
+
+  for (const role of OFFICE_ROLES) {
+    if (!sameValue(current.templates[role], imported.templates[role])) {
+      lines.push(`${titleOf(role)} template changed`)
+    }
+  }
+
+  const currentRoles = new Map(current.customRoles.map((role) => [role.id, role]))
+  for (const role of imported.customRoles) {
+    const before = currentRoles.get(role.id)
+    if (before === undefined) lines.push(`Custom role added: ${role.title}`)
+    else if (!sameValue(before, role)) lines.push(`Custom role changed: ${role.title}`)
+  }
+  const importedIds = new Set(imported.customRoles.map((role) => role.id))
+  for (const role of current.customRoles) {
+    if (!importedIds.has(role.id)) lines.push(`Custom role removed: ${role.title}`)
+  }
+
+  lines.push(...workflowChanges(current.workflow, imported.workflow, titleOf))
+
+  if (current.workflowPrompt !== imported.workflowPrompt) {
+    lines.push(imported.workflowPrompt === '' ? 'Workflow prompt reset to the built-in one' : 'Workflow prompt replaced')
+  }
+
+  if (!sameValue(current.developer, imported.developer)) {
+    lines.push(`Developer settings changed (agent ${imported.developer.agent ?? 'claude'})`)
+  }
+
+  return lines
+}
+
+/**
+ * Import applied: the templates, the custom roles, the flow, its prompt and the Developer settings are replaced;
+ * the person's own paths, repos, model, sounds, phone page, budget and cleanup choice stay.
+ */
+export function applyConfigImport(current: OfficeSettingsFile, imported: OfficeConfigExport): OfficeSettingsFile {
+  return {
+    ...current,
+    templates: imported.templates,
+    customRoles: imported.customRoles,
+    workflow: imported.workflow,
+    workflowPrompt: imported.workflowPrompt,
+    developer: imported.developer
+  }
+}

@@ -119,7 +119,9 @@ export function createOfficeService(deps: OfficeServiceDeps): OfficeService {
       role: 'developer',
       name,
       cwd,
-      ...(worktreeId !== undefined ? { worktreeId } : {})
+      ...(worktreeId !== undefined ? { worktreeId } : {}),
+      // D106: absent = the wiring's default agent; a developer keeps the agent it was created with.
+      ...(input.agent !== undefined ? { agent: input.agent } : {})
     })
   }
 

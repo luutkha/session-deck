@@ -1,9 +1,10 @@
-// Office mode (D101, D102, D103, D104, D105): the Office task store's pure rules. The Tech Lead owns one list of tasks
-// and moves each one through planning -> assigned -> in-progress -> review -> done; D102 adds where a task came from, its
-// parent, its repo, the hold state, its last step (Retry) and the completion report; D103 adds the advisers consulted
-// for it and the Tester's verdict; D104 adds the timeline, dependencies, the plan and the landing record; D105 adds the
-// backlog, the pause, the priority, the imported issue, the review mark, the spend cap and the stale test. No IO here,
-// only parsing the stored file, adding a task and patching one.
+// Office mode (D101, D102, D103, D104, D105, D106): the Office task store's pure rules. The Tech Lead owns one list of
+// tasks and moves each one through planning -> assigned -> in-progress -> review -> done; D102 adds where a task came
+// from, its parent, its repo, the hold state, its last step (Retry) and the completion report; D103 adds the advisers
+// consulted for it and the Tester's verdict; D104 adds the timeline, dependencies, the plan and the landing record;
+// D105 adds the backlog, the pause, the priority, the imported issue, the review mark, the spend cap and the stale
+// test; D106 adds the extra repos of a task that spans several. No IO here, only parsing the stored file, adding a task
+// and patching one.
 import { isRecord } from '../../shared/guards'
 import type {
   OfficeTask,
@@ -35,6 +36,8 @@ export const TASK_NOTES_MAX = 50
 export const TASKS_MAX = 300
 /** D102: ids of a parent task or a repo stay short; a step prompt may be a whole brief. */
 export const TASK_ID_MAX = 100
+/** D106: a task touches a handful of repos, not the whole workspace. */
+export const TASK_REPO_IDS_MAX = 10
 export const TASK_STEP_LABEL_MAX = 120
 export const TASK_STEP_PROMPT_MAX = 20000
 export const TASK_REPORT_SUMMARY_MAX = 500
@@ -177,6 +180,19 @@ function parseDependsOn(value: unknown, selfId: string): readonly string[] | und
   return ids.length > 0 ? ids : undefined
 }
 
+/** D106: the repos a task spans, stored ids, unique and capped; the first one is repoId. */
+function parseRepoIds(value: unknown): readonly string[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const ids: string[] = []
+  for (const entry of value) {
+    const id = parseId(entry)
+    if (id === undefined || ids.includes(id)) continue
+    ids.push(id)
+    if (ids.length === TASK_REPO_IDS_MAX) break
+  }
+  return ids.length > 0 ? ids : undefined
+}
+
 /** D104: the stored plan, or undefined when any part is broken (a broken plan is dropped, the task stays). */
 function parsePlan(value: unknown): OfficeTaskPlan | undefined {
   if (!isRecord(value)) return undefined
@@ -267,7 +283,11 @@ function parseTask(raw: unknown): OfficeTask | null {
   const safeUpdatedAt = typeof updatedAt === 'number' && Number.isFinite(updatedAt) ? updatedAt : createdAt
 
   const parentId = parseId(raw.parentId)
-  const repoId = parseId(raw.repoId)
+  // D106: repoIds says what the task spans, so its first id is the one repoId shows (they never disagree).
+  const storedRepoIds = parseRepoIds(raw.repoIds)
+  const repoId = storedRepoIds !== undefined ? storedRepoIds[0] : parseId(raw.repoId)
+  // One repo needs no list: repoId already says it.
+  const repoIds = storedRepoIds !== undefined && storedRepoIds.length > 1 ? storedRepoIds : undefined
   const heldFrom = parseHeldFrom(raw.heldFrom)
   const lastStep = parseStep(raw.lastStep)
   const report = parseReport(raw.report)
@@ -300,6 +320,7 @@ function parseTask(raw: unknown): OfficeTask | null {
     origin: parseOrigin(raw.origin),
     ...(parentId !== undefined ? { parentId } : {}),
     ...(repoId !== undefined ? { repoId } : {}),
+    ...(repoIds !== undefined ? { repoIds } : {}),
     ...(heldFrom !== undefined ? { heldFrom } : {}),
     ...(lastStep !== undefined ? { lastStep } : {}),
     ...(report !== undefined ? { report } : {}),
@@ -363,7 +384,13 @@ export function addTask(
   }
   const description = typeof input.description === 'string' ? input.description : ''
   const parentId = parseId(input.parentId)
-  const repoId = parseId(input.repoId)
+  // D106: the person's repo (repoId) is the first of the repos the task spans; the store keeps one order everywhere.
+  const givenRepoId = parseId(input.repoId)
+  const givenRepoIds = parseRepoIds(input.repoIds) ?? []
+  const repoIds = (
+    givenRepoId !== undefined ? [givenRepoId, ...givenRepoIds.filter((id) => id !== givenRepoId)] : givenRepoIds
+  ).slice(0, TASK_REPO_IDS_MAX)
+  const repoId = repoIds[0]
   const dependsOn = parseDependsOn(input.dependsOn, id)
   // The tool path makes sub-tasks; the person's New task form passes 'user'.
   const origin: OfficeTaskOrigin = input.origin === 'user' ? 'user' : 'techlead'
@@ -395,6 +422,7 @@ export function addTask(
     origin,
     ...(parentId !== undefined ? { parentId } : {}),
     ...(repoId !== undefined ? { repoId } : {}),
+    ...(repoIds.length > 1 ? { repoIds } : {}),
     events: [{ at: now, text: backlog ? 'Added to the backlog' : origin === 'user' ? 'Created by the user' : 'Created' }],
     ...(dependsOn !== undefined ? { dependsOn } : {}),
     ...(priority !== undefined ? { priority } : {}),
@@ -418,6 +446,7 @@ export function addTask(
  * the Tester's verdict, the plan, the landing record and/or one note. A finished task cannot change status; D104 adds
  * reopening, which only works on a cancelled task and only with an active status. A blank developer session or repo
  * clears it. D105 adds the pause, priority, review mark and spend cap, and lets the Test stale mark be set or cleared.
+ * D106: repoIds are set on create only; patching repoId leaves them alone.
  */
 export function patchTask(
   list: readonly OfficeTask[],
@@ -600,6 +629,8 @@ export function patchTask(
     origin: current.origin,
     ...(current.parentId !== undefined ? { parentId: current.parentId } : {}),
     ...(repoId !== undefined && repoId.length > 0 ? { repoId } : {}),
+    // D106: a patch of repoId changes which repo the task shows, not the list it spans.
+    ...(current.repoIds !== undefined ? { repoIds: current.repoIds } : {}),
     ...(heldFrom !== undefined ? { heldFrom } : {}),
     ...(lastStep !== undefined ? { lastStep } : {}),
     ...(report !== undefined ? { report } : {}),

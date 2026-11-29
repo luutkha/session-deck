@@ -3,7 +3,7 @@
 // headers say which role and session is calling) and the tool guide appended to the role's rendered prompt.
 import { MCP_PATH } from '../jarvis/mcpHttpServer'
 import { isBuiltinRole, type OfficeRole } from '../../shared/officeTypes'
-import { OFFICE_ROLE_HEADER, OFFICE_SESSION_HEADER } from './officeContract'
+import { OFFICE_ROLE_HEADER, OFFICE_SESSION_HEADER, type OfficeCaller } from './officeContract'
 
 /** Claude Code reports these tools as mcp__<server>__<tool>; the server name is "office" (D101). */
 export const OFFICE_MCP_SERVER = 'office'
@@ -54,6 +54,37 @@ export function officeMcpConfigText(port: number, token: string, caller: { reado
     null,
     2
   )
+}
+
+/**
+ * D106: the OPENCODE_CONFIG_CONTENT keys of an Office OpenCode session (Jarvis's shape, verified with OpenCode 2.1.4).
+ * The same one shared server, with the caller's headers, so an OpenCode developer gets exactly its role's tools.
+ * The prompt file is the session's instructions; the model is "provider/model" and is set here because the TUI has no
+ * --model flag. An empty model is left to OpenCode's own default.
+ */
+export function officeOpencodeConfig(
+  port: number,
+  token: string,
+  caller: OfficeCaller,
+  promptPath: string,
+  model: string
+): Record<string, unknown> {
+  return {
+    mcp: {
+      [OFFICE_MCP_SERVER]: {
+        type: 'remote',
+        url: `http://127.0.0.1:${port}${MCP_PATH}`,
+        headers: {
+          Authorization: `Bearer ${token}`,
+          [OFFICE_ROLE_HEADER]: caller.role,
+          [OFFICE_SESSION_HEADER]: caller.sessionId
+        },
+        enabled: true
+      }
+    },
+    instructions: [promptPath],
+    ...(model.trim().length > 0 ? { model: model.trim() } : {})
+  }
 }
 
 const ROLE_OPENING: Readonly<Record<OfficeRole, string>> = {

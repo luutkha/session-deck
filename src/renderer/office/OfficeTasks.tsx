@@ -26,6 +26,7 @@ import {
 } from 'lucide-react'
 import type {
   OfficeQuestion,
+  OfficeRepoView,
   OfficeSessionView,
   OfficeTaskAction,
   OfficeTaskPriority,
@@ -74,6 +75,7 @@ import {
   taskCounts,
   taskMenuItems,
   taskOwnerSession,
+  taskReposLabel,
   toPriority,
   todayCostText,
   type OfficeTaskBadgeId,
@@ -169,6 +171,8 @@ interface TaskCardProps {
   readonly ownerSessionId: string | undefined
   /** D103: adviser role -> title, for the consulted chip (absent = upper-cased role ids). */
   readonly advisorTitles: Readonly<Record<string, string>> | undefined
+  /** D106: repo id -> name, for the card's repo line. */
+  readonly repoNames: Readonly<Record<string, string>>
   readonly busy: boolean
   /** D105: Merge into base waits for "Mark changes reviewed" while the workflow says so. */
   readonly reviewBeforeLand: boolean
@@ -191,6 +195,7 @@ function TaskCard(props: TaskCardProps): ReactElement {
     parentTitle,
     ownerSessionId,
     advisorTitles,
+    repoNames,
     busy,
     reviewBeforeLand,
     onTaskAction,
@@ -210,6 +215,7 @@ function TaskCard(props: TaskCardProps): ReactElement {
   const backlog = task.status === 'backlog'
   const reportUnread = task.report !== undefined && !task.report.read
   const consulted = consultedLabel(task.consulted, advisorTitles)
+  const reposLabel = taskReposLabel(task, repoNames)
   const planWaiting = task.plan?.status === 'waiting'
 
   function runMenu(id: OfficeTaskMenuItemId): void {
@@ -347,6 +353,15 @@ function TaskCard(props: TaskCardProps): ReactElement {
               >
                 {consulted}
               </Badge>
+            ) : null}
+            {reposLabel !== null ? (
+              <span
+                data-office-task-repos=""
+                className="min-w-0 truncate"
+                title={reposLabel}
+              >
+                {reposLabel}
+              </span>
             ) : null}
             {task.test !== undefined ? (
               <Badge
@@ -545,6 +560,8 @@ export interface OfficeTasksProps {
   readonly tasks: readonly OfficeTaskView[]
   readonly developers: readonly OfficeSessionView[]
   readonly questions: readonly OfficeQuestion[]
+  /** D106: the office repos, so a task that spans several shows their names. */
+  readonly repos: readonly OfficeRepoView[]
   readonly onTaskAction: (taskId: string, action: OfficeTaskAction) => void
   /** D105: the backlog card's priority picker. */
   readonly onSetPriority: (taskId: string, priority: OfficeTaskPriority) => void
@@ -573,6 +590,7 @@ export function OfficeTasks(props: OfficeTasksProps): ReactElement {
     tasks,
     developers,
     questions,
+    repos,
     onTaskAction,
     onSetPriority,
     onSaveTemplate,
@@ -604,6 +622,12 @@ export function OfficeTasks(props: OfficeTasksProps): ReactElement {
     for (const task of tasks) map.set(task.id, task.title)
     return map
   }, [tasks])
+  // D106: repo id -> name for the card's repo line.
+  const repoNames = useMemo((): Readonly<Record<string, string>> => {
+    const map: Record<string, string> = {}
+    for (const repo of repos) map[repo.id] = repo.name
+    return map
+  }, [repos])
   const detailsTask =
     detailsTaskId !== null ? (tasks.find((task) => task.id === detailsTaskId) ?? null) : null
 
@@ -687,6 +711,7 @@ export function OfficeTasks(props: OfficeTasksProps): ReactElement {
                   }
                   ownerSessionId={taskOwnerSession(task, techLeadSessionId)}
                   advisorTitles={advisorTitles}
+                  repoNames={repoNames}
                   busy={busy}
                   reviewBeforeLand={reviewBeforeLand}
                   onTaskAction={onTaskAction}

@@ -106,12 +106,21 @@ export interface OfficeWorkflow {
   readonly reviewBeforeLand: boolean
 }
 
-/** D102: how developers run (Claude only). The per-developer override has the same shape. */
+/** D106: the agents a developer can run on (Cursor later). */
+export type OfficeDeveloperAgent = 'claude' | 'opencode'
+export const OFFICE_DEVELOPER_AGENTS: readonly OfficeDeveloperAgent[] = ['claude', 'opencode']
+
+/** D102: how developers run. The per-developer override has the same shape. */
 export interface OfficeDeveloperConfig {
-  /** Claude model ('' = the Office model, else Claude's default). */
+  /** Model ('' = the Office model for Claude / OpenCode's own default). D106: an OpenCode model is "provider/model". */
   readonly model: string
   /** Added under the Developer template's prompt. */
   readonly extraInstructions: string
+  /**
+   * D106: the agent new developers start with (absent = 'claude'). On a per-developer override it is informational:
+   * a developer keeps the agent it was created with.
+   */
+  readonly agent?: OfficeDeveloperAgent
 }
 
 /** The editable office configuration the template helpers read. */
@@ -277,6 +286,8 @@ export interface OfficeSubmitOptions {
   /** Save it in the backlog instead of sending it to the Tech Lead now. */
   readonly backlog?: boolean
   readonly priority?: OfficeTaskPriority
+  /** D106: every office repo the task is about (the repoId argument, if given, is the first). */
+  readonly repoIds?: readonly string[]
 }
 
 /** D105: release notes built from the completion reports. */
@@ -385,6 +396,8 @@ export interface OfficeTaskView {
   readonly budgetCapUsd?: number
   /** D105: another branch landed in the same repo after the Tester passed this one: test again. */
   readonly testStale?: boolean
+  /** D106: every repo of a task that spans several (repoId is the first). Absent = only repoId (or none). */
+  readonly repoIds?: readonly string[]
 }
 
 export interface OfficeSessionView {
@@ -398,6 +411,8 @@ export interface OfficeSessionView {
   readonly worktreeId?: string
   /** D105, developers: no active task and nothing left to land: Clean up may close it. */
   readonly cleanable?: boolean
+  /** D106, developers: the agent it runs on. */
+  readonly agent?: OfficeDeveloperAgent
 }
 
 /** The user-editable Office settings, kept in <userData>/office/config.json ('' = the default). */
@@ -423,6 +438,28 @@ export interface OfficeSettingsFile {
   readonly budget: OfficeBudgetSettings
   /** D105: close a developer (session, worktree record; folder and branch stay) once it is cleanable. Default on. */
   readonly cleanupDevelopers: boolean
+  /** D106: the Tech Lead's workflow prompt with {{PLACEHOLDERS}} ('' = the built-in one, DEFAULT_WORKFLOW_PROMPT). */
+  readonly workflowPrompt: string
+}
+
+/** D106: the file Export writes and Import reads: the adviser templates and the flow, never paths, repos or budgets. */
+export interface OfficeConfigExport {
+  readonly kind: 'sessiondeck-office-config'
+  readonly version: 1
+  readonly exportedAt: number
+  readonly templates: OfficeSettingsFile['templates']
+  readonly customRoles: OfficeSettingsFile['customRoles']
+  readonly workflow: OfficeWorkflow
+  readonly workflowPrompt: string
+  readonly developer: OfficeDeveloperConfig
+}
+
+/** D106: what Import shows before anything changes. */
+export interface OfficeConfigImportPreview {
+  readonly path: string
+  readonly config: OfficeConfigExport
+  /** One plain line per change ("Business Analyst prompt changed", "Workflow prompt replaced", ...); empty = same. */
+  readonly changes: readonly string[]
 }
 
 /** D105: USD caps on the developers' spend. 0 = off. */

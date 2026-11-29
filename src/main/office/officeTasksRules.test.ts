@@ -18,6 +18,7 @@ import {
   TASK_NOTE_MAX,
   TASK_NOTES_MAX,
   TASK_PLAN_TEXT_MAX,
+  TASK_REPO_IDS_MAX,
   TASK_TEST_SUMMARY_MAX,
   TASK_TITLE_MAX,
   TASKS_MAX
@@ -287,6 +288,25 @@ describe('parseTasks', () => {
     expect(finished.paused).toBeUndefined()
   })
 
+  it('D106: parses the extra repos, deduplicated and capped, with repoId as the first', () => {
+    const many = Array.from({ length: TASK_REPO_IDS_MAX + 3 }, (_, index) => `p${index}`)
+    const [multi, single, plain] = parseTasks(
+      file([
+        { ...task({ id: 't1' }), repoId: 'stale', repoIds: [' r1 ', 'r2', 'r1', '', 3, ...many] },
+        { ...task({ id: 't2' }), repoId: 'r9', repoIds: ['r9'] },
+        { ...task({ id: 't3' }), repoId: 'r7' }
+      ])
+    )
+    expect(multi.repoIds).toHaveLength(TASK_REPO_IDS_MAX)
+    expect(multi.repoIds?.slice(0, 2)).toEqual(['r1', 'r2'])
+    expect(multi.repoId).toBe('r1')
+    // One repo needs no list: repoId already says it.
+    expect(single.repoIds).toBeUndefined()
+    expect(single.repoId).toBe('r9')
+    expect(plain.repoId).toBe('r7')
+    expect(plain.repoIds).toBeUndefined()
+  })
+
   it('caps an oversized file at TASKS_MAX, dropping the oldest finished tasks and never an active one', () => {
     const tasks = [
       task({ id: 't0' }),
@@ -398,6 +418,37 @@ describe('addTask', () => {
     const { task: blank } = addTask([], { title: 'blank', description: '', parentId: '   ', repoId: '' }, 't3', 0)
     expect(blank.parentId).toBeUndefined()
     expect(blank.repoId).toBeUndefined()
+  })
+
+  it('D106: stores the repos a task spans and keeps the chosen repo first', () => {
+    const { task: multi } = addTask([], { title: 'many', description: '', repoIds: [' r1 ', 'r2', 'r1'] }, 't1', 0)
+    expect(multi.repoId).toBe('r1')
+    expect(multi.repoIds).toEqual(['r1', 'r2'])
+
+    // The person's repoId wins the first place, wherever it was in the list.
+    const { task: chosen } = addTask(
+      [],
+      { title: 'chosen', description: '', repoId: ' r2 ', repoIds: ['r1', 'r2', 'r3'] },
+      't2',
+      0
+    )
+    expect(chosen.repoId).toBe('r2')
+    expect(chosen.repoIds).toEqual(['r2', 'r1', 'r3'])
+
+    // A repoId that is not in the list is still the one the task shows, and comes first.
+    const { task: extra } = addTask([], { title: 'extra', description: '', repoId: 'r9', repoIds: ['r1', 'r2'] }, 't3', 0)
+    expect(extra.repoId).toBe('r9')
+    expect(extra.repoIds).toEqual(['r9', 'r1', 'r2'])
+
+    const { task: single } = addTask([], { title: 'one', description: '', repoIds: [' r1 ', 'r1'] }, 't4', 0)
+    expect(single.repoId).toBe('r1')
+    expect(single.repoIds).toBeUndefined()
+
+    const many = Array.from({ length: TASK_REPO_IDS_MAX }, (_, index) => `r${index}`)
+    const { task: capped } = addTask([], { title: 'capped', description: '', repoId: 'first', repoIds: many }, 't5', 0)
+    expect(capped.repoIds).toHaveLength(TASK_REPO_IDS_MAX)
+    expect(capped.repoId).toBe('first')
+    expect(capped.repoIds?.[0]).toBe('first')
   })
 
   it('D104: records who created the task and the dependencies it was given', () => {
@@ -597,6 +648,13 @@ describe('patchTask', () => {
     expect(withReport.lastStep).toEqual(withStep.lastStep)
 
     expect(patchTask([withReport], 't1', { repoId: '   ' }, 9).task.repoId).toBeUndefined()
+  })
+
+  it('D106: a repoId patch changes the shown repo and leaves the repos the task spans alone', () => {
+    const multi = task({ repoId: 'r1', repoIds: ['r1', 'r2'] })
+    const { task: patched } = patchTask([multi], 't1', { repoId: '  r3  ' }, 2)
+    expect(patched.repoId).toBe('r3')
+    expect(patched.repoIds).toEqual(['r1', 'r2'])
   })
 
   it('throws for a broken step or report and keeps the task unchanged', () => {

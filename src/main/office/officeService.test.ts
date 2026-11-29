@@ -23,6 +23,7 @@ interface CreatedInput {
   readonly name: string
   readonly cwd: string
   readonly worktreeId?: string
+  readonly agent?: 'claude' | 'opencode'
 }
 
 interface SetupOptions {
@@ -368,6 +369,16 @@ describe('createDeveloper', () => {
 
     expect(h.created[0]).toEqual({ role: 'developer', name: longest, cwd: ADVISOR_CWD })
     expect(h.created[1].cwd).toBe('C:\\code\\wt-9')
+  })
+
+  it('passes the chosen agent and passes nothing when it is absent', async () => {
+    const h = setup()
+
+    await h.service.createDeveloper({ name: 'Ada', agent: 'opencode' })
+    await h.service.createDeveloper({ name: 'Grace' })
+
+    expect(h.created[0].agent).toBe('opencode')
+    expect('agent' in h.created[1]).toBe(false)
   })
 })
 

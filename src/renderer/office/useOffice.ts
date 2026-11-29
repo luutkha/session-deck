@@ -5,6 +5,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type {
   OfficeAdvisorRole,
   OfficeAnswerInput,
+  OfficeConfigImportPreview,
+  OfficeDeveloperAgent,
   OfficeDeveloperConfig,
   OfficeReleaseNotes,
   OfficeSettingsFile,
@@ -23,7 +25,9 @@ export interface UseOfficeResult {
   readonly createDeveloper: (
     name: string,
     worktreeId: string | null,
-    repoId: string | null
+    repoId: string | null,
+    /** D106: the agent the developer runs on (absent = the Developer settings' agent). */
+    agent?: OfficeDeveloperAgent
   ) => Promise<void>
   /** D101 compatibility: a free-text answer; the Question hub uses submitAnswers for structured answers. */
   readonly answerQuestion: (id: string, answer: string) => Promise<void>
@@ -69,6 +73,13 @@ export interface UseOfficeResult {
   readonly removeRepo: (repoId: string) => Promise<void>
   /** D103: marks the repo folder as building and asks Jarvis to scan it into every adviser's knowledge hub. */
   readonly buildKnowledge: (folder: string) => Promise<void>
+  /**
+   * D106: asks where to save the Office config and returns the path (null when cancelled). Rejects after setting the
+   * banner error, like readReport.
+   */
+  readonly exportConfig: () => Promise<string | null>
+  /** D106: asks for a config file and lists what would change; nothing changes yet. Rejects after setting the banner. */
+  readonly readConfigFile: () => Promise<OfficeConfigImportPreview | null>
 }
 
 /** A thrown value must always read as a sentence in the banner, even when it carried no message. */
@@ -138,8 +149,17 @@ export function useOffice(): UseOfficeResult {
     [run]
   )
   const createDeveloper = useCallback(
-    (name: string, worktreeId: string | null, repoId: string | null): Promise<void> =>
-      run(() => window.api.officeCreateDeveloper(name, worktreeId, repoId)),
+    (
+      name: string,
+      worktreeId: string | null,
+      repoId: string | null,
+      agent?: OfficeDeveloperAgent
+    ): Promise<void> =>
+      run(() =>
+        agent === undefined
+          ? window.api.officeCreateDeveloper(name, worktreeId, repoId)
+          : window.api.officeCreateDeveloper(name, worktreeId, repoId, agent)
+      ),
     [run]
   )
   const answerQuestion = useCallback(
@@ -262,6 +282,30 @@ export function useOffice(): UseOfficeResult {
     }
   }, [])
 
+  // D106: writing and reading a config file is a dialog plus a file, not a change of the screen's data: no busy flag
+  // beyond the dialog's own, and the banner error is still set (and rethrown, so the Setup header can stop).
+  const exportConfig = useCallback(async (): Promise<string | null> => {
+    try {
+      const path = await window.api.officeExportConfig()
+      if (mounted.current) setError(null)
+      return path
+    } catch (err: unknown) {
+      if (mounted.current) setError(plainError(err))
+      throw err
+    }
+  }, [])
+
+  const readConfigFile = useCallback(async (): Promise<OfficeConfigImportPreview | null> => {
+    try {
+      const preview = await window.api.officeReadConfigFile()
+      if (mounted.current) setError(null)
+      return preview
+    } catch (err: unknown) {
+      if (mounted.current) setError(plainError(err))
+      throw err
+    }
+  }, [])
+
   return {
     snapshot,
     error,
@@ -287,6 +331,8 @@ export function useOffice(): UseOfficeResult {
     setDeveloperConfig,
     addRepo,
     removeRepo,
-    buildKnowledge
+    buildKnowledge,
+    exportConfig,
+    readConfigFile
   }
 }

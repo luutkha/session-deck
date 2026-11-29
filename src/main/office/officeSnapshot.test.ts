@@ -169,7 +169,9 @@ describe('buildOfficeSnapshot', () => {
         ]
       })
     )
-    expect(snapshot.developers).toEqual([{ sessionId: 'dev', name: 'Ada', state: 'working', taskId: 'active' }])
+    expect(snapshot.developers).toEqual([
+      { sessionId: 'dev', name: 'Ada', state: 'working', taskId: 'active', agent: 'claude' }
+    ])
   })
 
   it('shows a developer its own config and worktree when it has them', () => {
@@ -187,12 +189,27 @@ describe('buildOfficeSnapshot', () => {
       sessionId: 'dev-1',
       name: 'Ada',
       state: 'stopped',
+      agent: 'claude',
       config,
       worktreeId: 'wt-9'
     })
-    expect(snapshot.developers[1]).toEqual({ sessionId: 'dev-2', name: 'Grace', state: 'stopped' })
+    expect(snapshot.developers[1]).toEqual({ sessionId: 'dev-2', name: 'Grace', state: 'stopped', agent: 'claude' })
     expect('config' in snapshot.developers[1]).toBe(false)
     expect('worktreeId' in snapshot.developers[1]).toBe(false)
+  })
+
+  it('shows the agent a developer runs on, Claude when it has none', () => {
+    const snapshot = buildOfficeSnapshot(
+      input({
+        sessions: [
+          session({ id: 'dev-1', name: 'Ada', officeRole: 'developer', agent: 'opencode' }),
+          session({ id: 'dev-2', name: 'Grace', officeRole: 'developer' }),
+          session({ id: 'dev-3', name: 'Linus', officeRole: 'developer', agent: 'cursor' })
+        ]
+      })
+    )
+    // D106: only Claude and OpenCode are Office developer agents; an odd leftover reads as Claude.
+    expect(snapshot.developers.map((view) => view.agent)).toEqual(['opencode', 'claude', 'claude'])
   })
 
   it('sorts tasks newest updated first and drops store fields the view does not need', () => {
@@ -265,6 +282,20 @@ describe('buildOfficeSnapshot', () => {
     const withoutRepos = buildOfficeSnapshot(input())
     expect(withoutRepos.repos).toEqual([])
     expect(withoutRepos.availableRepos).toEqual([])
+  })
+
+  it('shows every repo of a task that spans several (absent when it is one)', () => {
+    const snapshot = buildOfficeSnapshot(
+      input({
+        tasks: [
+          task({ id: 'multi', updatedAt: 10, repoId: 'r1', repoIds: ['r1', 'r2'] }),
+          task({ id: 'single', updatedAt: 20, repoId: 'r1' })
+        ]
+      })
+    )
+    const byId = new Map(snapshot.tasks.map((view) => [view.id, view]))
+    expect(byId.get('multi')).toMatchObject({ repoId: 'r1', repoIds: ['r1', 'r2'] })
+    expect('repoIds' in (byId.get('single') ?? {})).toBe(false)
   })
 
   it('passes the timeline, dependencies, plan and landing through, and names what still blocks a task', () => {

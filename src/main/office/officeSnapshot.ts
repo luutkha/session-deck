@@ -2,6 +2,7 @@
 // the wiring passes the live store, runtime lookups and template titles in, so the shapes can be tested without Electron.
 import type {
   OfficeAdvisorRole,
+  OfficeDeveloperAgent,
   OfficeDeveloperConfig,
   OfficeErrorEntry,
   OfficeKnowledgeEntry,
@@ -147,6 +148,8 @@ function taskView(task: OfficeTask, ctx: TaskViewContext): OfficeTaskView {
     origin: task.origin,
     ...(task.parentId !== undefined ? { parentId: task.parentId } : {}),
     ...(task.repoId !== undefined ? { repoId: task.repoId } : {}),
+    // D106: a task that spans several repos (repoId above is the first one).
+    ...(task.repoIds !== undefined && task.repoIds.length > 1 ? { repoIds: task.repoIds } : {}),
     ...(task.lastStep !== undefined
       ? { lastStep: { label: task.lastStep.label, sessionId: task.lastStep.sessionId, at: task.lastStep.at } }
       : {}),
@@ -177,6 +180,11 @@ function taskView(task: OfficeTask, ctx: TaskViewContext): OfficeTaskView {
 /** Open questions first (they block the person's attention), then answered; newest first inside each group. */
 function questionOrder(question: OfficeQuestion): number {
   return question.status === 'open' ? 0 : 1
+}
+
+/** D106: the agent a developer card shows; Office developers run on Claude or OpenCode (a leftover reads as Claude). */
+function developerAgent(session: Session): OfficeDeveloperAgent {
+  return session.agent === 'opencode' ? 'opencode' : 'claude'
 }
 
 export function buildOfficeSnapshot(input: OfficeSnapshotInput): OfficeSnapshot {
@@ -212,6 +220,8 @@ export function buildOfficeSnapshot(input: OfficeSnapshotInput): OfficeSnapshot 
       const config = input.developerConfigs.get(session.id)
       return {
         ...sessionView(session, input.runtimeOf(session.id), activeTaskIdFor(input.tasks, session.id)),
+        // D106: the agent it was created with (absent = Claude).
+        agent: developerAgent(session),
         // D102: the card shows the overrides and the worktree its own branch lives in, when there are any.
         ...(config !== undefined ? { config } : {}),
         ...(session.worktreeId !== undefined ? { worktreeId: session.worktreeId } : {}),

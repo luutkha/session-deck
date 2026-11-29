@@ -228,6 +228,37 @@ function repoIdsText(repos: readonly { readonly id: string }[]): string {
   return repos.length === 0 ? 'there are no repos' : repos.map((repo) => repo.id).join(', ')
 }
 
+/**
+ * D106: every repo a task is about, as the Tech Lead named them. An unknown id is refused here (a task about a repo
+ * the office does not have would fail at its first developer) and a repeated id is kept once.
+ */
+function repoIdsArg(
+  args: Readonly<Record<string, unknown>>,
+  repos: readonly { readonly id: string }[]
+): readonly string[] | undefined {
+  const raw = args.repo_ids
+  if (raw === undefined || raw === null) return undefined
+  if (!Array.isArray(raw)) throw new Error('"repo_ids" must be a list of repo ids.')
+  const ids: string[] = []
+  for (const item of raw) {
+    if (typeof item !== 'string' || item.trim().length === 0) {
+      throw new Error('"repo_ids" must be a list of repo ids.')
+    }
+    const id = item.trim()
+    if (!repos.some((repo) => repo.id === id)) {
+      throw new Error(`No repo with id ${id}; choose one of ${repoIdsText(repos)}.`)
+    }
+    if (!ids.includes(id)) ids.push(id)
+  }
+  return ids.length === 0 ? undefined : ids
+}
+
+/** D106: the repos a task is about, whether it was saved with several (repoIds) or only with its first one. */
+function taskRepos(task: OfficeTask): readonly string[] {
+  if (task.repoIds !== undefined) return task.repoIds
+  return task.repoId === undefined ? [] : [task.repoId]
+}
+
 function taskLine(
   names: ReadonlyMap<string, string>,
   task: OfficeTask,
@@ -239,6 +270,8 @@ function taskLine(
   if (task.priority !== undefined && task.priority > 0) parts.push(`priority ${task.priority}`)
   if (task.issue !== undefined) parts.push(`issue #${task.issue.number}`)
   if (task.parentId !== undefined) parts.push(`parent ${task.parentId}`)
+  // D106: a task across several repos says so; one repo is already implied by the developer's worktree.
+  if (task.repoIds !== undefined && task.repoIds.length > 1) parts.push(`repos ${task.repoIds.join(', ')}`)
   if (onHold) parts.push('on hold')
   if (task.paused !== undefined) parts.push(`paused: ${task.paused.reason}`)
   // D104: the person can see why a task cannot start yet, without opening it.
@@ -411,7 +444,7 @@ function listTasksTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
   return {
     name: 'office_list_tasks',
     description:
-      'Lists the office tasks in one line each: id, status, title, priority, parent task, whether it is on hold, its pause and its reason, its GitHub issue, whether the test is stale, and the developer working on it. Backlog tasks are listed too, so you can read what the person saved for later. Use it to see what the office is doing; it reads the shared task store, so it is the same for every role.',
+      'Lists the office tasks in one line each: id, status, title, priority, parent task, the repos of a task that spans several, whether it is on hold, its pause and its reason, its GitHub issue, whether the test is stale, and the developer working on it. Backlog tasks are listed too, so you can read what the person saved for later. Use it to see what the office is doing; it reads the shared task store, so it is the same for every role.',
     inputSchema: schema({}),
     run: async () => {
       const tasks = await deps.tasks.list()
@@ -477,13 +510,19 @@ function createTaskTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
   return {
     name: 'office_create_task',
     description:
-      'Creates a developer task with a title and a description (goal, acceptance criteria, files or area it touches). It starts in "planning"; assign it with office_assign when a developer is ready. Optionally name the parent task this sub-task belongs to, the repo it is about (the parent\'s repo is used by default) and the tasks it depends on; it cannot be assigned until those are done. Returns the new task id.',
+      'Creates a developer task with a title and a description (goal, acceptance criteria, files or area it touches). It starts in "planning"; assign it with office_assign when a developer is ready. Optionally name the parent task this sub-task belongs to, the repo it is about (repo_id; the parent\'s repo is used by default) or every repo it spans (repo_ids; repo_id, when given, must be one of them and comes first), and the tasks it depends on; a sub-task without a repo_id or repo_ids inherits its parent\'s repos, and the task cannot be assigned until its dependencies are done. Returns the new task id.',
     inputSchema: schema(
       {
         title: { type: 'string', description: 'Short task title.' },
         description: { type: 'string', description: 'What to build, its acceptance criteria and what it touches.' },
         parent_id: { type: 'string', description: 'The user task this sub-task belongs to (optional).' },
         repo_id: { type: 'string', description: 'The repo id the task is about (optional; defaults to the parent\'s repo).' },
+        repo_ids: {
+          type: 'array',
+          description:
+            'Every repo id the task spans when it needs several (optional; repo_id, when given, must be one of them and comes first). Each developer then needs a repo_id of its own.',
+          items: { type: 'string' }
+        },
         depends_on: {
           type: 'array',
           description: 'Task ids that must be done before this one may be assigned (optional).',
@@ -499,12 +538,27 @@ function createTaskTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
       const requestedRepoId = optionalText(args, 'repo_id')?.trim()
       const dependsOn = await dependsOnArg(args, deps)
       const parent = parentId === undefined ? undefined : await requireTask(deps, parentId)
+      const repos = deps.repos()
+      const requestedRepoIds = repoIdsArg(args, repos)
 
-      let repoId = requestedRepoId
-      if (repoId !== undefined && !deps.repos().some((repo) => repo.id === repoId)) {
-        throw new Error(`No repo with id ${repoId}; choose one of ${repoIdsText(deps.repos())}.`)
+      if (requestedRepoId !== undefined && !repos.some((repo) => repo.id === requestedRepoId)) {
+        throw new Error(`No repo with id ${requestedRepoId}; choose one of ${repoIdsText(repos)}.`)
       }
-      if (repoId === undefined) repoId = parent?.repoId
+      if (requestedRepoId !== undefined && requestedRepoIds !== undefined && !requestedRepoIds.includes(requestedRepoId)) {
+        throw new Error(`repo_id ${requestedRepoId} must be one of repo_ids (${requestedRepoIds.join(', ')}).`)
+      }
+
+      // D106: a task may span several repos; repoId stays the first so every older reader keeps its repo.
+      let repoIds = requestedRepoIds
+      if (repoIds !== undefined && requestedRepoId !== undefined) {
+        repoIds = [requestedRepoId, ...repoIds.filter((id) => id !== requestedRepoId)]
+      }
+      let repoId = requestedRepoId ?? repoIds?.[0]
+      // A sub-task works on its parent's repos unless the Tech Lead names its own.
+      if (repoId === undefined && repoIds === undefined) {
+        repoId = parent?.repoId ?? parent?.repoIds?.[0]
+        repoIds = parent?.repoIds
+      }
 
       const task = await deps.tasks.create({
         title,
@@ -512,6 +566,7 @@ function createTaskTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
         origin: 'techlead',
         ...(parentId !== undefined ? { parentId } : {}),
         ...(repoId !== undefined ? { repoId } : {}),
+        ...(repoIds !== undefined ? { repoIds } : {}),
         ...(dependsOn !== undefined ? { dependsOn } : {})
       })
       deps.log('office_create_task', `${caller.role} created ${task.id}: ${clip(title, LOG_TEXT_MAX)}`)
@@ -527,11 +582,14 @@ function createDeveloperTool(caller: OfficeCaller, deps: OfficeToolDeps): McpToo
   return {
     name: 'office_create_developer',
     description:
-      'Creates a developer session (a Claude Code session that implements tasks). Give a repo id (or a task id whose repo is known) and it gets its own NEW worktree of that repo on its own branch; give a worktree id to run it in an existing worktree instead (that wins), or a cwd for its folder. With plan approval on, name the task with task_id and it must have the person\'s approved plan first (office_submit_plan). A task_id that is in the backlog, paused (app restart, quota, budget) or a sub-task of a paused task is refused: the person starts and continues those. Returns the session id; use office_assign to give it a task.',
+      'Creates a developer session (a Claude Code or OpenCode session that implements tasks). Give a repo id (or a task id whose repo is known) and it gets its own NEW worktree of that repo on its own branch; give a worktree id to run it in an existing worktree instead (that wins), or a cwd for its folder. When the task spans several repos (repo_ids), repo_id is required and must be one of them: one developer works in one repo. With plan approval on, name the task with task_id and it must have the person\'s approved plan first (office_submit_plan). A task_id that is in the backlog, paused (app restart, quota, budget) or a sub-task of a paused task is refused: the person starts and continues those. Returns the session id; use office_assign to give it a task.',
     inputSchema: schema(
       {
         name: { type: 'string', description: 'Name for the developer, e.g. "Alice".' },
-        repo_id: { type: 'string', description: 'Repo to branch a new worktree from (optional; defaults to the task\'s repo, else the only repo).' },
+        repo_id: {
+          type: 'string',
+          description: 'Repo to branch a new worktree from (optional; defaults to the task\'s repo, else the only repo; required when the task spans several).'
+        },
         task_id: {
           type: 'string',
           description: 'The task it will work on, when its repo should be used; required while plan approval is on (optional otherwise).'
@@ -565,7 +623,19 @@ function createDeveloperTool(caller: OfficeCaller, deps: OfficeToolDeps): McpToo
             `Task ${task.id} waits for the person's approval of the plan: send it with office_submit_plan and wait.`
           )
         }
-        if (repoId === undefined) repoId = task.repoId
+        // D106: a task across several repos gets one developer per repo, so it must say which one this one works in.
+        if (repoId !== undefined && task.repoIds !== undefined && !task.repoIds.includes(repoId)) {
+          throw new Error(`Repo ${repoId} is not one of task ${task.id}'s repositories (${task.repoIds.join(', ')}).`)
+        }
+        if (repoId === undefined) {
+          const wanted = taskRepos(task)
+          if (wanted.length > 1) {
+            throw new Error(
+              `Task ${task.id} spans several repositories (${wanted.join(', ')}): pass repo_id to say which one this developer works in.`
+            )
+          }
+          repoId = wanted[0]
+        }
       }
       // One repo is not a choice: a developer must still be able to start without the Tech Lead naming it.
       if (repoId === undefined && repos.length === 1) repoId = repos[0].id

@@ -7,7 +7,11 @@ import type {
   BuiltinOfficeRole,
   CustomOfficeRole,
   OfficeAdvisorRole,
+  OfficeConfigExport,
   OfficeCustomRole,
+  OfficeDeveloperAgent,
+  OfficeDeveloperConfig,
+  OfficeRepoView,
   OfficeRole,
   OfficeRoleTemplate,
   OfficeSettingsFile,
@@ -16,6 +20,7 @@ import type {
 } from '../../shared/officeTypes'
 import { CUSTOM_ROLES_MAX, OFFICE_ROLES, isAdvisorRole, isCustomRole } from '../../shared/officeTypes'
 import { DEFAULT_OFFICE_TEMPLATES, hubFolderName, resolveTemplate } from '../../shared/officeTemplates'
+import { DEFAULT_WORKFLOW_PROMPT, WORKFLOW_PROMPT_MAX, effectiveWorkflowPrompt } from '../../shared/officeWorkflowPrompt'
 import { applyWorkflowPreset, activeAdvisorRoles, matchingPreset, type OfficeWorkflowPreset } from '../../shared/officeWorkflow'
 
 // The renderer may not import src/main, so these mirror src/main/office/officeConfigFile.ts. Keep them equal: a form that
@@ -32,6 +37,8 @@ export const DEV_INSTRUCTIONS_MAX = 4000
 export const DEVELOPER_MODEL_MAX = 80
 /** The characters a Claude model id uses (same rule as MODEL_RE in src/main/office/officeConfigFile.ts). */
 const MODEL_PATTERN = /^[A-Za-z0-9._:[\]-]+$/
+/** D106: an OpenCode model is "provider/model", so it also uses the slash. */
+const OPENCODE_MODEL_PATTERN = /^[A-Za-z0-9._:/[\]-]+$/
 
 /** The custom-role id prefix and the longest slug after it (CUSTOM_ROLE_RE allows 1..40 characters after the prefix). */
 const CUSTOM_ROLE_PREFIX = 'custom-'
@@ -327,6 +334,106 @@ export function setCleanupDevelopers(settings: OfficeSettingsFile, on: boolean):
   return { ...settings, cleanupDevelopers: on }
 }
 
+/** D106: how an agent is named in the setup screen and the developer cards. */
+export const OFFICE_AGENT_LABELS: Readonly<Record<OfficeDeveloperAgent, string>> = {
+  claude: 'Claude Code',
+  opencode: 'OpenCode'
+}
+
+/** D106: the agent of a developer config; absent in older settings = Claude. */
+export function configAgent(config: OfficeDeveloperConfig): OfficeDeveloperAgent {
+  return config.agent ?? 'claude'
+}
+
+/** D106: the agent the office's Developer settings make new developers start with. */
+export function developerAgent(settings: OfficeSettingsFile): OfficeDeveloperAgent {
+  return configAgent(settings.developer)
+}
+
+/** D106: the Developer settings' agent; the choice is stored explicitly so the form shows it. */
+export function setDeveloperAgent(
+  settings: OfficeSettingsFile,
+  agent: OfficeDeveloperAgent
+): OfficeSettingsFile {
+  if (settings.developer.agent === agent) return settings
+  return { ...settings, developer: { ...settings.developer, agent } }
+}
+
+/**
+ * D106: why a developer model is refused, or null. An OpenCode model is "provider/model", so only that agent may
+ * use a slash; the length cap is the same for both.
+ */
+export function developerModelProblem(
+  model: string,
+  agent: OfficeDeveloperAgent
+): string | null {
+  const trimmed = model.trim()
+  if (trimmed.length > DEVELOPER_MODEL_MAX) {
+    return `The developer model name must be ${String(DEVELOPER_MODEL_MAX)} characters or fewer.`
+  }
+  if (trimmed.length === 0) return null
+  const pattern = agent === 'opencode' ? OPENCODE_MODEL_PATTERN : MODEL_PATTERN
+  if (pattern.test(trimmed)) return null
+  return agent === 'opencode'
+    ? 'The developer model name may use letters, digits and . _ : / [ ] - only.'
+    : 'The developer model name may use letters, digits and . _ : [ ] - only.'
+}
+
+/**
+ * D106: the workflow prompt as stored. A text equal to the built-in prompt is stored as '' so a later improvement
+ * of DEFAULT_WORKFLOW_PROMPT still reaches the person.
+ */
+export function setWorkflowPrompt(settings: OfficeSettingsFile, text: string): OfficeSettingsFile {
+  const stored = text === DEFAULT_WORKFLOW_PROMPT ? '' : text
+  if (stored === settings.workflowPrompt) return settings
+  return { ...settings, workflowPrompt: stored }
+}
+
+/**
+ * D106: the values the prompt preview fills the placeholders with: the sample task and the office's own repos. The
+ * lists are short on purpose; the preview shows the shape of the brief, not a real task.
+ */
+export function workflowPreviewValues(
+  repos: readonly OfficeRepoView[]
+): Readonly<Record<string, string>> {
+  const repoList =
+    repos.length === 0
+      ? 'No repository: work in the Office folder.'
+      : `Repositories: ${repos.map((repo) => `${repo.name} (${repo.id})`).join(', ')}.`
+  return {
+    TASK_ID: 'task-1',
+    TASK_TITLE: 'Add CSV export',
+    TASK_DESCRIPTION: 'People want to download the reports as a CSV file.',
+    REPOS: repoList,
+    LESSONS: '',
+    STEPS:
+      '1. Consult the Business Analyst.\n2. The Tech Lead plans the work.\n3. A developer builds it.\n4. The Tester checks it.',
+    ADVISERS: 'BA: Business Analyst\nSA: Solution Architect',
+    ALWAYS_CONSULT: 'BA, SA',
+    REVIEWER: 'Tech Lead',
+    TEST_GATE: 'A passing Tester verdict is required before the task can be done.'
+  }
+}
+
+/**
+ * D106: applies an exported config to the current settings. The adviser templates, custom roles, workflow, workflow
+ * prompt and Developer settings are replaced; the local paths, repos, model, sounds, phone page and budgets stay, so
+ * an import never moves another machine's folders onto this one.
+ */
+export function applyImportedConfig(
+  current: OfficeSettingsFile,
+  config: OfficeConfigExport
+): OfficeSettingsFile {
+  return {
+    ...current,
+    templates: config.templates,
+    customRoles: config.customRoles,
+    workflow: config.workflow,
+    workflowPrompt: config.workflowPrompt,
+    developer: config.developer
+  }
+}
+
 /**
  * D103: one of the three ready-made workflows (Lean / Standard / Full). Kept as its own function so the screen never
  * reaches into the shared helper and a future preset field stays in one place.
@@ -539,11 +646,12 @@ export function editorProblems(settings: OfficeSettingsFile): readonly string[] 
   if (settings.developer.extraInstructions.length > DEV_INSTRUCTIONS_MAX) {
     problems.push(`Developer instructions must be ${String(DEV_INSTRUCTIONS_MAX)} characters or fewer.`)
   }
-  const developerModel = settings.developer.model.trim()
-  if (developerModel.length > DEVELOPER_MODEL_MAX) {
-    problems.push(`The developer model name must be ${String(DEVELOPER_MODEL_MAX)} characters or fewer.`)
-  } else if (developerModel.length > 0 && !MODEL_PATTERN.test(developerModel)) {
-    problems.push('The developer model name may use letters, digits and . _ : [ ] - only.')
+  const developerModelProblemText = developerModelProblem(settings.developer.model, developerAgent(settings))
+  if (developerModelProblemText !== null) {
+    problems.push(developerModelProblemText)
+  }
+  if (effectiveWorkflowPrompt(settings.workflowPrompt).length > WORKFLOW_PROMPT_MAX) {
+    problems.push(`The workflow prompt must be ${String(WORKFLOW_PROMPT_MAX)} characters or fewer.`)
   }
   for (const role of settings.customRoles) {
     if (role.title.trim().length === 0) problems.push(`The custom role "${role.id}" needs a title.`)

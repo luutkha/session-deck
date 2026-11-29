@@ -1,11 +1,13 @@
-// Office mode (D102, D103): checks the task prompt handed to the Tech Lead. It must identify the task, carry the
-// person's words and follow the configured workflow (which advisers exist, the always-consult list, the repo, the
+// Office mode (D102, D103, D106): checks the task prompt handed to the Tech Lead. It must identify the task, carry the
+// person's words and follow the configured workflow (which advisers exist, the always-consult list, the repos, the
 // Tester gate, the reviewer) with the Office tools the Tech Lead is expected to call, or a real session would invent
-// its own flow.
+// its own flow. D106: the text is the person's template, filled with those values.
 import { describe, expect, it } from 'vitest'
 import { buildTechLeadTaskPrompt, type OfficeTaskPromptContext } from './officeTaskPrompt'
 
 const TASK = { id: 't-42', title: 'Add dark mode', description: 'Follow the operating system theme in the whole app.' }
+
+const REPO = { id: 'repo-7', name: 'SessionDeck', path: 'C:\\code\\session-deck' }
 
 /** What the standard workflow yields: every adviser available, nobody automatic, the Tester on but its gate off. */
 function context(overrides: Partial<OfficeTaskPromptContext> = {}): OfficeTaskPromptContext {
@@ -33,8 +35,10 @@ function context(overrides: Partial<OfficeTaskPromptContext> = {}): OfficeTaskPr
     alwaysConsult: [],
     testBeforeDone: false,
     testerActive: true,
+    repos: [],
     lessons: [],
     approvePlan: false,
+    workflowPrompt: '',
     ...overrides
   }
 }
@@ -54,6 +58,36 @@ describe('buildTechLeadTaskPrompt', () => {
     const prompt = buildTechLeadTaskPrompt(TASK, context())
     expect(prompt.startsWith(`[Office] New task from the user (id ${TASK.id}): ${TASK.title}`)).toBe(true)
     expect(prompt).toContain(TASK.description)
+  })
+
+  it('renders the built-in flow exactly as before for a typical task', () => {
+    const prompt = buildTechLeadTaskPrompt(
+      TASK,
+      context({ repos: [REPO], lessons: ['2026-11-01 [shop] Run npm test first.'] })
+    )
+    expect(prompt).toBe(`[Office] New task from the user (id t-42): Add dark mode
+
+Follow the operating system theme in the whole app.
+
+Repository: SessionDeck at C:\\code\\session-deck (id repo-7); create developers with repo_id so each gets its own worktree.
+
+Project memory (lessons from earlier tasks):
+- 2026-11-01 [shop] Run npm test first.
+
+You own this task and the team. Steps:
+1. Read the task and decide which advisers it needs:
+   Business Analyst (ba): Turns the task into clear requirements and acceptance criteria. [hints: requirement, acceptance, scope]
+   Solution Architect (sa): Owns architecture, infrastructure and the non-functional needs. [hints: deploy, docker]
+   Tester (tester): Owns quality: test scenarios, running the tests and the verdict. [hints: test, qa, regression]
+   Consult only those; a small, clear task may need none. Pass task_id to office_ask so the person sees who was consulted.
+2. Write the solution, then split it into small developer tasks with office_create_task, parent_id t-42; create and assign a developer per sub-task with office_create_developer and office_assign.
+3. When a sub-task needs another one finished first, pass depends_on in office_create_task.
+4. If no role can answer a question, raise ALL the task's questions at once with office_raise_question (single, multi, confirm or text, with options and a recommendation). The task is then on hold: do not work on it until the office says the answers are in.
+5. When a developer reports done, call office_request_test so the Tester runs the work. Send any failure back to the developer.
+6. When you close this task, pass lessons (durable commands, conventions, gotchas) in office_set_task_status.
+7. Close this task with office_set_task_status done and a report: summary, what changed, branches/worktrees and files, tests, follow-ups.
+
+A task can be paused by the person (restart, quota, budget); stop when the office says so.`)
   })
 
   it('names every tool the Tech Lead has to use', () => {
@@ -100,16 +134,74 @@ describe('buildTechLeadTaskPrompt', () => {
   })
 
   it('names the repo and asks for repo_id, or says developers work in the Office folder', () => {
-    const withRepo = buildTechLeadTaskPrompt(
-      TASK,
-      context({ repo: { id: 'repo-7', name: 'SessionDeck', path: 'C:\\code\\session-deck' } })
-    )
+    const withRepo = buildTechLeadTaskPrompt(TASK, context({ repos: [REPO] }))
     expect(withRepo).toContain('Repository: SessionDeck at C:\\code\\session-deck (id repo-7)')
     expect(withRepo).toContain('repo_id')
 
     const withoutRepo = buildTechLeadTaskPrompt(TASK, context())
     expect(withoutRepo).toContain('No repository is set: developers work in the Office folder.')
     expect(withoutRepo).not.toContain('repo_id')
+  })
+
+  it('lists every repo of a task that spans several and asks for one developer per repository', () => {
+    const prompt = buildTechLeadTaskPrompt(
+      TASK,
+      context({
+        repos: [REPO, { id: 'repo-8', name: 'Shop', path: 'C:\\code\\shop' }]
+      })
+    )
+    expect(prompt).toContain(
+      'Repositories (this task spans them): SessionDeck at C:\\code\\session-deck (id repo-7); Shop at C:\\code\\shop (id repo-8)'
+    )
+    expect(prompt).toContain('Create one developer per repository with office_create_developer repo_id')
+    expect(prompt).toContain('split the work so each sub-task stays in one repository')
+    expect(prompt).not.toContain('Repository: SessionDeck')
+  })
+
+  it("renders the person's own template and fills the placeholders it uses", () => {
+    const prompt = buildTechLeadTaskPrompt(
+      TASK,
+      context({
+        workflowPrompt:
+          'My flow for {{TASK_TITLE}} ({{TASK_ID}}).\nAdvisers:\n{{ADVISERS}}\nAlways: {{ALWAYS_CONSULT}}.\nReviewer: {{REVIEWER}}.\nGate: {{TEST_GATE}}\n{{STEPS}}',
+        alwaysConsult: [{ role: 'ba', title: 'Business Analyst' }],
+        reviewer: { role: 'sa', title: 'Solution Architect' },
+        testBeforeDone: true
+      })
+    )
+    expect(prompt.startsWith('My flow for Add dark mode (t-42).')).toBe(true)
+    expect(prompt).toContain('Business Analyst (ba): Turns the task into clear requirements')
+    expect(prompt).toContain('Always: Business Analyst (ba).')
+    expect(prompt).toContain('Reviewer: Solution Architect.')
+    expect(prompt).toContain('Gate: A passing Tester verdict is required before done.')
+    expect(prompt).toContain('1. Read the task and decide')
+    expect(prompt).not.toContain('[Office]')
+    expect(prompt).not.toContain('You own this task and the team')
+  })
+
+  it('leaves the optional placeholders empty when the workflow has none of them', () => {
+    const prompt = buildTechLeadTaskPrompt(
+      TASK,
+      context({ workflowPrompt: 'Always: [{{ALWAYS_CONSULT}}] Reviewer: [{{REVIEWER}}] Gate: [{{TEST_GATE}}]' })
+    )
+    expect(prompt).toBe(`Always: [] Reviewer: [] Gate: []\n\n(Task id: ${TASK.id})`)
+  })
+
+  it('appends the task id when the template dropped {{TASK_ID}}, because every tool needs it', () => {
+    const prompt = buildTechLeadTaskPrompt(TASK, context({ workflowPrompt: 'Do {{TASK_TITLE}} only.' }))
+    expect(prompt).toBe(`Do ${TASK.title} only.\n\n(Task id: ${TASK.id})`)
+
+    const withId = buildTechLeadTaskPrompt(TASK, context({ workflowPrompt: 'Task {{TASK_ID}}: {{TASK_TITLE}}.' }))
+    expect(withId).toBe(`Task ${TASK.id}: ${TASK.title}.`)
+  })
+
+  it('leaves an unknown placeholder in place and uses the built-in flow for a whitespace prompt', () => {
+    expect(buildTechLeadTaskPrompt(TASK, context({ workflowPrompt: '{{TASK_ID}} {{TYPO}}' }))).toBe(
+      `${TASK.id} {{TYPO}}`
+    )
+    expect(buildTechLeadTaskPrompt(TASK, context({ workflowPrompt: ' \n\t ' }))).toBe(
+      buildTechLeadTaskPrompt(TASK, context())
+    )
   })
 
   it('keeps the task id as the parent of the developer tasks', () => {
@@ -211,7 +303,7 @@ describe('buildTechLeadTaskPrompt', () => {
       context({
         alwaysConsult: [{ role: 'ba', title: 'Business Analyst' }],
         testBeforeDone: true,
-        repo: { id: 'repo-7', name: 'SessionDeck', path: 'C:\\code\\session-deck' },
+        repos: [REPO],
         reviewer: { role: 'sa', title: 'Solution Architect' },
         approvePlan: true,
         lessons: ['2026-11-01 [SessionDeck] Run npx vitest run src/main/office before every commit.']

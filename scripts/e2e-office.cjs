@@ -8,6 +8,8 @@
 // D104 adds: plan approval, dependencies, the task timeline and its drawer, releasing a hold, cancel and reopen, landing
 // a developer's branch from the task card, the error banner, the phone answers page, the repo preselected in the New task
 // form and the project memory reaching the next brief.
+// D106 adds: the workflow prompt template the Tech Lead reads, its Setup editor, multi-repo tasks (one developer per repo)
+// and OpenCode developers (an agent chosen when adding one, or the Developer settings default).
 // Run: npx electron-vite build && node scripts/e2e-office.cjs   (screenshot: E2E_SHOT_DIR=<dir>)
 const fs = require('node:fs')
 const { execFileSync } = require('node:child_process')
@@ -60,9 +62,9 @@ function holdPort() {
   })
 }
 
-/** A small git repo with one commit on main (D102: the office repo a developer gets a worktree of). */
-function makeRepo(root) {
-  const repo = path.join(root, 'my-app')
+/** A small git repo with one commit on main (D102: the office repo a developer gets a worktree of; D106: a named one). */
+function makeRepo(root, name = 'my-app') {
+  const repo = path.join(root, name)
   fs.mkdirSync(repo, { recursive: true })
   git(root, 'init', '-q', '-b', 'main', repo)
   // The office's merge makes a merge commit, which needs a committer identity; some machines have no global one.
@@ -1086,6 +1088,130 @@ async function main() {
     t.check('D105: office/tasks.json is valid JSON after all of the above', tasksJsonValid)
     const taskTemps = fs.readdirSync(officeDir).filter((f) => f.startsWith('tasks.json.tmp-'))
     t.check('D105: no tasks.json temp file is left in office/', taskTemps.length === 0, taskTemps.join(','))
+
+    // ======================================================================== D106 (Office v6)
+    // ---------- the workflow prompt is a template the person edits; the Tech Lead reads it filled in
+    const flowTitle = 'D106 custom flow task'
+    const customFlow = 'CUSTOM FLOW: {{TASK_TITLE}}\n\n{{STEPS}}'
+    snap = await office()
+    snap = await ev(`window.api.officeSetSettings(${js({ ...snap.settings, workflowPrompt: customFlow })})`)
+    t.check('D106: the workflow prompt saves as a custom template', snap.settings.workflowPrompt === customFlow)
+    const flowMade = await ev(`window.api.officeSubmitTask(${js(flowTitle)}, 'A task that must arrive in the custom flow.', ${js(officeRepo.id)}).then(() => ({ ok: true }), (e) => ({ ok: false, message: String((e && e.message) || e) }))`)
+    t.check('D106: a task can be sent while a custom workflow prompt is saved', flowMade.ok === true, JSON.stringify(flowMade))
+    // The custom prompt replaces the built-in brief, so the phrase and the filled title are in what was typed into the
+    // Tech Lead's terminal (the whole brief, not just the task line).
+    const customTail = await waitFor(async () => {
+      const text = norm(await replayOf(leadSession.id))
+      const at = text.lastIndexOf('CUSTOM FLOW')
+      return at < 0 ? null : text.slice(at)
+    }, 70000, 500)
+    t.check('D106: the Tech Lead receives the custom workflow prompt', !!customTail)
+    t.check('D106: ...with the task title filled in for {{TASK_TITLE}}', !!customTail && customTail.includes(flowTitle))
+    snap = await office()
+    snap = await ev(`window.api.officeSetSettings(${js({ ...snap.settings, workflowPrompt: '' })})`)
+    t.check('D106: an empty workflow prompt is the built-in one again', snap.settings.workflowPrompt === '')
+    // officeSetSettings over window.api does not push a snapshot (the Setup Save path updates the window from the
+    // returned snapshot instead), so one task change pushes the reset settings to the screen before Setup is opened.
+    const flowPromptTask = (await office()).tasks.find((x) => x.title === flowTitle)
+    if (flowPromptTask !== undefined) await ev(`window.api.officeSetTaskPriority(${js(flowPromptTask.id)}, 1)`)
+
+    // ---------- the Setup tab has the workflow prompt editor, showing the built-in text while the prompt is empty
+    await click(`document.querySelector('[data-office-tab="setup"]')`, 'Setup tab')
+    const flowEditor = await waitFor(() => ev(`(() => {
+      const area = document.querySelector('[data-office-workflow-prompt]')
+      return area && area.value.includes('You own this task and the team') ? area.value : null
+    })()`), 8000, 200)
+    const editorDetail = flowEditor !== null ? '' : JSON.stringify(await ev(`(() => {
+      const areas = [...document.querySelectorAll('[data-office-workflow-prompt]')]
+      const panel = document.querySelector('[data-office-setup-panel]')
+      return {
+        areas: areas.length,
+        value: areas.length > 0 ? String(areas[0].value).slice(0, 200) : null,
+        setupVisible: panel ? !panel.classList.contains('hidden') : null,
+        source: document.querySelector('[data-office-workflow-prompt-source]')?.getAttribute('data-office-workflow-prompt-source') ?? null
+      }
+    })()`))
+    t.check('D106: the Setup tab has the workflow prompt editor with the built-in text', !!flowEditor, editorDetail)
+    await click(`document.querySelector('[data-office-tab="team"]')`, 'Team tab')
+
+    // ---------- Export / Import: the OS dialogs cannot be answered from the e2e (officeWiring takes deps.dialogs and has
+    // no env hook), so the built app is only checked for the two window.api calls; the dialog + file path is unit-tested
+    // (officeWiring.test.ts, officeConfigTransfer.test.ts). The pure round trip is covered there, not here.
+    const configApi = await ev(`({ exportConfig: typeof window.api.officeExportConfig, readConfigFile: typeof window.api.officeReadConfigFile })`)
+    t.check('D106: officeExportConfig and officeReadConfigFile exist on window.api (the dialog path is unit-tested only)',
+      configApi.exportConfig === 'function' && configApi.readConfigFile === 'function', JSON.stringify(configApi))
+
+    // ---------- a task across two repos: one developer per repo, chosen with repo_id
+    const repoBDir = makeRepo(root, 'second-app')
+    const repoBAdded = await ev(`window.api.officeAddRepo(${js(repoBDir)}).then((s) => ({ ok: true, repos: s.repos }), (e) => ({ ok: false, message: String((e && e.message) || e) }))`)
+    const officeRepoB = repoBAdded.repos?.find((r) => r.name === 'second-app')
+    t.check('D106: a second office repository can be added', !!officeRepoB,
+      JSON.stringify({ ok: repoBAdded.ok, repos: (repoBAdded.repos ?? []).map((r) => r.name), message: repoBAdded.message }))
+    const multiTitle = 'D106 task across two repos'
+    const multiMade = await ev(`window.api.officeSubmitTask(${js(multiTitle)}, 'One change in both repositories.', ${js(officeRepo.id)}, { repoIds: [${js(officeRepo.id)}, ${js(officeRepoB?.id ?? 'missing')}] }).then((s) => ({ ok: true, tasks: s.tasks }), (e) => ({ ok: false, message: String((e && e.message) || e) }))`)
+    const multiTask = multiMade.tasks?.find((x) => x.title === multiTitle)
+    t.check('D106: the task stores both repositories in repoIds, in the person\'s order',
+      multiMade.ok === true && JSON.stringify(multiTask?.repoIds ?? null) === JSON.stringify([officeRepo.id, officeRepoB?.id]),
+      JSON.stringify({ ok: multiMade.ok, message: multiMade.message, repoId: multiTask?.repoId, repoIds: multiTask?.repoIds }))
+    const multiTaskId = multiTask?.id ?? 'missing'
+    // Read only the brief of THIS task: the first repo's name is in earlier briefs too.
+    const multiBrief = await waitFor(async () => {
+      const text = norm(await replayOf(leadSession.id))
+      const at = text.lastIndexOf(norm(multiTitle))
+      if (at < 0) return null
+      const tail = text.slice(at)
+      return tail.includes(officeRepo.name) && tail.includes(officeRepoB.name) ? tail : null
+    }, 70000, 500)
+    t.check('D106: the Tech Lead\'s brief lists both repository names', !!multiBrief)
+    const devWithoutRepo = await call(byRole.techlead, 'office_create_developer', { name: 'MultiDev', task_id: multiTaskId })
+    t.check('D106: office_create_developer without repo_id is refused for a task across several repositories',
+      isError(devWithoutRepo) && /several repositories/i.test(toolText(devWithoutRepo)), toolText(devWithoutRepo).slice(0, 240))
+    const devWithRepo = await call(byRole.techlead, 'office_create_developer', {
+      name: 'MultiDev', task_id: multiTaskId, repo_id: officeRepoB?.id ?? 'missing'
+    })
+    t.check('D106: ...and accepted with repo_id of one of them', !isError(devWithRepo), toolText(devWithRepo).slice(0, 240))
+    const multiDev = await waitFor(async () => (await ev('window.api.getStore()')).data.sessions.find((s) => s.officeRole === 'developer' && s.name === 'MultiDev') ?? null, 15000, 300)
+    // Let this Claude session's process start (its fake args file) before the OpenCode check counts Claude launches.
+    if (multiDev !== null) await waitRunning(multiDev.id)
+    await sleep(1000)
+    const repoChips = await waitFor(() => ev(`(() => {
+      const chips = [...document.querySelectorAll('[data-office-task-repo-option]')].map((n) => n.getAttribute('data-office-task-repo-option'))
+      return chips.length > 0 ? chips : null
+    })()`), 8000, 200)
+    t.check('D106: the New task form shows one chip per office repo',
+      !!repoChips && repoChips.includes(officeRepo.id) && !!officeRepoB && repoChips.includes(officeRepoB.id) && repoChips.length === (repoBAdded.repos?.length ?? -1),
+      JSON.stringify(repoChips))
+
+    // ---------- an OpenCode developer: the session and the snapshot say opencode; no Claude process starts for it
+    const argsBeforeOlive = fs.readdirSync(argsDir).filter((f) => f.startsWith('args-')).length
+    const oliveMade = await ev(`window.api.officeCreateDeveloper('Olive', null, ${js(officeRepo.id)}, 'opencode').then((s) => ({ ok: true }), (e) => ({ ok: false, message: String((e && e.message) || e) }))`)
+    const olive = await waitFor(async () => (await ev('window.api.getStore()')).data.sessions.find((s) => s.officeRole === 'developer' && s.name === 'Olive') ?? null, 15000, 300)
+    t.check('D106: officeCreateDeveloper with opencode stores an OpenCode developer session',
+      !!olive && olive.agent === 'opencode', JSON.stringify({ agent: olive?.agent, made: oliveMade }))
+    snap = await office()
+    t.check('D106: the snapshot developer view says agent opencode',
+      snap.developers.find((d) => d.sessionId === olive?.id)?.agent === 'opencode',
+      JSON.stringify(snap.developers.find((d) => d.sessionId === olive?.id)))
+    // OpenCode may not be installed in the fake environment, but it must never have been launched as a Claude session.
+    await sleep(4000)
+    const argsAfterOlive = fs.readdirSync(argsDir).filter((f) => f.startsWith('args-')).length
+    t.check('D106: no Claude process was launched for the OpenCode developer', argsAfterOlive === argsBeforeOlive,
+      `${argsBeforeOlive} -> ${argsAfterOlive}`)
+    if (olive !== null) await ev(`window.api.removeSession(${js(olive.id)})`)
+
+    // ---------- the Developer settings' default agent: the Tech Lead's new developer uses it, then it is Claude again
+    snap = await office()
+    snap = await ev(`window.api.officeSetSettings(${js({ ...snap.settings, developer: { ...snap.settings.developer, agent: 'opencode' } })})`)
+    t.check('D106: the Developer settings can default to OpenCode', snap.settings.developer.agent === 'opencode')
+    const defaultAgentMade = await call(byRole.techlead, 'office_create_developer', { name: 'DefaultOc' })
+    const defaultAgentDev = await waitFor(async () => (await ev('window.api.getStore()')).data.sessions.find((s) => s.officeRole === 'developer' && s.name === 'DefaultOc') ?? null, 15000, 300)
+    t.check('D106: the Tech Lead\'s new developer runs on the default agent (opencode)',
+      !isError(defaultAgentMade) && defaultAgentDev?.agent === 'opencode',
+      JSON.stringify({ agent: defaultAgentDev?.agent, answer: toolText(defaultAgentMade).slice(0, 200) }))
+    snap = await office()
+    snap = await ev(`window.api.officeSetSettings(${js({ ...snap.settings, developer: { ...snap.settings.developer, agent: 'claude' } })})`)
+    t.check('D106: the Developer settings default agent is back to Claude', snap.settings.developer.agent === 'claude')
+    if (defaultAgentDev !== null) await ev(`window.api.removeSession(${js(defaultAgentDev.id)})`)
 
     // ---------- screenshot
     if (process.env.E2E_SHOT_DIR) {

@@ -1,9 +1,10 @@
 // Office mode (D102, D103): unit tests for the setup screen's pure logic (templates, custom adviser roles, presets,
 // the always-consult list, the Tester gate and the role cards).
 import { describe, expect, it } from 'vitest'
-import type { OfficeCustomRole, OfficeSettingsFile } from '../../shared/officeTypes'
+import type { OfficeConfigExport, OfficeCustomRole, OfficeSettingsFile } from '../../shared/officeTypes'
 import { CUSTOM_ROLE_RE, CUSTOM_ROLES_MAX } from '../../shared/officeTypes'
 import { DEFAULT_OFFICE_TEMPLATES } from '../../shared/officeTemplates'
+import { DEFAULT_WORKFLOW_PROMPT, effectiveWorkflowPrompt } from '../../shared/officeWorkflowPrompt'
 import { defaultOfficeSettingsFile } from '../../shared/officeWorkflow'
 import {
   DEV_INSTRUCTIONS_MAX,
@@ -15,9 +16,12 @@ import {
   TEMPLATE_TITLE_MAX,
   addCustomRole,
   addRolePreset,
+  applyImportedConfig,
   applyPreset,
+  configAgent,
   currentPreset,
   customRoleId,
+  developerAgent,
   editorProblems,
   effectiveTemplate,
   moveIntake,
@@ -28,12 +32,14 @@ import {
   setApprovePlan,
   setBudgets,
   setCleanupDevelopers,
+  setDeveloperAgent,
   setIntake,
   setReviewBeforeLand,
   setReviewer,
   setRoutingKeywords,
   setTestBeforeDone,
   setTemplateOverride,
+  setWorkflowPrompt,
   toggleAdviser,
   toggleAlwaysConsult,
   updateCustomRole
@@ -645,5 +651,108 @@ describe('editorProblems', () => {
     )
     const ok = makeSettings({ developer: { model: 'claude-sonnet-4-5[1m]', extraInstructions: '' } })
     expect(editorProblems(ok)).toEqual([])
+  })
+})
+
+/** D106: an exported config whose fields are easy to tell apart from the current settings. */
+function makeExport(overrides: Partial<OfficeConfigExport> = {}): OfficeConfigExport {
+  return {
+    kind: 'sessiondeck-office-config',
+    version: 1,
+    exportedAt: 1000,
+    templates: { ba: { title: 'Business Analyst (QA)' } },
+    customRoles: [makeCustomRole('custom-qa', { title: 'Quality Adviser' })],
+    workflow: {
+      ...defaultOfficeSettingsFile().workflow,
+      intake: ['sa'],
+      testBeforeDone: true,
+      reviewer: 'ba'
+    },
+    workflowPrompt: 'Mine: {{TASK_TITLE}}',
+    developer: { model: 'opencode-go/deepseek-v4.1-flash', extraInstructions: 'Keep it small.', agent: 'opencode' },
+    ...overrides
+  }
+}
+
+describe('applyImportedConfig', () => {
+  it('D106: replaces the templates, custom roles, workflow, prompt and developer settings', () => {
+    const current = makeSettings({ workflowPrompt: 'Old prompt' })
+    const imported = makeExport()
+    const next = applyImportedConfig(current, imported)
+    expect(next.templates).toEqual(imported.templates)
+    expect(next.customRoles).toEqual(imported.customRoles)
+    expect(next.workflow).toEqual(imported.workflow)
+    expect(next.workflowPrompt).toBe('Mine: {{TASK_TITLE}}')
+    expect(next.developer).toEqual(imported.developer)
+  })
+
+  it('D106: keeps every local field: paths, repos, model, sounds, phone page and budgets', () => {
+    const current = makeSettings({
+      hubRoot: 'C:\hubs',
+      questionHubPath: 'C:\questions.json',
+      model: 'sonnet',
+      repoIds: ['r1', 'r2'],
+      reportSound: false,
+      remoteAnswers: { enabled: true, port: 5000 },
+      budget: { perTaskUsd: 5, perDayUsd: 20 },
+      cleanupDevelopers: false
+    })
+    const next = applyImportedConfig(current, makeExport())
+    expect(next.hubRoot).toBe(current.hubRoot)
+    expect(next.questionHubPath).toBe(current.questionHubPath)
+    expect(next.model).toBe(current.model)
+    expect(next.repoIds).toEqual(['r1', 'r2'])
+    expect(next.reportSound).toBe(false)
+    expect(next.remoteAnswers).toEqual({ enabled: true, port: 5000 })
+    expect(next.budget).toEqual({ perTaskUsd: 5, perDayUsd: 20 })
+    expect(next.cleanupDevelopers).toBe(false)
+  })
+
+  it('D106: an export with no custom roles clears the current ones', () => {
+    const current = makeSettings({ customRoles: [makeCustomRole('custom-old')] })
+    expect(applyImportedConfig(current, makeExport({ customRoles: [] })).customRoles).toEqual([])
+  })
+})
+
+describe('setWorkflowPrompt', () => {
+  it('D106: stores the built-in prompt as empty so later improvements reach the person', () => {
+    const stored = setWorkflowPrompt(makeSettings(), DEFAULT_WORKFLOW_PROMPT)
+    expect(stored.workflowPrompt).toBe('')
+    expect(effectiveWorkflowPrompt(stored.workflowPrompt)).toBe(DEFAULT_WORKFLOW_PROMPT)
+  })
+
+  it('D106: stores an edited prompt as written and resets to empty', () => {
+    const edited = setWorkflowPrompt(makeSettings(), 'Mine: {{TASK_TITLE}}')
+    expect(edited.workflowPrompt).toBe('Mine: {{TASK_TITLE}}')
+    expect(edited.workflowPrompt).not.toBe(DEFAULT_WORKFLOW_PROMPT)
+    expect(setWorkflowPrompt(edited, '').workflowPrompt).toBe('')
+  })
+
+  it('D106: keeps the settings object when the text did not change', () => {
+    const settings = makeSettings({ workflowPrompt: 'Mine' })
+    expect(setWorkflowPrompt(settings, 'Mine')).toBe(settings)
+  })
+})
+
+describe('developer agent', () => {
+  it('D106: defaults to Claude when the settings do not name an agent', () => {
+    expect(configAgent({ model: '', extraInstructions: '' })).toBe('claude')
+    const legacy = makeSettings({ developer: { model: '', extraInstructions: '' } })
+    expect(developerAgent(legacy)).toBe('claude')
+  })
+
+  it('D106: stores the chosen agent and reads it back', () => {
+    const opencode = setDeveloperAgent(makeSettings(), 'opencode')
+    expect(opencode.developer.agent).toBe('opencode')
+    expect(developerAgent(opencode)).toBe('opencode')
+    expect(setDeveloperAgent(opencode, 'opencode')).toBe(opencode)
+    expect(setDeveloperAgent(opencode, 'claude').developer.agent).toBe('claude')
+  })
+
+  it('D106: an OpenCode model may be provider/model; a Claude one may not', () => {
+    const opencode = makeSettings({ developer: { model: 'opencode-go/deepseek-v4.1-flash', extraInstructions: '', agent: 'opencode' } })
+    expect(editorProblems(opencode)).toEqual([])
+    const claude = makeSettings({ developer: { model: 'opencode-go/deepseek-v4.1-flash', extraInstructions: '', agent: 'claude' } })
+    expect(editorProblems(claude)).not.toEqual([])
   })
 })

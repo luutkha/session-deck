@@ -8,6 +8,8 @@ import type {
 import type {
   OfficeAdvisorRole,
   OfficeAnswerInput,
+  OfficeConfigImportPreview,
+  OfficeDeveloperAgent,
   OfficeDeveloperConfig,
   OfficeReleaseNotes,
   OfficeSettingsFile,
@@ -35,7 +37,7 @@ export const IPC = {
   jarvisConfirmReply: 'jarvis:confirmReply', // (requestId, yes boolean): the user's answer to an evJarvisConfirm (D53)
   officeState: 'office:state', // () -> OfficeSnapshot: advisers, developers, tasks, questions, settings (D101)
   officeStartAdvisors: 'office:startAdvisors', // () -> OfficeSnapshot: makes sure each adviser role has its ONE main session (D101)
-  officeCreateDeveloper: 'office:createDeveloper', // (name, worktreeId | null, repoId? | null) -> OfficeSnapshot: a new developer session; D102: a repoId gives it its own new worktree (D101)
+  officeCreateDeveloper: 'office:createDeveloper', // (name, worktreeId | null, repoId? | null, agent? | null; D106) -> OfficeSnapshot: a new developer session; D102: a repoId gives it its own new worktree (D101)
   officeAnswerQuestion: 'office:answerQuestion', // (questionId, answer text <= 4000) -> OfficeSnapshot: the real person answers a Question hub entry (D101)
   officeAnswerQuestions: 'office:answerQuestions', // (OfficeAnswerInput[]) -> OfficeSnapshot: structured answers; the Tech Lead hears once every question of the task is answered (D102)
   officeSubmitTask: 'office:submitTask', // (title <= 120, description <= 8000, repoId? | null, OfficeSubmitOptions?) -> OfficeSnapshot; D105: options.backlog saves it for later;: the user sends a task to the team: stored as a task and handed to the Tech Lead, who consults BA, SA and DBA (D101)
@@ -55,6 +57,8 @@ export const IPC = {
   officeFreshAdvisor: 'office:freshAdvisor', // (role) -> OfficeSnapshot: the adviser starts a new conversation (its knowledge hub stays) (D105)
   officeCleanupDeveloper: 'office:cleanupDeveloper', // (sessionId) -> OfficeSnapshot: closes the developer and forgets its worktree; folder and branch stay (D105)
   officeSetTaskPriority: 'office:setTaskPriority', // (taskId, 0..3) -> OfficeSnapshot (D105)
+  officeExportConfig: 'office:exportConfig', // () -> string | null: asks where to save, writes OfficeConfigExport there, returns the path (null = cancelled) (D106)
+  officeReadConfigFile: 'office:readConfigFile', // () -> OfficeConfigImportPreview | null: asks for a file, validates it and lists what would change; nothing changes yet (D106)
   jarvisUiReply: 'jarvis:uiReply', // (commandId, ok boolean, text <= 20000): the window's answer to an evJarvisUi (D55)
   sessionRename: 'session:rename',
   sessionSetStatus: 'session:setStatus',
@@ -230,7 +234,12 @@ export interface Api {
   /** D101: Office mode. */
   officeState(): Promise<OfficeSnapshot>
   officeStartAdvisors(): Promise<OfficeSnapshot>
-  officeCreateDeveloper(name: string, worktreeId: string | null, repoId?: string | null): Promise<OfficeSnapshot>
+  officeCreateDeveloper(
+    name: string,
+    worktreeId: string | null,
+    repoId?: string | null,
+    agent?: OfficeDeveloperAgent | null
+  ): Promise<OfficeSnapshot>
   officeAnswerQuestion(questionId: string, answer: string): Promise<OfficeSnapshot>
   /** D102 */
   officeAnswerQuestions(answers: readonly OfficeAnswerInput[]): Promise<OfficeSnapshot>
@@ -255,6 +264,9 @@ export interface Api {
   officeFreshAdvisor(role: OfficeAdvisorRole): Promise<OfficeSnapshot>
   officeCleanupDeveloper(sessionId: string): Promise<OfficeSnapshot>
   officeSetTaskPriority(taskId: string, priority: OfficeTaskPriority): Promise<OfficeSnapshot>
+  /** D106 */
+  officeExportConfig(): Promise<string | null>
+  officeReadConfigFile(): Promise<OfficeConfigImportPreview | null>
   onOfficeChanged(cb: (snapshot: OfficeSnapshot) => void): () => void
   /** D52: finds text in the saved Claude conversations of SessionDeck's sessions (read-only). */
   searchConversations(query: string): Promise<ConversationSearchResult>

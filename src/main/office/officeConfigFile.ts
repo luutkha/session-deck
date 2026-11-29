@@ -7,6 +7,7 @@ import type {
   OfficeAdvisorRole,
   OfficeBudgetSettings,
   OfficeCustomRole,
+  OfficeDeveloperAgent,
   OfficeDeveloperConfig,
   OfficeRemoteAnswersSettings,
   OfficeRole,
@@ -18,6 +19,7 @@ import type {
 } from '../../shared/officeTypes'
 import {
   CUSTOM_ROLES_MAX,
+  OFFICE_DEVELOPER_AGENTS,
   OFFICE_REMOTE_DEFAULT_PORT,
   OFFICE_ROLES,
   OPTIONAL_ADVISOR_ROLES,
@@ -39,11 +41,14 @@ const MAX_PATH_CHARS = 500
 /** Claude model ids are short; 80 leaves room for a full provider prefix. */
 const MAX_MODEL_CHARS = 80
 /** The characters a Claude model id uses (e.g. "claude-sonnet-4-5", "anthropic/claude-3[1m]"). */
-const MODEL_RE = /^[A-Za-z0-9._:[\]-]+$/
+// D106: '/' too, for OpenCode's "provider/model" ids (the value is one argv entry, never shell text).
+const MODEL_RE = /^[A-Za-z0-9._:/[\]-]+$/
 export const TEMPLATE_TITLE_MAX = 60
 export const TEMPLATE_SUMMARY_MAX = 200
 export const TEMPLATE_PROMPT_MAX = 12000
 export const DEV_INSTRUCTIONS_MAX = 4000
+/** D106: the Tech Lead's flow prompt is a whole document; this cap only stops a paste accident. */
+export const WORKFLOW_PROMPT_MAX = 20000
 const ROUTING_RULES_MAX = 30
 const KEYWORDS_MAX = 40
 const KEYWORD_MAX = 40
@@ -70,7 +75,8 @@ const SETTINGS_KEYS = [
   'reportSound',
   'remoteAnswers',
   'budget',
-  'cleanupDevelopers'
+  'cleanupDevelopers',
+  'workflowPrompt'
 ] as const
 
 export function defaultOfficeSettings(): OfficeSettingsFile {
@@ -105,7 +111,24 @@ function parseRoles(value: unknown): readonly OfficeRole[] | undefined {
 
 export function parseDeveloperConfig(value: unknown): OfficeDeveloperConfig {
   if (!isRecord(value)) return DEFAULT_DEVELOPER_CONFIG
-  return { model: parseModel(value.model), extraInstructions: parseText(value.extraInstructions, DEV_INSTRUCTIONS_MAX) }
+  const agent = parseDeveloperAgent(value.agent)
+  return {
+    model: parseModel(value.model),
+    extraInstructions: parseText(value.extraInstructions, DEV_INSTRUCTIONS_MAX),
+    ...(agent !== undefined ? { agent } : {})
+  }
+}
+
+/** D106: the agent a developer may run on; anything else is no agent at all (the caller picks the default). */
+export function parseDeveloperAgent(value: unknown): OfficeDeveloperAgent | undefined {
+  return OFFICE_DEVELOPER_AGENTS.find((agent) => agent === value)
+}
+
+/** D106: the workflow prompt is the person's text: only its end is trimmed (leading indentation may be the point). */
+export function parseWorkflowPrompt(value: unknown): string {
+  if (typeof value !== 'string') return ''
+  const prompt = value.trimEnd()
+  return prompt.length <= WORKFLOW_PROMPT_MAX ? prompt : ''
 }
 
 function parseOverride(value: unknown): OfficeTemplateOverride | undefined {
@@ -124,7 +147,7 @@ function parseOverride(value: unknown): OfficeTemplateOverride | undefined {
   return Object.keys(out).length > 0 ? out : undefined
 }
 
-function parseTemplates(value: unknown): Readonly<Partial<Record<BuiltinOfficeRole, OfficeTemplateOverride>>> {
+export function parseTemplates(value: unknown): Readonly<Partial<Record<BuiltinOfficeRole, OfficeTemplateOverride>>> {
   if (!isRecord(value)) return {}
   const out: Partial<Record<BuiltinOfficeRole, OfficeTemplateOverride>> = {}
   for (const role of OFFICE_ROLES) {
@@ -134,7 +157,7 @@ function parseTemplates(value: unknown): Readonly<Partial<Record<BuiltinOfficeRo
   return out
 }
 
-function parseCustomRole(value: unknown): OfficeCustomRole | null {
+export function parseCustomRole(value: unknown): OfficeCustomRole | null {
   if (!isRecord(value) || !isCustomRole(value.id)) return null
   const title = parseText(value.title, TEMPLATE_TITLE_MAX)
   if (title.length === 0) return null
@@ -148,7 +171,7 @@ function parseCustomRole(value: unknown): OfficeCustomRole | null {
   }
 }
 
-function parseCustomRoles(value: unknown): readonly OfficeCustomRole[] {
+export function parseCustomRoles(value: unknown): readonly OfficeCustomRole[] {
   if (!Array.isArray(value)) return []
   const seen = new Set<string>()
   const out: OfficeCustomRole[] = []
@@ -262,44 +285,60 @@ export function parseBudgetSettings(value: unknown): OfficeBudgetSettings {
   }
 }
 
+/**
+ * A workflow whose entries still name a custom role that exists. A rule, intake entry or reviewer for a role the
+ * person deleted would never fire, so it is dropped (parseOfficeSettings and Import share this rule).
+ */
+export function filterWorkflowRoles(
+  workflow: OfficeWorkflow,
+  customRoles: readonly OfficeCustomRole[]
+): OfficeWorkflow {
+  const known = new Set<string>(customRoles.map((role) => role.id))
+  const exists = (role: OfficeAdvisorRole): boolean => !isCustomRole(role) || known.has(role)
+  return {
+    intake: workflow.intake.filter(exists),
+    testBeforeDone: workflow.testBeforeDone,
+    disabledRoles: workflow.disabledRoles,
+    routing: workflow.routing.filter((rule) => exists(rule.role)),
+    reviewer: workflow.reviewer !== '' && exists(workflow.reviewer) ? workflow.reviewer : '',
+    approvePlan: workflow.approvePlan,
+    reviewBeforeLand: workflow.reviewBeforeLand
+  }
+}
+
 /** The parsed config.json. Never throws: a garbled file means "all defaults", not a broken Office. */
 export function parseOfficeSettings(raw: unknown, options: { readonly migrate: boolean } = { migrate: true }): OfficeSettingsFile {
   if (!isRecord(raw)) return defaultOfficeSettings()
   const customRoles = parseCustomRoles(raw.customRoles)
-  const known = new Set<string>(customRoles.map((role) => role.id))
   // Only a stored file is migrated; an IPC save (validateOfficeSettings) is already the current shape.
   const parsedWorkflow = parseWorkflow(raw.workflow)
   const workflow = options.migrate ? migrateWorkflow(parsedWorkflow, raw.version) : parsedWorkflow
-  // A rule, intake entry or reviewer naming a custom role that no longer exists is dropped.
-  const exists = (role: OfficeAdvisorRole): boolean => !isCustomRole(role) || known.has(role)
+  const developer = parseDeveloperConfig(raw.developer)
   return {
     hubRoot: parsePath(raw.hubRoot),
     questionHubPath: parsePath(raw.questionHubPath),
     model: parseModel(raw.model),
-    developer: parseDeveloperConfig(raw.developer),
+    // D106: a file written before developers had an agent runs them on Claude.
+    developer: { ...developer, agent: developer.agent ?? 'claude' },
     templates: parseTemplates(raw.templates),
     customRoles,
-    workflow: {
-      intake: workflow.intake.filter(exists),
-      testBeforeDone: workflow.testBeforeDone,
-      disabledRoles: workflow.disabledRoles,
-      routing: workflow.routing.filter((rule) => exists(rule.role)),
-      reviewer: workflow.reviewer !== '' && exists(workflow.reviewer) ? workflow.reviewer : '',
-      approvePlan: workflow.approvePlan,
-      reviewBeforeLand: workflow.reviewBeforeLand
-    },
+    workflow: filterWorkflowRoles(workflow, customRoles),
     repoIds: parseRepoIds(raw.repoIds),
     reportSound: typeof raw.reportSound === 'boolean' ? raw.reportSound : true,
     remoteAnswers: parseRemoteAnswers(raw.remoteAnswers),
     budget: parseBudgetSettings(raw.budget),
     // D105: cleanup is on unless the person turned it off; an old file never says otherwise.
-    cleanupDevelopers: typeof raw.cleanupDevelopers === 'boolean' ? raw.cleanupDevelopers : true
+    cleanupDevelopers: typeof raw.cleanupDevelopers === 'boolean' ? raw.cleanupDevelopers : true,
+    // D106: an old file has no workflow prompt, which means the built-in one ('').
+    workflowPrompt: parseWorkflowPrompt(raw.workflowPrompt)
   }
 }
 
 /** The file text: versioned, 2-space JSON, trailing newline (the shape the other Office files use). */
 export function serializeOfficeSettings(settings: OfficeSettingsFile): string {
-  return `${JSON.stringify({ version: 3, ...settings }, null, 2)}\n`
+  // D106: the agent is always written, so the next reader (and Export) never has to guess between Claude and absent.
+  const developer = { ...settings.developer, agent: settings.developer.agent ?? 'claude' }
+  return `${JSON.stringify({ version: 3, ...settings, developer }, null, 2)}\n`
 }
 
 /** The field's rule as a plain sentence, used only in thrown messages. */
@@ -314,8 +353,38 @@ function modelProblem(value: unknown): string | null {
   if (typeof value !== 'string') return 'must be text'
   const trimmed = value.trim()
   if (trimmed.length > MAX_MODEL_CHARS) return `must be at most ${MAX_MODEL_CHARS} characters`
-  if (trimmed.length > 0 && !MODEL_RE.test(trimmed)) return 'may only contain letters, digits and . _ : [ ] -'
+  if (trimmed.length > 0 && !MODEL_RE.test(trimmed)) return 'may only contain letters, digits and . _ : / [ ] -'
   return null
+}
+
+/**
+ * The strict rule for the Developer section (Settings and Import share it): the parser normalises a good object, but
+ * a value that would silently change how developers run is refused with a plain message.
+ */
+export function validateDeveloperSettings(raw: unknown): OfficeDeveloperConfig {
+  if (!isRecord(raw)) throw new Error('Developer settings must be an object.')
+  const devModelProblem = modelProblem(raw.model)
+  if (devModelProblem !== null) throw new Error(`Invalid developer model: it ${devModelProblem}.`)
+  if (typeof raw.extraInstructions !== 'string' || raw.extraInstructions.length > DEV_INSTRUCTIONS_MAX) {
+    throw new Error(`Developer instructions must be text of at most ${DEV_INSTRUCTIONS_MAX} characters.`)
+  }
+  // D106: absent means Claude; a value nobody knows would leave the session on the wrong agent.
+  if (raw.agent !== undefined && raw.agent !== null && parseDeveloperAgent(raw.agent) === undefined) {
+    throw new Error('Invalid developer agent: must be "claude" or "opencode".')
+  }
+  return parseDeveloperConfig(raw)
+}
+
+/** D106: the workflow prompt as an IPC save may carry it; a too-long paste is refused, not silently cut. */
+export function validateWorkflowPrompt(value: unknown): string {
+  if (typeof value !== 'string') {
+    throw new Error(`The workflow prompt must be text of at most ${WORKFLOW_PROMPT_MAX} characters.`)
+  }
+  const prompt = value.trimEnd()
+  if (prompt.length > WORKFLOW_PROMPT_MAX) {
+    throw new Error(`The workflow prompt must be text of at most ${WORKFLOW_PROMPT_MAX} characters.`)
+  }
+  return prompt
 }
 
 /**
@@ -337,12 +406,7 @@ export function validateOfficeSettings(raw: unknown): OfficeSettingsFile {
   if (questionProblem !== null) throw new Error(`Invalid question hub path: it ${questionProblem}.`)
   const modelFieldProblem = modelProblem(raw.model)
   if (modelFieldProblem !== null) throw new Error(`Invalid Office model: it ${modelFieldProblem}.`)
-  if (!isRecord(raw.developer)) throw new Error('Developer settings must be an object.')
-  const devModelProblem = modelProblem(raw.developer.model)
-  if (devModelProblem !== null) throw new Error(`Invalid developer model: it ${devModelProblem}.`)
-  if (typeof raw.developer.extraInstructions !== 'string' || raw.developer.extraInstructions.length > DEV_INSTRUCTIONS_MAX) {
-    throw new Error(`Developer instructions must be text of at most ${DEV_INSTRUCTIONS_MAX} characters.`)
-  }
+  validateDeveloperSettings(raw.developer)
   if (!isRecord(raw.templates)) throw new Error('Templates must be an object.')
   if (!Array.isArray(raw.customRoles)) throw new Error('Custom roles must be a list.')
   if (raw.customRoles.length > CUSTOM_ROLES_MAX) throw new Error(`At most ${CUSTOM_ROLES_MAX} custom roles.`)
@@ -369,6 +433,7 @@ export function validateOfficeSettings(raw: unknown): OfficeSettingsFile {
     throw new Error(`The per-day budget must be a number of USD from 0 to ${String(BUDGET_USD_MAX)}.`)
   }
   if (typeof raw.cleanupDevelopers !== 'boolean') throw new Error('cleanupDevelopers must be true or false.')
+  validateWorkflowPrompt(raw.workflowPrompt)
 
   return parseOfficeSettings(raw, { migrate: false })
 }

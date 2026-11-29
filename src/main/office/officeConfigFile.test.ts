@@ -19,7 +19,7 @@ describe('officeConfigFile', () => {
     expect(base.hubRoot).toBe('')
     expect(base.questionHubPath).toBe('')
     expect(base.model).toBe('')
-    expect(base.developer).toEqual({ model: '', extraInstructions: '' })
+    expect(base.developer).toEqual({ model: '', extraInstructions: '', agent: 'claude' })
     expect(base.templates).toEqual({})
     expect(base.customRoles).toEqual([])
     expect(base.workflow).toEqual(DEFAULT_WORKFLOW)
@@ -30,6 +30,7 @@ describe('officeConfigFile', () => {
     expect(base.remoteAnswers).toEqual({ enabled: false, port: OFFICE_REMOTE_DEFAULT_PORT })
     expect(base.budget).toEqual({ perTaskUsd: 0, perDayUsd: 0 })
     expect(base.cleanupDevelopers).toBe(true)
+    expect(base.workflowPrompt).toBe('')
   })
 
   it('treats garbage, arrays and null as all defaults', () => {
@@ -54,7 +55,9 @@ describe('officeConfigFile', () => {
   it('refuses a model with spaces or other characters', () => {
     expect(parseOfficeSettings({ model: 'claude sonnet' }).model).toBe('')
     expect(parseOfficeSettings({ model: 'x'.repeat(81) }).model).toBe('')
-    expect(parseOfficeSettings({ model: 'anthropic/claude' }).model).toBe('')
+    // D106: OpenCode ids are "provider/model".
+    expect(parseOfficeSettings({ model: 'opencode-go/deepseek-v4.1-flash' }).model).toBe('opencode-go/deepseek-v4.1-flash')
+    expect(parseOfficeSettings({ model: 'a\b' }).model).toBe('')
     expect(parseOfficeSettings({ model: 'claude-4.1:fast[1m]_x' }).model).toBe('claude-4.1:fast[1m]_x')
   })
 
@@ -68,7 +71,7 @@ describe('officeConfigFile', () => {
         { id: 'custom-qa', title: 'duplicate' }
       ]
     })
-    expect(parsed.developer).toEqual({ model: 'opus', extraInstructions: 'Write tests.' })
+    expect(parsed.developer).toEqual({ model: 'opus', extraInstructions: 'Write tests.', agent: 'claude' })
     expect(parsed.templates).toEqual({ ba: { title: 'Product Owner' } })
     expect(parsed.customRoles).toEqual([
       { id: 'custom-qa', title: 'QA', summary: 'Tests', systemPrompt: 'You test.', hubFolder: 'qa', mayAsk: ['techlead'] }
@@ -152,6 +155,34 @@ describe('officeConfigFile', () => {
     expect(parseOfficeSettings({ cleanupDevelopers: 'no' }).cleanupDevelopers).toBe(true)
   })
 
+  it('D106: reads the workflow prompt, trimmed at the end only, and old or broken files mean the built-in one', () => {
+    expect(parseOfficeSettings({ workflowPrompt: '  Follow the plan.  \n  ' }).workflowPrompt).toBe('  Follow the plan.')
+    expect(parseOfficeSettings({ workflowPrompt: '   ' }).workflowPrompt).toBe('')
+    expect(parseOfficeSettings({ workflowPrompt: 42 }).workflowPrompt).toBe('')
+    expect(parseOfficeSettings({ workflowPrompt: 'x'.repeat(20001) }).workflowPrompt).toBe('')
+    expect(parseOfficeSettings({ version: 3 }).workflowPrompt).toBe('')
+    expect(parseOfficeSettings({ workflowPrompt: 'x'.repeat(20000) }).workflowPrompt).toHaveLength(20000)
+  })
+
+  it('D106: reads the developer agent, defaulting to Claude for an old or unknown value', () => {
+    expect(parseOfficeSettings({ developer: { model: '', extraInstructions: '', agent: 'opencode' } }).developer.agent).toBe(
+      'opencode'
+    )
+    expect(parseOfficeSettings({ developer: { model: '', extraInstructions: '' } }).developer.agent).toBe('claude')
+    expect(parseOfficeSettings({ developer: { model: '', extraInstructions: '', agent: 'cursor' } }).developer.agent).toBe(
+      'claude'
+    )
+    expect(parseOfficeSettings({ version: 3 }).developer).toEqual({ model: '', extraInstructions: '', agent: 'claude' })
+    expect(parseOfficeSettings({ developer: { model: 'opus', extraInstructions: '', agent: 'cursor' } }).developer).toEqual({
+      model: 'opus',
+      extraInstructions: '',
+      agent: 'claude'
+    })
+    // Even a hand-built object is written with the agent the office will use.
+    const text = serializeOfficeSettings({ ...base, developer: { model: '', extraInstructions: '' } })
+    expect(JSON.parse(text).developer.agent).toBe('claude')
+  })
+
   it('D103: a pre-v3 file with the old default intake becomes "Tech Lead decides" and gains the Tester rule', () => {
     const parsed = parseOfficeSettings({ version: 2, workflow: { intake: ['ba', 'sa', 'dba'], routing: [{ role: 'sa', keywords: ['aws'] }] } })
     expect(parsed.workflow.intake).toEqual([])
@@ -180,12 +211,14 @@ describe('officeConfigFile', () => {
       ...base,
       hubRoot: 'C:\\hubs',
       model: 'claude-sonnet-4-5',
+      developer: { model: 'opus', extraInstructions: 'Write tests.', agent: 'opencode' },
       customRoles: [{ id: 'custom-ux', title: 'UX', summary: '', systemPrompt: '', hubFolder: 'custom-ux', mayAsk: ['techlead'] }],
       repoIds: ['r1'],
       workflow: { ...DEFAULT_WORKFLOW, approvePlan: true, reviewBeforeLand: true },
       remoteAnswers: { enabled: true, port: 5050 },
       budget: { perTaskUsd: 5, perDayUsd: 25 },
-      cleanupDevelopers: false
+      cleanupDevelopers: false,
+      workflowPrompt: '  Review first.\nAsk when unsure.  '
     }
     const text = serializeOfficeSettings(settings)
     expect(text.endsWith('\n')).toBe(true)
@@ -195,7 +228,12 @@ describe('officeConfigFile', () => {
     expect(text).toContain('"remoteAnswers"')
     expect(text).toContain('"budget"')
     expect(text).toContain('"cleanupDevelopers": false')
-    expect(parseOfficeSettings(JSON.parse(text))).toEqual(settings)
+    expect(text).toContain('"workflowPrompt"')
+    expect(text).toContain('"agent": "opencode"')
+    expect(parseOfficeSettings(JSON.parse(text))).toEqual({
+      ...settings,
+      workflowPrompt: '  Review first.\nAsk when unsure.'
+    })
   })
 
   it('validate returns the normalised settings for a good object', () => {
@@ -253,5 +291,25 @@ describe('officeConfigFile', () => {
     const withoutBudget = full()
     delete withoutBudget.budget
     expect(() => validateOfficeSettings(withoutBudget)).toThrow(/missing: budget/)
+  })
+
+  it('D106: validate accepts the workflow prompt and the developer agent, and refuses broken ones', () => {
+    const saved = validateOfficeSettings(
+      full({ workflowPrompt: '  Review first.  ', developer: { model: '', extraInstructions: '', agent: 'opencode' } })
+    )
+    expect(saved.workflowPrompt).toBe('  Review first.')
+    expect(saved.developer.agent).toBe('opencode')
+    // An absent agent is Claude, not an error.
+    expect(validateOfficeSettings(full({ developer: { model: '', extraInstructions: '' } })).developer.agent).toBe('claude')
+    expect(validateOfficeSettings(full({ workflowPrompt: 'x'.repeat(20000) })).workflowPrompt).toHaveLength(20000)
+
+    expect(() => validateOfficeSettings(full({ workflowPrompt: 'x'.repeat(20001) }))).toThrow(/workflow prompt/)
+    expect(() => validateOfficeSettings(full({ workflowPrompt: 42 }))).toThrow(/workflow prompt/)
+    expect(() =>
+      validateOfficeSettings(full({ developer: { model: '', extraInstructions: '', agent: 'cursor' } }))
+    ).toThrow(/developer agent/)
+    const withoutPrompt = full()
+    delete withoutPrompt.workflowPrompt
+    expect(() => validateOfficeSettings(withoutPrompt)).toThrow(/missing: workflowPrompt/)
   })
 })

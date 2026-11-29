@@ -1,10 +1,11 @@
 // Office mode (D101): the "New task" form at the top of the Office screen. Main stores the task and hands it to the
 // Tech Lead (starting the team first when needed), so Send stays busy until the whole round trip is done. D102: the
 // task can name an office repository; its developer then gets a branch and worktree of it. D105: a priority, "Add to
-// backlog" (saved for later instead of sent) and saved templates the form can be filled from.
+// backlog" (saved for later instead of sent) and saved templates the form can be filled from. D106: several office
+// repos can be checked; the first one is the primary and the Tech Lead makes one developer per repo.
 
 import { useEffect, useState, type FormEvent, type ReactElement } from 'react'
-import { ClipboardList, Loader2, SendHorizontal, X } from 'lucide-react'
+import { Check, ClipboardList, Loader2, SendHorizontal, X } from 'lucide-react'
 import type {
   OfficeRepoView,
   OfficeSubmitOptions,
@@ -22,13 +23,21 @@ import {
   SelectValue
 } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
-import { PRIORITY_LABELS, applyTemplate, defaultRepoChoice, toPriority, validateTaskForm } from './officeLogic'
+import { cn } from '@/lib/utils'
+import {
+  PRIORITY_LABELS,
+  applyTemplate,
+  defaultRepoSelection,
+  taskRepoArgs,
+  toPriority,
+  toggleRepoSelection,
+  validateTaskForm
+} from './officeLogic'
 
 /** Main caps the IPC payload at the same limits, so these fields never send a text main would reject after the wait. */
 const TITLE_MAX = 120
 const DESCRIPTION_MAX = 8000
-/** The Radix Select cannot hold '' as an item value, so "no repository" and "no template" get sentinels. */
-const NO_REPO = '__no-repo__'
+/** The Radix Select cannot hold '' as an item value, so "no template" gets a sentinel. */
 const NO_TEMPLATE = '__no-template__'
 /** The priority choices, in the order the picker shows them. */
 const PRIORITIES: readonly OfficeTaskPriority[] = [0, 1, 2, 3]
@@ -56,7 +65,7 @@ export function OfficeNewTask({
 }: OfficeNewTaskProps): ReactElement {
   const [title, setTitle] = useState<string>('')
   const [description, setDescription] = useState<string>('')
-  const [repoChoice, setRepoChoice] = useState<string>(() => defaultRepoChoice(repos) ?? NO_REPO)
+  const [repoChoice, setRepoChoice] = useState<readonly string[]>(() => defaultRepoSelection(repos))
   const [priority, setPriority] = useState<OfficeTaskPriority>(0)
   const [templateChoice, setTemplateChoice] = useState<string>(NO_TEMPLATE)
 
@@ -64,8 +73,8 @@ export function OfficeNewTask({
   const repoSig = repos.map((repo) => repo.id).join('|')
   useEffect((): void => {
     setRepoChoice((current) => {
-      if (current !== NO_REPO && repos.some((repo) => repo.id === current)) return current
-      return defaultRepoChoice(repos) ?? NO_REPO
+      const kept = current.filter((id) => repos.some((repo) => repo.id === id))
+      return kept.length > 0 ? kept : defaultRepoSelection(repos)
     })
     // Why: repoSig is the value that changes when the available repos change; applying `repos` itself would re-run on
     // every push (a new array each time) and overwrite the person's explicit "No repository" choice.
@@ -88,20 +97,21 @@ export function OfficeNewTask({
     const values = applyTemplate(template, repos.map((repo) => repo.id))
     setTitle(values.title)
     setDescription(values.description)
-    setRepoChoice(values.repoId ?? NO_REPO)
+    setRepoChoice(values.repoId === null ? [] : [values.repoId])
     setPriority(values.priority)
   }
 
   async function send(backlog: boolean): Promise<void> {
     if (!canSend) return
+    const { repoId, repoIds } = taskRepoArgs(repoChoice, repos)
     try {
       // Send the trimmed values: they are what the validator measured and what main stores.
-      await onSubmit(
-        title.trim(),
-        description.trim(),
-        repoChoice === NO_REPO ? null : repoChoice,
-        backlog ? { backlog: true, priority } : { priority }
-      )
+      await onSubmit(title.trim(), description.trim(), repoId, {
+        ...(backlog ? { backlog: true } : {}),
+        priority,
+        // D106: the primary is already repoId; repoIds only matters when the task spans several repos.
+        ...(repoIds.length > 1 ? { repoIds } : {})
+      })
     } catch {
       // OfficeView shows the hook's error banner; keeping the text means a failed send does not lose the task.
       return
@@ -208,34 +218,68 @@ export function OfficeNewTask({
         </div>
 
         <div className="flex flex-col gap-1">
-          <Label htmlFor="office-task-repo" className="text-[13px] font-medium text-foreground">
-            Repository
-          </Label>
-          <Select value={repoChoice} onValueChange={setRepoChoice}>
-            <SelectTrigger
-              id="office-task-repo"
-              data-office-task-repo=""
-              size="sm"
-              aria-label="Repository for the new task"
-              className="w-72 max-w-full text-xs"
-            >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent position="popper">
-              <SelectItem value={NO_REPO} className="text-xs">
-                No repository (Office folder)
-              </SelectItem>
-              {repos.map((repo) => (
-                <SelectItem key={repo.id} value={repo.id} className="text-xs">
-                  {repo.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <span id="office-task-repo-label" className="text-[13px] font-medium text-foreground">
+            Repositories
+          </span>
+          <div
+            id="office-task-repo"
+            data-office-task-repos=""
+            role="group"
+            aria-labelledby="office-task-repo-label"
+            className="flex flex-wrap items-center gap-1.5"
+          >
+            {repos.length === 0 ? (
+              <span className="text-[11px] italic text-muted-foreground/60">
+                No office repository: the team works in the Office folder.
+              </span>
+            ) : (
+              repos.map((repo): ReactElement => {
+                const checked = repoChoice.includes(repo.id)
+                // D106: the first checked repo is the primary, so its developer leads the task.
+                const primary = checked && repoChoice[0] === repo.id
+                return (
+                  <button
+                    key={repo.id}
+                    type="button"
+                    aria-pressed={checked}
+                    data-office-task-repo-option={repo.id}
+                    onClick={(): void => setRepoChoice(toggleRepoSelection(repoChoice, repo.id))}
+                    className={cn(
+                      'flex max-w-60 cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] leading-4 outline-none transition-colors focus-visible:ring-[3px] focus-visible:ring-ring/50',
+                      checked
+                        ? 'border-foreground/30 bg-accent text-foreground'
+                        : 'border-border bg-background/60 text-muted-foreground hover:bg-accent/50 hover:text-foreground'
+                    )}
+                    title={`${repo.name} (${repo.path})`}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        'flex size-3 shrink-0 items-center justify-center rounded-[3px] border',
+                        checked ? 'border-foreground/40 bg-foreground/10' : 'border-border'
+                      )}
+                    >
+                      {checked ? <Check className="size-2.5" /> : null}
+                    </span>
+                    <span className="min-w-0 truncate">{repo.name}</span>
+                    {primary ? (
+                      <span className="shrink-0 text-[9px] text-muted-foreground">primary</span>
+                    ) : null}
+                  </button>
+                )
+              })
+            )}
+          </div>
+          {/* D104's e2e reads the primary repo the form will send; the chips themselves are the visible control. */}
+          <span data-office-task-repo="" className="sr-only">
+            {repos.find((repo) => repo.id === repoChoice[0])?.name ?? 'No repository'}
+          </span>
           <p className="text-[11px] text-muted-foreground">
-            The developer gets its own branch and worktree of this repository.
+            {repoChoice.length > 1
+              ? 'The Tech Lead makes one developer per repository.'
+              : 'The developer gets its own branch and worktree of this repository.'}
           </p>
-          {repoChoice === NO_REPO && repos.length > 0 ? (
+          {repoChoice.length === 0 && repos.length > 0 ? (
             <p role="status" data-office-no-repo-warning="" className="text-[11px] text-[var(--attn-permission)]">
               Developers will share one folder with no branch; pick a repository for code work.
             </p>

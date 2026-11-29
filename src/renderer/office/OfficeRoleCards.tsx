@@ -4,8 +4,8 @@
 
 import { useEffect, useState, type FormEvent, type ReactElement } from 'react'
 import { Pencil, Plus, Sparkles, UserPlus, Users } from 'lucide-react'
-import type { OfficeRole, OfficeSettingsFile } from '../../shared/officeTypes'
-import { CUSTOM_ROLES_MAX, isCustomRole } from '../../shared/officeTypes'
+import type { OfficeDeveloperAgent, OfficeRole, OfficeSettingsFile } from '../../shared/officeTypes'
+import { CUSTOM_ROLES_MAX, OFFICE_DEVELOPER_AGENTS, isCustomRole } from '../../shared/officeTypes'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -26,17 +26,27 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue
+} from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { OfficeTemplateEditor } from './OfficeTemplateEditor'
 import {
   DEV_INSTRUCTIONS_MAX,
+  OFFICE_AGENT_LABELS,
   ROLE_PRESETS,
   addCustomRole,
   addRolePreset,
   customRoleId,
+  developerAgent,
   removeCustomRole,
   roleCards,
+  setDeveloperAgent,
   toggleAdviser,
   type OfficeRoleCardKind
 } from './officeEditorLogic'
@@ -66,6 +76,8 @@ export function OfficeRoleCards({ settings, onChange }: OfficeRoleCardsProps): R
   const cards = roleCards(settings)
   const customIds = settings.customRoles.map((role) => role.id)
   const atLimit = settings.customRoles.length >= CUSTOM_ROLES_MAX
+  // D106: the Developer settings' agent; absent in older settings reads as Claude.
+  const agent = developerAgent(settings)
 
   // The template dialog edits one role; the Developer card opens its own settings dialog instead.
   const [editing, setEditing] = useState<OfficeRole | null>(null)
@@ -292,15 +304,47 @@ export function OfficeRoleCards({ settings, onChange }: OfficeRoleCardsProps): R
           <DialogHeader className="pr-8">
             <DialogTitle>Developer settings</DialogTitle>
             <DialogDescription>
-              The model and extra instructions every developer starts with. A developer can override them in its own
-              settings.
+              The agent, model and extra instructions every developer starts with. A developer keeps its agent and can
+              override the model in its own settings.
             </DialogDescription>
           </DialogHeader>
 
           <div className="flex flex-col gap-4">
             <div className="flex flex-col gap-1">
+              <Label htmlFor="office-setup-dev-agent" className="text-[13px] font-medium text-foreground">
+                Agent
+              </Label>
+              <Select
+                value={agent}
+                onValueChange={(value: string): void =>
+                  onChange(setDeveloperAgent(settings, value as OfficeDeveloperAgent))
+                }
+              >
+                <SelectTrigger
+                  id="office-setup-dev-agent"
+                  size="sm"
+                  data-office-dev-agent=""
+                  aria-label="Developer agent"
+                  className="h-8 w-44 text-xs"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent position="popper">
+                  {OFFICE_DEVELOPER_AGENTS.map((choice): ReactElement => (
+                    <SelectItem key={choice} value={choice} className="text-xs">
+                      {OFFICE_AGENT_LABELS[choice]}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <p className="text-[11px] text-muted-foreground">
+                New developers start on this agent. A developer keeps the agent it was created with.
+              </p>
+            </div>
+
+            <div className="flex flex-col gap-1">
               <Label htmlFor="office-setup-dev-model" className="text-[13px] font-medium text-foreground">
-                Claude model (optional)
+                {agent === 'opencode' ? 'Model (optional)' : 'Claude model (optional)'}
               </Label>
               <Input
                 id="office-setup-dev-model"
@@ -310,12 +354,14 @@ export function OfficeRoleCards({ settings, onChange }: OfficeRoleCardsProps): R
                 onChange={(event): void =>
                   onChange({ ...settings, developer: { ...settings.developer, model: event.target.value } })
                 }
-                placeholder="Office model"
+                placeholder={agent === 'opencode' ? 'opencode-go/deepseek-v4.1-flash' : 'Office model'}
                 aria-label="Developer model"
                 className="h-8 text-xs"
               />
               <p className="text-[11px] text-muted-foreground">
-                Empty uses the Office model; when that is empty too, Claude&apos;s default.
+                {agent === 'opencode'
+                  ? "provider/model, e.g. opencode-go/deepseek-v4.1-flash; empty = OpenCode's default."
+                  : "Empty uses the Office model; when that is empty too, Claude's default."}
               </p>
             </div>
 

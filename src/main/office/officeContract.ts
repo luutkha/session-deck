@@ -71,6 +71,8 @@ export interface OfficeTask {
   /** D105: this task's own spend cap, USD (raised by Continue after a budget pause). */
   readonly budgetUsd?: number
   readonly testStale?: boolean
+  /** D106: every repo of a task that spans several; repoId is always repoIds[0] when both exist. */
+  readonly repoIds?: readonly string[]
 }
 
 export interface OfficeTaskCreateInput {
@@ -82,6 +84,8 @@ export interface OfficeTaskCreateInput {
   readonly repoId?: string
   /** D104: ids of existing tasks that must be done first (unknown ids are refused by the tool, not the store). */
   readonly dependsOn?: readonly string[]
+  /** D106: several repos; repoId (when given) must be the first. */
+  readonly repoIds?: readonly string[]
   /** D105: start in 'backlog' instead of 'planning'. */
   readonly backlog?: boolean
   readonly priority?: OfficeTaskPriority
@@ -234,6 +238,8 @@ export interface OfficeCreateDeveloperInput {
   /** D102: a repo the developer gets its own new worktree of. */
   readonly repoId?: string
   readonly cwd?: string
+  /** D106: the agent (absent = the Developer settings' agent). */
+  readonly agent?: import('../../shared/officeTypes').OfficeDeveloperAgent
 }
 
 /** The shared Office MCP server and the per-session launch files (officeMcpHost.ts). */
@@ -257,8 +263,14 @@ export interface OfficeSessionInfo {
 export interface OfficeSessionsApi {
   /** The existing main session of an adviser role (open or closed), if any. */
   findAdvisor(role: OfficeAdvisorRole): OfficeSessionInfo | undefined
-  /** Creates a Claude session for the role (the wiring tags it with the role and starts it). */
-  createSession(input: { readonly role: OfficeRole; readonly name: string; readonly cwd: string; readonly worktreeId?: string }): OfficeSessionInfo
+  /** Creates a session for the role (the wiring tags it with the role and starts it). D106: developers may run on OpenCode. */
+  createSession(input: {
+    readonly role: OfficeRole
+    readonly name: string
+    readonly cwd: string
+    readonly worktreeId?: string
+    readonly agent?: import('../../shared/officeTypes').OfficeDeveloperAgent
+  }): OfficeSessionInfo
   /** Brings a closed or sleeping session back. */
   revive(id: string): void
   developers(): readonly OfficeDeveloperInfo[]

@@ -3,6 +3,7 @@ import type { OfficeQuestion } from '../../shared/officeTypes'
 import {
   appendLessons,
   asAnswerInputs,
+  asDeveloperAgent,
   asReleaseDays,
   asSubmitOptions,
   asTaskAction,
@@ -117,6 +118,18 @@ describe('parseDevelopersFile / serializeDevelopersFile', () => {
     expect(parseDevelopersFile({ version: 2, developers: {} }).size).toBe(0)
     expect(parseDevelopersFile({ version: 1, developers: [] }).size).toBe(0)
   })
+
+  it('D106: keeps a valid agent and drops an unknown one without losing the rest of the override', () => {
+    const parsed = parseDevelopersFile({
+      version: 1,
+      developers: {
+        'dev-1': { model: 'opus', extraInstructions: '', agent: 'opencode' },
+        'dev-2': { model: 'sonnet', extraInstructions: 'Careful.', agent: 'cursor' }
+      }
+    })
+    expect(parsed.get('dev-1')).toEqual({ model: 'opus', extraInstructions: '', agent: 'opencode' })
+    expect(parsed.get('dev-2')).toEqual({ model: 'sonnet', extraInstructions: 'Careful.' })
+  })
 })
 
 describe('validateDeveloperConfig', () => {
@@ -133,6 +146,34 @@ describe('validateDeveloperConfig', () => {
     expect(() => validateDeveloperConfig({ model: '', extraInstructions: 1 })).toThrow(/instructions/)
     expect(() => validateDeveloperConfig({ model: '', extraInstructions: 'x'.repeat(4001) })).toThrow(/4000/)
     expect(() => validateDeveloperConfig(null)).toThrow(/object/)
+  })
+
+  it('D106: keeps an optional agent and refuses an unknown one', () => {
+    expect(validateDeveloperConfig({ model: '', extraInstructions: '', agent: 'opencode' })).toEqual({
+      model: '',
+      extraInstructions: '',
+      agent: 'opencode'
+    })
+    expect(validateDeveloperConfig({ model: '', extraInstructions: '', agent: null })).toEqual({
+      model: '',
+      extraInstructions: ''
+    })
+    expect(() => validateDeveloperConfig({ model: '', extraInstructions: '', agent: 'cursor' })).toThrow(/developer agent/)
+  })
+})
+
+describe('asDeveloperAgent', () => {
+  it('reads null and undefined as no agent and accepts the known ones', () => {
+    expect(asDeveloperAgent(null)).toBeUndefined()
+    expect(asDeveloperAgent(undefined)).toBeUndefined()
+    expect(asDeveloperAgent('claude')).toBe('claude')
+    expect(asDeveloperAgent('opencode')).toBe('opencode')
+  })
+
+  it('refuses anything else with a plain error', () => {
+    expect(() => asDeveloperAgent('cursor')).toThrow('Invalid developer agent')
+    expect(() => asDeveloperAgent(42)).toThrow(/claude/)
+    expect(() => asDeveloperAgent('')).toThrow(/claude/)
   })
 })
 
@@ -264,6 +305,24 @@ describe('asSubmitOptions', () => {
     expect(() => asSubmitOptions({ backlog: true, urgent: true })).toThrow(/Unknown task options: urgent/)
     expect(() => asSubmitOptions({ backlog: 'yes' })).toThrow(/backlog option/)
     expect(() => asSubmitOptions({ priority: 4 })).toThrow(/priority/)
+  })
+
+  it('D106: accepts 1 to 10 repo ids, trimmed and deduplicated', () => {
+    expect(asSubmitOptions({ repoIds: [' r1 ', 'r2', 'r1'] })).toEqual({ repoIds: ['r1', 'r2'] })
+    expect(asSubmitOptions({ backlog: true, repoIds: ['r1'] })).toEqual({ backlog: true, repoIds: ['r1'] })
+    const ten = Array.from({ length: 10 }, (_, index) => `r${index}`)
+    expect(asSubmitOptions({ repoIds: ten }).repoIds).toEqual(ten)
+  })
+
+  it('D106: refuses a broken repo list', () => {
+    expect(() => asSubmitOptions({ repoIds: 'r1' })).toThrow(/repos/)
+    expect(() => asSubmitOptions({ repoIds: [] })).toThrow(/1 to 10/)
+    expect(() =>
+      asSubmitOptions({ repoIds: Array.from({ length: 11 }, (_, index) => `r${index}`) })
+    ).toThrow(/1 to 10/)
+    expect(() => asSubmitOptions({ repoIds: ['r1', '  '] })).toThrow(/repo id/)
+    expect(() => asSubmitOptions({ repoIds: [42] })).toThrow(/repo id/)
+    expect(() => asSubmitOptions({ repoIds: ['x'.repeat(101)] })).toThrow(/repo id/)
   })
 })
 

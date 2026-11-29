@@ -6,10 +6,12 @@ import { useEffect, useState, type FormEvent, type ReactElement } from 'react'
 import { RotateCcw, Settings2, Trash2, UserPlus, Users } from 'lucide-react'
 import type {
   OfficeAdvisorRole,
+  OfficeDeveloperAgent,
   OfficeDeveloperConfig,
   OfficeRepoView,
   OfficeSessionView
 } from '../../shared/officeTypes'
+import { OFFICE_DEVELOPER_AGENTS } from '../../shared/officeTypes'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -37,6 +39,7 @@ import {
 } from '@/components/ui/select'
 import { cn } from '@/lib/utils'
 import { OfficeDeveloperDialog } from './OfficeDeveloperDialog'
+import { OFFICE_AGENT_LABELS, configAgent } from './officeEditorLogic'
 import { stateTone, validateDeveloperName, type OfficeStateTone } from './officeLogic'
 
 export interface OfficeAdvisorEntry {
@@ -102,7 +105,9 @@ export interface OfficeAdvisorsProps {
   readonly onCreateDeveloper: (
     name: string,
     worktreeId: string | null,
-    repoId: string | null
+    repoId: string | null,
+    /** D106: the agent the developer runs on (absent = the Developer settings' agent). */
+    agent?: OfficeDeveloperAgent
   ) => Promise<void>
   readonly onSetDeveloperConfig: (
     sessionId: string,
@@ -131,6 +136,9 @@ export function OfficeAdvisors(props: OfficeAdvisorsProps): ReactElement {
   const [name, setName] = useState<string>('')
   const [worktreeChoice, setWorktreeChoice] = useState<string>(NO_WORKTREE)
   const [repoChoice, setRepoChoice] = useState<string>(() => defaultRepoChoice(repos))
+  // D106: the agent the new developer starts with; the Developer settings' agent until the person picks another.
+  const defaultAgent = configAgent(developerSettings)
+  const [agentChoice, setAgentChoice] = useState<OfficeDeveloperAgent>(() => defaultAgent)
   // The developer whose settings dialog is open.
   const [settingsFor, setSettingsFor] = useState<OfficeSessionView | null>(null)
   // The adviser or developer waiting for its confirmation.
@@ -154,11 +162,12 @@ export function OfficeAdvisors(props: OfficeAdvisorsProps): ReactElement {
       setName('')
       setWorktreeChoice(NO_WORKTREE)
       setRepoChoice(defaultRepoChoice(repos))
+      setAgentChoice(defaultAgent)
       setSubmittedAt(null)
     } else if (developers.length < submittedAt) {
       setSubmittedAt(null)
     }
-  }, [developers.length, submittedAt, repos])
+  }, [developers.length, submittedAt, repos, defaultAgent])
 
   const nameError = name.trim().length > 0 ? validateDeveloperName(name) : null
   const canAdd = !busy && validateDeveloperName(name) === null
@@ -171,7 +180,7 @@ export function OfficeAdvisors(props: OfficeAdvisorsProps): ReactElement {
     // A repo makes main create the developer's own worktree, so it wins over a manually picked worktree.
     const worktreeId =
       repoId !== null ? null : worktreeChoice === NO_WORKTREE ? null : worktreeChoice
-    await onCreateDeveloper(name.trim(), worktreeId, repoId)
+    await onCreateDeveloper(name.trim(), worktreeId, repoId, agentChoice)
     setSubmittedAt(countBefore)
   }
 
@@ -317,6 +326,15 @@ export function OfficeAdvisors(props: OfficeAdvisorsProps): ReactElement {
                             custom
                           </Badge>
                         ) : null}
+                        {developer.agent === 'opencode' ? (
+                          <Badge
+                            variant="outline"
+                            data-office-dev-agent-badge={developer.sessionId}
+                            className="h-4 shrink-0 px-1 text-[9px] font-medium leading-none text-muted-foreground"
+                          >
+                            OpenCode
+                          </Badge>
+                        ) : null}
                         <span className="shrink-0 text-[11px] text-muted-foreground">
                           {developer.state}
                         </span>
@@ -434,6 +452,28 @@ export function OfficeAdvisors(props: OfficeAdvisorsProps): ReactElement {
                 aria-invalid={nameError !== null}
                 className="h-8 w-48 text-xs"
               />
+              <Select
+                value={agentChoice}
+                onValueChange={(value: string): void =>
+                  setAgentChoice(value === 'opencode' ? 'opencode' : 'claude')
+                }
+              >
+                <SelectTrigger
+                  size="sm"
+                  data-office-new-dev-agent=""
+                  aria-label="Agent for the new developer"
+                  className="w-36 text-xs"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent position="popper">
+                  {OFFICE_DEVELOPER_AGENTS.map((choice) => (
+                    <SelectItem key={choice} value={choice} className="text-xs">
+                      {OFFICE_AGENT_LABELS[choice]}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
               <Select value={repoChoice} onValueChange={setRepoChoice}>
                 <SelectTrigger
                   size="sm"

@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import type { IncomingHttpHeaders } from 'node:http'
 import type { OfficeRole } from '../../shared/officeTypes'
 import { OFFICE_ROLE_HEADER, OFFICE_SESSION_HEADER, type OfficeCaller } from './officeContract'
-import { composeOfficePrompt, officeMcpConfigText, officePaths, type OfficeRoleBrief } from './officeLaunch'
+import { composeOfficePrompt, officeMcpConfigText, officeOpencodeConfig, officePaths, type OfficeRoleBrief } from './officeLaunch'
 import { createOfficeMcpHost, type OfficeLaunchOptions, type OfficeMcpHostDeps } from './officeMcpHost'
 import type { McpTool } from '../jarvis/mcpProtocol'
 
@@ -101,6 +101,15 @@ describe('office MCP host', () => {
     expect(fake.files.size).toBe(0)
   })
 
+  it('gives a session no launch extras before the server is started', () => {
+    const fake = setup()
+    const host = createOfficeMcpHost(fake.deps)
+
+    expect(host.launchExtrasFor({ id: 'tl-1', role: 'techlead', agent: 'claude' })).toEqual({})
+    expect(host.launchExtrasFor({ id: 'dev-1', role: 'developer', agent: 'opencode' })).toEqual({})
+    expect(fake.files.size).toBe(0)
+  })
+
   it('writes both launch files and returns the trusted arguments after start', async () => {
     const fake = setup()
     const host = createOfficeMcpHost(fake.deps)
@@ -141,6 +150,84 @@ describe('office MCP host', () => {
     expect(techlead.slice(-4)).toEqual(['--add-dir', 'C:/repos/one', '--add-dir', 'C:/repos/two'])
     const leadPrompt = fake.writesTo(officePaths('C:/data', join).promptFor('tl-1')) ?? ''
     expect(leadPrompt).not.toContain('Extra instructions')
+  })
+
+  it('returns the Claude arguments as extras for a Claude session, writing both files', async () => {
+    const fake = setup()
+    const host = createOfficeMcpHost(fake.deps)
+    await host.start()
+
+    const extras = host.launchExtrasFor({ id: 'tl-1', role: 'techlead', agent: 'claude' })
+
+    expect(extras).toEqual({ claudeArgs: host.launchArgsFor({ id: 'tl-1', role: 'techlead' }) })
+    expect(extras.claudeArgs).toContain('--mcp-config')
+    expect(fake.writesTo(officePaths('C:/data', join).mcpConfigFor('tl-1'))).not.toBeUndefined()
+  })
+
+  it('gives an OpenCode session the prompt file as instructions and the server config', async () => {
+    const fake = setup({
+      launchOptionsFor: () => ({ model: 'anthropic/claude-sonnet-4', extraInstructions: 'Use tabs.', addDirs: ['C:/repos/one'] })
+    })
+    const host = createOfficeMcpHost(fake.deps)
+    await host.start()
+
+    const extras = host.launchExtrasFor({ id: 'dev 1', role: 'developer', agent: 'opencode' })
+
+    const paths = officePaths('C:/data', join)
+    const promptPath = paths.promptFor('dev 1')
+    expect(extras).toEqual({
+      opencodeConfig: officeOpencodeConfig(4321, 'tok-1', { role: 'developer', sessionId: 'dev 1' }, promptPath, 'anthropic/claude-sonnet-4')
+    })
+    // The same prompt as Claude gets, extra instructions included; no Claude-only mcp config file is written.
+    expect(fake.writesTo(promptPath)).toBe(
+      composeOfficePrompt('Template for developer.', 'developer', templateOf('developer'), 'Use tabs.')
+    )
+    expect(fake.writesTo(paths.mcpConfigFor('dev 1'))).toBeUndefined()
+    expect(fake.dirs).toEqual([join('C:/data', 'office', 'prompts')])
+    // OpenCode has no --add-dir: the folders are a Claude launch detail.
+    expect(JSON.stringify(extras.opencodeConfig)).not.toContain('C:/repos/one')
+  })
+
+  it('leaves the model out of an OpenCode config when the session has none', async () => {
+    const fake = setup({ launchOptionsFor: () => ({ model: '', extraInstructions: '', addDirs: [] }) })
+    const host = createOfficeMcpHost(fake.deps)
+    await host.start()
+
+    const extras = host.launchExtrasFor({ id: 'dev-2', role: 'developer', agent: 'opencode' })
+
+    expect(extras.opencodeConfig).not.toHaveProperty('model')
+  })
+
+  it('starts an OpenCode session plain when its prompt file cannot be written', async () => {
+    const fake = setup({
+      writeFileSync: () => {
+        throw new Error('disk full')
+      }
+    })
+    const host = createOfficeMcpHost(fake.deps)
+    await host.start()
+
+    expect(host.launchExtrasFor({ id: 'dev-1', role: 'developer', agent: 'opencode' })).toEqual({})
+    expect(fake.errors).toHaveLength(1)
+    expect(fake.errors[0]).toContain('dev-1')
+    expect(fake.errors[0]).toContain('disk full')
+  })
+
+  it('returns Claude defaults when an OpenCode session launch options throw, and reports it', async () => {
+    const fake = setup({
+      launchOptionsFor: () => {
+        throw new Error('bad config')
+      }
+    })
+    const host = createOfficeMcpHost(fake.deps)
+    await host.start()
+
+    const extras = host.launchExtrasFor({ id: 'dev-3', role: 'developer', agent: 'opencode' })
+
+    expect(extras.opencodeConfig).not.toHaveProperty('model')
+    expect(extras.opencodeConfig).toHaveProperty('instructions')
+    expect(fake.errors).toHaveLength(1)
+    expect(fake.errors[0]).toContain('bad config')
   })
 
   it('starts a session with Claude defaults when its launch options throw, and reports it', async () => {

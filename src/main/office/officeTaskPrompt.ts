@@ -1,8 +1,11 @@
-// Office mode (D101, D102, D103): the prompt a task from the real person becomes when the wiring hands it to the
+// Office mode (D101, D102, D103, D106): the prompt a task from the real person becomes when the wiring hands it to the
 // Tech Lead. Pure text, so the order of work (decide which advisers the task needs, always consult the configured ones,
 // split, ask the person only when nobody can answer, have the Tester run the work, let the reviewer check, close with a
-// report) is checked by a test instead of by watching a real session. Kept compact: it is one message in a model's turn.
-import type { OfficeAdvisorRole } from '../../shared/officeTypes'
+// report) is checked by a test instead of by watching a real session. D106: the text is a template the person edits
+// (settings.workflowPrompt); this file supplies the values behind its {{PLACEHOLDERS}}. Kept compact: it is one message
+// in a model's turn.
+import type { OfficeAdvisorRole, OfficeRepoView } from '../../shared/officeTypes'
+import { effectiveWorkflowPrompt, renderWorkflowPrompt } from '../../shared/officeWorkflowPrompt'
 
 /** One adviser the Tech Lead consults, as the workflow names it. */
 export interface OfficeTaskAdviser {
@@ -17,8 +20,8 @@ export interface OfficeTaskAdviserHint extends OfficeTaskAdviser {
 }
 
 /**
- * What the configured office says about a new task (D103): every adviser it may consult, the workflow's
- * "always consult" list, the Tester and its gate, the reviewer and the repo.
+ * What the configured office says about a new task (D103, D106): every adviser it may consult, the workflow's
+ * "always consult" list, the Tester and its gate, the reviewer, the repos and the person's workflow prompt.
  */
 export interface OfficeTaskPromptContext {
   /** Every active adviser except the Tech Lead (the decisions are the Tech Lead's own). */
@@ -30,11 +33,14 @@ export interface OfficeTaskPromptContext {
   /** The Tester is switched on and has a session: only then can the Tech Lead request a test. */
   readonly testerActive: boolean
   readonly reviewer?: OfficeTaskAdviser
-  readonly repo?: { readonly id: string; readonly name: string; readonly path: string }
+  /** D106: the repos the task is about, in the order the person picked them; empty means none. */
+  readonly repos: readonly OfficeRepoView[]
   /** D104: the newest lessons of the project memory (oldest first), so a new task inherits what earlier ones learned. */
   readonly lessons: readonly string[]
   /** D104: workflow.approvePlan: the person approves the plan before any developer starts. */
   readonly approvePlan: boolean
+  /** D106: the person's workflow prompt ('' = the built-in one); the values below fill its {{PLACEHOLDERS}}. */
+  readonly workflowPrompt: string
 }
 
 /** One adviser line: who it is, what it decides, and the topics that point at it. */
@@ -43,40 +49,48 @@ function adviserLine(adviser: OfficeTaskAdviserHint): string {
   return `   ${adviser.title} (${adviser.role}): ${adviser.summary}${hints}`
 }
 
+/** The adviser names as a step line (or the ALWAYS_CONSULT value) reads them. */
+function consultNames(alwaysConsult: readonly OfficeTaskAdviser[]): readonly string[] {
+  return alwaysConsult.map((adviser) => `${adviser.title} (${adviser.role})`)
+}
+
 /**
- * The message typed into the Tech Lead's session for a new task from the user.
- *
- * The description is copied whole on purpose: it is the person's own words and the only place the Tech Lead sees
- * them (office_list_tasks shows just the title), so truncating it would silently lose the request. The fixed text
- * stays short so a normal task prompt fits well under 2400 characters.
+ * The repository context every step needs: one line with repo_id, several lines when the task spans repos (one
+ * developer per repo, else two worktrees of the same task would collide), or the Office-folder fallback.
  */
-export function buildTechLeadTaskPrompt(
-  task: { id: string; title: string; description: string },
-  ctx: OfficeTaskPromptContext
-): string {
-  const lines: string[] = [
-    `[Office] New task from the user (id ${task.id}): ${task.title}`,
-    '',
-    task.description,
-    ''
-  ]
-
-  // The repo is context for every step, so it comes before them: a developer without one works in the Office folder.
-  lines.push(
-    ctx.repo === undefined
-      ? 'No repository is set: developers work in the Office folder.'
-      : `Repository: ${ctx.repo.name} at ${ctx.repo.path} (id ${ctx.repo.id}); create developers with repo_id so each gets its own worktree.`
-  )
-  // D104: what earlier tasks learned (the project memory file) comes before the steps, as context for all of them.
-  if (ctx.lessons.length > 0) {
-    lines.push('', 'Project memory (lessons from earlier tasks):')
-    for (const lesson of ctx.lessons) lines.push(`- ${lesson}`)
+function repoText(repos: readonly OfficeRepoView[]): string {
+  const [first] = repos
+  if (first === undefined) return 'No repository is set: developers work in the Office folder.'
+  if (repos.length === 1) {
+    return `Repository: ${first.name} at ${first.path} (id ${first.id}); create developers with repo_id so each gets its own worktree.`
   }
-  lines.push('', 'You own this task and the team. Steps:')
+  const list = repos.map((repo) => `${repo.name} at ${repo.path} (id ${repo.id})`).join('; ')
+  return `Repositories (this task spans them): ${list}\nCreate one developer per repository with office_create_developer repo_id, and split the work so each sub-task stays in one repository.`
+}
 
+/** D104: what earlier tasks learned (the project memory file), as a block that starts with a blank line. */
+function lessonsText(lessons: readonly string[]): string {
+  if (lessons.length === 0) return ''
+  return `\n\nProject memory (lessons from earlier tasks):\n${lessons.map((lesson) => `- ${lesson}`).join('\n')}`
+}
+
+/** The adviser block on its own, so a person can write their own steps around it. */
+function advisersText(ctx: OfficeTaskPromptContext): string {
+  if (ctx.advisers.length === 0) return 'No other adviser is active; write the requirements and the solution yourself.'
+  return ctx.advisers.map(adviserLine).join('\n')
+}
+
+/** D103: only a switched-on Tester can be asked; the workflow decides whether its verdict gates "done". */
+function testGateText(ctx: OfficeTaskPromptContext): string {
+  return ctx.testerActive && ctx.testBeforeDone ? 'A passing Tester verdict is required before done.' : ''
+}
+
+/** The numbered steps, exactly in the order the workflow applies them. */
+function workflowSteps(task: { id: string }, ctx: OfficeTaskPromptContext): readonly string[] {
+  const lines: string[] = []
   let step = 1
   if (ctx.advisers.length === 0) {
-    lines.push(`${step++}. No other adviser is active; write the requirements and the solution yourself.`)
+    lines.push(`${step++}. ${advisersText(ctx)}`)
   } else {
     lines.push(`${step++}. Read the task and decide which advisers it needs:`)
     for (const adviser of ctx.advisers) lines.push(adviserLine(adviser))
@@ -86,7 +100,7 @@ export function buildTechLeadTaskPrompt(
   }
 
   if (ctx.alwaysConsult.length > 0) {
-    const names = ctx.alwaysConsult.map((adviser) => `${adviser.title} (${adviser.role})`).join(', ')
+    const names = consultNames(ctx.alwaysConsult).join(', ')
     lines.push(`${step++}. Always consult first, in this order, with office_ask and task_id ${task.id}: ${names}.`)
   }
 
@@ -103,7 +117,6 @@ export function buildTechLeadTaskPrompt(
     `${step++}. If no role can answer a question, raise ALL the task's questions at once with office_raise_question (single, multi, confirm or text, with options and a recommendation). The task is then on hold: do not work on it until the office says the answers are in.`
   )
 
-  // D103: only a switched-on Tester can be asked; the workflow decides whether its verdict gates "done".
   if (ctx.testerActive) {
     const gate = ctx.testBeforeDone ? ' A passing verdict is required before done.' : ''
     lines.push(
@@ -120,9 +133,35 @@ export function buildTechLeadTaskPrompt(
 
   lines.push(
     `${step++}. When you close this task, pass lessons (durable commands, conventions, gotchas) in office_set_task_status.`,
-    `${step++}. Close this task with office_set_task_status done and a report: summary, what changed, branches/worktrees and files, tests, follow-ups.`,
-    '',
-    'A task can be paused by the person (restart, quota, budget); stop when the office says so.'
+    `${step++}. Close this task with office_set_task_status done and a report: summary, what changed, branches/worktrees and files, tests, follow-ups.`
   )
-  return lines.join('\n')
+  return lines
+}
+
+/**
+ * The message typed into the Tech Lead's session for a new task from the user.
+ *
+ * The description is copied whole on purpose: it is the person's own words and the only place the Tech Lead sees
+ * them (office_list_tasks shows just the title), so truncating it would silently lose the request. The values stay
+ * short so a normal task prompt fits well under 2400 characters, even with the default template.
+ */
+export function buildTechLeadTaskPrompt(
+  task: { id: string; title: string; description: string },
+  ctx: OfficeTaskPromptContext
+): string {
+  const values: Record<string, string> = {
+    TASK_ID: task.id,
+    TASK_TITLE: task.title,
+    TASK_DESCRIPTION: task.description,
+    REPOS: repoText(ctx.repos),
+    LESSONS: lessonsText(ctx.lessons),
+    STEPS: workflowSteps(task, ctx).join('\n'),
+    ADVISERS: advisersText(ctx),
+    ALWAYS_CONSULT: consultNames(ctx.alwaysConsult).join(', '),
+    REVIEWER: ctx.reviewer === undefined ? '' : ctx.reviewer.title,
+    TEST_GATE: testGateText(ctx)
+  }
+  const prompt = renderWorkflowPrompt(effectiveWorkflowPrompt(ctx.workflowPrompt), values)
+  // The Tech Lead passes the id to every Office tool: a template that dropped {{TASK_ID}} still gets it.
+  return prompt.includes(task.id) ? prompt : `${prompt}\n\n(Task id: ${task.id})`
 }

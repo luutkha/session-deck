@@ -85,6 +85,7 @@ function setup(role: OfficeRole, options: SetupOptions = {}) {
         origin: input.origin ?? 'user',
         ...(input.parentId !== undefined ? { parentId: input.parentId } : {}),
         ...(input.repoId !== undefined ? { repoId: input.repoId } : {}),
+        ...(input.repoIds !== undefined ? { repoIds: input.repoIds } : {}),
         ...(input.dependsOn !== undefined ? { dependsOn: input.dependsOn } : {}),
         ...(input.priority !== undefined ? { priority: input.priority } : {}),
         ...(input.issue !== undefined ? { issue: input.issue } : {})
@@ -261,6 +262,7 @@ function setup(role: OfficeRole, options: SetupOptions = {}) {
     readonly origin?: 'user' | 'techlead'
     readonly parentId?: string
     readonly repoId?: string
+    readonly repoIds?: readonly string[]
     readonly notes?: readonly string[]
     readonly consulted?: readonly OfficeAdvisorRole[]
     readonly test?: OfficeTestResult
@@ -283,6 +285,7 @@ function setup(role: OfficeRole, options: SetupOptions = {}) {
       origin: input.origin ?? 'techlead',
       ...(input.parentId !== undefined ? { parentId: input.parentId } : {}),
       ...(input.repoId !== undefined ? { repoId: input.repoId } : {}),
+      ...(input.repoIds !== undefined ? { repoIds: input.repoIds } : {}),
       ...(input.consulted !== undefined ? { consulted: input.consulted } : {}),
       ...(input.test !== undefined ? { test: input.test } : {}),
       ...(input.dependsOn !== undefined ? { dependsOn: input.dependsOn } : {}),
@@ -536,6 +539,16 @@ describe('office_list_tasks', () => {
     await deps.questions.raise({ task: 't1', askedBy: 'techlead', text: 'Which port?' })
 
     expect(await run('office_list_tasks')).toBe('- t1: planning, "Build API", on hold')
+  })
+
+  it('shows the repos of a task that spans several, and nothing for one repo', async () => {
+    const { run, addTask } = setup('ba')
+    addTask({ id: 't1', repoId: 'repo-a', repoIds: ['repo-a', 'repo-b'] })
+    addTask({ id: 't2', repoId: 'repo-a' })
+
+    expect(await run('office_list_tasks')).toBe(
+      '- t1: planning, "Build API", repos repo-a, repo-b\n- t2: planning, "Build API"'
+    )
   })
 
   it('shows the Tester verdict and the consulted advisers when they exist', async () => {
@@ -1147,6 +1160,86 @@ describe('tech lead task and developer tools', () => {
     expect(tasks[1].repoId).toBe('repo-b')
   })
 
+  it('saves every repo of a task that spans several, with repo_id first and no repeats', async () => {
+    const { run, tasks } = setup('techlead', {
+      repos: [
+        { id: 'repo-a', name: 'Repo A', path: 'C:\\a' },
+        { id: 'repo-b', name: 'Repo B', path: 'C:\\b' }
+      ]
+    })
+
+    await run('office_create_task', {
+      title: 'Big change',
+      description: 'Both sides.',
+      repo_id: 'repo-b',
+      repo_ids: ['repo-a', 'repo-b', 'repo-b']
+    })
+
+    expect(tasks[0]).toMatchObject({ repoId: 'repo-b', repoIds: ['repo-b', 'repo-a'] })
+  })
+
+  it('takes the first repo_ids entry as the task repo when none is named', async () => {
+    const { run, tasks } = setup('techlead', {
+      repos: [
+        { id: 'repo-a', name: 'Repo A', path: 'C:\\a' },
+        { id: 'repo-b', name: 'Repo B', path: 'C:\\b' }
+      ]
+    })
+
+    await run('office_create_task', { title: 'Big change', description: 'Both sides.', repo_ids: ['repo-b', 'repo-a'] })
+
+    expect(tasks[0]).toMatchObject({ repoId: 'repo-b', repoIds: ['repo-b', 'repo-a'] })
+  })
+
+  it('rejects a repo_ids entry that is not an office repo, a bad list and a repo_id outside it', async () => {
+    const { run, tasks } = setup('techlead', {
+      repos: [
+        { id: 'repo-a', name: 'Repo A', path: 'C:\\a' },
+        { id: 'repo-b', name: 'Repo B', path: 'C:\\b' },
+        { id: 'repo-c', name: 'Repo C', path: 'C:\\c' }
+      ]
+    })
+
+    await expect(
+      run('office_create_task', { title: 'Sub', description: 'Do it.', repo_ids: ['repo-a', 'nope'] })
+    ).rejects.toThrow('No repo with id nope; choose one of repo-a, repo-b, repo-c.')
+    await expect(run('office_create_task', { title: 'Sub', description: 'Do it.', repo_ids: 'repo-a' })).rejects.toThrow(
+      '"repo_ids" must be a list of repo ids.'
+    )
+    await expect(
+      run('office_create_task', { title: 'Sub', description: 'Do it.', repo_id: 'repo-c', repo_ids: ['repo-a', 'repo-b'] })
+    ).rejects.toThrow('repo_id repo-c must be one of repo_ids (repo-a, repo-b).')
+    expect(tasks).toEqual([])
+  })
+
+  it("inherits its parent's several repos for a sub-task", async () => {
+    const { run, addTask, tasks } = setup('techlead', {
+      repos: [
+        { id: 'repo-a', name: 'Repo A', path: 'C:\\a' },
+        { id: 'repo-b', name: 'Repo B', path: 'C:\\b' }
+      ]
+    })
+    addTask({ id: 'p1', origin: 'user', repoId: 'repo-a', repoIds: ['repo-a', 'repo-b'] })
+
+    await run('office_create_task', { title: 'Sub', description: 'Do it.', parent_id: 'p1' })
+
+    expect(tasks[1]).toMatchObject({ parentId: 'p1', repoId: 'repo-a', repoIds: ['repo-a', 'repo-b'] })
+  })
+
+  it("lets explicit repo_ids win over the parent's several repos", async () => {
+    const { run, addTask, tasks } = setup('techlead', {
+      repos: [
+        { id: 'repo-a', name: 'Repo A', path: 'C:\\a' },
+        { id: 'repo-b', name: 'Repo B', path: 'C:\\b' }
+      ]
+    })
+    addTask({ id: 'p1', origin: 'user', repoId: 'repo-a', repoIds: ['repo-a', 'repo-b'] })
+
+    await run('office_create_task', { title: 'Sub', description: 'Do it.', parent_id: 'p1', repo_ids: ['repo-b'] })
+
+    expect(tasks[1]).toMatchObject({ repoId: 'repo-b', repoIds: ['repo-b'] })
+  })
+
   it('rejects an unknown parent or repo', async () => {
     const { run, tasks } = setup('techlead', { repos: [{ id: 'repo-a', name: 'Repo A', path: 'C:\\a' }] })
 
@@ -1218,6 +1311,55 @@ describe('tech lead task and developer tools', () => {
     await run('office_create_developer', { name: 'Bob', task_id: 't1' })
 
     expect(createdDevelopers[0]).toEqual({ name: 'Bob', repoId: 'repo-b' })
+  })
+
+  it('uses the only repo of a task saved with repoIds', async () => {
+    const { run, addTask, createdDevelopers } = setup('techlead', {
+      repos: [
+        { id: 'repo-a', name: 'Repo A', path: 'C:\\a' },
+        { id: 'repo-b', name: 'Repo B', path: 'C:\\b' }
+      ]
+    })
+    addTask({ id: 't1', repoIds: ['repo-b'] })
+
+    await run('office_create_developer', { name: 'Bob', task_id: 't1' })
+
+    expect(createdDevelopers[0]).toEqual({ name: 'Bob', repoId: 'repo-b' })
+  })
+
+  it('refuses a developer for a task across several repos until repo_id says which one', async () => {
+    const { run, addTask, createdDevelopers } = setup('techlead', {
+      repos: [
+        { id: 'repo-a', name: 'Repo A', path: 'C:\\a' },
+        { id: 'repo-b', name: 'Repo B', path: 'C:\\b' }
+      ]
+    })
+    addTask({ id: 't1', repoIds: ['repo-a', 'repo-b'] })
+
+    await expect(run('office_create_developer', { name: 'Bob', task_id: 't1' })).rejects.toThrow(
+      'Task t1 spans several repositories (repo-a, repo-b): pass repo_id to say which one this developer works in.'
+    )
+    expect(createdDevelopers).toEqual([])
+
+    await run('office_create_developer', { name: 'Bob', task_id: 't1', repo_id: 'repo-b' })
+
+    expect(createdDevelopers[0]).toEqual({ name: 'Bob', repoId: 'repo-b' })
+  })
+
+  it("refuses a repo_id that is not one of the task's repositories", async () => {
+    const { run, addTask, createdDevelopers } = setup('techlead', {
+      repos: [
+        { id: 'repo-a', name: 'Repo A', path: 'C:\\a' },
+        { id: 'repo-b', name: 'Repo B', path: 'C:\\b' },
+        { id: 'repo-c', name: 'Repo C', path: 'C:\\c' }
+      ]
+    })
+    addTask({ id: 't1', repoIds: ['repo-a', 'repo-b'] })
+
+    await expect(
+      run('office_create_developer', { name: 'Bob', task_id: 't1', repo_id: 'repo-c' })
+    ).rejects.toThrow("Repo repo-c is not one of task t1's repositories (repo-a, repo-b).")
+    expect(createdDevelopers).toEqual([])
   })
 
   it('uses the only repo when no repo_id and no task repo are given', async () => {

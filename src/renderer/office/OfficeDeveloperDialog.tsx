@@ -2,7 +2,11 @@
 // and extra instructions); "Use the Developer settings" stores null so it follows the office defaults again.
 
 import { useEffect, useState, type FormEvent, type ReactElement } from 'react'
-import type { OfficeDeveloperConfig, OfficeSessionView } from '../../shared/officeTypes'
+import type {
+  OfficeDeveloperAgent,
+  OfficeDeveloperConfig,
+  OfficeSessionView
+} from '../../shared/officeTypes'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
@@ -16,12 +20,10 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
+import { OFFICE_AGENT_LABELS, developerModelProblem } from './officeEditorLogic'
 
-/** Same caps main enforces (src/main/office/officeConfigFile.ts): model 80 chars, instructions 4000. */
-const MODEL_MAX = 80
+/** Same caps main enforces (src/main/office/officeConfigFile.ts): instructions 4000. */
 const INSTRUCTIONS_MAX = 4000
-/** Characters Claude model names use: claude-sonnet-4-5, provider aliases, `[1m]` context tags. */
-const MODEL_PATTERN = /^[A-Za-z0-9._:[\]-]+$/
 
 export interface OfficeDeveloperDialogProps {
   /** The developer being edited; null = the dialog is closed. */
@@ -44,6 +46,8 @@ export function OfficeDeveloperDialog(props: OfficeDeveloperDialogProps): ReactE
   const developerId = developer?.sessionId
   const overrideModel = developer?.config?.model
   const overrideInstructions = developer?.config?.extraInstructions
+  // D106: the agent a developer was created with; absent (a developer made before D106) is Claude.
+  const agent: OfficeDeveloperAgent = developer?.agent ?? 'claude'
 
   // Reset from the developer each time the dialog opens for someone (or their stored override changes). Depending on
   // the plain fields, not the object, keeps a background snapshot push from wiping what the person is typing.
@@ -62,12 +66,7 @@ export function OfficeDeveloperDialog(props: OfficeDeveloperDialogProps): ReactE
   ])
 
   const trimmedModel = model.trim()
-  const modelProblem =
-    trimmedModel.length > MODEL_MAX
-      ? `The model name must be ${String(MODEL_MAX)} characters or fewer.`
-      : trimmedModel.length > 0 && !MODEL_PATTERN.test(trimmedModel)
-        ? 'The model name may use letters, digits and . _ : [ ] - only.'
-        : null
+  const modelProblem = useSettings ? null : developerModelProblem(trimmedModel, agent)
   const canSave =
     !busy && (useSettings || (modelProblem === null && instructions.length <= INSTRUCTIONS_MAX))
 
@@ -100,6 +99,10 @@ export function OfficeDeveloperDialog(props: OfficeDeveloperDialogProps): ReactE
           </DialogDescription>
         </DialogHeader>
 
+        <p data-office-dev-agent="" className="text-[11px] text-muted-foreground">
+          Agent: {OFFICE_AGENT_LABELS[agent]} (fixed when the developer was created)
+        </p>
+
         <form
           onSubmit={(event): void => {
             void submit(event)
@@ -127,20 +130,28 @@ export function OfficeDeveloperDialog(props: OfficeDeveloperDialogProps): ReactE
             <>
               <div className="flex flex-col gap-1">
                 <Label htmlFor="office-dev-model" className="text-[13px] font-medium text-foreground">
-                  Claude model
+                  {agent === 'opencode' ? 'Model' : 'Claude model'}
                 </Label>
                 <Input
                   id="office-dev-model"
                   type="text"
                   value={model}
                   onChange={(event): void => setModel(event.target.value)}
-                  maxLength={MODEL_MAX}
-                  placeholder={defaultConfig.model.length > 0 ? defaultConfig.model : "Claude's default model"}
-                  aria-label="Developer Claude model"
+                  maxLength={80}
+                  placeholder={
+                    defaultConfig.model.length > 0
+                      ? defaultConfig.model
+                      : agent === 'opencode'
+                        ? 'opencode-go/deepseek-v4.1-flash'
+                        : "Claude's default model"
+                  }
+                  aria-label="Developer model"
                   className="h-8 text-xs"
                 />
                 <p className="text-[11px] text-muted-foreground">
-                  Leave empty for Claude&apos;s default model.
+                  {agent === 'opencode'
+                    ? "provider/model, e.g. opencode-go/deepseek-v4.1-flash; empty = OpenCode's default."
+                    : "Leave empty for Claude's default model."}
                 </p>
               </div>
 
