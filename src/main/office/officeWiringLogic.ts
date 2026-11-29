@@ -474,23 +474,30 @@ export function validateDeveloperConfig(raw: unknown): OfficeDeveloperConfig {
 export function asSubmitOptions(raw: unknown): OfficeSubmitOptions {
   if (raw === null || raw === undefined) return {}
   if (!isRecord(raw)) throw new Error('Task options must be an object.')
-  const unknown = Object.keys(raw).filter((key) => key !== 'backlog' && key !== 'priority' && key !== 'repoIds')
+  const unknown = Object.keys(raw).filter(
+    (key) => key !== 'backlog' && key !== 'priority' && key !== 'repoIds' && key !== 'ticketId' && key !== 'intent'
+  )
   if (unknown.length > 0) throw new Error(`Unknown task options: ${unknown.join(', ')}.`)
   if (raw.backlog !== undefined && typeof raw.backlog !== 'boolean') {
     throw new Error('The backlog option must be true or false.')
   }
   const priority = raw.priority === undefined ? undefined : asTaskPriority(raw.priority)
   const repoIds = raw.repoIds === undefined ? undefined : asSubmitRepoIds(raw.repoIds)
+  const ticketId = raw.ticketId === undefined ? undefined : asSubmitTicketId(raw.ticketId)
+  const intent = raw.intent === undefined ? undefined : asSubmitIntent(raw.intent)
   return {
     ...(typeof raw.backlog === 'boolean' ? { backlog: raw.backlog } : {}),
     ...(priority !== undefined ? { priority } : {}),
-    ...(repoIds !== undefined ? { repoIds } : {})
+    ...(repoIds !== undefined ? { repoIds } : {}),
+    ...(ticketId !== undefined ? { ticketId } : {}),
+    ...(intent !== undefined ? { intent } : {})
   }
 }
 
 /** D106: a task spans a handful of office repos; their ids are short keys, not text. */
 const SUBMIT_REPO_IDS_MAX = 10
 const SUBMIT_REPO_ID_MAX = 100
+const SUBMIT_TICKET_ID_MAX = 80
 
 /** D106: the repos the New task form picked: 1 to 10 ids, each short and non-empty, with no repeats. */
 function asSubmitRepoIds(raw: unknown): readonly string[] {
@@ -507,6 +514,23 @@ function asSubmitRepoIds(raw: unknown): readonly string[] {
     if (!ids.includes(id)) ids.push(id)
   }
   return ids
+}
+
+/** Optional external ticket id (for example SHGHL-1234). */
+function asSubmitTicketId(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') throw new Error('The ticket id must be text.')
+  const id = raw.trim()
+  if (id.length === 0) return undefined
+  if (id.length > SUBMIT_TICKET_ID_MAX) {
+    throw new Error(`The ticket id must be at most ${SUBMIT_TICKET_ID_MAX} characters.`)
+  }
+  return id
+}
+
+/** Optional routing intent for user-submitted tasks. */
+function asSubmitIntent(raw: unknown): 'build' | 'test' {
+  if (raw === 'build' || raw === 'test') return raw
+  throw new Error('The task intent must be "build" or "test".')
 }
 
 /** D105: 0 = none, 1 = low, 2 = normal, 3 = high; a fractional or larger value is a bug, not a priority. */

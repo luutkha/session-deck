@@ -7,12 +7,13 @@ directories:
 files:
   - out/**
   - package.json
-  # D87: node-pty ships build leftovers and other platforms/architectures; only the win32-x64 runtime files are needed.
+  # D87: node-pty ships build leftovers and other platforms/architectures.
+  # Windows dist keeps win32-x64; mac dist keeps darwin-arm64 (see mac target below).
   - "!**/node_modules/node-pty/build/**/*.{iobj,ipdb,pdb,exp,lib,obj,tlog}"
   - "!**/node_modules/node-pty/build/deps/**"
   - "!**/node_modules/node-pty/build/Release/obj/**"
   - "!**/node_modules/node-pty/{src,deps,scripts}/**"
-  - "!**/node_modules/node-pty/prebuilds/{darwin-arm64,darwin-x64,win32-arm64}/**"
+  - "!**/node_modules/node-pty/prebuilds/{darwin-x64,win32-arm64,win32-x64}/**"
   - "!**/node_modules/node-pty/third_party/**/win10-arm64/**"
   - "!**/node_modules/node-addon-api/**"
 # node-pty is a native module: its .node binaries and conpty/winpty helpers must be real files on disk.
@@ -44,3 +45,22 @@ nsis:
   createStartMenuShortcut: true
   shortcutName: SessionDeck
   deleteAppDataOnUninstall: false
+mac:
+  target:
+    - target: dmg
+      arch:
+        - arm64
+  icon: build/icon.icns
+  category: public.app-category.developer-tools
+  artifactName: SessionDeck-${version}-mac-${arch}.${ext}
+  # Local/dev builds are unsigned (no Developer ID on this machine).
+  identity: null
+dmg:
+  artifactName: SessionDeck-${version}-mac-${arch}.${ext}
+  contents:
+    - x: 130
+      y: 220
+    - x: 410
+      y: 220
+      type: link
+      path: /Applications

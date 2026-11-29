@@ -17,6 +17,7 @@ export const KNOWLEDGE_SUMMARY_MAX = 2000
  * the part of the project their own questions are about. Custom roles use their template summary instead.
  */
 export const ROLE_FOCUS: Readonly<Record<BuiltinOfficeRole, string>> = {
+  pm: 'quick triage and routing: which role should take a task first, and what minimal context each handoff needs',
   techlead:
     'the overview of the project, an architecture map, the main modules, the coding conventions, how to build and run it, and where things live',
   ba: 'what the product is for, who its users are, its features, the business rules, a glossary and the open questions',

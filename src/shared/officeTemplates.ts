@@ -23,6 +23,25 @@ const hubParagraph = `Knowledge hub: Keep your notes, decisions and lessons as m
 
 /** The office as shipped. Settings only override these; the role and its singleton flag are fixed by design. */
 export const DEFAULT_OFFICE_TEMPLATES: Readonly<Record<BuiltinOfficeRole, OfficeRoleTemplate>> = {
+  pm: {
+    role: 'pm',
+    title: 'Project Manager',
+    summary: 'Routes each task to the right first role with minimal analysis.',
+    singleton: true,
+    hubFolder: 'pm',
+    mayAsk: ['techlead', 'ba', 'sa', 'dba', 'tester'],
+    agent: 'claude',
+    model: '',
+    systemPrompt: `You are the Project Manager (PM) of a small software company.
+Your job is routing, not deep analysis: quickly decide the best first handoff role for each incoming task.
+Collect only the minimum context needed to route correctly.
+Do not do long requirement, architecture or database analysis yourself.
+Do not ask every adviser by default. Ask only if routing is impossible without one answer.
+Prefer direct handoff to Tester for testing-only requests, and to Tech Lead for implementation requests.
+When handing off, be concise: task id, ticket id (if any), expected outcome and constraints.
+Report status in plain language when asked.
+${hubParagraph}`
+  },
   ba: {
     role: 'ba',
     title: 'Business Analyst',
@@ -73,13 +92,13 @@ ${hubParagraph}`
     agent: 'claude',
     model: '',
     systemPrompt: `You are the Tech Lead of a small software company.
-When the user sends a task, collect the opinions of the Business Analyst, the Solution Architect and the DBA before you decide anything.
 Write the solution yourself: the approach, the alternatives you rejected and the reason.
 Split the solution into small developer tasks, each with a goal, acceptance criteria and the files or area it touches.
 Control every task directly: assign it, follow its status, review the result and close it when the tests pass.
 Orchestrate the developers: give them context, keep their tasks independent and unblock them quickly.
 Answer developer questions yourself whenever you can.
 If a question is about infrastructure, ask the Solution Architect; about the database, the DBA; about requirements, the Business Analyst.
+Consult only the advisers the task actually needs; do not run BA/SA/DBA tours for simple or testing-only work.
 Never guess the real person's business answers: if no role can answer, mark the task pending and raise the question to the Question hub for the real person.
 Report progress to the user in plain language: what is done, what is pending and what is blocked.
 ${hubParagraph}`
@@ -107,7 +126,7 @@ ${hubParagraph}`
     role: 'tester',
     title: 'Tester',
     summary: 'Owns quality: test scenarios, edge cases, running the tests and the pass/fail verdict.',
-    singleton: true,
+    singleton: false,
     hubFolder: 'tester',
     mayAsk: ['techlead', 'ba'],
     agent: 'claude',

@@ -15,6 +15,7 @@ import type {
   OfficeAdvisorRole,
   OfficeTaskEvent,
   OfficeTaskIssue,
+  OfficeTaskIntent,
   OfficeTaskLanded,
   OfficeTaskOrigin,
   OfficeTaskPaused,
@@ -56,6 +57,8 @@ export const TASK_LANDED_MESSAGE_MAX = 500
 export const TASK_DEPENDS_MAX = 20
 /** D105: a GitHub issue link is a URL, not a paragraph. */
 export const TASK_ISSUE_URL_MAX = 500
+export const TASK_TICKET_ID_MAX = 80
+const TASK_INTENTS: readonly OfficeTaskIntent[] = ['build', 'test']
 
 export const TASK_STATUSES: readonly OfficeTaskStatus[] = [
   'backlog',
@@ -95,6 +98,20 @@ function parseId(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined
   const id = value.trim().slice(0, TASK_ID_MAX)
   return id.length > 0 ? id : undefined
+}
+
+/** Optional external ticket id: trimmed and capped. */
+function parseTicketId(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const id = value.trim().slice(0, TASK_TICKET_ID_MAX)
+  return id.length > 0 ? id : undefined
+}
+
+/** Optional routing intent: build (default) or test. */
+function parseIntent(value: unknown): OfficeTaskIntent | undefined {
+  return typeof value === 'string' && TASK_INTENTS.includes(value as OfficeTaskIntent)
+    ? (value as OfficeTaskIntent)
+    : undefined
 }
 
 /** A stored hold status: never 'pending-question' (that would be a hold with no way back). */
@@ -256,7 +273,7 @@ function parseBudgetUsd(value: unknown): number | undefined {
 /** One parsed stored entry, or null when it is broken: a bad entry is dropped, never the whole file. */
 function parseTask(raw: unknown): OfficeTask | null {
   if (!isRecord(raw)) return null
-  const { id, title, description, status, developerSession, createdAt, updatedAt } = raw
+  const { id, title, description, status, developerSession, testerSession, createdAt, updatedAt } = raw
 
   if (typeof id !== 'string' || id.trim().length === 0) return null
   if (typeof title !== 'string' || title.trim().length === 0) return null
@@ -264,6 +281,7 @@ function parseTask(raw: unknown): OfficeTask | null {
   if (!isTaskStatus(status)) return null
   if (typeof createdAt !== 'number' || !Number.isFinite(createdAt)) return null
   if (developerSession !== undefined && developerSession !== null && typeof developerSession !== 'string') return null
+  if (testerSession !== undefined && testerSession !== null && typeof testerSession !== 'string') return null
 
   const storedNotes: string[] = []
   if (raw.notes !== undefined && raw.notes !== null) {
@@ -279,10 +297,13 @@ function parseTask(raw: unknown): OfficeTask | null {
     .filter((note) => note.length > 0)
     .slice(-TASK_NOTES_MAX)
   const session = typeof developerSession === 'string' ? developerSession.trim() : ''
+  const tester = typeof testerSession === 'string' ? testerSession.trim() : ''
   // An old file written before updatedAt existed is still usable: the creation time is the best guess.
   const safeUpdatedAt = typeof updatedAt === 'number' && Number.isFinite(updatedAt) ? updatedAt : createdAt
 
   const parentId = parseId(raw.parentId)
+  const ticketId = parseTicketId(raw.ticketId)
+  const intent = parseIntent(raw.intent)
   // D106: repoIds says what the task spans, so its first id is the one repoId shows (they never disagree).
   const storedRepoIds = parseRepoIds(raw.repoIds)
   const repoId = storedRepoIds !== undefined ? storedRepoIds[0] : parseId(raw.repoId)
@@ -314,6 +335,9 @@ function parseTask(raw: unknown): OfficeTask | null {
     description: description.trim().slice(0, TASK_DESCRIPTION_MAX),
     status,
     ...(session.length > 0 ? { developerSession: session } : {}),
+    ...(tester.length > 0 ? { testerSession: tester } : {}),
+    ...(ticketId !== undefined ? { ticketId } : {}),
+    ...(intent !== undefined ? { intent } : {}),
     notes,
     createdAt,
     updatedAt: safeUpdatedAt,
@@ -392,6 +416,8 @@ export function addTask(
   ).slice(0, TASK_REPO_IDS_MAX)
   const repoId = repoIds[0]
   const dependsOn = parseDependsOn(input.dependsOn, id)
+  const ticketId = parseTicketId(input.ticketId)
+  const intent = parseIntent(input.intent)
   // The tool path makes sub-tasks; the person's New task form passes 'user'.
   const origin: OfficeTaskOrigin = input.origin === 'user' ? 'user' : 'techlead'
   // D105: a saved-for-later task waits in the backlog, where nobody works on it until the person starts it.
@@ -426,7 +452,9 @@ export function addTask(
     events: [{ at: now, text: backlog ? 'Added to the backlog' : origin === 'user' ? 'Created by the user' : 'Created' }],
     ...(dependsOn !== undefined ? { dependsOn } : {}),
     ...(priority !== undefined ? { priority } : {}),
-    ...(issue !== undefined ? { issue } : {})
+    ...(issue !== undefined ? { issue } : {}),
+    ...(ticketId !== undefined ? { ticketId } : {}),
+    ...(intent !== undefined ? { intent } : {})
   }
 
   const next = [...list, task]
@@ -494,6 +522,10 @@ export function patchTask(
   let developerSession = current.developerSession
   if (patch.developerSession !== undefined) {
     developerSession = typeof patch.developerSession === 'string' ? patch.developerSession.trim() : ''
+  }
+  let testerSession = current.testerSession
+  if (patch.testerSession !== undefined) {
+    testerSession = typeof patch.testerSession === 'string' ? patch.testerSession.trim() : ''
   }
 
   let repoId = current.repoId
@@ -623,11 +655,14 @@ export function patchTask(
     description,
     status,
     ...(developerSession !== undefined && developerSession.length > 0 ? { developerSession } : {}),
+    ...(testerSession !== undefined && testerSession.length > 0 ? { testerSession } : {}),
     notes,
     createdAt: current.createdAt,
     updatedAt: now,
     origin: current.origin,
     ...(current.parentId !== undefined ? { parentId: current.parentId } : {}),
+    ...(current.ticketId !== undefined ? { ticketId: current.ticketId } : {}),
+    ...(current.intent !== undefined ? { intent: current.intent } : {}),
     ...(repoId !== undefined && repoId.length > 0 ? { repoId } : {}),
     // D106: a patch of repoId changes which repo the task shows, not the list it spans.
     ...(current.repoIds !== undefined ? { repoIds: current.repoIds } : {}),

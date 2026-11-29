@@ -65,6 +65,7 @@ import {
 import { buildReleaseNotes, type ReleaseNoteTask } from './officeReleaseNotes'
 import { backupBroken } from './safeFile'
 import {
+  buildPmTaskPrompt,
   buildTechLeadTaskPrompt,
   type OfficeTaskAdviser,
   type OfficeTaskAdviserHint,
@@ -250,7 +251,10 @@ function asRoleFields(fields: Readonly<Record<string, unknown>>): Record<string,
 export interface OfficeWiringDeps {
   readonly userDataDir: string
   readonly store: SessionStore
-  readonly controller: Pick<SessionController, 'createSession' | 'reopenSession' | 'wakeSession' | 'resumeInBackground' | 'restartSession'>
+  readonly controller: Pick<
+    SessionController,
+    'createSession' | 'reopenSession' | 'wakeSession' | 'resumeInBackground' | 'restartSession' | 'sleepSession'
+  >
   readonly getRuntime: (id: string) => RuntimeState | undefined
   readonly runJarvisTool: (name: string, args: Readonly<Record<string, unknown>>) => Promise<string>
   readonly broadcast: (channel: string, ...args: unknown[]) => void
@@ -317,11 +321,15 @@ export interface OfficeSubmitTaskInput {
   readonly repoId?: string
   /** D106: every office repo the task spans, the repoId above first (the IPC options carry them). */
   readonly repoIds?: readonly string[]
+  /** Optional external ticket id (for example SHGHL-1234). */
+  readonly ticketId?: string
+  /** Optional routing intent for PM/Tech Lead. */
+  readonly intent?: 'build' | 'test'
   /** D105: the New task form's extras (backlog, priority). */
   readonly options?: OfficeSubmitOptions
 }
 
-/** What handing a task to the Tech Lead needs; injected so the body is testable without Electron or a real store. */
+/** What handing a task to PM needs; injected so the body is testable without Electron or a real store. */
 export interface OfficeSubmitTaskDeps extends OfficeBriefDeps {
   /** Starts (or revives) every adviser; the service reports its own failures, so this only has to resolve. */
   readonly ensureAdvisors: () => Promise<unknown>
@@ -331,39 +339,39 @@ export interface OfficeSubmitTaskDeps extends OfficeBriefDeps {
 /** D105: the brief + send + failure note, shared by a new task and a backlog task the person starts. */
 export interface OfficeBriefDeps {
   readonly tasks: Pick<OfficeTaskStore, 'update'>
-  /** The Tech Lead's main session id, if one exists after the advisers were ensured. */
-  readonly findTechLead: () => string | undefined
-  /** The brief for a stored task, built from the workflow (who to consult, the reviewer, the repo). */
+  /** The PM session id, if one exists after advisers were ensured. */
+  readonly findPm: () => string | undefined
+  /** The brief for a stored task, built from the workflow (handoff targets, reviewer, repo). */
   readonly brief: (task: OfficeTask) => string
   /** D102: sends a step and records it as the task's last step (Retry sends it again). */
   readonly sendStep: (taskId: string, sessionId: string, label: string, text: string) => Promise<void>
 }
 
 /**
- * Sends a stored task's brief to the Tech Lead and records it as the task's last step.
+ * Sends a stored task's brief to PM and records it as the task's last step.
  *
  * A failed send is not hidden: the task keeps a note saying so and the caller (or the person) gets an error, because a
  * task the Tech Lead never saw must not look delivered.
  */
-export async function sendBriefToTechLead(deps: OfficeBriefDeps, task: OfficeTask): Promise<void> {
-  const techLead = deps.findTechLead()
-  if (techLead === undefined) throw new Error('The Tech Lead session could not be started.')
-  await deps.tasks.update(task.id, { note: 'Sent to the Tech Lead' })
+export async function sendBriefToPm(deps: OfficeBriefDeps, task: OfficeTask): Promise<void> {
+  const pm = deps.findPm()
+  if (pm === undefined) throw new Error('The PM session could not be started.')
+  await deps.tasks.update(task.id, { note: 'Sent to PM' })
   try {
-    await deps.sendStep(task.id, techLead, 'Brief to the Tech Lead', deps.brief(task))
+    await deps.sendStep(task.id, pm, 'Brief to PM', deps.brief(task))
   } catch (error) {
-    await deps.tasks.update(task.id, { note: `Could not reach the Tech Lead: ${errorMessage(error)}` })
-    throw new Error(`Could not send the task to the Tech Lead: ${errorMessage(error)}`)
+    await deps.tasks.update(task.id, { note: `Could not reach PM: ${errorMessage(error)}` })
+    throw new Error(`Could not send the task to PM: ${errorMessage(error)}`)
   }
 }
 
 /**
- * Stores the person's task and hands it to the Tech Lead.
+ * Stores the person's task and hands it to PM.
  *
  * It stays 'planning' (the Tech Lead splits it itself; 'assigned' would mean a developer already owns it) and gets a
  * note so the task log shows where it went.
  */
-export async function submitTaskToTechLead(
+export async function submitTaskToPm(
   deps: OfficeSubmitTaskDeps,
   input: OfficeSubmitTaskInput
 ): Promise<OfficeTask> {
@@ -375,12 +383,19 @@ export async function submitTaskToTechLead(
     title: input.title,
     description: input.description,
     origin: 'user',
+    ...(input.ticketId !== undefined ? { ticketId: input.ticketId } : {}),
+    ...(input.intent !== undefined ? { intent: input.intent } : {}),
     ...(first !== undefined ? { repoId: first } : {}),
     ...(repoIds.length > 1 ? { repoIds } : {})
   })
-  await sendBriefToTechLead(deps, task)
+  await sendBriefToPm(deps, task)
   return task
 }
+
+/** Backward-compatible alias kept for tests/importers that still reference the old symbol. */
+export const sendBriefToTechLead = sendBriefToPm
+/** Backward-compatible alias kept for tests/importers that still reference the old symbol. */
+export const submitTaskToTechLead = submitTaskToPm
 
 /** What saving and reading a completion report needs; injected so the file rule is tested without Electron. */
 export interface OfficeReportDeps {
@@ -683,6 +698,17 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
   let knownTasks: readonly OfficeTask[] = []
   let knownOpenQuestionIds = new Set<string>()
 
+  /** D110: done/cancelled task sessions are parked (sleep), never removed automatically. */
+  const sleepTaskSessions = (task: OfficeTask): void => {
+    for (const sessionId of [task.developerSession, task.testerSession]) {
+      if (sessionId === undefined) continue
+      const session = deps.store.get().sessions.find((candidate) => candidate.id === sessionId)
+      if (session === undefined) continue
+      const runtime = deps.getRuntime(sessionId)
+      if (session.closedAt === undefined && runtime?.sleeping !== true) deps.controller.sleepSession(sessionId)
+    }
+  }
+
   const officeTasks = createOfficeTasks({
     getPath: () => tasksPath,
     readFile: (path) => io.readFile(path),
@@ -694,9 +720,17 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     backup: (path) => backupBroken(path, io.now()),
     onError: (message) => reportError('Office files', message),
     onChange: (tasks) => {
+      const before = new Map(knownTasks.map((task) => [task.id, task]))
+      for (const task of tasks) {
+        const prev = before.get(task.id)
+        const isTerminal = task.status === 'done' || task.status === 'cancelled'
+        const wasTerminal = prev?.status === 'done' || prev?.status === 'cancelled'
+        if (isTerminal && !wasTerminal) sleepTaskSessions(task)
+      }
       knownTasks = tasks
       pushNow()
-      // D105: a developer with nothing left to do is closed as soon as the change makes it cleanable.
+      // D110: auto-cleanup no longer removes ticket-bound Dev/Tester sessions.
+      // D105: existing cleanup behavior remains for other office flows.
       void autoCleanup(tasks).catch((error: unknown) => reportError('Office cleanup', error))
     }
   })
@@ -808,6 +842,20 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     await officeTasks.update(taskId, { lastStep: { sessionId, label, prompt: text, at: io.now() } })
   }
 
+  /** Where an adviser session starts; non-Claude advisers get their own workspace folder for local tool/rule files. */
+  const officeAdvisorCwd = (role?: OfficeAdvisorRole): string => {
+    if (role === undefined) return workspaceDir
+    const roleTemplate = template(role)
+    if (roleTemplate.agent === 'claude') return workspaceDir
+    const folder = io.join(workspaceDir, roleTemplate.hubFolder)
+    try {
+      io.mkdirSync(folder)
+    } catch (error) {
+      deps.onError('office adviser folder', error)
+    }
+    return folder
+  }
+
   const service = createOfficeService({
     getConfig: () => {
       const settings = readSettings()
@@ -823,18 +871,7 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     sessions: sessionsApi,
     // D108: a non-Claude adviser (Cursor's .cursor/mcp.json, OpenCode's instructions) keeps its files in its own folder
     // under the workspace, so that folder must exist before its session starts. Developers without a repo keep the root.
-    advisorCwd: (role?: OfficeAdvisorRole) => {
-      if (role === undefined) return workspaceDir
-      const roleTemplate = template(role)
-      if (roleTemplate.agent === 'claude') return workspaceDir
-      const folder = io.join(workspaceDir, roleTemplate.hubFolder)
-      try {
-        io.mkdirSync(folder)
-      } catch (error) {
-        deps.onError('office adviser folder', error)
-      }
-      return folder
-    },
+    advisorCwd: officeAdvisorCwd,
     advisorRoles,
     createWorktree: deps.createWorktree,
     // D102: the folder of the worktree a developer was started in (Code mode's own record).
@@ -995,7 +1032,7 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
       const keywords = settings.workflow.routing.filter((rule) => rule.role === role).flatMap((rule) => rule.keywords)
       return { role, title: roleTemplate.title, summary: roleTemplate.summary, keywords }
     }
-    const advisers = active.filter((role) => role !== 'techlead').map(adviser)
+    const advisers = active.filter((role) => role !== 'techlead' && role !== 'pm').map(adviser)
     const alwaysConsult = settings.workflow.intake.filter((role) => active.includes(role)).map(named)
     const testerActive = active.includes('tester')
     const reviewerRole = settings.workflow.reviewer
@@ -1008,6 +1045,7 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
       return match === undefined ? [] : [match]
     })
     return {
+      ...(task.intent !== undefined ? { intent: task.intent } : {}),
       advisers,
       alwaysConsult,
       // A switched-off Tester cannot pass anything, so its gate is off with it (same rule as the Office tools).
@@ -1026,8 +1064,8 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
   /** The brief + send path for a stored task, shared by a new task, a started backlog task and a reopened one. */
   const briefDeps: OfficeBriefDeps = {
     tasks: officeTasks,
-    findTechLead: () => sessionsApi.findAdvisor('techlead')?.id,
-    brief: (task) => buildTechLeadTaskPrompt(task, promptContextFor(task)),
+    findPm: () => sessionsApi.findAdvisor('pm')?.id,
+    brief: (task) => buildPmTaskPrompt(task, promptContextFor(task)),
     sendStep
   }
 
@@ -1041,6 +1079,15 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     const repoId = input.repoId?.trim()
     const wanted = repoId !== undefined && repoId.length > 0 ? repoId : undefined
     const options = input.options ?? {}
+    const parsedFromTitle = input.title.match(/\b([A-Z]{2,}-\d+|#\d+)\b/)
+    const ticketId =
+      options.ticketId?.trim().length
+        ? options.ticketId.trim()
+        : parsedFromTitle?.[1]?.trim().length ? parsedFromTitle[1].trim() : undefined
+    const guessedTestIntent = /\b(test|testing|qa|regression|verify|retest|uat)\b/i.test(
+      `${input.title}\n${input.description}`
+    )
+    const intent = options.intent ?? input.intent ?? (guessedTestIntent ? 'test' : 'build')
     // D106: every repo the task spans; the repoId argument (when given) is the first one. Duplicates collapse.
     const extraIds: string[] = []
     for (const raw of options.repoIds ?? []) {
@@ -1061,6 +1108,8 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
         title: input.title,
         description: input.description,
         origin: 'user',
+        ...(ticketId !== undefined ? { ticketId } : {}),
+        intent,
         backlog: true,
         ...(firstRepoId !== undefined ? { repoId: firstRepoId } : {}),
         ...(repoIds.length > 1 ? { repoIds } : {}),
@@ -1068,11 +1117,13 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
       })
       return { task, snapshot: await buildSnapshot() }
     }
-    const task = await submitTaskToTechLead(
+    const task = await submitTaskToPm(
       { ...briefDeps, tasks: officeTasks, ensureAdvisors: () => service.ensureAllAdvisors() },
       {
         title: input.title,
         description: input.description,
+        ...(ticketId !== undefined ? { ticketId } : {}),
+        intent,
         ...(firstRepoId !== undefined ? { repoId: firstRepoId } : {}),
         ...(repoIds.length > 1 ? { repoIds } : {}),
         ...(options.priority !== undefined ? { priority: options.priority } : {})
@@ -1142,6 +1193,35 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     })
   }
 
+  /** Stable suffix for task-bound session names: ticket id when present, else the internal task id. */
+  const taskSessionSuffix = (task: OfficeTask): string => (task.ticketId?.trim().length ? task.ticketId.trim() : task.id)
+
+  /**
+   * D110: ticket-bound Tester session. A task keeps its testerSession once created; done/cancelled work only sleeps it.
+   */
+  const ensureTesterForTask = async (
+    task: OfficeTask
+  ): Promise<{ readonly sessionId: string; readonly name: string; readonly created: boolean }> => {
+    if (!advisorRoles().includes('tester')) {
+      throw new Error('The tester adviser is switched off in the workflow.')
+    }
+    const wanted = task.testerSession
+      ? deps.store.get().sessions.find((session) => session.id === task.testerSession && session.officeRole === 'tester')
+      : undefined
+    if (wanted !== undefined) {
+      sessionsApi.revive(wanted.id)
+      return { sessionId: wanted.id, name: wanted.name, created: false }
+    }
+    const created = sessionsApi.createSession({
+      role: 'tester',
+      name: `Tester · ${taskSessionSuffix(task)}`,
+      cwd: officeAdvisorCwd('tester'),
+      agent: template('tester').agent
+    })
+    await officeTasks.update(task.id, { testerSession: created.id })
+    return { sessionId: created.id, name: created.name, created: true }
+  }
+
   const toolDeps: OfficeToolDeps = {
     tasks: officeTasks,
     questions: questionHub,
@@ -1179,10 +1259,7 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     // D103: a switched-off Tester cannot pass anything, so its gate is off with it.
     testBeforeDone: () => readSettings().workflow.testBeforeDone && advisorRoles().includes('tester'),
     developerFolder: (sessionId) => deps.store.get().sessions.find((session) => session.id === sessionId)?.cwd,
-    ensureTester: async () => {
-      const tester = await service.ensureAdvisor('tester')
-      return { sessionId: tester.id, name: tester.name }
-    }
+    ensureTester: ensureTesterForTask
   }
 
   const host = createOfficeMcpHost({
@@ -1338,7 +1415,7 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     }
     await service.ensureAllAdvisors()
     const started = await officeTasks.update(task.id, { status: 'planning', note: 'Started by the user' })
-    await sendBriefToTechLead(briefDeps, started)
+    await sendBriefToPm(briefDeps, started)
   }
 
   /** D105: the person read the changes (workflow.reviewBeforeLand); only a developer's worktree has changes to read. */
@@ -1690,17 +1767,9 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     await cleanupDeveloperNow(sessionId)
   }
 
-  /** D105: with the setting on, a change that leaves a developer with nothing to do closes it straight away. */
+  /** D110: disabled auto-cleanup. Task-bound sessions stay until the user explicitly cleans them up. */
   async function autoCleanup(tasks: readonly OfficeTask[]): Promise<void> {
-    if (!readSettings().cleanupDevelopers) return
-    for (const sessionId of cleanableDevelopers(tasks, developerSessions())) {
-      if (cleanedDevelopers.has(sessionId)) continue
-      try {
-        await cleanupDeveloperNow(sessionId)
-      } catch (error) {
-        reportError('Office cleanup', error)
-      }
-    }
+    void tasks
   }
 
   /**

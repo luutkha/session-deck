@@ -208,6 +208,7 @@ function setup(options: SetupOptions = {}) {
   const broadcasts: { readonly channel: string; readonly args: readonly unknown[] }[] = []
   const revived: string[] = []
   const restarted: string[] = []
+  const sleeping = new Set<string>()
   const addedRepoFolders: string[] = []
   const askedJarvis: string[] = []
   const worktreesCreated: { readonly repoId: string; readonly name: string }[] = []
@@ -333,10 +334,13 @@ function setup(options: SetupOptions = {}) {
     restartSession: async (id: string) => {
       restarted.push(id)
       if (options.failRestart !== undefined) throw new Error(options.failRestart)
+    },
+    sleepSession: (id: string) => {
+      sleeping.add(id)
     }
   } as unknown as Pick<
     SessionController,
-    'createSession' | 'reopenSession' | 'wakeSession' | 'resumeInBackground' | 'restartSession'
+    'createSession' | 'reopenSession' | 'wakeSession' | 'resumeInBackground' | 'restartSession' | 'sleepSession'
   >
 
   const deps: OfficeWiringDeps = {
@@ -742,9 +746,9 @@ describe('createOfficeWiring', () => {
       {
         userDataDir: USER_DATA,
         store: { get: () => ({ sessions: [] }), subscribe: () => () => {} } as unknown as SessionStore,
-        controller: { restartSession: async () => {} } as unknown as Pick<
+        controller: { restartSession: async () => {}, sleepSession: () => {} } as unknown as Pick<
           SessionController,
-          'createSession' | 'reopenSession' | 'wakeSession' | 'resumeInBackground' | 'restartSession'
+          'createSession' | 'reopenSession' | 'wakeSession' | 'resumeInBackground' | 'restartSession' | 'sleepSession'
         >,
         getRuntime: () => undefined,
         runJarvisTool: async () => '',

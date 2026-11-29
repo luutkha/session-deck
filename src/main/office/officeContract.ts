@@ -11,6 +11,7 @@ import type {
   OfficeTaskAction,
   OfficeTaskEvent,
   OfficeTaskIssue,
+  OfficeTaskIntent,
   OfficeTaskLanded,
   OfficeTaskPaused,
   OfficeTaskPriority,
@@ -35,6 +36,12 @@ export interface OfficeTask {
   readonly status: OfficeTaskStatus
   /** The developer session working on it (session id), once assigned. */
   readonly developerSession?: string
+  /** Ticket-bound Tester session for this task (session id), once created. */
+  readonly testerSession?: string
+  /** Optional external ticket id (for example SHGHL-1234). */
+  readonly ticketId?: string
+  /** Optional routing intent for PM/Tech Lead. */
+  readonly intent?: OfficeTaskIntent
   /** Short log lines (what the Tech Lead or a developer reported), newest last, capped. */
   readonly notes: readonly string[]
   readonly createdAt: number
@@ -90,11 +97,16 @@ export interface OfficeTaskCreateInput {
   readonly backlog?: boolean
   readonly priority?: OfficeTaskPriority
   readonly issue?: OfficeTaskIssue
+  /** Optional external ticket id (for example SHGHL-1234). */
+  readonly ticketId?: string
+  /** Optional routing intent for PM/Tech Lead. */
+  readonly intent?: OfficeTaskIntent
 }
 
 export interface OfficeTaskPatch {
   readonly status?: OfficeTaskStatus
   readonly developerSession?: string
+  readonly testerSession?: string
   readonly note?: string
   /** null clears it. */
   readonly heldFrom?: OfficeTaskStatus | null
@@ -193,8 +205,10 @@ export interface OfficeToolDeps {
   readonly testBeforeDone: () => boolean
   /** D103: the folder a developer session works in (its worktree), undefined when unknown. */
   readonly developerFolder: (sessionId: string) => string | undefined
-  /** D103: the Tester's main session (created or revived); rejects when the Tester is switched off. */
-  readonly ensureTester: () => Promise<{ readonly sessionId: string; readonly name: string }>
+  /** D110: ticket-bound Tester session for a task (created or revived); rejects when Tester is switched off. */
+  readonly ensureTester: (
+    task: OfficeTask
+  ) => Promise<{ readonly sessionId: string; readonly name: string; readonly created: boolean }>
   /** Resolves a developer by name or id (undefined when none or ambiguous). */
   readonly findDeveloper: (nameOrId: string) => OfficeDeveloperInfo | undefined
   /** The Tech Lead's main session id, if it exists (developers report there). */

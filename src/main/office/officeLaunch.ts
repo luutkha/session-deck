@@ -156,6 +156,7 @@ export function officeOpencodeConfig(
 }
 
 const ROLE_OPENING: Readonly<Record<OfficeRole, string>> = {
+  pm: 'You are the Project Manager: you route each task to the right first role with minimal analysis.',
   ba: 'You are the Business Analyst: you answer questions about requirements and what the user meant.',
   sa: 'You are the Solution Architect: you answer questions about architecture and infrastructure.',
   techlead: 'You are the Tech Lead: you own the tasks and the developers.',

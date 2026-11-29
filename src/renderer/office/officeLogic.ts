@@ -255,6 +255,33 @@ export function validateTaskForm(title: string, description: string): string | n
   return null
 }
 
+const TEST_INTENT_PATTERN = /\b(test|testing|qa|regression|verify|retest|uat)\b/i
+
+export interface OfficeIntentDetection {
+  readonly intent: 'build' | 'test'
+  readonly confidence: 'high' | 'low'
+  readonly reason: string
+}
+
+/**
+ * Infers a likely task intent from title/description keywords so the New task form can suggest a fast path.
+ */
+export function detectTaskIntent(title: string, description: string): OfficeIntentDetection {
+  const text = `${title}\n${description}`
+  if (TEST_INTENT_PATTERN.test(text)) {
+    return {
+      intent: 'test',
+      confidence: 'high',
+      reason: 'Test-oriented keywords detected (test/qa/regression/verify/retest/uat).'
+    }
+  }
+  return {
+    intent: 'build',
+    confidence: 'low',
+    reason: 'No explicit testing keywords detected.'
+  }
+}
+
 const MINUTE_MS = 60_000
 const HOUR_MS = 60 * MINUTE_MS
 const DAY_MS = 24 * HOUR_MS

@@ -611,11 +611,12 @@ function createDeveloperTool(caller: OfficeCaller, deps: OfficeToolDeps): McpToo
       }
 
       let repoId = optionalText(args, 'repo_id')?.trim()
+      let task: OfficeTask | undefined
       if (repoId !== undefined && !repos.some((repo) => repo.id === repoId)) {
         throw new Error(`No repo with id ${repoId}; choose one of ${repoIdsText(repos)}.`)
       }
       if (taskId !== undefined) {
-        const task = await requireTask(deps, taskId)
+        task = await requireTask(deps, taskId)
         // D105: creating the developer is starting the work, so the person's backlog and pause hold here too.
         await requireTaskStartable(deps, task)
         if (approvePlan && (await needsPlanApproval(deps, task))) {
@@ -640,8 +641,14 @@ function createDeveloperTool(caller: OfficeCaller, deps: OfficeToolDeps): McpToo
       // One repo is not a choice: a developer must still be able to start without the Tech Lead naming it.
       if (repoId === undefined && repos.length === 1) repoId = repos[0].id
 
+      const developerName =
+        task === undefined
+          ? name
+          : task.ticketId?.trim().length
+            ? `${name} · ${task.ticketId.trim()} · ${task.id}`
+            : `${name} · ${task.id}`
       const developer = await deps.createDeveloper({
-        name,
+        name: developerName,
         ...(worktreeId !== undefined ? { worktreeId } : {}),
         ...(repoId !== undefined ? { repoId } : {}),
         ...(cwd !== undefined ? { cwd } : {})
@@ -763,7 +770,7 @@ function requestTestTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
       }
 
       // A rejection here is the real reason (e.g. the Tester is switched off), so it is passed on as it is.
-      const tester = await deps.ensureTester()
+      const tester = await deps.ensureTester(task)
       const folder = deps.developerFolder(task.developerSession)
       if (folder === undefined) throw new Error("The developer's folder is not known.")
 
@@ -773,7 +780,10 @@ function requestTestTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
         'Test request to Tester',
         testRequestPrompt(task, folder, instructions)
       )
-      await deps.tasks.update(task.id, { note: 'Test requested from the Tester' })
+      await deps.tasks.update(task.id, {
+        note: 'Test requested from the Tester',
+        ...(tester.created ? { testerSession: tester.sessionId } : {})
+      })
       deps.log('office_request_test', `${caller.role} asked ${tester.name} to test ${task.id}`)
       return `Asked ${tester.name} to test task ${task.id}; the verdict will arrive with office_test_report.`
     }

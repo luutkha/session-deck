@@ -1,22 +1,22 @@
-// Office mode (D101, D102): shared shapes. A software company of AI roles: BA, Solution Architect, Tech Lead, DBA and
-// user-defined advisers (ONE main session each) and Developers (many, they do the tasks). Only types and constants live
-// here: no Node, no DOM.
+// Office mode (D101, D102): shared shapes. A software company of AI roles: PM, BA, Solution Architect, Tech Lead, DBA
+// and user-defined advisers (advisers are mostly singleton; Tester may be ticket-bound), plus Developers (many, they do
+// the tasks). Only types and constants live here: no Node, no DOM.
 
-/** The roles SessionDeck ships. Tech Lead and Developer are fixed (the orchestration depends on them). D103: tester. */
-export const OFFICE_ROLES = ['ba', 'sa', 'techlead', 'dba', 'tester', 'developer'] as const
+/** The roles SessionDeck ships. PM routes incoming work; Tech Lead and Developer remain fixed. D103: tester. */
+export const OFFICE_ROLES = ['pm', 'ba', 'sa', 'techlead', 'dba', 'tester', 'developer'] as const
 export type BuiltinOfficeRole = (typeof OFFICE_ROLES)[number]
 
 /** D102: a role the user added in the template editor. Always an adviser (never does tasks). */
 export type CustomOfficeRole = `custom-${string}`
 export type OfficeRole = BuiltinOfficeRole | CustomOfficeRole
 
-/** The built-in roles that advise: exactly one main session each, never more. */
-export const ADVISOR_ROLES = ['ba', 'sa', 'techlead', 'dba', 'tester'] as const
+/** The built-in roles that advise. Tester may have several ticket-bound sessions. */
+export const ADVISOR_ROLES = ['pm', 'ba', 'sa', 'techlead', 'dba', 'tester'] as const
 export type BuiltinAdvisorRole = (typeof ADVISOR_ROLES)[number]
 /** Every adviser role: the built-in ones and the user's custom ones. */
 export type OfficeAdvisorRole = BuiltinAdvisorRole | CustomOfficeRole
 
-/** Built-in advisers the user may switch off in the workflow editor (the Tech Lead cannot be switched off). */
+/** Built-in advisers the user may switch off in the workflow editor (PM and Tech Lead cannot be switched off). */
 export const OPTIONAL_ADVISOR_ROLES = ['ba', 'sa', 'dba', 'tester'] as const
 export type OptionalAdvisorRole = (typeof OPTIONAL_ADVISOR_ROLES)[number]
 
@@ -298,11 +298,17 @@ export interface OfficeTaskTemplate {
 
 /** D105: what the New task form sends besides title, description and repo. */
 export interface OfficeSubmitOptions {
-  /** Save it in the backlog instead of sending it to the Tech Lead now. */
+  /** Save it in the backlog instead of sending it to PM now. */
   readonly backlog?: boolean
   readonly priority?: OfficeTaskPriority
+  /** Route hint for PM/Tech Lead. "test" short-circuits to testing-first flow. */
+  readonly intent?: OfficeTaskIntent
   /** D106: every office repo the task is about (the repoId argument, if given, is the first). */
   readonly repoIds?: readonly string[]
+  /**
+   * Optional external ticket id (for example SHGHL-1234). Developer/Tester sessions for this task include this suffix.
+   */
+  readonly ticketId?: string
 }
 
 /** D105: release notes built from the completion reports. */
@@ -365,6 +371,9 @@ export interface OfficeTaskView {
   readonly description: string
   readonly status: OfficeTaskStatus
   readonly developerSession?: string
+  readonly testerSession?: string
+  readonly ticketId?: string
+  readonly intent?: OfficeTaskIntent
   readonly notes: readonly string[]
   readonly updatedAt: number
   /** D102 */
@@ -429,6 +438,9 @@ export interface OfficeSessionView {
   /** D106, developers: the agent it runs on. */
   readonly agent?: OfficeDeveloperAgent
 }
+
+/** Route hint for user-submitted work. */
+export type OfficeTaskIntent = 'build' | 'test'
 
 /** The user-editable Office settings, kept in <userData>/office/config.json ('' = the default). */
 export interface OfficeSettingsFile {

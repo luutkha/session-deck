@@ -310,6 +310,7 @@ describe('asSubmitOptions', () => {
     expect(asSubmitOptions(undefined)).toEqual({})
     expect(asSubmitOptions({ backlog: true, priority: 2 })).toEqual({ backlog: true, priority: 2 })
     expect(asSubmitOptions({ backlog: false })).toEqual({ backlog: false })
+    expect(asSubmitOptions({ intent: 'test' })).toEqual({ intent: 'test' })
   })
 
   it('refuses a non-object, an unknown key, a non-boolean backlog and a bad priority', () => {
@@ -317,6 +318,7 @@ describe('asSubmitOptions', () => {
     expect(() => asSubmitOptions({ backlog: true, urgent: true })).toThrow(/Unknown task options: urgent/)
     expect(() => asSubmitOptions({ backlog: 'yes' })).toThrow(/backlog option/)
     expect(() => asSubmitOptions({ priority: 4 })).toThrow(/priority/)
+    expect(() => asSubmitOptions({ intent: 'qa' })).toThrow(/intent/)
   })
 
   it('D106: accepts 1 to 10 repo ids, trimmed and deduplicated', () => {

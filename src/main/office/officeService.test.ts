@@ -6,6 +6,7 @@ import { createOfficeService } from './officeService'
 const ADVISOR_CWD = 'C:\\office\\advisers'
 
 const TITLES: Readonly<Record<OfficeRole, string>> = {
+  pm: 'Project Manager',
   ba: 'Business Analyst',
   sa: 'Solution Architect',
   techlead: 'Tech Lead',

@@ -91,8 +91,8 @@ const FALLBACK_CUSTOM_SLUG = 'role'
 /** A patch for a custom role; the id is the key and can never change through an edit. */
 export type OfficeCustomRolePatch = Partial<Omit<OfficeCustomRole, 'id'>>
 
-/** The role order the setup screen lists: the fixed roles first, in the order the office runs them (D103: Tester). */
-export const EDITOR_ROLE_ORDER: readonly BuiltinOfficeRole[] = ['techlead', 'ba', 'sa', 'dba', 'tester', 'developer']
+/** The role order the setup screen lists: fixed roles first, in runtime order (PM routes first). */
+export const EDITOR_ROLE_ORDER: readonly BuiltinOfficeRole[] = ['pm', 'techlead', 'ba', 'sa', 'dba', 'tester', 'developer']
 
 /** Lowercase a-z0-9 and single dashes only, no leading/trailing dash, at most CUSTOM_SLUG_MAX characters. */
 function customSlug(title: string): string {
@@ -309,15 +309,16 @@ export function moveIntake(settings: OfficeSettingsFile, role: OfficeAdvisorRole
 
 /**
  * D103: replaces the "always consult" list of the workflow. Only advisers that exist with these settings can be pinned
- * (a removed custom role would otherwise leave a dead entry until the next save), the Tech Lead is never in it (it is
- * the one asking) and duplicates are collapsed. An empty list means "the Tech Lead decides per task", the default.
+ * (a removed custom role would otherwise leave a dead entry until the next save), PM/Tech Lead are never in it and
+ * duplicates are collapsed. An empty list means "PM/Tech Lead decide per task", the default.
  */
 export function setAlwaysConsult(settings: OfficeSettingsFile, roles: readonly OfficeAdvisorRole[]): OfficeSettingsFile {
   const available = activeAdvisorRoles(settings)
   const intake = [
     ...new Set(
       roles.filter(
-        (role): role is OfficeAdvisorRole => isAdvisorRole(role) && role !== 'techlead' && available.includes(role)
+        (role): role is OfficeAdvisorRole =>
+          isAdvisorRole(role) && role !== 'techlead' && role !== 'pm' && available.includes(role)
       )
     )
   ]
@@ -331,7 +332,7 @@ export function setIntake(settings: OfficeSettingsFile, roles: readonly OfficeAd
 
 /** D103: pins an adviser in the always-consult list, or unpins it; the other roles keep their order. */
 export function toggleAlwaysConsult(settings: OfficeSettingsFile, role: OfficeAdvisorRole): OfficeSettingsFile {
-  if (role === 'techlead') return settings
+  if (role === 'techlead' || role === 'pm') return settings
   const intake = settings.workflow.intake
   return setAlwaysConsult(
     settings,
@@ -522,7 +523,7 @@ export function workflowPreviewValues(
     REPOS: repoList,
     LESSONS: '',
     STEPS:
-      '1. Consult the Business Analyst.\n2. The Tech Lead plans the work.\n3. A developer builds it.\n4. The Tester checks it.',
+      '1. PM picks the first handoff.\n2. The Tech Lead plans the work.\n3. A developer builds it.\n4. The Tester checks it.',
     ADVISERS: 'BA: Business Analyst\nSA: Solution Architect',
     ALWAYS_CONSULT: 'BA, SA',
     REVIEWER: 'Tech Lead',
@@ -580,11 +581,12 @@ export interface OfficeRoleCard {
 }
 
 /**
- * D103: the Team grid, in display order: Tech Lead, the built-in advisers (BA, SA, DBA, Tester), the person's own
- * advisers, then the Developer (it is a card like the rest, but edited with the developer settings).
+ * D103: the Team grid, in display order: PM, Tech Lead, built-in advisers (BA, SA, DBA, Tester), custom advisers, then
+ * the Developer (it is a card like the rest, but edited with the developer settings).
  */
 export function roleCards(settings: OfficeSettingsFile): readonly OfficeRoleCard[] {
   const order: readonly OfficeRole[] = [
+    'pm',
     'techlead',
     'ba',
     'sa',
@@ -597,8 +599,8 @@ export function roleCards(settings: OfficeSettingsFile): readonly OfficeRoleCard
     const template = effectiveTemplate(settings, role)
     const custom = isCustomRole(role)
     const kind: OfficeRoleCardKind =
-      role === 'developer' ? 'developer' : role === 'techlead' ? 'fixed' : custom ? 'custom' : 'optional'
-    // Only the four optional built-ins can be off; the Tech Lead, a custom adviser and the Developer always run.
+      role === 'developer' ? 'developer' : role === 'techlead' || role === 'pm' ? 'fixed' : custom ? 'custom' : 'optional'
+    // Only the four optional built-ins can be off; PM/Tech Lead, custom advisers and the Developer always run.
     const enabled =
       role === 'ba' || role === 'sa' || role === 'dba' || role === 'tester'
         ? !settings.workflow.disabledRoles.includes(role)

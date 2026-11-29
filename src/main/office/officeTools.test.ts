@@ -236,7 +236,7 @@ function setup(role: OfficeRole, options: SetupOptions = {}) {
     ensureTester: async () => {
       if (options.testerOff !== undefined) throw new Error(options.testerOff)
       testerRequests += 1
-      return { sessionId: 'tester-1', name: 'Tester' }
+      return { sessionId: 'tester-1', name: 'Tester', created: false }
     },
     findDeveloper: (nameOrId) => {
       const wanted = nameOrId.trim().toLowerCase()

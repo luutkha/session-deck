@@ -53,6 +53,7 @@ function question(partial: Partial<OfficeQuestion> & Pick<OfficeQuestion, 'id' |
 }
 
 const TITLES: Readonly<Record<OfficeAdvisorRole, string>> = {
+  pm: 'Project Manager',
   ba: 'Business Analyst',
   sa: 'Solution Architect',
   techlead: 'Tech Lead',

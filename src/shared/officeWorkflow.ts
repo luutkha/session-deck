@@ -40,8 +40,8 @@ export const LEGACY_DEFAULT_INTAKE: readonly OfficeAdvisorRole[] = ['ba', 'sa', 
 export type OfficeWorkflowPreset = 'lean' | 'standard' | 'full'
 
 export const WORKFLOW_PRESETS: readonly { readonly id: OfficeWorkflowPreset; readonly title: string; readonly summary: string }[] = [
-  { id: 'lean', title: 'Lean', summary: 'Tech Lead and developers only. No adviser reviews, no test gate.' },
-  { id: 'standard', title: 'Standard', summary: 'Every adviser available; the Tech Lead consults only those a task needs.' },
+  { id: 'lean', title: 'Lean', summary: 'PM routes tasks; Tech Lead and developers execute. No adviser reviews, no test gate.' },
+  { id: 'standard', title: 'Standard', summary: 'Every adviser available; PM/Tech Lead consult only those a task needs.' },
   { id: 'full', title: 'Full', summary: 'Every adviser; the BA always reviews a new task and the Tester must pass the work before done.' }
 ]
 
@@ -98,12 +98,12 @@ export function defaultOfficeSettingsFile(): OfficeSettingsFile {
 }
 
 /**
- * The advisers that exist with these settings, in start order: the Tech Lead first (developers report there), then the
- * built-in advisers not switched off, then the custom roles.
+ * The advisers that exist with these settings, in start order: PM first (routing), then Tech Lead (developers report
+ * there), then the built-in advisers not switched off, then the custom roles.
  */
 export function activeAdvisorRoles(settings: Pick<OfficeSettingsFile, 'workflow' | 'customRoles'>): readonly OfficeAdvisorRole[] {
   const builtin = (['ba', 'sa', 'dba', 'tester'] as const).filter((role) => !settings.workflow.disabledRoles.includes(role))
-  return ['techlead', ...builtin, ...settings.customRoles.map((role) => role.id)]
+  return ['pm', 'techlead', ...builtin, ...settings.customRoles.map((role) => role.id)]
 }
 
 /** The adviser whose keywords the text mentions first (rules in order), or undefined. Only active advisers count. */

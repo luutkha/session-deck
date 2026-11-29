@@ -25,6 +25,7 @@ import {
 import { Textarea } from '@/components/ui/textarea'
 import { cn } from '@/lib/utils'
 import {
+  detectTaskIntent,
   PRIORITY_LABELS,
   applyTemplate,
   defaultRepoSelection,
@@ -65,9 +66,12 @@ export function OfficeNewTask({
 }: OfficeNewTaskProps): ReactElement {
   const [title, setTitle] = useState<string>('')
   const [description, setDescription] = useState<string>('')
+  const [ticketId, setTicketId] = useState<string>('')
+  const [intent, setIntent] = useState<'build' | 'test'>('build')
   const [repoChoice, setRepoChoice] = useState<readonly string[]>(() => defaultRepoSelection(repos))
   const [priority, setPriority] = useState<OfficeTaskPriority>(0)
   const [templateChoice, setTemplateChoice] = useState<string>(NO_TEMPLATE)
+  const detectedIntent = detectTaskIntent(title, description)
 
   // Follow a changed repo list (a repo added or removed elsewhere) without resetting a choice on every snapshot push.
   const repoSig = repos.map((repo) => repo.id).join('|')
@@ -109,6 +113,8 @@ export function OfficeNewTask({
       await onSubmit(title.trim(), description.trim(), repoId, {
         ...(backlog ? { backlog: true } : {}),
         priority,
+        intent,
+        ...(ticketId.trim().length > 0 ? { ticketId: ticketId.trim() } : {}),
         // D106: the primary is already repoId; repoIds only matters when the task spans several repos.
         ...(repoIds.length > 1 ? { repoIds } : {})
       })
@@ -118,6 +124,8 @@ export function OfficeNewTask({
     }
     setTitle('')
     setDescription('')
+    setTicketId('')
+    setIntent('build')
     setTemplateChoice(NO_TEMPLATE)
   }
 
@@ -218,6 +226,21 @@ export function OfficeNewTask({
         </div>
 
         <div className="flex flex-col gap-1">
+          <Label htmlFor="office-task-ticket" className="text-[13px] font-medium text-foreground">
+            Ticket id (optional)
+          </Label>
+          <Input
+            id="office-task-ticket"
+            data-office-task-ticket=""
+            value={ticketId}
+            onChange={(event): void => setTicketId(event.target.value)}
+            placeholder="SHGHL-1234"
+            className="h-8 text-xs"
+            autoComplete="off"
+          />
+        </div>
+
+        <div className="flex flex-col gap-1">
           <span id="office-task-repo-label" className="text-[13px] font-medium text-foreground">
             Repositories
           </span>
@@ -306,6 +329,43 @@ export function OfficeNewTask({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1.5">
+            <Label htmlFor="office-task-intent" className="text-[13px] font-medium text-foreground">
+              Type
+            </Label>
+            <Select value={intent} onValueChange={(value: 'build' | 'test'): void => setIntent(value)}>
+              <SelectTrigger id="office-task-intent" data-office-task-intent="" size="sm" className="h-7 w-36 text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent position="popper">
+                <SelectItem value="build" className="text-xs">
+                  Build / change
+                </SelectItem>
+                <SelectItem value="test" className="text-xs">
+                  Testing only
+                </SelectItem>
+              </SelectContent>
+            </Select>
+            <span
+              data-office-task-intent-detected=""
+              className="rounded-full border border-border/60 bg-background/60 px-2 py-0.5 text-[10px] text-muted-foreground"
+              title={detectedIntent.reason}
+            >
+              Detected: {detectedIntent.intent === 'test' ? 'Testing only' : 'Build / change'} ({detectedIntent.confidence})
+            </span>
+            {intent !== detectedIntent.intent ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                data-office-task-intent-apply=""
+                className="h-7 px-2 text-[10px]"
+                onClick={(): void => setIntent(detectedIntent.intent)}
+              >
+                Use detected
+              </Button>
+            ) : null}
+          </div>
           <div className="flex items-center gap-1.5">
             <Label htmlFor="office-task-priority" className="text-[13px] font-medium text-foreground">
               Priority

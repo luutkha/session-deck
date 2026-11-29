@@ -19,6 +19,7 @@ import {
   consultedLabel,
   continueConfirmText,
   costText,
+  detectTaskIntent,
   defaultRepoChoice,
   defaultRepoSelection,
   developerAgentBadgeLabel,
@@ -443,6 +444,20 @@ describe('validateTaskForm', () => {
 
   it('measures both fields trimmed', () => {
     expect(validateTaskForm(`  ${'a'.repeat(120)}  `, `  ${'d'.repeat(8000)}  `)).toBeNull()
+  })
+})
+
+describe('detectTaskIntent', () => {
+  it('detects testing intent from common QA keywords', () => {
+    const detected = detectTaskIntent('Please retest signup', 'Run qa regression for SHGHL-1 before release.')
+    expect(detected.intent).toBe('test')
+    expect(detected.confidence).toBe('high')
+  })
+
+  it('defaults to build when test keywords are absent', () => {
+    const detected = detectTaskIntent('Build campaign settings page', 'Add filters and persist form values.')
+    expect(detected.intent).toBe('build')
+    expect(detected.confidence).toBe('low')
   })
 })
 

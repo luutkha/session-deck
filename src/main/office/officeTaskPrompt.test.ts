@@ -3,7 +3,7 @@
 // Tester gate, the reviewer) with the Office tools the Tech Lead is expected to call, or a real session would invent
 // its own flow. D106: the text is the person's template, filled with those values.
 import { describe, expect, it } from 'vitest'
-import { buildTechLeadTaskPrompt, type OfficeTaskPromptContext } from './officeTaskPrompt'
+import { buildPmTaskPrompt, buildTechLeadTaskPrompt, type OfficeTaskPromptContext } from './officeTaskPrompt'
 
 const TASK = { id: 't-42', title: 'Add dark mode', description: 'Follow the operating system theme in the whole app.' }
 
@@ -286,6 +286,14 @@ A task can be paused by the person (restart, quota, budget); stop when the offic
     )
   })
 
+  it('uses the testing-only workflow when intent is test', () => {
+    const prompt = buildTechLeadTaskPrompt(TASK, context({ intent: 'test', testBeforeDone: true }))
+    expect(prompt).toContain('testing-only path')
+    expect(prompt).toContain('office_request_test immediately')
+    expect(prompt).toContain('do not ask BA/SA/DBA')
+    expect(prompt).not.toContain('Read the task and decide which advisers it needs')
+  })
+
   it('tells the Tech Lead about depends_on and the lessons to pass when closing', () => {
     const prompt = buildTechLeadTaskPrompt(TASK, context())
     const dependsLine = prompt.split('\n').find((line) => line.includes('depends_on')) ?? ''
@@ -310,5 +318,24 @@ A task can be paused by the person (restart, quota, budget); stop when the offic
       })
     )
     expect(prompt.length).toBeLessThan(2400)
+  })
+})
+
+describe('buildPmTaskPrompt', () => {
+  it('includes repo, ticket and intent context for routing', () => {
+    const prompt = buildPmTaskPrompt(
+      { id: 't-77', title: 'Retest onboarding flow', description: 'Run regression test list.', ticketId: 'SHGHL-77' },
+      context({ intent: 'test', repos: [REPO] })
+    )
+    expect(prompt).toContain('Repository: SessionDeck at C:\\code\\session-deck (id repo-7)')
+    expect(prompt).toContain('Ticket id: SHGHL-77')
+    expect(prompt).toContain('Intent: test')
+  })
+
+  it('uses strict one-owner handoff contract', () => {
+    const prompt = buildPmTaskPrompt({ id: 't-1', title: 'X', description: 'Y' }, context())
+    expect(prompt).toContain('PM handoff contract (strict):')
+    expect(prompt).toContain('HANDOFF role=<pm|techlead|tester|ba|sa|dba|custom-...> task_id=<task-id>')
+    expect(prompt).toContain('Do not produce multi-role tours. One task starts with one owner.')
   })
 })

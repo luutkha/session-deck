@@ -24,6 +24,8 @@ export interface OfficeTaskAdviserHint extends OfficeTaskAdviser {
  * "always consult" list, the Tester and its gate, the reviewer, the repos and the person's workflow prompt.
  */
 export interface OfficeTaskPromptContext {
+  /** Route hint from the submitter: build or test-only. */
+  readonly intent?: 'build' | 'test'
   /** Every active adviser except the Tech Lead (the decisions are the Tech Lead's own). */
   readonly advisers: readonly OfficeTaskAdviserHint[]
   /** workflow.intake: consulted on every task, in this order; empty means nobody is automatic. */
@@ -41,6 +43,45 @@ export interface OfficeTaskPromptContext {
   readonly approvePlan: boolean
   /** D106: the person's workflow prompt ('' = the built-in one); the values below fill its {{PLACEHOLDERS}}. */
   readonly workflowPrompt: string
+}
+
+/** One-line context PM needs before picking the first handoff. */
+function pmContext(
+  task: { id: string; title: string; description: string; ticketId?: string },
+  ctx: OfficeTaskPromptContext
+): string {
+  const repo = repoText(ctx.repos)
+  const ticket = `Ticket id: ${task.ticketId ?? 'none'}`
+  const intent = `Intent: ${ctx.intent ?? 'build'}`
+  return `${repo}\n${ticket}\n${intent}`
+}
+
+/** D110: PM entry prompt: route first, keep it lean, avoid adviser tours unless required. */
+export function buildPmTaskPrompt(
+  task: { id: string; title: string; description: string; ticketId?: string },
+  ctx: OfficeTaskPromptContext
+): string {
+  const lines = [
+    `[Office] New task from the user (id ${task.id}): ${task.title}`,
+    '',
+    task.description,
+    '',
+    pmContext(task, ctx),
+    '',
+    'You are PM. Do not deep-analyze. Decide the first handoff quickly:',
+    '- Testing-only work: hand off directly to Tester.',
+    '- Implementation work: hand off to Tech Lead.',
+    '- Requirement/architecture/database clarifications: hand off only to the one needed role.',
+    'Do not ask BA/SA/DBA by default.',
+    '',
+    'PM handoff contract (strict):',
+    '1. Choose exactly one first target role.',
+    '2. Produce one routing line in this exact format:',
+    '   HANDOFF role=<pm|techlead|tester|ba|sa|dba|custom-...> task_id=<task-id> expected="<outcome>" constraints="<constraints>"',
+    '3. Then send one concise step to that target session using the same expected outcome and constraints.',
+    'Do not produce multi-role tours. One task starts with one owner.'
+  ]
+  return lines.join('\n').trim()
 }
 
 /** One adviser line: who it is, what it decides, and the topics that point at it. */
@@ -87,6 +128,15 @@ function testGateText(ctx: OfficeTaskPromptContext): string {
 
 /** The numbered steps, exactly in the order the workflow applies them. */
 function workflowSteps(task: { id: string }, ctx: OfficeTaskPromptContext): readonly string[] {
+  if (ctx.intent === 'test') {
+    return [
+      '1. Keep this in a testing-only path: do not ask BA/SA/DBA unless a blocker explicitly requires one.',
+      `2. Ensure exactly one developer owns task ${task.id} (create/assign if none exists), and ask that developer for the latest test-ready branch/worktree state.`,
+      '3. Call office_request_test immediately so Tester validates the work first; include developer context so Tester can run the right checks.',
+      "4. If Tester fails, send one concise fix loop back to that same developer, then request test again (office_request_test).",
+      "5. If Tester passes, close with office_set_task_status done and a report (what was verified, test evidence, and any follow-ups)."
+    ]
+  }
   const lines: string[] = []
   let step = 1
   if (ctx.advisers.length === 0) {
