@@ -182,9 +182,12 @@ function questionOrder(question: OfficeQuestion): number {
   return question.status === 'open' ? 0 : 1
 }
 
-/** D106: the agent a developer card shows; Office developers run on Claude or OpenCode (a leftover reads as Claude). */
+/**
+ * D106: the agent a developer card shows; Office developers run on Claude, OpenCode or Cursor (a leftover reads as
+ * Claude).
+ */
 function developerAgent(session: Session): OfficeDeveloperAgent {
-  return session.agent === 'opencode' ? 'opencode' : 'claude'
+  return session.agent === 'opencode' || session.agent === 'cursor' ? session.agent : 'claude'
 }
 
 export function buildOfficeSnapshot(input: OfficeSnapshotInput): OfficeSnapshot {

@@ -119,16 +119,18 @@ describe('parseDevelopersFile / serializeDevelopersFile', () => {
     expect(parseDevelopersFile({ version: 1, developers: [] }).size).toBe(0)
   })
 
-  it('D106: keeps a valid agent and drops an unknown one without losing the rest of the override', () => {
+  it('D106/D107: keeps a valid agent and drops an unknown one without losing the rest of the override', () => {
     const parsed = parseDevelopersFile({
       version: 1,
       developers: {
         'dev-1': { model: 'opus', extraInstructions: '', agent: 'opencode' },
-        'dev-2': { model: 'sonnet', extraInstructions: 'Careful.', agent: 'cursor' }
+        'dev-2': { model: 'sonnet-4', extraInstructions: 'Careful.', agent: 'cursor' },
+        'dev-3': { model: 'gpt-5', extraInstructions: 'Unknown.', agent: 'gemini' }
       }
     })
     expect(parsed.get('dev-1')).toEqual({ model: 'opus', extraInstructions: '', agent: 'opencode' })
-    expect(parsed.get('dev-2')).toEqual({ model: 'sonnet', extraInstructions: 'Careful.' })
+    expect(parsed.get('dev-2')).toEqual({ model: 'sonnet-4', extraInstructions: 'Careful.', agent: 'cursor' })
+    expect(parsed.get('dev-3')).toEqual({ model: 'gpt-5', extraInstructions: 'Unknown.' })
   })
 })
 
@@ -148,17 +150,26 @@ describe('validateDeveloperConfig', () => {
     expect(() => validateDeveloperConfig(null)).toThrow(/object/)
   })
 
-  it('D106: keeps an optional agent and refuses an unknown one', () => {
+  it('D106/D107: keeps an optional agent and refuses an unknown one', () => {
     expect(validateDeveloperConfig({ model: '', extraInstructions: '', agent: 'opencode' })).toEqual({
       model: '',
       extraInstructions: '',
       agent: 'opencode'
     })
+    expect(validateDeveloperConfig({ model: 'sonnet-4', extraInstructions: '', agent: 'cursor' })).toEqual({
+      model: 'sonnet-4',
+      extraInstructions: '',
+      agent: 'cursor'
+    })
+    // D107: a Cursor bracket form keeps its '='.
+    expect(
+      validateDeveloperConfig({ model: 'claude-opus-4-8[context=1m]', extraInstructions: '', agent: 'cursor' })
+    ).toEqual({ model: 'claude-opus-4-8[context=1m]', extraInstructions: '', agent: 'cursor' })
     expect(validateDeveloperConfig({ model: '', extraInstructions: '', agent: null })).toEqual({
       model: '',
       extraInstructions: ''
     })
-    expect(() => validateDeveloperConfig({ model: '', extraInstructions: '', agent: 'cursor' })).toThrow(/developer agent/)
+    expect(() => validateDeveloperConfig({ model: '', extraInstructions: '', agent: 'gemini' })).toThrow(/developer agent/)
   })
 })
 
@@ -168,10 +179,11 @@ describe('asDeveloperAgent', () => {
     expect(asDeveloperAgent(undefined)).toBeUndefined()
     expect(asDeveloperAgent('claude')).toBe('claude')
     expect(asDeveloperAgent('opencode')).toBe('opencode')
+    expect(asDeveloperAgent('cursor')).toBe('cursor')
   })
 
   it('refuses anything else with a plain error', () => {
-    expect(() => asDeveloperAgent('cursor')).toThrow('Invalid developer agent')
+    expect(() => asDeveloperAgent('gemini')).toThrow('Invalid developer agent')
     expect(() => asDeveloperAgent(42)).toThrow(/claude/)
     expect(() => asDeveloperAgent('')).toThrow(/claude/)
   })

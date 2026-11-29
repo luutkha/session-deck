@@ -68,7 +68,7 @@ describe('buildConfigExport / parseConfigImport', () => {
     expect(() => parseConfigImport({ ...good, workflowPrompt: 'x'.repeat(20001) })).toThrow(/workflow prompt/)
     expect(() => parseConfigImport({ ...good, customRoles: [{ id: 'qa', title: 'QA' }] })).toThrow(/custom roles/)
     expect(() => parseConfigImport({ ...good, customRoles: 'none' })).toThrow(/custom roles/)
-    expect(() => parseConfigImport({ ...good, developer: { model: '', extraInstructions: '', agent: 'cursor' } })).toThrow(
+    expect(() => parseConfigImport({ ...good, developer: { model: '', extraInstructions: '', agent: 'gemini' } })).toThrow(
       /Developer settings/
     )
     expect(() => parseConfigImport({ ...good, developer: null })).toThrow(/Developer settings/)

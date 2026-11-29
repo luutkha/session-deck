@@ -4,6 +4,10 @@ import { OFFICE_ROLES, type OfficeRole } from '../../shared/officeTypes'
 import { OFFICE_ROLE_HEADER, OFFICE_SESSION_HEADER } from './officeContract'
 import {
   composeOfficePrompt,
+  CURSOR_OFFICE_FILES,
+  cursorRuleText,
+  mergeCursorMcpFile,
+  officeCursorMcpConfig,
   officeLaunchArgs,
   officeMcpConfigText,
   officeOpencodeConfig,
@@ -100,6 +104,60 @@ describe('office launch files', () => {
         enabled: true
       }
     })
+  })
+
+  it('gives Cursor the same server and headers as Claude, under its own server name', () => {
+    const entry = officeCursorMcpConfig(4321, 'tok', { role: 'developer', sessionId: 'dev-7' })
+
+    expect(entry).toEqual({
+      url: 'http://127.0.0.1:4321/mcp',
+      headers: {
+        Authorization: 'Bearer tok',
+        [OFFICE_ROLE_HEADER]: 'developer',
+        [OFFICE_SESSION_HEADER]: 'dev-7'
+      }
+    })
+  })
+
+  it('writes a Cursor mcp file with the Office entry when there is none yet', () => {
+    const entry = officeCursorMcpConfig(4321, 'tok', { role: 'developer', sessionId: 'dev-7' })
+
+    expect(JSON.parse(mergeCursorMcpFile(null, entry))).toEqual({ mcpServers: { 'sessiondeck-office': entry } })
+    expect(mergeCursorMcpFile('   ', entry).endsWith('\n')).toBe(true)
+  })
+
+  it("merges the Office entry into a repo's own mcp file and keeps every other key and server", () => {
+    const entry = officeCursorMcpConfig(4321, 'tok', { role: 'developer', sessionId: 'dev-7' })
+    const existing = `${JSON.stringify({ version: 2, mcpServers: { docs: { url: 'https://docs.example/mcp' } } }, null, 2)}\n`
+
+    const merged = JSON.parse(mergeCursorMcpFile(existing, entry)) as {
+      version: number
+      mcpServers: Record<string, unknown>
+    }
+
+    expect(merged.version).toBe(2)
+    expect(merged.mcpServers).toEqual({ docs: { url: 'https://docs.example/mcp' }, 'sessiondeck-office': entry })
+  })
+
+  it("refuses a Cursor mcp file it cannot read instead of overwriting the person's file", () => {
+    const entry = officeCursorMcpConfig(4321, 'tok', { role: 'developer', sessionId: 'dev-7' })
+
+    expect(() => mergeCursorMcpFile('{ not json', entry)).toThrow(/not valid JSON/)
+    expect(() => mergeCursorMcpFile('[1, 2]', entry)).toThrow(/JSON object/)
+    expect(() => mergeCursorMcpFile('"text"', entry)).toThrow(/JSON object/)
+    // A file whose mcpServers is not an object cannot take the entry either: the caller reports it.
+    expect(() => mergeCursorMcpFile('{"mcpServers": []}', entry)).toThrow(/mcpServers/)
+  })
+
+  it('writes a Cursor rule that always applies, with the prompt under its frontmatter', () => {
+    expect(cursorRuleText('# Role\n\nYou are a Developer.\n')).toBe(
+      '---\nalwaysApply: true\n---\n\n# Role\n\nYou are a Developer.\n'
+    )
+    expect(cursorRuleText('   ')).toBe('---\nalwaysApply: true\n---\n\n\n')
+  })
+
+  it('names the two project files a Cursor developer needs', () => {
+    expect(CURSOR_OFFICE_FILES).toEqual(['.cursor/mcp.json', '.cursor/rules/sessiondeck-office.mdc'])
   })
 
   it('names the Office server and the tools of each role', () => {

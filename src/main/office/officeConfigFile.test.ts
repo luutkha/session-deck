@@ -164,20 +164,29 @@ describe('officeConfigFile', () => {
     expect(parseOfficeSettings({ workflowPrompt: 'x'.repeat(20000) }).workflowPrompt).toHaveLength(20000)
   })
 
-  it('D106: reads the developer agent, defaulting to Claude for an old or unknown value', () => {
+  it('D106/D107: reads the developer agent, defaulting to Claude for an old or unknown value', () => {
     expect(parseOfficeSettings({ developer: { model: '', extraInstructions: '', agent: 'opencode' } }).developer.agent).toBe(
       'opencode'
     )
-    expect(parseOfficeSettings({ developer: { model: '', extraInstructions: '' } }).developer.agent).toBe('claude')
     expect(parseOfficeSettings({ developer: { model: '', extraInstructions: '', agent: 'cursor' } }).developer.agent).toBe(
+      'cursor'
+    )
+    expect(parseOfficeSettings({ developer: { model: '', extraInstructions: '' } }).developer.agent).toBe('claude')
+    expect(parseOfficeSettings({ developer: { model: '', extraInstructions: '', agent: 'gemini' } }).developer.agent).toBe(
       'claude'
     )
     expect(parseOfficeSettings({ version: 3 }).developer).toEqual({ model: '', extraInstructions: '', agent: 'claude' })
-    expect(parseOfficeSettings({ developer: { model: 'opus', extraInstructions: '', agent: 'cursor' } }).developer).toEqual({
+    expect(parseOfficeSettings({ developer: { model: 'opus', extraInstructions: '', agent: 'gemini' } }).developer).toEqual({
       model: 'opus',
       extraInstructions: '',
       agent: 'claude'
     })
+    // D107: a Cursor bracket form keeps its '='.
+    expect(
+      parseOfficeSettings({
+        developer: { model: 'claude-opus-4-8[context=1m]', extraInstructions: '', agent: 'cursor' }
+      }).developer
+    ).toEqual({ model: 'claude-opus-4-8[context=1m]', extraInstructions: '', agent: 'cursor' })
     // Even a hand-built object is written with the agent the office will use.
     const text = serializeOfficeSettings({ ...base, developer: { model: '', extraInstructions: '' } })
     expect(JSON.parse(text).developer.agent).toBe('claude')
@@ -293,12 +302,17 @@ describe('officeConfigFile', () => {
     expect(() => validateOfficeSettings(withoutBudget)).toThrow(/missing: budget/)
   })
 
-  it('D106: validate accepts the workflow prompt and the developer agent, and refuses broken ones', () => {
+  it('D106/D107: validate accepts the workflow prompt and the developer agents, and refuses broken ones', () => {
     const saved = validateOfficeSettings(
       full({ workflowPrompt: '  Review first.  ', developer: { model: '', extraInstructions: '', agent: 'opencode' } })
     )
     expect(saved.workflowPrompt).toBe('  Review first.')
     expect(saved.developer.agent).toBe('opencode')
+    expect(
+      validateOfficeSettings(
+        full({ developer: { model: 'claude-opus-4-8[context=1m]', extraInstructions: '', agent: 'cursor' } })
+      ).developer
+    ).toEqual({ model: 'claude-opus-4-8[context=1m]', extraInstructions: '', agent: 'cursor' })
     // An absent agent is Claude, not an error.
     expect(validateOfficeSettings(full({ developer: { model: '', extraInstructions: '' } })).developer.agent).toBe('claude')
     expect(validateOfficeSettings(full({ workflowPrompt: 'x'.repeat(20000) })).workflowPrompt).toHaveLength(20000)
@@ -306,7 +320,7 @@ describe('officeConfigFile', () => {
     expect(() => validateOfficeSettings(full({ workflowPrompt: 'x'.repeat(20001) }))).toThrow(/workflow prompt/)
     expect(() => validateOfficeSettings(full({ workflowPrompt: 42 }))).toThrow(/workflow prompt/)
     expect(() =>
-      validateOfficeSettings(full({ developer: { model: '', extraInstructions: '', agent: 'cursor' } }))
+      validateOfficeSettings(full({ developer: { model: '', extraInstructions: '', agent: 'gemini' } }))
     ).toThrow(/developer agent/)
     const withoutPrompt = full()
     delete withoutPrompt.workflowPrompt

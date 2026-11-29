@@ -180,6 +180,8 @@ interface SetupOptions {
   readonly saveFile?: string
   /** D106: the path the fake Open dialog returns (undefined = the person cancelled). */
   readonly openFile?: string
+  /** D107: what the fake git answers (undefined/null = no git or no repo). */
+  readonly git?: (cwd: string, args: readonly string[]) => string | null
 }
 
 function turn(sessionId: string, startedAt: number, costUsd: number | null): TimelineTurn {
@@ -212,6 +214,7 @@ function setup(options: SetupOptions = {}) {
   const closedSessions: string[] = []
   const removedSessions: string[] = []
   const ghCalls: { readonly cwd: string; readonly args: readonly string[] }[] = []
+  const gitCalls: { readonly cwd: string; readonly args: readonly string[] }[] = []
   const timers: { readonly callback: () => void; readonly ms: number }[] = []
   const firedTimers = new Set<number>()
   let activeMerges = 0
@@ -409,6 +412,11 @@ function setup(options: SetupOptions = {}) {
       return options.ghStdout ?? '[]'
     },
     turnsOf: (id) => options.turns?.[id] ?? [],
+    // D107: a Cursor launch asks git for the repo's exclude file; null = no repo, so no child process ever starts.
+    runGit: (cwd, args) => {
+      gitCalls.push({ cwd, args })
+      return options.git?.(cwd, args) ?? null
+    },
     askJarvis: async (message) => {
       askedJarvis.push(message)
       if (options.failAskJarvis !== undefined) throw new Error(options.failAskJarvis)
@@ -449,6 +457,7 @@ function setup(options: SetupOptions = {}) {
     closedSessions,
     removedSessions,
     ghCalls,
+    gitCalls,
     remoteListens,
     created,
     toolCalls,
@@ -585,6 +594,73 @@ describe('createOfficeWiring launchExtrasFor', () => {
     const { wiring } = setup()
     await wiring.start()
     expect(wiring.launchExtrasFor(session({ id: 'a-1', name: 'BA', officeRole: 'ba', agent: 'opencode' }))).toEqual({})
+  })
+
+  it('gives a Cursor developer --approve-mcps and writes its project files into its folder', async () => {
+    const { wiring, files, dirs } = setup()
+    await wiring.start()
+
+    const extras = wiring.launchExtrasFor(
+      session({ id: 'dev-1', name: 'Ada', officeRole: 'developer', agent: 'cursor', cwd: 'C:\\wt\\ada' })
+    )
+
+    expect(extras.cursorArgs?.[0]).toBe('--approve-mcps')
+    expect(extras.claudeArgs).toBeUndefined()
+    expect(extras.opencodeConfig).toBeUndefined()
+    const mcp = files.get(join('C:\\wt\\ada', '.cursor', 'mcp.json')) ?? ''
+    expect(mcp).toContain('"sessiondeck-office"')
+    expect(mcp).toContain('"x-office-role": "developer"')
+    expect(mcp).toContain('"x-office-session": "dev-1"')
+    const rule = files.get(join('C:\\wt\\ada', '.cursor', 'rules', 'sessiondeck-office.mdc')) ?? ''
+    expect(rule.startsWith('---\nalwaysApply: true\n---\n')).toBe(true)
+    expect(dirs).toContain(join('C:\\wt\\ada', '.cursor', 'rules'))
+    // A Cursor developer never gets Claude's per-session files.
+    expect([...files.keys()].some((path) => path.endsWith('dev-1.json'))).toBe(false)
+  })
+
+  it('never gives a Cursor developer the Office (Claude) model or another agent model (D107)', async () => {
+    const cursorDev = session({ id: 'dev-1', name: 'Ada', officeRole: 'developer', agent: 'cursor', cwd: 'C:\\wt\\ada' })
+    const { wiring, files } = setup({ sessions: [cursorDev] })
+    files.set(CONFIG_PATH, settingsText({ model: 'opus', developer: { model: 'sonnet', extraInstructions: '', agent: 'claude' } }))
+    await wiring.start()
+    expect(wiring.launchExtrasFor(cursorDev).cursorArgs).toEqual(['--approve-mcps'])
+
+    files.set(CONFIG_PATH, settingsText({ model: 'opus', developer: { model: 'gpt-5', extraInstructions: '', agent: 'cursor' } }))
+    expect(wiring.launchExtrasFor(cursorDev).cursorArgs).toEqual(['--approve-mcps', '--model', 'gpt-5'])
+  })
+
+  it('keeps an adviser with a leftover Cursor agent plain (only developers run on Cursor)', async () => {
+    const { wiring, gitCalls } = setup()
+    await wiring.start()
+
+    expect(wiring.launchExtrasFor(session({ id: 'a-2', name: 'SA', officeRole: 'sa', agent: 'cursor' }))).toEqual({})
+    expect(gitCalls).toEqual([])
+  })
+
+  it('keeps the Cursor files out of git through the repo exclude file', async () => {
+    const { wiring, files } = setup({
+      git: (_cwd, args) => (args.join(' ') === 'rev-parse --git-common-dir' ? '.git' : null)
+    })
+    await wiring.start()
+
+    wiring.launchExtrasFor(session({ id: 'dev-1', name: 'Ada', officeRole: 'developer', agent: 'cursor', cwd: 'C:\\wt\\ada' }))
+
+    expect(files.get(join('C:\\wt\\ada', '.git', 'info', 'exclude'))).toBe(
+      '.cursor/mcp.json\n.cursor/rules/sessiondeck-office.mdc\n'
+    )
+  })
+
+  it('reports a Cursor developer that starts without the Office tools', async () => {
+    const { wiring, files, errors } = setup()
+    files.set(join('C:\\wt\\ada', '.cursor', 'mcp.json'), '{ broken')
+    await wiring.start()
+
+    expect(
+      wiring.launchExtrasFor(session({ id: 'dev-1', name: 'Ada', officeRole: 'developer', agent: 'cursor', cwd: 'C:\\wt\\ada' }))
+    ).toEqual({})
+    expect(errors.join('\n')).toMatch(/Ada started without the Office tools/)
+    // The person's file is untouched.
+    expect(files.get(join('C:\\wt\\ada', '.cursor', 'mcp.json'))).toBe('{ broken')
   })
 
   it('adds nothing before start (the host has no port yet)', async () => {
@@ -1465,11 +1541,24 @@ describe('createOfficeWiring developers', () => {
     expect(snapshot.developers[0]?.agent).toBe('opencode')
   })
 
+  it('creates a Cursor developer when that agent is asked for, and shows it in the snapshot', async () => {
+    const { wiring, created } = setup()
+    await wiring.start()
+
+    const snapshot = (await invoke(IPC.officeCreateDeveloper, 'Ada', null, null, 'cursor')) as OfficeSnapshot
+
+    expect(created[0]).toMatchObject({ name: 'Ada', agent: 'cursor', officeRole: 'developer' })
+    expect(snapshot.developers[0]?.agent).toBe('cursor')
+    // Its launch extras ask Cursor to approve the Office server.
+    const extras = wiring.launchExtrasFor(session({ id: 'created-1', name: 'Ada', officeRole: 'developer', agent: 'cursor' }))
+    expect(extras.cursorArgs?.[0]).toBe('--approve-mcps')
+  })
+
   it('refuses an agent the contract does not know', async () => {
     const { wiring, created } = setup()
     await wiring.start()
 
-    await expect(invoke(IPC.officeCreateDeveloper, 'Ada', null, null, 'cursor')).rejects.toThrow(
+    await expect(invoke(IPC.officeCreateDeveloper, 'Ada', null, null, 'gemini')).rejects.toThrow(
       /Invalid developer agent/
     )
     expect(created).toEqual([])

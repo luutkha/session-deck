@@ -10,6 +10,8 @@
 // form and the project memory reaching the next brief.
 // D106 adds: the workflow prompt template the Tech Lead reads, its Setup editor, multi-repo tasks (one developer per repo)
 // and OpenCode developers (an agent chosen when adding one, or the Developer settings default).
+// D107 adds: a Cursor developer (a fake cursor-agent first on PATH, so the run also sees its launch line) and the files it
+// gets in its own folder: .cursor/mcp.json with the Office server and .cursor/rules/sessiondeck-office.mdc, both out of git.
 // Run: npx electron-vite build && node scripts/e2e-office.cjs   (screenshot: E2E_SHOT_DIR=<dir>)
 const fs = require('node:fs')
 const { execFileSync } = require('node:child_process')
@@ -112,6 +114,35 @@ setInterval(() => {}, 1 << 30)
   )
 }
 
+/**
+ * D107: a fake `cursor-agent` first on PATH (the D81 suite's pattern): it records the exact launch line in a log file and
+ * stays up like the TUI. Cursor is not signed in on this PC, and what Cursor itself does is out of scope for this suite.
+ */
+function writeFakeCursor(binDir, logFile) {
+  fs.writeFileSync(path.join(binDir, 'cursor-agent.cmd'), '@echo off\r\nnode "%~dp0fake-cursor.js" %*\r\n')
+  fs.writeFileSync(
+    path.join(binDir, 'fake-cursor.js'),
+    String.raw`const fs = require('node:fs')
+fs.appendFileSync(${JSON.stringify(logFile)}, JSON.stringify({ pid: process.pid, cwd: process.cwd(), argv: process.argv.slice(2) }) + '\n')
+process.stdout.write('fake cursor ready\r\n> ')
+setInterval(() => {}, 1 << 30)
+`
+  )
+}
+
+/** D107: the launch lines the fake cursor-agent recorded, so the e2e reads how SessionDeck started Cursor. */
+function cursorLaunches(logFile) {
+  try {
+    return fs
+      .readFileSync(logFile, 'utf8')
+      .split(/\r?\n/)
+      .filter((line) => line.trim().length > 0)
+      .map((line) => JSON.parse(line))
+  } catch {
+    return []
+  }
+}
+
 async function rpcServer(server, method, params) {
   const response = await fetch(server.url, {
     method: 'POST',
@@ -140,10 +171,16 @@ async function main() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sd-e2e-office-'))
   const binDir = path.join(root, 'bin')
   const argsDir = path.join(root, 'args')
+  // D107: the Cursor launch lines (the fake cursor-agent writes them) and the app's Cursor config dir, so the person's
+  // real ~/.cursor is never touched. The env var must be set before the launch: the app inherits this process's env.
+  const cursorLog = path.join(root, 'cursor-argv.log')
+  const cursorHome = path.join(root, 'cursor-home')
   const worktreesRoot = path.join(root, 'wt')
   for (const dir of [binDir, argsDir]) fs.mkdirSync(dir)
   writeFakeClaude(binDir, argsDir)
+  writeFakeCursor(binDir, cursorLog)
   process.env.PATH = binDir + path.delimiter + process.env.PATH
+  process.env.SESSIONDECK_CURSOR_CONFIG_DIR = cursorHome
   // D105: the built app reads this file instead of running gh, so the issue import works without the network. launchApp
   // spawns the app with this process's environment, so setting it here (before the launch) is what the app sees.
   const ghIssuesFile = path.join(root, 'gh-issues.json')
@@ -1212,6 +1249,80 @@ async function main() {
     snap = await ev(`window.api.officeSetSettings(${js({ ...snap.settings, developer: { ...snap.settings.developer, agent: 'claude' } })})`)
     t.check('D106: the Developer settings default agent is back to Claude', snap.settings.developer.agent === 'claude')
     if (defaultAgentDev !== null) await ev(`window.api.removeSession(${js(defaultAgentDev.id)})`)
+
+    // ======================================================================== D107 (Office v7: Cursor developers)
+    // A Cursor developer takes its Office tools and its role prompt from its own folder: `.cursor/mcp.json` and
+    // `.cursor/rules/sessiondeck-office.mdc`, both hidden from git by the repo's local exclude. The fake cursor-agent
+    // (first on PATH, see writeFakeCursor) also lets this run read the exact launch line.
+
+    // ---------- creating a Cursor developer
+    const coraMade = await ev(`window.api.officeCreateDeveloper('Cora', null, ${js(officeRepo.id)}, 'cursor').then(() => ({ ok: true }), (e) => ({ ok: false, message: String((e && e.message) || e) }))`)
+    const cora = await waitFor(async () => (await ev('window.api.getStore()')).data.sessions.find((s) => s.officeRole === 'developer' && s.name === 'Cora') ?? null, 15000, 300)
+    t.check('D107: officeCreateDeveloper with cursor stores a Cursor developer session',
+      !!cora && cora.agent === 'cursor' && cora.officeRole === 'developer',
+      JSON.stringify({ agent: cora?.agent, role: cora?.officeRole, created: coraMade }))
+    snap = await office()
+    const coraView = snap.developers.find((d) => d.sessionId === cora?.id)
+    t.check('D107: the snapshot developer view says agent cursor', coraView?.agent === 'cursor', JSON.stringify(coraView))
+
+    // ---------- the files in its folder (up to 15 s for the session to start)
+    const coraStarted = await waitFor(() => (cursorLaunches(cursorLog).length > 0 ? true : null), 15000, 250)
+    const coraFolder = typeof cora?.cwd === 'string' ? cora.cwd : ''
+    const coraFiles = coraFolder === '' ? null : await waitFor(() => {
+      try {
+        return {
+          mcp: JSON.parse(fs.readFileSync(path.join(coraFolder, '.cursor', 'mcp.json'), 'utf8')),
+          rule: fs.readFileSync(path.join(coraFolder, '.cursor', 'rules', 'sessiondeck-office.mdc'), 'utf8')
+        }
+      } catch {
+        return null
+      }
+    }, 15000, 250)
+    const coraServer = coraFiles?.mcp?.mcpServers?.['sessiondeck-office']
+    t.check('D107: .cursor/mcp.json holds sessiondeck-office with x-office-role developer and this session id',
+      !!coraServer && coraServer.headers?.['x-office-role'] === 'developer' && coraServer.headers?.['x-office-session'] === cora?.id,
+      JSON.stringify(coraServer ?? { folder: coraFolder, started: coraStarted }).slice(0, 260))
+    t.check('D107: .cursor/rules/sessiondeck-office.mdc starts with the alwaysApply front matter and has the Developer prompt',
+      typeof coraFiles?.rule === 'string' && coraFiles.rule.startsWith('---\nalwaysApply: true\n---') && /Developer/.test(coraFiles.rule),
+      String(coraFiles?.rule ?? `folder ${coraFolder || '(none)'}, started ${coraStarted}`).slice(0, 200))
+
+    // ---------- git hygiene: the two files never show up as changes, and the repo's local exclude lists them
+    const coraGit = (...args) => {
+      try {
+        return { out: git(coraFolder, ...args) }
+      } catch (e) {
+        return { out: '', error: String((e && e.message) || e) }
+      }
+    }
+    const coraStatus = coraGit('status', '--porcelain')
+    t.check('D107: git status does not list .cursor/ (the exclude file hides it)',
+      !/\.cursor[\\/]/.test(coraStatus.out), (coraStatus.out || coraStatus.error || '(clean)').slice(0, 220))
+    const coraCommon = coraGit('rev-parse', '--git-common-dir')
+    const coraExclude = coraCommon.out === '' ? '' : path.join(path.resolve(coraFolder || '.', coraCommon.out), 'info', 'exclude')
+    let coraExcludeText = ''
+    if (coraExclude !== '') {
+      try {
+        coraExcludeText = fs.readFileSync(coraExclude, 'utf8')
+      } catch { /* the check reports the path */ }
+    }
+    const coraExcludeLines = coraExcludeText.split(/\r?\n/).map((line) => line.trim())
+    t.check('D107: the repo\'s info/exclude lists both Cursor files',
+      coraExcludeLines.includes('.cursor/mcp.json') && coraExcludeLines.includes('.cursor/rules/sessiondeck-office.mdc'),
+      `${coraExclude || coraCommon.error || '(no git common dir)'}: ${coraExcludeLines.filter(Boolean).join(' | ')}`.slice(0, 300))
+
+    // ---------- the launch: this script sees it (the fake cursor-agent logs its argv), so it is checked, not skipped
+    const coraLaunches = cursorLaunches(cursorLog)
+    const coraLaunch = (coraLaunches.find((l) => String(l.cwd).toLowerCase() === coraFolder.toLowerCase()) ?? coraLaunches[0])?.argv ?? null
+    t.check('D107: the Cursor launch included --approve-mcps',
+      Array.isArray(coraLaunch) && coraLaunch.includes('--approve-mcps'), JSON.stringify(coraLaunch ?? coraLaunches))
+
+    // ---------- cleanup: the developer this section made, so the later checks are not disturbed
+    if (cora !== null) await ev(`window.api.removeSession(${js(cora.id)})`)
+    const coraGone = await waitFor(async () => {
+      const sessions = (await ev('window.api.getStore()')).data.sessions
+      return (cora === null || sessions.every((s) => s.id !== cora.id)) ? true : null
+    }, 8000, 250)
+    t.check('D107: the Cursor developer is removed again', coraGone === true)
 
     // ---------- screenshot
     if (process.env.E2E_SHOT_DIR) {

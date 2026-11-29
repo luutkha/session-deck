@@ -106,9 +106,9 @@ export interface OfficeWorkflow {
   readonly reviewBeforeLand: boolean
 }
 
-/** D106: the agents a developer can run on (Cursor later). */
-export type OfficeDeveloperAgent = 'claude' | 'opencode'
-export const OFFICE_DEVELOPER_AGENTS: readonly OfficeDeveloperAgent[] = ['claude', 'opencode']
+/** D106: the agents a developer can run on. D107: Cursor too. */
+export type OfficeDeveloperAgent = 'claude' | 'opencode' | 'cursor'
+export const OFFICE_DEVELOPER_AGENTS: readonly OfficeDeveloperAgent[] = ['claude', 'opencode', 'cursor']
 
 /** D102: how developers run. The per-developer override has the same shape. */
 export interface OfficeDeveloperConfig {

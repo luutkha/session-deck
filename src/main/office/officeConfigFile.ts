@@ -40,9 +40,10 @@ import {
 const MAX_PATH_CHARS = 500
 /** Claude model ids are short; 80 leaves room for a full provider prefix. */
 const MAX_MODEL_CHARS = 80
-/** The characters a Claude model id uses (e.g. "claude-sonnet-4-5", "anthropic/claude-3[1m]"). */
+/** The characters a model id uses (e.g. "claude-sonnet-4-5", "anthropic/claude-3[1m]", "claude-opus-4-8[context=1m]"). */
 // D106: '/' too, for OpenCode's "provider/model" ids (the value is one argv entry, never shell text).
-const MODEL_RE = /^[A-Za-z0-9._:/[\]-]+$/
+// D107: '=' too, for Cursor's bracket form ("claude-opus-4-8[context=1m]").
+const MODEL_RE = /^[A-Za-z0-9._:/[\]=\-]+$/
 export const TEMPLATE_TITLE_MAX = 60
 export const TEMPLATE_SUMMARY_MAX = 200
 export const TEMPLATE_PROMPT_MAX = 12000
@@ -353,7 +354,7 @@ function modelProblem(value: unknown): string | null {
   if (typeof value !== 'string') return 'must be text'
   const trimmed = value.trim()
   if (trimmed.length > MAX_MODEL_CHARS) return `must be at most ${MAX_MODEL_CHARS} characters`
-  if (trimmed.length > 0 && !MODEL_RE.test(trimmed)) return 'may only contain letters, digits and . _ : / [ ] -'
+  if (trimmed.length > 0 && !MODEL_RE.test(trimmed)) return 'may only contain letters, digits and . _ : / [ ] = -'
   return null
 }
 
@@ -370,7 +371,9 @@ export function validateDeveloperSettings(raw: unknown): OfficeDeveloperConfig {
   }
   // D106: absent means Claude; a value nobody knows would leave the session on the wrong agent.
   if (raw.agent !== undefined && raw.agent !== null && parseDeveloperAgent(raw.agent) === undefined) {
-    throw new Error('Invalid developer agent: must be "claude" or "opencode".')
+    throw new Error(
+      `Invalid developer agent: must be one of ${OFFICE_DEVELOPER_AGENTS.map((item) => `"${item}"`).join(', ')}.`
+    )
   }
   return parseDeveloperConfig(raw)
 }

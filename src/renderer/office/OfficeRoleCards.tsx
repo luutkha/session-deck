@@ -44,6 +44,8 @@ import {
   addRolePreset,
   customRoleId,
   developerAgent,
+  developerModelHint,
+  developerModelPlaceholder,
   removeCustomRole,
   roleCards,
   setDeveloperAgent,
@@ -344,7 +346,7 @@ export function OfficeRoleCards({ settings, onChange }: OfficeRoleCardsProps): R
 
             <div className="flex flex-col gap-1">
               <Label htmlFor="office-setup-dev-model" className="text-[13px] font-medium text-foreground">
-                {agent === 'opencode' ? 'Model (optional)' : 'Claude model (optional)'}
+                {agent === 'claude' ? 'Claude model (optional)' : 'Model (optional)'}
               </Label>
               <Input
                 id="office-setup-dev-model"
@@ -354,14 +356,12 @@ export function OfficeRoleCards({ settings, onChange }: OfficeRoleCardsProps): R
                 onChange={(event): void =>
                   onChange({ ...settings, developer: { ...settings.developer, model: event.target.value } })
                 }
-                placeholder={agent === 'opencode' ? 'opencode-go/deepseek-v4.1-flash' : 'Office model'}
+                placeholder={developerModelPlaceholder(agent)}
                 aria-label="Developer model"
                 className="h-8 text-xs"
               />
               <p className="text-[11px] text-muted-foreground">
-                {agent === 'opencode'
-                  ? "provider/model, e.g. opencode-go/deepseek-v4.1-flash; empty = OpenCode's default."
-                  : "Empty uses the Office model; when that is empty too, Claude's default."}
+                {developerModelHint(agent)}
               </p>
             </div>
 

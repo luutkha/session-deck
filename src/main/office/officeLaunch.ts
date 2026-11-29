@@ -3,6 +3,7 @@
 // headers say which role and session is calling) and the tool guide appended to the role's rendered prompt.
 import { MCP_PATH } from '../jarvis/mcpHttpServer'
 import { isBuiltinRole, type OfficeRole } from '../../shared/officeTypes'
+import { isRecord } from '../../shared/guards'
 import { OFFICE_ROLE_HEADER, OFFICE_SESSION_HEADER, type OfficeCaller } from './officeContract'
 
 /** Claude Code reports these tools as mcp__<server>__<tool>; the server name is "office" (D101). */
@@ -42,18 +43,85 @@ export function officeMcpConfigText(port: number, token: string, caller: { reado
       mcpServers: {
         [OFFICE_MCP_SERVER]: {
           type: 'http',
-          url: `http://127.0.0.1:${port}${MCP_PATH}`,
-          headers: {
-            Authorization: `Bearer ${token}`,
-            [OFFICE_ROLE_HEADER]: caller.role,
-            [OFFICE_SESSION_HEADER]: caller.sessionId
-          }
+          url: officeServerUrl(port),
+          headers: officeHeaders(token, caller)
         }
       }
     },
     null,
     2
   )
+}
+
+/** The shared server's address: every agent reaches the same one, only the config shape differs. */
+function officeServerUrl(port: number): string {
+  return `http://127.0.0.1:${port}${MCP_PATH}`
+}
+
+/** Who is calling: the token plus the role and session headers the host reads (D101). */
+function officeHeaders(token: string, caller: { readonly role: OfficeRole; readonly sessionId: string }): Record<string, string> {
+  return {
+    Authorization: `Bearer ${token}`,
+    [OFFICE_ROLE_HEADER]: caller.role,
+    [OFFICE_SESSION_HEADER]: caller.sessionId
+  }
+}
+
+/** D107: the server name a Cursor developer's project MCP file lists; `cursor-agent mcp list` shows it. */
+export const CURSOR_OFFICE_SERVER = 'sessiondeck-office'
+
+/** D107: the project files a Cursor developer's launch writes, both kept out of git. */
+export const CURSOR_MCP_FILE = '.cursor/mcp.json'
+export const CURSOR_RULE_FILE = '.cursor/rules/sessiondeck-office.mdc'
+export const CURSOR_OFFICE_FILES: readonly string[] = [CURSOR_MCP_FILE, CURSOR_RULE_FILE]
+
+/** D107: one MCP server entry of `.cursor/mcp.json` (a remote server; headers say which role and session calls). */
+export interface CursorMcpEntry {
+  readonly url: string
+  readonly headers: Readonly<Record<string, string>>
+}
+
+/**
+ * D107: the Office server as Cursor's project file lists it. Same address and headers as Claude's config, so a Cursor
+ * developer sees exactly its role's tools.
+ */
+export function officeCursorMcpConfig(
+  port: number,
+  token: string,
+  caller: { readonly role: OfficeRole; readonly sessionId: string }
+): CursorMcpEntry {
+  return { url: officeServerUrl(port), headers: officeHeaders(token, caller) }
+}
+
+/**
+ * D107: the new `.cursor/mcp.json` text: the Office entry under its own name, every other key and server kept (a repo
+ * may already share its own MCP servers). A file that cannot be parsed is an Error, never a silent overwrite of the
+ * person's file.
+ */
+export function mergeCursorMcpFile(existingText: string | null, entry: CursorMcpEntry): string {
+  let existing: Record<string, unknown> = {}
+  if (existingText !== null && existingText.trim().length > 0) {
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(existingText)
+    } catch {
+      throw new Error(`${CURSOR_MCP_FILE} is not valid JSON, so the Office server was not added to it.`)
+    }
+    if (!isRecord(parsed)) {
+      throw new Error(`${CURSOR_MCP_FILE} does not hold a JSON object, so the Office server was not added to it.`)
+    }
+    existing = parsed
+  }
+  const servers = existing.mcpServers
+  if (servers !== undefined && !isRecord(servers)) {
+    throw new Error(`${CURSOR_MCP_FILE} has an mcpServers field that is not an object, so the Office server was not added to it.`)
+  }
+  return `${JSON.stringify({ ...existing, mcpServers: { ...servers, [CURSOR_OFFICE_SERVER]: entry } }, null, 2)}\n`
+}
+
+/** D107: a project rule Cursor always applies: the session's prompt, written as one `.mdc` file. */
+export function cursorRuleText(prompt: string): string {
+  return `---\nalwaysApply: true\n---\n\n${prompt.trim()}\n`
 }
 
 /**

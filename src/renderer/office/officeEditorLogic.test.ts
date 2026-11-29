@@ -10,6 +10,7 @@ import {
   DEV_INSTRUCTIONS_MAX,
   DEVELOPER_MODEL_MAX,
   EDITOR_ROLE_ORDER,
+  OFFICE_AGENT_LABELS,
   ROLE_PRESETS,
   TEMPLATE_PROMPT_MAX,
   TEMPLATE_SUMMARY_MAX,
@@ -22,6 +23,8 @@ import {
   currentPreset,
   customRoleId,
   developerAgent,
+  developerModelHint,
+  developerModelPlaceholder,
   editorProblems,
   effectiveTemplate,
   moveIntake,
@@ -647,7 +650,7 @@ describe('editorProblems', () => {
     )
     const illegal = makeSettings({ developer: { model: 'claude sonnet', extraInstructions: '' } })
     expect(editorProblems(illegal)).toContain(
-      'The developer model name may use letters, digits and . _ : [ ] - only.'
+      'The developer model name may use letters, digits and . _ : [ ] = - only.'
     )
     const ok = makeSettings({ developer: { model: 'claude-sonnet-4-5[1m]', extraInstructions: '' } })
     expect(editorProblems(ok)).toEqual([])
@@ -741,12 +744,19 @@ describe('developer agent', () => {
     expect(developerAgent(legacy)).toBe('claude')
   })
 
-  it('D106: stores the chosen agent and reads it back', () => {
+  it('D106/D107: stores the chosen agent and reads it back', () => {
     const opencode = setDeveloperAgent(makeSettings(), 'opencode')
     expect(opencode.developer.agent).toBe('opencode')
     expect(developerAgent(opencode)).toBe('opencode')
     expect(setDeveloperAgent(opencode, 'opencode')).toBe(opencode)
     expect(setDeveloperAgent(opencode, 'claude').developer.agent).toBe('claude')
+    const cursor = setDeveloperAgent(makeSettings(), 'cursor')
+    expect(cursor.developer.agent).toBe('cursor')
+    expect(developerAgent(cursor)).toBe('cursor')
+  })
+
+  it('D107: names every agent the Developer settings offer', () => {
+    expect(OFFICE_AGENT_LABELS).toEqual({ claude: 'Claude Code', opencode: 'OpenCode', cursor: 'Cursor' })
   })
 
   it('D106: an OpenCode model may be provider/model; a Claude one may not', () => {
@@ -754,5 +764,25 @@ describe('developer agent', () => {
     expect(editorProblems(opencode)).toEqual([])
     const claude = makeSettings({ developer: { model: 'opencode-go/deepseek-v4.1-flash', extraInstructions: '', agent: 'claude' } })
     expect(editorProblems(claude)).not.toEqual([])
+  })
+
+  it('D107: a Cursor model is a plain name or a bracket form', () => {
+    for (const model of ['sonnet-4', 'gpt-5', 'claude-opus-4-8[context=1m]']) {
+      const cursor = makeSettings({ developer: { model, extraInstructions: '', agent: 'cursor' } })
+      expect(editorProblems(cursor)).toEqual([])
+    }
+    const bad = makeSettings({ developer: { model: 'sonnet 4', extraInstructions: '', agent: 'cursor' } })
+    expect(editorProblems(bad)).not.toEqual([])
+  })
+
+  it('D107: hints and placeholders follow the agent', () => {
+    expect(developerModelHint('cursor')).toBe("Cursor model, e.g. sonnet-4 or gpt-5; empty = Cursor's default.")
+    expect(developerModelHint('opencode')).toBe(
+      "provider/model, e.g. opencode-go/deepseek-v4.1-flash; empty = OpenCode's default."
+    )
+    expect(developerModelHint('claude')).toBe(
+      "Empty uses the Office model; when that is empty too, Claude's default."
+    )
+    expect(developerModelPlaceholder('cursor')).toBe('sonnet-4')
   })
 })

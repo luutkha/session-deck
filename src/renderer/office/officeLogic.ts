@@ -3,6 +3,7 @@
 
 import type {
   OfficeAdvisorRole,
+  OfficeDeveloperAgent,
   OfficeKnowledgeEntry,
   OfficeQuestion,
   OfficeRepoView,
@@ -14,6 +15,7 @@ import type {
   OfficeTaskTemplate,
   OfficeTaskView
 } from '../../shared/officeTypes'
+import { OFFICE_AGENT_LABELS } from './officeEditorLogic'
 
 /** One board column definition: the task status it holds and its label. */
 export interface OfficeTaskColumnDef {
@@ -169,6 +171,12 @@ export function validateDeveloperName(name: string): string | null {
   if (trimmed.length === 0) return 'Enter a developer name.'
   if (trimmed.length > 60) return 'Use 60 characters or fewer.'
   return null
+}
+
+/** D107: the badge label of a developer's agent; null for Claude (the default, so no badge). */
+export function developerAgentBadgeLabel(agent: OfficeDeveloperAgent | undefined): string | null {
+  if (agent === undefined || agent === 'claude') return null
+  return OFFICE_AGENT_LABELS[agent]
 }
 
 /** Longest accepted path in the settings form (a sanity cap, not a Windows path limit). */

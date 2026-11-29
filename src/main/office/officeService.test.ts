@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { OfficeAdvisorRole, OfficeRole } from '../../shared/officeTypes'
+import type { OfficeAdvisorRole, OfficeDeveloperAgent, OfficeRole } from '../../shared/officeTypes'
 import type { OfficeDeveloperInfo, OfficeServiceDeps, OfficeSessionInfo, OfficeSessionsApi } from './officeContract'
 import { createOfficeService } from './officeService'
 
@@ -23,7 +23,7 @@ interface CreatedInput {
   readonly name: string
   readonly cwd: string
   readonly worktreeId?: string
-  readonly agent?: 'claude' | 'opencode'
+  readonly agent?: OfficeDeveloperAgent
 }
 
 interface SetupOptions {

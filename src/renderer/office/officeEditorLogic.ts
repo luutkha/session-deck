@@ -36,7 +36,8 @@ export const DEV_INSTRUCTIONS_MAX = 4000
 /** Mirrors MAX_MODEL_CHARS in src/main/office/officeConfigFile.ts. */
 export const DEVELOPER_MODEL_MAX = 80
 /** The characters a Claude model id uses (same rule as MODEL_RE in src/main/office/officeConfigFile.ts). */
-const MODEL_PATTERN = /^[A-Za-z0-9._:[\]-]+$/
+// D107: '=' too, for Cursor's bracket form ("claude-opus-4-8[context=1m]").
+const MODEL_PATTERN = /^[A-Za-z0-9._:[\]=\-]+$/
 /** D106: an OpenCode model is "provider/model", so it also uses the slash. */
 const OPENCODE_MODEL_PATTERN = /^[A-Za-z0-9._:/[\]-]+$/
 
@@ -334,10 +335,11 @@ export function setCleanupDevelopers(settings: OfficeSettingsFile, on: boolean):
   return { ...settings, cleanupDevelopers: on }
 }
 
-/** D106: how an agent is named in the setup screen and the developer cards. */
+/** D106/D107: how an agent is named in the setup screen and the developer cards. */
 export const OFFICE_AGENT_LABELS: Readonly<Record<OfficeDeveloperAgent, string>> = {
   claude: 'Claude Code',
-  opencode: 'OpenCode'
+  opencode: 'OpenCode',
+  cursor: 'Cursor'
 }
 
 /** D106: the agent of a developer config; absent in older settings = Claude. */
@@ -376,7 +378,23 @@ export function developerModelProblem(
   if (pattern.test(trimmed)) return null
   return agent === 'opencode'
     ? 'The developer model name may use letters, digits and . _ : / [ ] - only.'
-    : 'The developer model name may use letters, digits and . _ : [ ] - only.'
+    : 'The developer model name may use letters, digits and . _ : [ ] = - only.'
+}
+
+/** D107: the hint under a developer model field, per agent. */
+export function developerModelHint(agent: OfficeDeveloperAgent): string {
+  if (agent === 'opencode') {
+    return "provider/model, e.g. opencode-go/deepseek-v4.1-flash; empty = OpenCode's default."
+  }
+  if (agent === 'cursor') return "Cursor model, e.g. sonnet-4 or gpt-5; empty = Cursor's default."
+  return "Empty uses the Office model; when that is empty too, Claude's default."
+}
+
+/** D107: the placeholder of a developer model field, per agent. */
+export function developerModelPlaceholder(agent: OfficeDeveloperAgent): string {
+  if (agent === 'opencode') return 'opencode-go/deepseek-v4.1-flash'
+  if (agent === 'cursor') return 'sonnet-4'
+  return 'Office model'
 }
 
 /**

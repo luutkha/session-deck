@@ -40,7 +40,7 @@ import {
 import { cn } from '@/lib/utils'
 import { OfficeDeveloperDialog } from './OfficeDeveloperDialog'
 import { OFFICE_AGENT_LABELS, configAgent } from './officeEditorLogic'
-import { stateTone, validateDeveloperName, type OfficeStateTone } from './officeLogic'
+import { developerAgentBadgeLabel, stateTone, validateDeveloperName, type OfficeStateTone } from './officeLogic'
 
 export interface OfficeAdvisorEntry {
   readonly role: OfficeAdvisorRole
@@ -326,13 +326,13 @@ export function OfficeAdvisors(props: OfficeAdvisorsProps): ReactElement {
                             custom
                           </Badge>
                         ) : null}
-                        {developer.agent === 'opencode' ? (
+                        {developerAgentBadgeLabel(developer.agent) !== null ? (
                           <Badge
                             variant="outline"
                             data-office-dev-agent-badge={developer.sessionId}
                             className="h-4 shrink-0 px-1 text-[9px] font-medium leading-none text-muted-foreground"
                           >
-                            OpenCode
+                            {developerAgentBadgeLabel(developer.agent)}
                           </Badge>
                         ) : null}
                         <span className="shrink-0 text-[11px] text-muted-foreground">
@@ -454,9 +454,10 @@ export function OfficeAdvisors(props: OfficeAdvisorsProps): ReactElement {
               />
               <Select
                 value={agentChoice}
-                onValueChange={(value: string): void =>
-                  setAgentChoice(value === 'opencode' ? 'opencode' : 'claude')
-                }
+                onValueChange={(value: string): void => {
+                  const picked = OFFICE_DEVELOPER_AGENTS.find((choice) => choice === value)
+                  if (picked !== undefined) setAgentChoice(picked)
+                }}
               >
                 <SelectTrigger
                   size="sm"

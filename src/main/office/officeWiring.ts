@@ -4,6 +4,7 @@
 // to the window on every change. All IO/timers/ids come in through deps + OfficeWiringIo, so tests run on fakes and
 // never touch Electron.
 import { basename, dirname, isAbsolute } from 'node:path'
+import { execFileSync } from 'node:child_process'
 import type {
   OfficeAdvisorRole,
   OfficeAnswerInput,
@@ -119,6 +120,8 @@ const ERRORS_MAX = 20
 const REMOTE_TOKEN_MIN = 32
 /** A task in one of these states is owned by its developer, so a nudge goes to the person doing the work. */
 const DEVELOPER_OWNED_STATUSES: readonly OfficeTaskStatus[] = ['assigned', 'in-progress', 'review']
+/** D107: the git calls at a Cursor launch are tiny; a hung git must not hold the session's start. */
+const CURSOR_GIT_TIMEOUT_MS = 10_000
 
 /** Two knowledge builds are for the same folder when the paths differ only in case or a trailing separator. */
 function sameFolder(a: string, b: string): boolean {
@@ -134,6 +137,21 @@ function localDate(at: number): string {
   const date = new Date(at)
   const pad = (value: number): string => String(value).padStart(2, '0')
   return `${String(date.getFullYear())}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+}
+
+/** D107: a Cursor launch is synchronous, so its one git call is too; a failure (no git, no repo) reads as null. */
+function runGitSync(cwd: string, args: readonly string[]): string | null {
+  try {
+    return execFileSync('git', args, {
+      cwd,
+      encoding: 'utf-8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: CURSOR_GIT_TIMEOUT_MS,
+      windowsHide: true
+    })
+  } catch {
+    return null
+  }
 }
 
 export interface OfficeWiringDeps {
@@ -164,6 +182,11 @@ export interface OfficeWiringDeps {
   readonly runGh: (cwd: string, args: readonly string[]) => Promise<string>
   /** D104: the timeline turns of a session, for the cost a task's developers spent on it. */
   readonly turnsOf: (sessionId: string) => readonly TimelineTurn[]
+  /**
+   * D107: a Cursor developer's launch files are git-ignored synchronously while it starts; absent = the real git. Tests
+   * pass a fake so no process runs and every branch is reachable.
+   */
+  readonly runGit?: (cwd: string, args: readonly string[]) => string | null
   /**
    * D106: the file dialogs Export/Import ask for; absent = Electron's own (created lazily with the IPC handlers, so
    * importing this module never needs Electron). Tests pass fakes.
@@ -424,8 +447,13 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     const settings = readSettings()
     if (session.role === 'developer') {
       const own = readDeveloperConfigs().get(session.id)
+      // D107: a model name belongs to one agent. The Developer settings' model applies only to developers on that
+      // settings' agent, and the Office (Claude) model only to Claude developers; others use their agent's default.
+      const agent = deps.store.get().sessions.find((candidate) => candidate.id === session.id)?.agent ?? 'claude'
+      const defaultAgent = settings.developer.agent ?? 'claude'
+      const sharedModel = agent === defaultAgent ? settings.developer.model : ''
       return {
-        model: own?.model || settings.developer.model || settings.model,
+        model: own?.model || sharedModel || (agent === 'claude' ? settings.model : ''),
         extraInstructions: own?.extraInstructions || settings.developer.extraInstructions,
         addDirs: []
       }
@@ -995,7 +1023,9 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     join: io.join,
     newToken: io.newToken,
     writeFileSync: io.writeFileSync,
+    readFileSync: io.readFileSync,
     mkdirSync: io.mkdirSync,
+    runGit: deps.runGit ?? runGitSync,
     startServer: io.startServer,
     toolsFor: (caller) => createOfficeTools(caller, toolDeps),
     renderTemplatePrompt: (role) => {
@@ -1936,15 +1966,16 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     launchExtrasFor(session: Session): LaunchExtras {
       if (session.officeRole === undefined) return {}
       const agent = session.agent ?? 'claude'
-      // D106: a developer may run on OpenCode; an adviser with a leftover OpenCode agent (or any other agent) starts plain.
-      if (agent === 'opencode') {
+      // D106: a developer may run on OpenCode, D107: or Cursor; an adviser with another agent starts plain.
+      if (agent === 'opencode' || agent === 'cursor') {
         if (session.officeRole !== 'developer') return {}
-        const extras = host.launchExtrasFor({ id: session.id, role: session.officeRole, agent: 'opencode' })
+        const extras = host.launchExtrasFor({ id: session.id, role: session.officeRole, agent, cwd: session.cwd })
         // D104: without its config the session would run with none of the Office tools while looking like an office one.
-        if (extras.opencodeConfig === undefined) {
+        // D107: for Cursor that is either the server or its project files (the host reported which).
+        if (extras.opencodeConfig === undefined && extras.cursorArgs === undefined) {
           reportError(
             'Office MCP server',
-            `${session.name} started without the Office tools: the Office MCP server is not running.`
+            `${session.name} started without the Office tools: the Office MCP server is not running or its launch files could not be written.`
           )
         }
         return extras

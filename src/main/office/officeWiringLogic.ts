@@ -401,8 +401,8 @@ export function reportSummary(markdown: string): string {
 /** A session id used as a key: the store's ids, capped so one broken entry cannot bloat the file. */
 const DEVELOPER_SESSION_ID_MAX = 100
 
-/** Office model ids use Claude's --model characters; the rule mirrors officeConfigFile (which does not export it). */
-const DEVELOPER_MODEL_RE = /^[A-Za-z0-9._:/[\]-]+$/
+/** Office model ids use the same characters as officeConfigFile (which does not export it); D107 adds '=' for Cursor. */
+const DEVELOPER_MODEL_RE = /^[A-Za-z0-9._:/[\]=\-]+$/
 const DEVELOPER_MODEL_MAX = 80
 
 /**
@@ -455,7 +455,7 @@ export function validateDeveloperConfig(raw: unknown): OfficeDeveloperConfig {
     throw new Error(`Invalid developer model: must be at most ${DEVELOPER_MODEL_MAX} characters.`)
   }
   if (model.length > 0 && !DEVELOPER_MODEL_RE.test(model)) {
-    throw new Error('Invalid developer model: may only contain letters, digits and . _ : / [ ] -')
+    throw new Error('Invalid developer model: may only contain letters, digits and . _ : / [ ] = -')
   }
   if (typeof raw.extraInstructions !== 'string') {
     throw new Error(`Developer instructions must be text of at most ${DEV_INSTRUCTIONS_MAX} characters.`)

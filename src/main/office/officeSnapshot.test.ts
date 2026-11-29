@@ -208,8 +208,8 @@ describe('buildOfficeSnapshot', () => {
         ]
       })
     )
-    // D106: only Claude and OpenCode are Office developer agents; an odd leftover reads as Claude.
-    expect(snapshot.developers.map((view) => view.agent)).toEqual(['opencode', 'claude', 'claude'])
+    // D106/D107: Claude, OpenCode and Cursor are Office developer agents; an odd leftover reads as Claude.
+    expect(snapshot.developers.map((view) => view.agent)).toEqual(['opencode', 'claude', 'cursor'])
   })
 
   it('sorts tasks newest updated first and drops store fields the view does not need', () => {

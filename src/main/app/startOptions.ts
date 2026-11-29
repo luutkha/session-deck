@@ -16,6 +16,8 @@ export interface LaunchExtras {
   readonly claudeArgs?: readonly string[]
   /** Top-level keys merged into the session's OPENCODE_CONFIG_CONTENT (e.g. mcp, instructions). */
   readonly opencodeConfig?: Readonly<Record<string, unknown>>
+  /** D107: extra arguments for a Cursor session (e.g. --approve-mcps), before --resume. */
+  readonly cursorArgs?: readonly string[]
 }
 
 /** Arguments that keep a shell interactive and quiet: no banner for PowerShell, nothing for cmd. */
@@ -68,7 +70,7 @@ export function buildStartOptions(
   }
   // Cursor has no claudeSessionId: this branch must come before the Claude launch (D81).
   if (session.agent === 'cursor') {
-    return buildCursorStartOptions(session, attention)
+    return buildCursorStartOptions(session, attention, extras.cursorArgs)
   }
   const chosen = chooseClaudeLaunch({ claudeSessionId: session.claudeSessionId!, everStarted, ...(forkFrom !== undefined ? { forkFrom } : {}) })
   const userArgs = session.claudeArgs ?? []
@@ -179,8 +181,13 @@ export function buildOpencodeStartOptions(
  * prompt). A new session starts `cursor-agent --yolo --trust [--model m]`; a known chat id resumes with
  * `--resume <id>`, otherwise a fresh chat starts. The session folder is the pty cwd, so `--workspace` is not used.
  * Throws when neither `cursor-agent` nor `agent` is on PATH, with the install command for this platform.
+ * D107: `cursorArgs` (the Office's --approve-mcps and model) go after the model and before `--resume`.
  */
-export function buildCursorStartOptions(session: Session, attention: AttentionService): StartOptions {
+export function buildCursorStartOptions(
+  session: Session,
+  attention: AttentionService,
+  cursorArgs: readonly string[] = []
+): StartOptions {
   const command = detectCursorCommand()
   if (command === null) {
     throw new Error(`Cursor CLI not found. ${CURSOR_INSTALL_HINT}`)
@@ -190,6 +197,7 @@ export function buildCursorStartOptions(session: Session, attention: AttentionSe
     '--yolo',
     '--trust',
     ...(typeof session.model === 'string' && session.model.length > 0 ? ['--model', session.model] : []),
+    ...cursorArgs,
     ...(typeof session.cursorChatId === 'string' && session.cursorChatId.length > 0
       ? ['--resume', session.cursorChatId]
       : [])

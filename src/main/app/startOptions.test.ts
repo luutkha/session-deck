@@ -1,12 +1,29 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { Session } from '../../shared/types'
 import type { AttentionService } from '../attention'
+import { resetCursorCommandCache, setCursorCommandRunnerForTests } from '../cursor/command'
 import { resetOpencodeCapabilitiesForTests, setOpencodeSupportsStandaloneForTests } from '../opencode/capabilities'
 import { buildOpencodeStartOptions, buildStartOptions, YOLO_FLAG } from './startOptions'
 
 // The capability probe spawns the real `opencode --help`: tests force its result instead (v2.x supports --standalone).
 beforeEach(() => setOpencodeSupportsStandaloneForTests(true))
 afterEach(() => resetOpencodeCapabilitiesForTests())
+
+// Cursor's launch pre-trusts the folder in its config dir: keep that out of the real ~/.cursor.
+let cursorConfigDir = ''
+beforeEach(() => {
+  cursorConfigDir = mkdtempSync(join(tmpdir(), 'sd-start-options-'))
+  process.env.SESSIONDECK_CURSOR_CONFIG_DIR = cursorConfigDir
+})
+afterEach(() => {
+  delete process.env.SESSIONDECK_CURSOR_CONFIG_DIR
+  rmSync(cursorConfigDir, { recursive: true, force: true })
+  setCursorCommandRunnerForTests(null)
+  resetCursorCommandCache()
+})
 
 const attention = {
   claudeArgs: (): string[] => ['--settings', 'x.json'],
@@ -123,6 +140,30 @@ describe('buildStartOptions opencode branch', () => {
     const opts = buildStartOptions(ocSession({}), true, attention)
     expect(opts.internalArgs).toEqual(['--settings', 'x.json', '--resume', 'c'])
     expect(opts.internalArgs).not.toContain('./resume.c')
+  })
+})
+
+describe('buildStartOptions cursor branch (D107)', () => {
+  const cursorSession = (overrides: Partial<Session> = {}): Session =>
+    ({ id: 'cur1', cwd: 'C:\\proj', agent: 'cursor', claudeArgs: [], ...overrides }) as unknown as Session
+
+  beforeEach(() => setCursorCommandRunnerForTests((command) => command === 'cursor-agent'))
+
+  it('appends the Office cursor arguments after the model and before --resume', () => {
+    const opts = buildStartOptions(cursorSession({ cursorChatId: 'abcdefgh-1234' }), true, attention, 'powershell', undefined, {
+      cursorArgs: ['--approve-mcps', '--model', 'gpt-5']
+    })
+
+    expect(opts.internalArgs).toEqual(['--yolo', '--trust', '--approve-mcps', '--model', 'gpt-5', '--resume', 'abcdefgh-1234'])
+    expect(opts.claudeArgs).toEqual([])
+  })
+
+  it('keeps the plain Cursor launch when a session has no cursor arguments', () => {
+    expect(buildStartOptions(cursorSession(), false, attention).internalArgs).toEqual(['--yolo', '--trust'])
+    expect(buildStartOptions(cursorSession(), false, attention, 'powershell', undefined, {}).internalArgs).toEqual([
+      '--yolo',
+      '--trust'
+    ])
   })
 })
 

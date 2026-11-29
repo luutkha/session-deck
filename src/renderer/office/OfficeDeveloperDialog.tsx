@@ -20,7 +20,12 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
-import { OFFICE_AGENT_LABELS, developerModelProblem } from './officeEditorLogic'
+import {
+  OFFICE_AGENT_LABELS,
+  developerModelHint,
+  developerModelPlaceholder,
+  developerModelProblem
+} from './officeEditorLogic'
 
 /** Same caps main enforces (src/main/office/officeConfigFile.ts): instructions 4000. */
 const INSTRUCTIONS_MAX = 4000
@@ -130,7 +135,7 @@ export function OfficeDeveloperDialog(props: OfficeDeveloperDialogProps): ReactE
             <>
               <div className="flex flex-col gap-1">
                 <Label htmlFor="office-dev-model" className="text-[13px] font-medium text-foreground">
-                  {agent === 'opencode' ? 'Model' : 'Claude model'}
+                  {agent === 'claude' ? 'Claude model' : 'Model'}
                 </Label>
                 <Input
                   id="office-dev-model"
@@ -141,17 +146,15 @@ export function OfficeDeveloperDialog(props: OfficeDeveloperDialogProps): ReactE
                   placeholder={
                     defaultConfig.model.length > 0
                       ? defaultConfig.model
-                      : agent === 'opencode'
-                        ? 'opencode-go/deepseek-v4.1-flash'
-                        : "Claude's default model"
+                      : agent === 'claude'
+                        ? "Claude's default model"
+                        : developerModelPlaceholder(agent)
                   }
                   aria-label="Developer model"
                   className="h-8 text-xs"
                 />
                 <p className="text-[11px] text-muted-foreground">
-                  {agent === 'opencode'
-                    ? "provider/model, e.g. opencode-go/deepseek-v4.1-flash; empty = OpenCode's default."
-                    : "Leave empty for Claude's default model."}
+                  {agent === 'claude' ? "Leave empty for Claude's default model." : developerModelHint(agent)}
                 </p>
               </div>
 

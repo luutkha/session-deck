@@ -21,6 +21,7 @@ import {
   costText,
   defaultRepoChoice,
   defaultRepoSelection,
+  developerAgentBadgeLabel,
   formatAgo,
   formatCost,
   formatTime,
@@ -325,6 +326,15 @@ describe('validateDeveloperName', () => {
 
   it('measures the trimmed value', () => {
     expect(validateDeveloperName(`  ${'a'.repeat(60)}  `)).toBeNull()
+  })
+})
+
+describe('developerAgentBadgeLabel', () => {
+  it('D107: badges a non-Claude agent with its label and leaves Claude plain', () => {
+    expect(developerAgentBadgeLabel(undefined)).toBeNull()
+    expect(developerAgentBadgeLabel('claude')).toBeNull()
+    expect(developerAgentBadgeLabel('opencode')).toBe('OpenCode')
+    expect(developerAgentBadgeLabel('cursor')).toBe('Cursor')
   })
 })
 
