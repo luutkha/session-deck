@@ -145,6 +145,12 @@ function setup(options: SetupOptions = {}) {
 }
 
 describe('ensureAdvisor', () => {
+  it('D118: refuses to create a bare Tester session', async () => {
+    const h = setup({ advisorRoles: ['techlead', 'tester'] })
+    await expect(h.service.ensureAdvisor('tester')).rejects.toThrow(/per ticket/)
+    expect(h.created).toEqual([])
+  })
+
   it('creates the adviser once and returns the existing one on the next call', async () => {
     const h = setup()
 
@@ -297,6 +303,16 @@ describe('ensureAllAdvisors', () => {
     expect(h.hubs).toEqual(['techlead', 'ba', 'sa', 'dba'])
     expect(h.created.map((input) => input.role)).toEqual(['techlead', 'ba', 'sa', 'dba'])
     expect(sessions.map((session) => session.id)).toEqual(['techlead-1', 'ba-2', 'sa-3', 'dba-4'])
+    expect(h.errors).toEqual([])
+  })
+
+  it('D118: Start team skips tester so no bare Tester session is created', async () => {
+    const h = setup({ advisorRoles: ['techlead', 'ba', 'tester'] })
+
+    const sessions = await h.service.ensureAllAdvisors()
+
+    expect(h.created.map((input) => input.role)).toEqual(['techlead', 'ba'])
+    expect(sessions.map((session) => session.id)).toEqual(['techlead-1', 'ba-2'])
     expect(h.errors).toEqual([])
   })
 

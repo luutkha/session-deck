@@ -9,6 +9,9 @@ import {
   asTaskAction,
   asTaskPriority,
   assertPromptTyped,
+  isBareOfficeTesterName,
+  isTrustRefusal,
+  officeTesterSessionName,
   buildAnswersMessage,
   createDefaultIo,
   openQuestionsForTask,
@@ -44,6 +47,28 @@ describe('assertPromptTyped', () => {
   it('passes a normal send result', () => {
     expect(() => assertPromptTyped('Tech Lead', 'Sent to "Tech Lead"; it started working.')).not.toThrow()
     expect(() => assertPromptTyped('Tech Lead', '')).not.toThrow()
+  })
+})
+
+describe('isTrustRefusal', () => {
+  it('detects the folder-trust refusal substring', () => {
+    expect(isTrustRefusal(REFUSAL)).toBe(true)
+    expect(isTrustRefusal('Sent to "PM"; it started working.')).toBe(false)
+  })
+})
+
+describe('officeTesterSessionName / isBareOfficeTesterName (D118)', () => {
+  it('builds Tester · <suffix> names and rejects empty suffixes', () => {
+    expect(officeTesterSessionName('SHGHL-4231')).toBe('Tester · SHGHL-4231')
+    expect(officeTesterSessionName('  task-id  ')).toBe('Tester · task-id')
+    expect(() => officeTesterSessionName('')).toThrow(/ticket or task id/)
+  })
+
+  it('treats bare Tester (and missing suffix) as forbidden', () => {
+    expect(isBareOfficeTesterName('Tester')).toBe(true)
+    expect(isBareOfficeTesterName('Tester · ')).toBe(true)
+    expect(isBareOfficeTesterName('QA')).toBe(true)
+    expect(isBareOfficeTesterName('Tester · SHGHL-4231')).toBe(false)
   })
 })
 

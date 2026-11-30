@@ -47,6 +47,14 @@ export function createOfficeService(deps: OfficeServiceDeps): OfficeService {
     if (!deps.advisorRoles().includes(role)) {
       return Promise.reject(new Error(`The ${role} adviser is switched off in the workflow.`))
     }
+    // D118: Tester is never a singleton "Tester" tab — only ticket/task-bound sessions via ensureTesterForTask.
+    if (role === 'tester') {
+      return Promise.reject(
+        new Error(
+          'Tester sessions are per ticket (named "Tester · <ticket>"); Start team does not create a bare Tester. Hand off or submit a test task instead.'
+        )
+      )
+    }
 
     const run = (async (): Promise<OfficeSessionInfo> => {
       const wantedAgent = deps.template(role).agent
@@ -82,7 +90,9 @@ export function createOfficeService(deps: OfficeServiceDeps): OfficeService {
     const sessions: OfficeSessionInfo[] = []
     // Sequential on purpose: four Claude launches at once would flood the machine and the hub writes.
     // D102: the order is the workflow's, so the Tech Lead (first there) exists before developers can report.
+    // D118: skip tester — it has no singleton session; ticket Testers are created on handoff/submit.
     for (const role of deps.advisorRoles()) {
+      if (role === 'tester') continue
       try {
         sessions.push(await ensureAdvisor(role))
       } catch (error) {

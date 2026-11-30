@@ -318,6 +318,8 @@ function parseTask(raw: unknown): OfficeTask | null {
   const parentId = parseId(raw.parentId)
   const ticketId = parseTicketId(raw.ticketId)
   const intent = parseIntent(raw.intent)
+  const ownerRole =
+    typeof raw.ownerRole === 'string' && isAdvisorRole(raw.ownerRole) ? raw.ownerRole : undefined
   // D106: repoIds says what the task spans, so its first id is the one repoId shows (they never disagree).
   const storedRepoIds = parseRepoIds(raw.repoIds)
   const repoId = storedRepoIds !== undefined ? storedRepoIds[0] : parseId(raw.repoId)
@@ -353,6 +355,7 @@ function parseTask(raw: unknown): OfficeTask | null {
     ...(tester.length > 0 ? { testerSession: tester } : {}),
     ...(ticketId !== undefined ? { ticketId } : {}),
     ...(intent !== undefined ? { intent } : {}),
+    ...(ownerRole !== undefined ? { ownerRole } : {}),
     notes,
     createdAt,
     updatedAt: safeUpdatedAt,
@@ -535,6 +538,9 @@ export function patchTask(
   const note = typeof patch.note === 'string' ? patch.note.trim().slice(0, TASK_NOTE_MAX) : ''
   const notes = note.length > 0 ? [...current.notes, note].slice(-TASK_NOTES_MAX) : current.notes
 
+  // D102: going on hold remembers where from, so answering every question can put the task back there.
+  const status = patch.status ?? current.status
+
   let developerSession = current.developerSession
   if (patch.developerSession !== undefined) {
     developerSession = typeof patch.developerSession === 'string' ? patch.developerSession.trim() : ''
@@ -543,14 +549,31 @@ export function patchTask(
   if (patch.testerSession !== undefined) {
     testerSession = typeof patch.testerSession === 'string' ? patch.testerSession.trim() : ''
   }
+  let ownerRole = current.ownerRole
+  if (patch.ownerRole !== undefined) {
+    if (patch.ownerRole === null) {
+      ownerRole = undefined
+    } else if (!isAdvisorRole(patch.ownerRole)) {
+      throw new Error(`Unknown owner role ${String(patch.ownerRole)}.`)
+    } else {
+      ownerRole = patch.ownerRole
+    }
+  }
+  if (status === 'done' || status === 'cancelled') ownerRole = undefined
+
+  let intent = current.intent
+  if (patch.intent !== undefined) {
+    if (patch.intent !== 'build' && patch.intent !== 'test') {
+      throw new Error(`Unknown intent ${String(patch.intent)}.`)
+    }
+    intent = patch.intent
+  }
 
   let repoId = current.repoId
   if (patch.repoId !== undefined) {
     repoId = typeof patch.repoId === 'string' ? patch.repoId.trim().slice(0, TASK_ID_MAX) : ''
   }
 
-  // D102: going on hold remembers where from, so answering every question can put the task back there.
-  const status = patch.status ?? current.status
   // D105: a backlog task waits for the person: it can only start (planning) or be cancelled, never jump ahead.
   if (current.status === 'backlog' && status !== 'backlog' && status !== 'planning' && status !== 'cancelled') {
     throw new Error(`A backlog task can only start (planning) or be cancelled, not move to ${status}.`)
@@ -690,7 +713,8 @@ export function patchTask(
     origin: current.origin,
     ...(current.parentId !== undefined ? { parentId: current.parentId } : {}),
     ...(current.ticketId !== undefined ? { ticketId: current.ticketId } : {}),
-    ...(current.intent !== undefined ? { intent: current.intent } : {}),
+    ...(intent !== undefined ? { intent } : {}),
+    ...(ownerRole !== undefined ? { ownerRole } : {}),
     ...(repoId !== undefined && repoId.length > 0 ? { repoId } : {}),
     // D106: a patch of repoId changes which repo the task shows, not the list it spans.
     ...(current.repoIds !== undefined ? { repoIds: current.repoIds } : {}),

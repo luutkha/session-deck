@@ -31,7 +31,7 @@ describe('default office templates', () => {
       const template = DEFAULT_OFFICE_TEMPLATES[role]
       expect(template.role, role).toBe(role)
       expect(template.hubFolder, role).toBe(role)
-      expect(template.singleton, role).toBe(role !== 'developer')
+      expect(template.singleton, role).toBe(role !== 'developer' && role !== 'tester')
       expect(template.title.length, role).toBeGreaterThan(0)
       expect(template.summary.length, role).toBeGreaterThan(0)
     }
@@ -48,10 +48,29 @@ describe('default office templates', () => {
 
   it('routes each role only to the designed ask targets', () => {
     expect(DEFAULT_OFFICE_TEMPLATES.developer.mayAsk).toEqual(['techlead'])
-    expect(DEFAULT_OFFICE_TEMPLATES.techlead.mayAsk).toEqual(['sa', 'dba', 'ba'])
+    expect(DEFAULT_OFFICE_TEMPLATES.techlead.mayAsk).toEqual(['sa', 'dba', 'ba', 'pm', 'tester'])
     expect(DEFAULT_OFFICE_TEMPLATES.ba.mayAsk).toEqual(['techlead'])
     expect(DEFAULT_OFFICE_TEMPLATES.sa.mayAsk).toEqual(['techlead'])
     expect(DEFAULT_OFFICE_TEMPLATES.dba.mayAsk).toEqual(['techlead'])
+    expect(DEFAULT_OFFICE_TEMPLATES.tester.mayAsk).toEqual(['techlead', 'ba'])
+  })
+
+  it('D115: Tester asks BA/Tech Lead before the Question hub', () => {
+    const prompt = DEFAULT_OFFICE_TEMPLATES.tester.systemPrompt
+    expect(prompt).toContain('office_ask ba')
+    expect(prompt).toContain('office_ask techlead')
+    expect(prompt).toContain('office_raise_question')
+    expect(prompt).toContain('ask the office first')
+  })
+
+  it('D116: advisers never ask the real person in-session; BA escalates via Question hub', () => {
+    expect(DEFAULT_OFFICE_TEMPLATES.ba.systemPrompt).toContain('NEVER ask the real person')
+    expect(DEFAULT_OFFICE_TEMPLATES.ba.systemPrompt).toContain('office_raise_question')
+    expect(DEFAULT_OFFICE_TEMPLATES.ba.systemPrompt).not.toContain('Ask the user clarifying questions')
+    expect(DEFAULT_OFFICE_TEMPLATES.techlead.systemPrompt).toContain('office_ask first')
+    expect(DEFAULT_OFFICE_TEMPLATES.sa.systemPrompt).toContain('NEVER ask the real person')
+    expect(DEFAULT_OFFICE_TEMPLATES.dba.systemPrompt).toContain('NEVER ask the real person')
+    expect(DEFAULT_OFFICE_TEMPLATES.pm.systemPrompt).toContain('NEVER ask the real person')
   })
 
   it('writes a real job description whose last paragraph is the knowledge hub', () => {

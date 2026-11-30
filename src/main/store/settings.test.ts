@@ -56,7 +56,15 @@ describe('parseStoredSettings / parseStoreData settings', () => {
       away: { enabled: false, afterMinutes: 30 },
       reminder: { enabled: false, afterMinutes: 5 },
       code: { worktreesRoot: '', shell: 'pwsh' as const, autoTrustWorktrees: true },
-      jarvis: { model: 'opus', agent: 'opencode' as const, opencodeModel: 'opencode/deepseek-v4.1-flash-free', watchEnabled: true, watchEveryMinutes: 15, plansEnabled: true }
+      jarvis: {
+        model: 'opus',
+        agent: 'opencode' as const,
+        opencodeModel: 'opencode/deepseek-v4.1-flash-free',
+        cursorModel: '',
+        watchEnabled: true,
+        watchEveryMinutes: 15,
+        plansEnabled: true
+      }
     }
     const data = parseStoreData(storeWith(settings))
     expect(data.settings).toEqual(settings)
@@ -72,7 +80,15 @@ describe('parseStoredSettings / parseStoreData settings', () => {
   })
 
   it('settings saved before Jarvis existed give Jarvis Sonnet (D53)', () => {
-    expect(parseStoreData(storeWith({ hub: { scrollToBusiest: true } })).settings?.jarvis).toEqual({ model: 'sonnet', agent: 'claude', opencodeModel: '', watchEnabled: false, watchEveryMinutes: 10, plansEnabled: false })
+    expect(parseStoreData(storeWith({ hub: { scrollToBusiest: true } })).settings?.jarvis).toEqual({
+      model: 'sonnet',
+      agent: 'claude',
+      opencodeModel: '',
+      cursorModel: '',
+      watchEnabled: false,
+      watchEveryMinutes: 10,
+      plansEnabled: false
+    })
   })
 
   it('the Jarvis model accepts aliases, full ids and empty, and rejects shell characters', () => {
@@ -638,10 +654,14 @@ describe('settings: cursor agent (D81)', () => {
     expect(next.settings?.agents.defaultAgent).toBe('cursor')
   })
 
-  it('rejects cursor as jarvis.agent: Jarvis stays claude or opencode', () => {
-    expect(parseStoredSettings({ jarvis: { agent: 'cursor' } }, [])).toBeUndefined()
-    expect(() => updateSettings(baseData(), { jarvis: { agent: 'cursor' } } as never)).toThrow(
-      'Invalid settings: jarvis.agent must be "claude" or "opencode"'
-    )
+  it('accepts cursor as jarvis.agent with an optional cursorModel', () => {
+    expect(parseStoredSettings({ jarvis: { agent: 'cursor', cursorModel: 'gpt-5' } }, [])?.jarvis).toMatchObject({
+      agent: 'cursor',
+      cursorModel: 'gpt-5'
+    })
+    expect(updateSettings(baseData(), { jarvis: { agent: 'cursor', cursorModel: 'sonnet-4-thinking' } }).settings?.jarvis).toMatchObject({
+      agent: 'cursor',
+      cursorModel: 'sonnet-4-thinking'
+    })
   })
 })

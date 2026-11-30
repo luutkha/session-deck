@@ -1188,6 +1188,14 @@ export function createSessionController(deps: SessionControllerDeps): SessionCon
       return cursorAnswers.get(id) ?? null
     },
 
+    /**
+     * True after D101/W6 auto-trust has committed to answering this process's folder-trust menu.
+     * Jarvis uses this so send_prompt does not keep refusing while the menu text is still in rawOutput.
+     */
+    wasTrustAnswered(id: Id): boolean {
+      return trustAnswered.has(id)
+    },
+
     setNoticeHandler(handler: (message: string) => void): void {
       noticeHandler = handler
     },

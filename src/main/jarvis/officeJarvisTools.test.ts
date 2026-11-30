@@ -19,7 +19,9 @@ function setup() {
       readonly description: string
       readonly repo?: string
       readonly backlog?: boolean
-    }): Promise<string> => `Sent "${input.title}" to the Tech Lead.`
+      readonly intent?: 'build' | 'test'
+      readonly ticketId?: string
+    }): Promise<string> => `Sent "${input.title}" to PM.`
   )
   const listTasks = vi.fn(async (includeFinished: boolean): Promise<string> => (includeFinished ? 'all tasks' : 'open tasks'))
   const taskAction = vi.fn(async (task: string, action: OfficeTaskAction): Promise<string> => `${action} ${task}`)
@@ -38,6 +40,7 @@ function setup() {
   )
   const resetRole = vi.fn(async (role: string): Promise<string> => `reset ${role}`)
   const startTeam = vi.fn(async (): Promise<string> => 'team started')
+  const resetTeam = vi.fn(async (): Promise<string> => 'team reset')
   const freshAdvisor = vi.fn(async (role: string): Promise<string> => `fresh ${role}`)
   const createDeveloper = vi.fn(
     async (name: string, repo?: string, agent?: string): Promise<string> => `developer ${name} ${repo ?? ''} ${agent ?? ''}`
@@ -75,6 +78,7 @@ function setup() {
     setRole,
     resetRole,
     startTeam,
+    resetTeam,
     freshAdvisor,
     createDeveloper,
     setDeveloperConfig,
@@ -117,6 +121,7 @@ function setup() {
     setRole,
     resetRole,
     startTeam,
+    resetTeam,
     freshAdvisor,
     createDeveloper,
     setDeveloperConfig,
@@ -215,13 +220,30 @@ describe('office_submit_task', () => {
       backlog: true
     })
 
-    expect(answer).toBe('Sent "Add health check" to the Tech Lead.')
+    expect(answer).toBe('Sent "Add health check" to PM.')
     expect(submitTask).toHaveBeenCalledTimes(1)
     expect(submitTask.mock.calls[0]?.[0]).toEqual({
       title: 'Add health check',
       description: 'Add /health and a test.',
       repo: 'app',
       backlog: true
+    })
+  })
+
+  it('passes intent and ticket_id when given', async () => {
+    const { tool, submitTask } = setup()
+    await tool('office_submit_task').run({
+      title: 'Retest SHGHL-9',
+      description: 'Run the regression suite.',
+      intent: 'test',
+      ticket_id: 'SHGHL-9'
+    })
+
+    expect(submitTask.mock.calls[0]?.[0]).toEqual({
+      title: 'Retest SHGHL-9',
+      description: 'Run the regression suite.',
+      intent: 'test',
+      ticketId: 'SHGHL-9'
     })
   })
 
@@ -388,7 +410,7 @@ describe('Office is looked up at call time', () => {
     const submit = tools.find((tool) => tool.name === 'office_submit_task')
     await expect(submit?.run({ title: 'Build', description: 'Do it.' })).rejects.toThrow('Office mode is not running.')
 
-    const submitTask = vi.fn(async (): Promise<string> => 'Task t1 sent to the Tech Lead.')
+    const submitTask = vi.fn(async (): Promise<string> => 'Task t1 was sent to PM.')
     api = {
       startBuild: async () => 'instructions',
       finishBuild: async () => 'done',
@@ -403,6 +425,7 @@ describe('Office is looked up at call time', () => {
       setRole: async () => 'set',
       resetRole: async () => 'reset',
       startTeam: async () => 'started',
+      resetTeam: async () => 'reset',
       freshAdvisor: async () => 'fresh',
       createDeveloper: async () => 'developer',
       setDeveloperConfig: async () => 'config',
@@ -420,7 +443,7 @@ describe('Office is looked up at call time', () => {
       exportConfig: async () => 'exported',
       importConfig: async () => 'imported'
     }
-    expect(await submit?.run({ title: 'Build', description: 'Do it.' })).toBe('Task t1 sent to the Tech Lead.')
+    expect(await submit?.run({ title: 'Build', description: 'Do it.' })).toBe('Task t1 was sent to PM.')
     expect(submitTask).toHaveBeenCalledTimes(1)
   })
 })
@@ -568,7 +591,7 @@ describe('office_team', () => {
   it('rejects an unknown action and a missing argument', async () => {
     const { tool, startTeam, freshAdvisor } = setup()
     await expect(tool('office_team').run({ action: 'hire' })).rejects.toThrow(
-      '"action" must be one of start, fresh_adviser, create_developer, developer_settings, cleanup_developer.'
+      '"action" must be one of start, reset_advisers, fresh_adviser, create_developer, developer_settings, cleanup_developer.'
     )
     await expect(tool('office_team').run({ action: 'fresh_adviser' })).rejects.toThrow('"role" is required.')
     expect(startTeam).not.toHaveBeenCalled()

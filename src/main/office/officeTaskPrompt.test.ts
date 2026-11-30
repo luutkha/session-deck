@@ -335,7 +335,9 @@ describe('buildPmTaskPrompt', () => {
   it('uses strict one-owner handoff contract', () => {
     const prompt = buildPmTaskPrompt({ id: 't-1', title: 'X', description: 'Y' }, context())
     expect(prompt).toContain('PM handoff contract (strict):')
-    expect(prompt).toContain('HANDOFF role=<pm|techlead|tester|ba|sa|dba|custom-...> task_id=t-1')
+    expect(prompt).toContain('Call office_handoff once with:')
+    expect(prompt).toContain('task_id=t-1')
+    expect(prompt).toContain('role=<techlead|tester|ba|sa|dba|custom-...>')
     expect(prompt).toContain('Do not produce multi-role tours. One task starts with one owner.')
   })
 

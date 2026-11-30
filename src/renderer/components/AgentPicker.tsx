@@ -20,10 +20,8 @@ export const AGENT_OPTIONS: readonly AgentOption[] = [
   { value: 'cursor', label: 'Cursor' }
 ]
 
-/** D81: Jarvis runs on Claude or OpenCode only; Cursor is not offered as its engine. */
-export const JARVIS_AGENT_OPTIONS: readonly AgentOption[] = AGENT_OPTIONS.filter(
-  (option): boolean => option.value !== 'cursor'
-)
+/** Jarvis engines: Claude, OpenCode and Cursor (same trio as other sessions). */
+export const JARVIS_AGENT_OPTIONS: readonly AgentOption[] = AGENT_OPTIONS
 
 export interface AgentPickerProps {
   readonly value: AgentKind

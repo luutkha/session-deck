@@ -207,21 +207,41 @@ export function officeToolGuide(role: OfficeRole, template: OfficeRoleBrief): st
       '- office_create_task turns the solution into a developer task with acceptance criteria; office_create_developer starts a developer and office_assign gives it a task.',
       '- office_set_task_status and office_resume_task move a task through assigned, in-progress, review and done.',
       '- When a developer reports done, use office_request_test so the Tester runs the work; when the test gate is on it is required before done, and failures go back to the developer.',
-      "- office_raise_question sends ALL of the task's questions at once: single, multi, confirm or text, with options and your recommendation.",
-      '- A task on hold waits for the office to say the answers are in; never work on it before that. office_list_questions shows the questions and answers.',
+      '- Ask BA/SA/DBA with office_ask before the Question hub. office_raise_question is only when no adviser can answer (or true person-only); send ALL questions at once with options and a recommendation; say in context who you asked.',
+      '- A task on hold waits for the office to say the answers are in; never work on it before that. office_list_questions shows the questions and answers. NEVER ask the real person in your session.',
       '- A task the user submitted is closed with office_set_task_status done and a markdown report: summary, what changed, branches/worktrees and files, tests, follow-ups.',
       '- Advisers answer in their own session text; read the answer and act on it. Keep answers short and concrete.'
+    ].join('\n')
+  }
+  if (role === 'ba') {
+    return [
+      `${who} ${SERVER_LINE}`,
+      '- You have office_ask, office_list_tasks, office_raise_question, office_list_questions and office_resume_task.',
+      '- Turn the task into numbered requirements with acceptance criteria from the task text; label inferences; never invent the person\'s answers.',
+      '- NEVER ask the real person in your session. If goal/users/constraints are unclear, office_raise_question with every missing decision (task_id + context).',
+      '- office_ask techlead only for routing/office-process gaps, not to relay product questions in chat.',
+      '- Questions from the Tech Lead are typed into your session: answer them there from the task text, or say the answer is not there.'
+    ].join('\n')
+  }
+  if (role === 'pm') {
+    return [
+      `${who} ${SERVER_LINE}`,
+      '- You have office_ask, office_list_tasks, office_handoff and office_set_task_status (done/cancelled).',
+      '- Route with office_handoff: one first owner (tester for test-only, techlead for build). Do not tour BA/SA/DBA by default.',
+      '- NEVER ask the real person in your session. Requirement gaps go to BA or Tech Lead (Question hub), not your chat.',
+      '- Ask an adviser with office_ask only when you cannot route without one answer.'
     ].join('\n')
   }
   if (role === 'tester') {
     return [
       `${who} ${SERVER_LINE}`,
-      '- You have office_ask (the Tech Lead or the Business Analyst), office_list_tasks and office_test_report.',
-      '- A "[Office] Test task" request gives you a developer folder: go there, find how the project runs its tests, and run the relevant ones and the build.',
-      '- Check every acceptance criterion and the edge cases a user would hit against what you actually observed.',
-      '- Never edit code or commit: describe what must change and the developer fixes it.',
-      '- End with office_test_report: pass or fail, the commands you ran, and each failure with the steps to reproduce it.',
-      '- Questions from the Tech Lead are typed into your session: answer them there, in your own session text.'
+      '- You have office_ask, office_list_tasks, office_report, office_test_report, office_raise_question, office_list_questions and office_resume_task.',
+      '- A test-only handoff or "[Office] Test task" gives you a work folder: go there, find how the project runs its tests, and run the relevant ones and the build.',
+      '- Check every acceptance criterion and the edge cases a user would hit against what you actually observed. Never edit code or commit.',
+      '- Report with office_report; end with office_test_report (pass/fail + evidence). Test-only: that fills the Reports inbox; PASS with a ticket auto-asks Jira post go in the Question hub — never invent "needs explicit go" in chat.',
+      '- When the hub answers yes to posting a Jira QA comment, post with your QA Jira recipes; when no, leave it unposted.',
+      '- Ask BA (ACs) or Tech Lead (how-to-test/routing) with office_ask first; Question hub only when they cannot answer (Jira go / person-only excepted). NEVER ask the real person in your session. office_report "blocked" alone does not reach them — ask office roles, then raise if needed.',
+      '- Questions from the Tech Lead or PM are typed into your session: answer them there, in your own session text.'
     ].join('\n')
   }
   return [
@@ -230,7 +250,7 @@ export function officeToolGuide(role: OfficeRole, template: OfficeRoleBrief): st
     '- Questions from the Tech Lead are typed into your own session: answer them there, in your own session text.',
     '- office_list_tasks shows what the office is working on, so your answer fits the task.',
     '- Keep answers short and concrete: the decision, the reason, and anything that would change it.',
-    "- If the answer is not in the task, the user's words or your knowledge hub, say so instead of inventing it."
+    "- If the answer is not in the task, the user's words or your knowledge hub, say so instead of inventing it — NEVER ask the real person in your session; tell the Tech Lead what must be raised to the Question hub."
   ].join('\n')
 }
 

@@ -53,6 +53,7 @@ const LOG_TEXT_MAX = 80
 
 /** D103: the consulted note names the adviser and enough of the question to recognise it, not the whole prompt. */
 const CONSULT_NOTE_MAX = 120
+const TEST_INTENT_BLOCKED_ADVISERS: readonly OfficeAdvisorRole[] = ['ba', 'sa', 'dba']
 /** D103: the developer's last reports are the context the Tester needs, not the whole log. */
 const TEST_RECENT_NOTES = 3
 /** The acceptance summary the Tester writes; the cap keeps one runaway report out of the task file. */
@@ -282,6 +283,7 @@ function taskLine(
   if (task.test !== undefined) parts.push(`tested ${task.test.verdict}`)
   // D105: another merge landed after the verdict, so that pass no longer covers this branch.
   if (task.testStale === true) parts.push('test stale')
+  if (task.ownerRole !== undefined) parts.push(`owner ${task.ownerRole}`)
   if (task.consulted !== undefined && task.consulted.length > 0) parts.push(`consulted: ${task.consulted.join(', ')}`)
   return parts.join(', ')
 }
@@ -395,6 +397,72 @@ function questionDraftsArg(args: Readonly<Record<string, unknown>>): readonly Of
   return raw.map((item, index) => questionDraftArg(item, index + 1))
 }
 
+/**
+ * PM ownership transfer: wakes the target, records ownerRole, and sends a real brief (not Q&A).
+ * Tester handoffs go to the ticket-bound Tester session (with a repo worktree when the task has a repo).
+ */
+function handoffTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
+  const advisors = deps.advisorRoles()
+  const titled = advisorTitledList(advisors, deps)
+  return {
+    name: 'office_handoff',
+    description: `Hands a task to exactly one owner (${titled}). Use this instead of office_ask when you are transferring ownership: it records the owner, clears stuck state, and types a brief into that role's session. Prefer techlead for implementation and tester for testing-only work. One task starts with one owner.`,
+    inputSchema: schema(
+      {
+        task_id: { type: 'string', description: 'The task to hand off.' },
+        role: { type: 'string', enum: [...advisors], description: 'The first owner role.' },
+        expected: { type: 'string', description: 'The outcome this owner must produce.' },
+        constraints: { type: 'string', description: 'Limits, ticket context, and what not to do (optional).' }
+      },
+      ['task_id', 'role', 'expected']
+    ),
+    run: async (args) => {
+      if (caller.role !== 'pm') {
+        throw new Error('Only the Project Manager may use office_handoff.')
+      }
+      const taskId = text(args, 'task_id').trim()
+      const expected = text(args, 'expected').trim()
+      const constraints = optionalText(args, 'constraints')?.trim() ?? ''
+      const ownerRole = advisorRoleArg(args, deps)
+      if (ownerRole === 'pm') {
+        throw new Error('You cannot hand a task to yourself; choose techlead, tester, ba, sa, dba or another adviser.')
+      }
+      const task = await requireTask(deps, taskId)
+      if (task.status === 'done' || task.status === 'cancelled' || task.status === 'backlog') {
+        throw new Error(`Task ${task.id} is ${task.status}; there is nothing to hand off.`)
+      }
+      await requireTaskStartable(deps, task)
+      if (!deps.advisorRoles().includes(ownerRole)) {
+        throw new Error(`${ownerRole} is not an adviser now; hand off to ${advisorList(deps.advisorRoles())}.`)
+      }
+
+      const toTester = ownerRole === 'tester'
+      const target = toTester ? await deps.ensureTester(task) : await deps.ensureAdvisor(ownerRole)
+      const refreshed = (await deps.tasks.get(task.id)) ?? task
+      const nextIntent = toTester || refreshed.intent === 'test' ? 'test' : refreshed.intent
+      const briefTask: OfficeTask = {
+        ...refreshed,
+        ownerRole,
+        testerSession: toTester ? target.sessionId : refreshed.testerSession,
+        ...(nextIntent !== undefined ? { intent: nextIntent } : {})
+      }
+      const brief = deps.handoffBrief(briefTask, ownerRole, expected, constraints)
+      const label = `Handoff to ${deps.template(ownerRole).title}`
+
+      const updated = await deps.tasks.update(task.id, {
+        ownerRole,
+        stuck: null,
+        status: 'in-progress',
+        ...(toTester ? { intent: 'test', testerSession: target.sessionId } : {}),
+        note: `Handed to ${deps.template(ownerRole).title}${toTester ? ' for testing' : ''}: ${clip(expected, CONSULT_NOTE_MAX)}`
+      })
+      await deps.sendStep(updated.id, target.sessionId, label, brief)
+      deps.log('office_handoff', `${caller.role} → ${ownerRole} for ${updated.id}`)
+      return `Handed task ${updated.id} to ${deps.template(ownerRole).title} (session ${target.sessionId}).`
+    }
+  }
+}
+
 function askTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
   const advisors = deps.advisorRoles()
   const titled = advisorTitledList(advisors, deps)
@@ -407,7 +475,8 @@ function askTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
         question: { type: 'string', description: 'The question, with the context the adviser needs to answer it.' },
         task_id: {
           type: 'string',
-          description: 'The task this question is for (optional); the task then records that this adviser was consulted.'
+          description:
+            'The task this question is for (optional for most roles; required when role is tester). The task records who was consulted; for tester it also selects the ticket-bound Tester · <ticket> session.'
         }
       },
       ['role', 'question']
@@ -426,10 +495,51 @@ function askTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
 
       // Read the task before asking: a successful answer should not be lost to a lookup done afterwards.
       const task = taskId === undefined ? undefined : await deps.tasks.get(taskId)
+      if (
+        task?.intent === 'test' &&
+        TEST_INTENT_BLOCKED_ADVISERS.includes(role) &&
+        caller.role !== 'tester' &&
+        caller.role !== 'techlead'
+      ) {
+        throw new Error(
+          `Task ${task.id} is test-only: ask tester or techlead first, and ask ${role} only for a concrete blocker.`
+        )
+      }
+      if (role === 'tester' && (taskId === undefined || taskId.length === 0)) {
+        throw new Error('Asking the Tester requires task_id so the ticket-bound Tester session is used.')
+      }
+      const askOpts = taskId !== undefined ? { taskId } : undefined
       deps.log('office_ask', `${caller.role} asks ${role}: ${clip(question, LOG_TEXT_MAX)}`)
       let answer = ''
+      let answeredBy: OfficeAdvisorRole = role
       try {
-        answer = await deps.askRole(role, caller.role, question)
+        try {
+          answer = await deps.askRole(role, caller.role, question, askOpts)
+        } catch (firstError) {
+          // One automatic retry on the same adviser for transient failures.
+          answer = await deps.askRole(role, caller.role, question, askOpts).catch(async (secondError) => {
+            if (task !== undefined) {
+              const fallback = deps.suggestAdvisor(question, role)
+              if (fallback !== undefined && fallback !== role && allowed.includes(fallback)) {
+                try {
+                  const fallbackAnswer = await deps.askRole(fallback, caller.role, question, {
+                    taskId: task.id
+                  })
+                  answeredBy = fallback
+                  await deps.tasks.update(task.id, {
+                    consulted: fallback,
+                    stuck: null,
+                    note: `Auto-rerouted from ${deps.template(role).title} to ${deps.template(fallback).title}`
+                  })
+                  return fallbackAnswer
+                } catch {
+                  // Keep the original failure context below.
+                }
+              }
+            }
+            throw secondError ?? firstError
+          })
+        }
       } catch (error) {
         if (task !== undefined) {
           const nextCount = (task.stuck?.count ?? 0) + 1
@@ -448,14 +558,69 @@ function askTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
       // The person's task view only needs the fact and a hint of the question; the store adds the role once.
       if (task !== undefined) {
         await deps.tasks.update(task.id, {
-          consulted: role,
+          consulted: answeredBy,
           stuck: null,
-          note: `Consulted ${deps.template(role).title}: ${clip(question, CONSULT_NOTE_MAX)}`
+          note: `Consulted ${deps.template(answeredBy).title}: ${clip(question, CONSULT_NOTE_MAX)}`
         })
       }
-      return `${deps.template(role).title} answers: ${answer.trim()}`
+      return `${deps.template(answeredBy).title} answers: ${answer.trim()}`
     }
   }
+}
+
+/**
+ * D117: whether this Tester may take over `task.testerSession` (ticket-name match, unbound, or dead bind).
+ * Prevents a random shared Tester from stealing another ticket's work unless the bind is gone.
+ */
+function testerMayClaim(caller: OfficeCaller, task: OfficeTask, deps: OfficeToolDeps): boolean {
+  if (caller.role !== 'tester') return false
+  // Unbound (or already ours): any Tester may claim / continue — Tech Lead request-test path starts unbound.
+  if (task.testerSession === undefined || task.testerSession === caller.sessionId) return true
+  if (deps.testerSessionExists?.(task.testerSession) === false) return true
+  const name = (caller.sessionName ?? '').toLowerCase()
+  if (name.length === 0) return false
+  const ticket = task.ticketId?.trim().toLowerCase()
+  if (ticket !== undefined && ticket.length > 0 && name.includes(ticket)) return true
+  return name.includes(task.id.toLowerCase())
+}
+
+/**
+ * D117: rebinds `testerSession` to the calling Tester when allowed, so hub answers and reports use the live session.
+ *
+ * @param {OfficeCaller} caller - the MCP caller
+ * @param {OfficeTask} task - the task being reported on or resumed
+ * @param {OfficeToolDeps} deps - task store and optional session existence check
+ * @returns {Promise<OfficeTask>} - the task after any rebind
+ * @throws {Error} - when another live Tester still owns the task and this caller may not claim it
+ */
+async function ensureCallerOwnsTesterTask(
+  caller: OfficeCaller,
+  task: OfficeTask,
+  deps: OfficeToolDeps
+): Promise<OfficeTask> {
+  if (caller.role !== 'tester') return task
+  if (task.testerSession === caller.sessionId) return task
+  if (!testerMayClaim(caller, task, deps)) {
+    const bound = task.testerSession ?? 'none'
+    throw new Error(
+      `Task ${task.id} is bound to another Tester session (${bound}), not yours (${caller.sessionId}). ` +
+        `Use the ticket Tester session (name includes ${task.ticketId?.trim() || task.id}), or call office_resume_task from that session to reclaim it.`
+    )
+  }
+  const previous = task.testerSession
+  // Rebind only — do not flip ownerRole/intent (a Tech Lead request-test must stay non–test-only).
+  // First bind is silent (no task note); a rebound from another session is logged on the task.
+  const updated = await deps.tasks.update(task.id, {
+    testerSession: caller.sessionId,
+    ...(previous !== undefined
+      ? { note: `Tester session rebound from ${previous} to ${caller.sessionId}` }
+      : {})
+  })
+  deps.log(
+    'office_tester_claim',
+    `${caller.sessionId} claimed ${task.id}${previous !== undefined ? ` from ${previous}` : ''}`
+  )
+  return updated
 }
 
 function listTasksTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
@@ -481,7 +646,7 @@ function listTasksTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
 function reportTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
   return {
     name: 'office_report',
-    description: `Reports progress on the task assigned to you. status is one of ${REPORT_STATUSES.join(', ')}. "done" is recorded as "review" because only the Tech Lead closes a task; "blocked" is recorded as "in-progress" with the note prefixed "BLOCKED: ". The message is added to the task notes and sent to the Tech Lead. Only the developer the task is assigned to may report on it. Fails while the task or its parent is on hold for the real person's answers. A task paused for its budget still takes the report, and the answer tells you to stop and wait.`,
+    description: `Reports progress on the task assigned to you. status is one of ${REPORT_STATUSES.join(', ')}. "done" is recorded as "review" because only the Tech Lead (or a test-only pass) closes a task; "blocked" is recorded as "in-progress" with a "BLOCKED: " note and a stuck mark — it does NOT put the task in Waiting for you or the Question hub. If the real person must decide, call office_raise_question after (or instead of) blocked; never ask them in your session. The message is added to the task notes and sent to the Tech Lead (or PM for Tester-owned work). The developer or ticket-bound Tester for the task may report. Fails while the task or its parent is on hold for the real person's answers. A task paused for its budget still takes the report, and the answer tells you to stop and wait.`,
     inputSchema: schema(
       {
         task_id: { type: 'string', description: 'The task id you were assigned.' },
@@ -494,32 +659,61 @@ function reportTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
       const taskId = text(args, 'task_id').trim()
       const status = reportStatusArg(args)
       const message = text(args, 'message').trim()
-      const task = await requireTask(deps, taskId)
-      if (task.developerSession !== caller.sessionId) {
+      let task = await requireTask(deps, taskId)
+      if (caller.role === 'tester') {
+        task = await ensureCallerOwnsTesterTask(caller, task, deps)
+      }
+      const isDeveloper = task.developerSession === caller.sessionId
+      const isTester = task.testerSession === caller.sessionId && caller.role === 'tester'
+      if (!isDeveloper && !isTester) {
         throw new Error(`Task ${task.id} is not assigned to you (session ${caller.sessionId}).`)
       }
-      // The developer must stop, not keep changing the code while the person decides.
+      // The assignee must stop, not keep changing the code while the person decides.
       if (await taskIsOnHold(deps, task)) {
         throw new Error(`Task ${task.id} is on hold until the real person answers; wait for the Tech Lead.`)
       }
 
-      // blocked still keeps the developer working; done waits for the Tech Lead's review.
+      // blocked still keeps the assignee working; done waits for review.
       const nextStatus: OfficeTaskStatus = status === 'done' ? 'review' : status === 'blocked' ? 'in-progress' : status
       const note = status === 'blocked' ? `BLOCKED: ${message}` : message
-      const updated = await deps.tasks.update(task.id, { status: nextStatus, note })
+      const updated = await deps.tasks.update(task.id, {
+        status: nextStatus,
+        note,
+        ...(status === 'blocked'
+          ? {
+              stuck: {
+                role: isTester ? 'tester' : (task.ownerRole ?? 'techlead'),
+                message: clip(message, CONSULT_NOTE_MAX),
+                at: Date.now(),
+                count: (task.stuck?.count ?? 0) + 1
+              }
+            }
+          : { stuck: null })
+      })
 
       deps.log('office_report', `${caller.sessionId} ${status} ${task.id}`)
-      const techLead = deps.techLeadSession()
-      if (techLead !== undefined) {
-        const developer = deps.listDevelopers().find((candidate) => candidate.sessionId === caller.sessionId)?.name ?? caller.sessionId
-        await deps.sendStep(task.id, techLead, `${developer} reported ${status}`, `[Office] ${developer} reported on ${task.id}: ${status} - ${message}`)
+      const notifySession = isTester ? deps.pmSession() ?? deps.techLeadSession() : deps.techLeadSession()
+      const who =
+        deps.listDevelopers().find((candidate) => candidate.sessionId === caller.sessionId)?.name ??
+        (isTester ? deps.template('tester').title : caller.sessionId)
+      if (notifySession !== undefined) {
+        await deps.sendStep(
+          task.id,
+          notifySession,
+          `${who} reported ${status}`,
+          `[Office] ${who} reported on ${task.id}: ${status} - ${message}`
+        )
       }
       // D105: the report still counts (it is the evidence of what was spent), but a budget pause means no more work.
       const pausedNote =
         task.paused?.reason === 'budget' ? ' The task is paused: the budget was reached; stop and wait.' : ''
-      return techLead === undefined
-        ? `Task ${task.id} is now ${updated.status}.${pausedNote}`
-        : `Task ${task.id} is now ${updated.status}; the Tech Lead was told.${pausedNote}`
+      const blockedHubHint =
+        status === 'blocked'
+          ? ' IMPORTANT: office_report blocked does NOT reach the Question hub. Ask ba/techlead with office_ask first; only if they cannot unblock you (or it is truly person-only), call office_raise_question. Never ask the real person in your session.'
+          : ''
+      return notifySession === undefined
+        ? `Task ${task.id} is now ${updated.status}.${pausedNote}${blockedHubHint}`
+        : `Task ${task.id} is now ${updated.status}; the office was told.${pausedNote}${blockedHubHint}`
     }
   }
 }
@@ -808,11 +1002,25 @@ function requestTestTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
   }
 }
 
+/**
+ * Builds the Reports-inbox markdown for a Tester verdict. Keeps an existing heading; otherwise adds a QA title line.
+ */
+function qaReportMarkdown(
+  task: { readonly title: string; readonly ticketId?: string },
+  label: string,
+  summary: string
+): string {
+  const trimmed = summary.trim()
+  if (trimmed.startsWith('#')) return trimmed
+  const subject = task.ticketId?.trim().length ? task.ticketId.trim() : task.title
+  return `# QA ${subject}: ${label}\n\n${trimmed}`
+}
+
 function testReportTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
   return {
     name: 'office_test_report',
     description:
-      'Reports the Tester\'s verdict on a task: "pass" or "fail" plus the evidence (what you ran and what happened). The verdict is saved on the task and the Tech Lead is told what to do next. A failed verdict means the developer should fix it and the task be tested again. Use the exact commands you ran and the real failures; never edit code or commit.',
+      'Reports the Tester\'s verdict on a task: "pass" or "fail" plus the evidence (what you ran and what happened). The verdict is saved on the task and the Tech Lead (or PM for test-only) is told what to do next. For a test-only task you own, the summary is also written to the Reports inbox; a PASS with a ticket id auto-raises a Question-hub confirm asking whether to post the Jira QA comment (never ask that in your session). A failed verdict means the developer should fix it and the task be tested again. Use the exact commands you ran and the real failures; never edit code or commit.',
     inputSchema: schema(
       {
         task_id: { type: 'string', description: 'The task you tested.' },
@@ -831,48 +1039,139 @@ function testReportTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
       if (summary.length > TEST_SUMMARY_MAX) {
         throw new Error(`"summary" must be at most ${TEST_SUMMARY_MAX} characters.`)
       }
-      const task = await requireTask(deps, taskId)
+      let task = await requireTask(deps, taskId)
+      task = await ensureCallerOwnsTesterTask(caller, task, deps)
+      if (task.testerSession !== undefined && task.testerSession !== caller.sessionId) {
+        throw new Error(`Task ${task.id} is bound to another Tester session.`)
+      }
       const label = verdict === 'pass' ? 'PASS' : 'FAIL'
-      const updated = await deps.tasks.update(task.id, {
+      const testOnlyOwned = task.intent === 'test' && task.ownerRole === 'tester'
+      const ticketId = task.ticketId?.trim()
+      const askJiraGo = testOnlyOwned && verdict === 'pass' && ticketId !== undefined && ticketId.length > 0
+      let updated = await deps.tasks.update(task.id, {
         test: { verdict, summary: summary.slice(0, TEST_SUMMARY_SAVED_MAX), at: Date.now() },
-        note: `Tested by Tester: ${label} — ${clip(summary, TEST_NOTE_MAX)}`
+        note: `Tested by Tester: ${label} — ${clip(summary, TEST_NOTE_MAX)}`,
+        // Test-only: pass → review (or pending-question after the Jira go ask); fail stays in progress for a retest.
+        ...(testOnlyOwned
+          ? {
+              status: verdict === 'pass' ? 'review' : 'in-progress',
+              ...(verdict === 'pass' ? { stuck: null } : {})
+            }
+          : {})
       })
 
+      // D114: test-only verdicts land in the Reports inbox so the person sees the evidence without a Tech Lead close.
+      let reportSaved = false
+      if (testOnlyOwned) {
+        try {
+          await deps.saveReport(task.id, qaReportMarkdown(task, label, summary))
+          reportSaved = true
+          const refreshed = await deps.tasks.get(task.id)
+          if (refreshed !== undefined) updated = refreshed
+        } catch {
+          // A failed inbox write must not drop the verdict itself.
+        }
+      }
+
+      let jiraHubNote = ''
+      if (askJiraGo && ticketId !== undefined) {
+        try {
+          const raised = await deps.questions.raiseBatch({
+            task: task.id,
+            askedBy: caller.role,
+            context: `Tester filed PASS for ${ticketId}. The QA report is in the Reports inbox. Posting a Jira QA comment needs your go.`,
+            questions: [
+              {
+                text: `Post the QA comment to Jira for ${ticketId}?`,
+                kind: 'confirm',
+                recommended: 'yes'
+              }
+            ]
+          })
+          const questionId = raised[0]?.id ?? 'question'
+          updated = await deps.tasks.update(task.id, {
+            status: 'pending-question',
+            note: `Question ${questionId} raised to the Question hub: Post the QA comment to Jira for ${ticketId}?`
+          })
+          const parent = task.parentId === undefined ? undefined : await deps.tasks.get(task.parentId)
+          if (parent !== undefined && !PARENT_HOLD_SKIP.includes(parent.status)) {
+            await deps.tasks.update(parent.id, {
+              status: 'pending-question',
+              note: `On hold: sub-task ${task.id} waits for your answers`
+            })
+          }
+          jiraHubNote =
+            ' Question hub is waiting for go to post the Jira QA comment — do not ask in your session; when the answer is yes, post with your QA Jira recipes; when no, leave it unposted.'
+        } catch {
+          jiraHubNote =
+            ' Could not raise the Jira go question; call office_raise_question with kind confirm yourself.'
+        }
+      }
+
       deps.log('office_test_report', `${caller.role} reported ${label} on ${task.id}`)
-      const techLead = deps.techLeadSession()
+      const notifySession = testOnlyOwned
+        ? deps.pmSession() ?? deps.techLeadSession()
+        : deps.techLeadSession()
       let told = false
-      if (techLead !== undefined) {
+      if (notifySession !== undefined) {
         const next =
           verdict === 'fail'
-            ? 'Send the failures to the developer and request a new test after the fix.'
-            : 'You may close the task when everything else is done.'
-        // The verdict stands even when the Tech Lead's session is gone; the task and its note keep it.
+            ? testOnlyOwned
+              ? 'Retest after the fix, or re-route if this needs a developer.'
+              : 'Send the failures to the developer and request a new test after the fix.'
+            : askJiraGo
+              ? 'PASS is in the Reports inbox; Waiting for you on whether to post the Jira QA comment.'
+              : testOnlyOwned
+                ? reportSaved
+                  ? 'Test-only PASS is in the Reports inbox and in review; close it when you are satisfied.'
+                  : 'Test-only task is in review; close it when you are satisfied.'
+                : 'You may close the task when everything else is done.'
         try {
-          await deps.sendStep(task.id, techLead, 'Tester verdict', `[Office] Tester verdict on ${task.id}: ${label}\n${summary}\n${next}`)
+          await deps.sendStep(
+            task.id,
+            notifySession,
+            'Tester verdict',
+            `[Office] Tester verdict on ${task.id}: ${label}\n${summary}\n${next}`
+          )
           told = true
         } catch {
           // A failed send must not fail the report.
         }
       }
+      const hubBits = [
+        reportSaved ? ' Reports inbox updated.' : '',
+        jiraHubNote,
+        !askJiraGo && testOnlyOwned && verdict === 'pass'
+          ? ' Any other human decision still needs office_raise_question.'
+          : ''
+      ].join('')
       return told
-        ? `Recorded task ${updated.id}: ${label}. The Tech Lead was told.`
-        : `Recorded task ${updated.id}: ${label}.`
+        ? `Recorded task ${updated.id}: ${label}. The office was told.${hubBits}`
+        : `Recorded task ${updated.id}: ${label}.${hubBits}`
     }
   }
 }
 
+/** Statuses the PM may set: close or cancel after review; everything else stays with Tech Lead. */
+const PM_TASK_STATUSES: readonly OfficeTaskStatus[] = ['done', 'cancelled']
+
 function setTaskStatusTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
+  const pmOnly = caller.role === 'pm'
+  const allowedStatuses = pmOnly ? PM_TASK_STATUSES : TASK_STATUSES
   return {
     name: 'office_set_task_status',
-    description: `Sets a task's status directly (${TASK_STATUSES.join(', ')}) and optionally adds a note. Closing a task the user submitted ("done") needs a report (markdown: summary, what changed, branches/worktrees and files, tests run, follow-ups) and, when the workflow names a reviewer, a note starting "Reviewed by <role>: ". When the workflow requires a test before done, a task a developer worked on also needs a passing Tester verdict (office_request_test). When closing, pass lessons (up to ${LESSONS_MAX} short lines of ${LESSON_MAX} characters): durable commands, conventions and gotchas for future tasks, saved to the project memory. While the task is on hold for the real person's answers only "cancelled" can be set. The backlog cannot be set with this tool: only the person moves a task to the backlog, and a task in the backlog can only be cancelled. "pending-question" cannot be set by hand; raise a question instead.`,
+    description: pmOnly
+      ? 'Sets a task to "done" or "cancelled" after review. Closing a user-submitted task needs a report unless the Reports inbox already has one (e.g. from office_test_report). While the task is on hold for the real person\'s answers only "cancelled" can be set.'
+      : `Sets a task's status directly (${TASK_STATUSES.join(', ')}) and optionally adds a note. Closing a task the user submitted ("done") needs a report (markdown: summary, what changed, branches/worktrees and files, tests run, follow-ups) unless the Reports inbox already has one, and, when the workflow names a reviewer, a note starting "Reviewed by <role>: ". When the workflow requires a test before done, a task a developer worked on also needs a passing Tester verdict (office_request_test). When closing, pass lessons (up to ${LESSONS_MAX} short lines of ${LESSON_MAX} characters): durable commands, conventions and gotchas for future tasks, saved to the project memory. While the task is on hold for the real person's answers only "cancelled" can be set. The backlog cannot be set with this tool: only the person moves a task to the backlog, and a task in the backlog can only be cancelled. "pending-question" cannot be set by hand; raise a question instead.`,
     inputSchema: schema(
       {
         task_id: { type: 'string', description: 'The task id.' },
-        status: { type: 'string', enum: [...TASK_STATUSES], description: 'The new status.' },
+        status: { type: 'string', enum: [...allowedStatuses], description: 'The new status.' },
         note: { type: 'string', description: 'Short note added to the task log (optional).' },
         report: {
           type: 'string',
-          description: 'Completion report for a task the user submitted (required with "done"): markdown with the summary, what changed, branches/worktrees and files, tests run and follow-ups (optional otherwise).'
+          description:
+            'Completion report for a task the user submitted (required with "done" unless the task already has a Reports-inbox entry): markdown with the summary, what changed, branches/worktrees and files, tests run and follow-ups (optional otherwise).'
         },
         lessons: {
           type: 'array',
@@ -888,6 +1187,10 @@ function setTaskStatusTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool 
       // D105: the backlog is the person's own shelf, so a model may never put a task there.
       if (text(args, 'status').trim() === 'backlog') {
         throw new Error('Only the person moves a task to the backlog.')
+      }
+      const statusRaw = text(args, 'status').trim()
+      if (pmOnly && !(PM_TASK_STATUSES as readonly string[]).includes(statusRaw)) {
+        throw new Error('PM may only set status to done or cancelled.')
       }
       const status = taskStatusArg(args)
       const note = optionalText(args, 'note')?.trim()
@@ -921,20 +1224,21 @@ function setTaskStatusTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool 
         }
 
         if (task.origin === 'user') {
-          if (report === undefined || report.length === 0) {
+          const hasExistingReport = task.report !== undefined
+          if ((report === undefined || report.length === 0) && !hasExistingReport) {
             throw new Error(
               'A task the user submitted needs a report: pass "report" with a markdown summary, what changed, the branches/worktrees and files, the tests run and the follow-ups.'
             )
           }
-          if (report.length > REPORT_MARKDOWN_MAX) {
+          if (report !== undefined && report.length > REPORT_MARKDOWN_MAX) {
             throw new Error(`A task the user submitted needs a report: "report" must be at most ${REPORT_MARKDOWN_MAX} characters.`)
           }
         }
       }
 
       const updated = await deps.tasks.update(task.id, { status, ...(note !== undefined ? { note } : {}) })
-      // The report belongs to tasks the person submitted; a Tech Lead sub-task is closed without one.
-      if (status === 'done' && task.origin === 'user' && report !== undefined) {
+      // The report belongs to tasks the person submitted; skip rewrite when the Reports inbox already has one and none was passed.
+      if (status === 'done' && task.origin === 'user' && report !== undefined && report.length > 0) {
         await deps.saveReport(task.id, report)
       }
       // D104: the close stands even when the project memory cannot be written; the Tech Lead is told what was lost.
@@ -956,7 +1260,7 @@ function raiseQuestionTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool 
   return {
     name: 'office_raise_question',
     description:
-      'Raises the questions for a task to the Question hub for the real person in ONE call, and puts the task and its parent on hold until every one is answered. Prefer structured kinds when the answer is a choice: "single" (one option) or "multi" (several), each with options and a recommended option id, and "confirm" for yes/no. Use "text" only for an open question with no sensible choices. Send ALL of a task\'s questions in this one call (max 10). Use it only after asking the relevant roles with office_ask and none could answer; say in context which roles you asked and why. Never guess the real person\'s business answers. The office resumes the task automatically once all answers are in.',
+      'Raises the questions for a task to the Question hub for the real person in ONE call, and puts the task in "Waiting for you" (pending-question) until every one is answered. This is the ONLY way to ask the real person — never ask in your session/terminal. Prefer structured kinds when the answer is a choice: "single" (one option) or "multi" (several), each with options and a recommended option id, and "confirm" for yes/no. Use "text" only for an open question with no sensible choices. Send ALL of a task\'s questions in this one call (max 10). Tech Lead / Tester: ask the relevant roles with office_ask first (Tester: ba then techlead) and put in context which roles you asked and why they could not answer; use the hub immediately only for true person-only decisions (outward go such as Jira QA comment, personal credentials/secrets, final close-as-not-testable after advisers). BA: raise when the task text lacks goal/users/constraints — do not invent answers and do not ask in chat; context must say what was missing from the task. Never guess the real person\'s business answers. The office resumes the task automatically once all answers are in.',
     inputSchema: schema(
       {
         task_id: { type: 'string', description: 'The task that cannot continue without the answers.' },
@@ -1021,12 +1325,11 @@ function raiseQuestionTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool 
       }
 
       // Best effort: the session may be gone or closed; the hold and the questions still stand.
-      if (task.developerSession !== undefined) {
+      const waitPrompt = `[Office] Task ${task.id} is on hold until the real person answers. Stop working on it and wait; the office will tell you when to continue.`
+      for (const sessionId of [task.developerSession, task.testerSession]) {
+        if (sessionId === undefined || sessionId === caller.sessionId) continue
         try {
-          await deps.sendPrompt(
-            task.developerSession,
-            `[Office] Task ${task.id} is on hold until the real person answers. Stop working on it and wait; the Tech Lead will tell you when to continue.`
-          )
+          await deps.sendPrompt(sessionId, waitPrompt)
         } catch {
           // A failed send must not fail the raise.
         }
@@ -1114,17 +1417,25 @@ function resumeTaskTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
     ),
     run: async (args) => {
       const taskId = text(args, 'task_id').trim()
-      await requireTask(deps, taskId)
+      let task = await requireTask(deps, taskId)
       if (await deps.questions.isTaskPending(taskId)) {
         throw new Error(`Task ${taskId} still has an open question; it stays pending the real person's answer.`)
       }
 
-      const updated = await deps.tasks.update(taskId, { status: 'in-progress' })
+      // D117: a ticket Tester that resumed after hub answers becomes the bound session for later report/test_report.
+      if (caller.role === 'tester') {
+        task = await ensureCallerOwnsTesterTask(caller, task, deps)
+      }
+      const updated = await deps.tasks.update(task.id, { status: 'in-progress' })
       const latest = latestAnswerFor(await deps.questions.list(), taskId)
       deps.log('office_resume_task', `${caller.role} resumed ${taskId}`)
+      const claimNote =
+        caller.role === 'tester' && updated.testerSession === caller.sessionId
+          ? ` Bound Tester session is now ${caller.sessionId}.`
+          : ''
       return latest === undefined || latest.answer === undefined
-        ? `Task ${updated.id} is back in progress. No answered question was found for it.`
-        : `Task ${updated.id} is back in progress. Latest answer for it: ${clip(latest.answer, ANSWER_TEXT_MAX)}`
+        ? `Task ${updated.id} is back in progress.${claimNote} No answered question was found for it.`
+        : `Task ${updated.id} is back in progress.${claimNote} Latest answer for it: ${clip(latest.answer, ANSWER_TEXT_MAX)}`
     }
   }
 }
@@ -1139,7 +1450,15 @@ export function createOfficeTools(caller: OfficeCaller, deps: OfficeToolDeps): r
   }
 
   if (caller.role === 'tester') {
-    return [askTool(caller, deps), listTasksTool(caller, deps), testReportTool(caller, deps)]
+    return [
+      askTool(caller, deps),
+      listTasksTool(caller, deps),
+      reportTool(caller, deps),
+      testReportTool(caller, deps),
+      raiseQuestionTool(caller, deps),
+      listQuestionsTool(caller, deps),
+      resumeTaskTool(caller, deps)
+    ]
   }
 
   if (caller.role === 'techlead') {
@@ -1154,6 +1473,26 @@ export function createOfficeTools(caller: OfficeCaller, deps: OfficeToolDeps): r
       assignTool(caller, deps),
       requestTestTool(caller, deps),
       setTaskStatusTool(caller, deps),
+      raiseQuestionTool(caller, deps),
+      listQuestionsTool(caller, deps),
+      resumeTaskTool(caller, deps)
+    ]
+  }
+
+  if (caller.role === 'pm') {
+    return [
+      askTool(caller, deps),
+      listTasksTool(caller, deps),
+      handoffTool(caller, deps),
+      setTaskStatusTool(caller, deps)
+    ]
+  }
+
+  // D116: BA escalates unclear requirements to the Question hub (never asks the person in-session).
+  if (caller.role === 'ba') {
+    return [
+      askTool(caller, deps),
+      listTasksTool(caller, deps),
       raiseQuestionTool(caller, deps),
       listQuestionsTool(caller, deps),
       resumeTaskTool(caller, deps)

@@ -55,6 +55,8 @@ export interface UseOfficeResult {
   readonly importIssues: (repoId: string) => Promise<void>
   /** D105: the adviser starts a new conversation (its knowledge hub stays). */
   readonly freshAdvisor: (role: OfficeAdvisorRole) => Promise<void>
+  /** D111: destroys every adviser session only (developers stay). */
+  readonly resetAdvisors: () => Promise<void>
   /** D105: closes a cleanable developer and forgets its worktree. */
   readonly cleanupDeveloper: (sessionId: string) => Promise<void>
   /** D104: asks the Tech Lead to change the waiting plan. */
@@ -217,6 +219,10 @@ export function useOffice(): UseOfficeResult {
     (role: OfficeAdvisorRole): Promise<void> => run(() => window.api.officeFreshAdvisor(role)),
     [run]
   )
+  const resetAdvisors = useCallback(
+    (): Promise<void> => run(() => window.api.officeResetAdvisors()),
+    [run]
+  )
   const cleanupDeveloper = useCallback(
     (sessionId: string): Promise<void> => run(() => window.api.officeCleanupDeveloper(sessionId)),
     [run]
@@ -323,6 +329,7 @@ export function useOffice(): UseOfficeResult {
     releaseNotes,
     importIssues,
     freshAdvisor,
+    resetAdvisors,
     cleanupDeveloper,
     planFeedback,
     dismissErrors,

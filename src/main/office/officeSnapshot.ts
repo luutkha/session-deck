@@ -148,6 +148,7 @@ function taskView(task: OfficeTask, ctx: TaskViewContext): OfficeTaskView {
     ...(task.testerSession !== undefined ? { testerSession: task.testerSession } : {}),
     ...(task.ticketId !== undefined ? { ticketId: task.ticketId } : {}),
     ...(task.intent !== undefined ? { intent: task.intent } : {}),
+    ...(task.ownerRole !== undefined ? { ownerRole: task.ownerRole } : {}),
     notes: task.notes,
     updatedAt: task.updatedAt,
     origin: task.origin,

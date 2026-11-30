@@ -206,7 +206,7 @@ export function createAppTools(deps: JarvisToolDeps, ctx: ToolContext): McpTool[
     },
     {
       name: 'update_settings',
-      description: 'Changes settings, exactly like the Settings dialog (same checks). Give only what changes, by section, e.g. {"sleep": {"idleMinutes": 30}} or {"tray": {"closeToTray": false}}. Call get_settings first for the field names. Changing jarvis.agent or jarvis.opencodeModel starts a NEW Jarvis conversation (you lose this one): ask the user first.',
+      description: 'Changes settings, exactly like the Settings dialog (same checks). Give only what changes, by section, e.g. {"sleep": {"idleMinutes": 30}} or {"tray": {"closeToTray": false}}. Call get_settings first for the field names. Changing jarvis.agent starts a NEW Jarvis conversation (you lose this one): ask the user first. jarvis.opencodeModel / jarvis.cursorModel keep the conversation when the engine stays the same.',
       inputSchema: schema({ changes: { type: 'object', description: 'Section -> fields to change.' } }, ['changes']),
       run: async (args) => {
         const changes = args.changes

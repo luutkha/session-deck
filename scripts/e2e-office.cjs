@@ -249,32 +249,47 @@ async function main() {
     await ev(`window.api.updateSettings({ code: { worktreesRoot: ${js(worktreesRoot)} } })`)
 
     // ---------- start the team (through the button, like the user)
+    // D118: Tester is ticket-bound only — Start team must not create a bare "Tester" session.
     await click(`[...document.querySelectorAll('[data-office-view] button')].find((b) => b.innerText.trim() === 'Start team')`, 'Start team')
-    const five = await waitFor(async () => {
+    const team = await waitFor(async () => {
       const snap = await ev('window.api.officeState()')
-      return snap.advisors.every((a) => a.session !== undefined) ? snap : null
+      const singletons = snap.advisors.filter((a) => a.role !== 'tester')
+      return singletons.length > 0 && singletons.every((a) => a.session !== undefined) ? snap : null
     }, 30000, 500)
-    t.check('Start team gives each of the 5 advisers a session', !!five && five.advisors.length === 5)
+    const singletonCount = team ? team.advisors.filter((a) => a.role !== 'tester').length : 0
+    t.check(
+      'D118: Start team gives each singleton adviser a session (Tester skipped)',
+      !!team && singletonCount >= 4,
+      team ? `singletons=${singletonCount}` : 'timeout'
+    )
 
     // ---------- one main session per role: starting again reuses them
     const before = (await ev('window.api.getStore()')).data.sessions.filter((s) => s.officeRole !== undefined).length
     await ev('window.api.officeStartAdvisors()')
     const after = (await ev('window.api.getStore()')).data.sessions.filter((s) => s.officeRole !== undefined).length
-    t.check('a second start does not create more sessions (one per role)', before === 5 && after === 5)
+    t.check('a second start does not create more sessions (one per singleton role)', before === after && before === singletonCount)
     const roles = (await ev('window.api.getStore()')).data.sessions.map((s) => s.officeRole).filter(Boolean).sort().join(',')
-    t.check('the sessions are ba, dba, sa, techlead and tester', roles === 'ba,dba,sa,techlead,tester')
+    t.check('D118: Start team sessions exclude bare tester', !roles.split(',').includes('tester'), roles)
+    const bareTester = (await ev('window.api.getStore()')).data.sessions.some(
+      (s) => s.officeRole === 'tester' && (s.name === 'Tester' || !String(s.name || '').includes(' · '))
+    )
+    t.check('D118: no session is named bare Tester', !bareTester)
 
     // ---------- launch files: each fake claude got --mcp-config and --append-system-prompt-file
     const launched = await waitFor(() => {
       const files = fs.readdirSync(argsDir).filter((f) => f.startsWith('args-'))
-      return files.length >= 5 ? files.map((f) => JSON.parse(fs.readFileSync(path.join(argsDir, f), 'utf8'))) : null
+      return files.length >= singletonCount ? files.map((f) => JSON.parse(fs.readFileSync(path.join(argsDir, f), 'utf8'))) : null
     }, 30000, 500)
-    t.check('5 Claude processes were launched', !!launched && launched.length >= 5)
+    t.check('singleton Claude processes were launched', !!launched && launched.length >= singletonCount, `n=${(launched || []).length}`)
     const withMcp = (launched || []).filter((a) => a.includes('--mcp-config') && a.includes('--append-system-prompt-file'))
-    t.check('every Office session got an MCP config and a role prompt file', withMcp.length === (launched || []).length && withMcp.length >= 5)
+    t.check('every Office session got an MCP config and a role prompt file', withMcp.length === (launched || []).length && withMcp.length >= singletonCount)
 
     // ---------- the folder-trust question is answered for every Office session (otherwise they all sit on it)
-    const trusted = await waitFor(() => (fs.readdirSync(argsDir).filter((f) => f.startsWith('trusted-')).length >= 5 ? true : null), 30000, 500)
+    const trusted = await waitFor(
+      () => (fs.readdirSync(argsDir).filter((f) => f.startsWith('trusted-')).length >= singletonCount ? true : null),
+      30000,
+      500
+    )
     t.check('every Office session got its folder-trust question answered', !!trusted)
 
     // ---------- the shared MCP server tells roles apart by their config headers
@@ -284,7 +299,13 @@ async function main() {
     const lead = await names('techlead')
     const analyst = await names('ba')
     t.check('the Tech Lead has the control tools', ['office_assign', 'office_create_developer', 'office_raise_question'].every((n) => lead.includes(n)))
-    t.check('the BA can only ask and list', analyst.includes('office_ask') && !analyst.includes('office_assign') && !analyst.includes('office_raise_question'))
+    t.check(
+      'D116: the BA can ask, list and raise Question hub items (not assign)',
+      analyst.includes('office_ask') &&
+        analyst.includes('office_raise_question') &&
+        analyst.includes('office_list_questions') &&
+        !analyst.includes('office_assign')
+    )
     const noAuth = await fetch(byRole.techlead.mcpServers.office.url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })
     t.check('the MCP server refuses a call without the token', noAuth.status === 401)
 
@@ -493,11 +514,8 @@ async function main() {
       await click(`document.querySelector('[data-office-setup-save]')`, label)
     }
 
-    // ---------- the Tester has its own tools, chosen by the header in its MCP config
-    const testerTools = await names('tester')
+    // ---------- D103: Tester tools appear after a ticket-bound Tester is created (not on Start team)
     t.check('D103: the Tech Lead can request a test', lead.includes('office_request_test'), lead.join(','))
-    t.check('D103: the Tester has office_test_report and no task-control tools',
-      testerTools.includes('office_test_report') && !testerTools.includes('office_assign') && !testerTools.includes('office_create_task'), testerTools.join(','))
 
     // ---------- a task, a developer, a test request, and the Tester's verdict on the task card
     const flowCreated = await call(byRole.techlead, 'office_create_task', { title: 'Build the pricing page', description: 'Three plans and a yearly toggle.', repo_id: officeRepo.id })
@@ -512,7 +530,40 @@ async function main() {
     const assigned = await call(byRole.techlead, 'office_assign', { task_id: flowTask.id, developer: 'Linus' })
     const requested = await call(byRole.techlead, 'office_request_test', { task_id: flowTask.id })
     t.check('D103: the Tech Lead assigns the task and asks the Tester', !isError(assigned) && !isError(requested), JSON.stringify({ assigned, requested }).slice(0, 400))
-    const testerSession = await waitFor(async () => (await d103Store()).sessions.find((s) => s.officeRole === 'tester') || null, 15000, 300)
+    const testerSession = await waitFor(async () => {
+      const sessions = (await d103Store()).sessions.filter((s) => s.officeRole === 'tester')
+      const named = sessions.find((s) => String(s.name || '').includes(' · '))
+      return named || sessions[0] || null
+    }, 15000, 300)
+    t.check(
+      'D118: request_test creates Tester · <suffix>, not bare Tester',
+      !!testerSession && String(testerSession.name || '').includes(' · ') && testerSession.name !== 'Tester',
+      testerSession?.name
+    )
+    // Reload MCP configs so byRole.tester points at the new ticket-bound session.
+    const reloadOfficeConfigs = () => {
+      const files = fs.readdirSync(argsDir).filter((f) => f.startsWith('args-'))
+      return files
+        .map((f) => JSON.parse(fs.readFileSync(path.join(argsDir, f), 'utf8')))
+        .filter((a) => a.includes('--mcp-config'))
+        .map((a) => JSON.parse(fs.readFileSync(a[a.indexOf('--mcp-config') + 1], 'utf8')))
+    }
+    const testerMcp = await waitFor(() => {
+      const match = reloadOfficeConfigs().find(
+        (c) => c.mcpServers?.office?.headers?.['x-office-session'] === testerSession.id
+      )
+      return match?.mcpServers?.office ? match : null
+    }, 30000, 500)
+    t.check('D118: ticket Tester MCP config available', !!testerMcp)
+    if (testerMcp) byRole.tester = testerMcp
+    const testerTools = byRole.tester ? await names('tester') : []
+    t.check(
+      'D103: the Tester has office_test_report and no task-control tools',
+      testerTools.includes('office_test_report') &&
+        !testerTools.includes('office_assign') &&
+        !testerTools.includes('office_create_task'),
+      testerTools.join(',')
+    )
     // office_request_test sends the Tester the developer's session cwd (its worktree folder).
     const devFolder = flowDev?.cwd
     const testerPrompt = await waitFor(async () => {

@@ -12,7 +12,12 @@ import { Label } from '@/components/ui/label'
 import { Separator } from '@/components/ui/separator'
 import { Switch } from '@/components/ui/switch'
 import { AgentPicker, JARVIS_AGENT_OPTIONS } from '../components/AgentPicker'
-import { MAX_OPENCODE_MODEL_LENGTH, validateOpenCodeModel } from '../Sidebar/dialogLogic'
+import {
+  MAX_CURSOR_MODEL_LENGTH,
+  MAX_OPENCODE_MODEL_LENGTH,
+  validateCursorModel,
+  validateOpenCodeModel
+} from '../Sidebar/dialogLogic'
 import { errorMessage } from '../../shared/guards'
 import { OpencodeProbeRow } from './OpencodeProbeRow'
 
@@ -96,6 +101,18 @@ export function AgentsSection({ settings, actions }: AgentsSectionProps): ReactE
   function commitJarvisOcModel(): void {
     if (!jarvisOcValidation.ok || jarvisOcValidation.value === settings.jarvis.opencodeModel) return
     void applyPatch({ jarvis: { opencodeModel: jarvisOcValidation.value } })
+  }
+
+  const [jarvisCursorModel, setJarvisCursorModel] = useState<string>(settings.jarvis.cursorModel)
+  useEffect((): void => {
+    setJarvisCursorModel(settings.jarvis.cursorModel)
+  }, [settings.jarvis.cursorModel])
+  const jarvisCursorValidation = validateCursorModel(jarvisCursorModel)
+  const jarvisCursorError = jarvisCursorValidation.ok ? null : jarvisCursorValidation.error
+
+  function commitJarvisCursorModel(): void {
+    if (!jarvisCursorValidation.ok || jarvisCursorValidation.value === settings.jarvis.cursorModel) return
+    void applyPatch({ jarvis: { cursorModel: jarvisCursorValidation.value } })
   }
 
   const modelValidation = validateOpenCodeModel(modelText)
@@ -199,14 +216,16 @@ export function AgentsSection({ settings, actions }: AgentsSectionProps): ReactE
         <AgentPicker
           value={settings.jarvis.agent}
           onChange={(agent): void => {
-            if (agent === 'claude' || agent === 'opencode') void applyPatch({ jarvis: { agent } })
+            if (agent === 'claude' || agent === 'opencode' || agent === 'cursor') {
+              void applyPatch({ jarvis: { agent } })
+            }
           }}
           ariaLabel="Jarvis engine"
           options={JARVIS_AGENT_OPTIONS}
         />
         <p className="text-xs text-muted-foreground">
-          Which agent runs Jarvis. OpenCode allows cheaper or free models. Changing it starts a new Jarvis conversation
-          the next time you open Jarvis.
+          Which agent runs Jarvis. You can also change this in the Jarvis panel. Changing the engine starts a new Jarvis
+          conversation the next time you open Jarvis.
         </p>
       </div>
 
@@ -239,7 +258,42 @@ export function AgentsSection({ settings, actions }: AgentsSectionProps): ReactE
             </p>
           ) : (
             <p className="text-xs text-muted-foreground">
-              Empty uses OpenCode&apos;s own default. Changing it starts a new Jarvis conversation.
+              Empty uses OpenCode&apos;s own default. Changing it keeps the conversation when possible.
+            </p>
+          )}
+        </div>
+      ) : null}
+
+      {settings.jarvis.agent === 'cursor' ? (
+        <div className="flex flex-col gap-1">
+          <Label htmlFor="agents-jarvis-cursor-model" className="text-[13px] font-medium text-foreground">
+            Jarvis Cursor model
+          </Label>
+          <Input
+            id="agents-jarvis-cursor-model"
+            type="text"
+            value={jarvisCursorModel}
+            onChange={(event): void => setJarvisCursorModel(event.target.value)}
+            onBlur={commitJarvisCursorModel}
+            onKeyDown={(event): void => {
+              if (event.key === 'Enter') {
+                event.preventDefault()
+                commitJarvisCursorModel()
+              }
+            }}
+            placeholder="model, e.g. gpt-5 or sonnet-4-thinking"
+            maxLength={MAX_CURSOR_MODEL_LENGTH}
+            aria-label="Jarvis Cursor model"
+            aria-invalid={jarvisCursorError !== null}
+            className="text-xs"
+          />
+          {jarvisCursorError !== null ? (
+            <p role="alert" className="text-xs text-destructive">
+              {jarvisCursorError}
+            </p>
+          ) : (
+            <p className="text-xs text-muted-foreground">
+              Empty uses Cursor&apos;s own default. Changing it keeps the conversation when possible.
             </p>
           )}
         </div>

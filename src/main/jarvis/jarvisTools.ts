@@ -120,6 +120,11 @@ export interface JarvisToolDeps {
   readonly screenText: (id: Id, lines: number) => Promise<string>
   /** Raw pty output (for the folder-trust check). */
   readonly rawOutput: (id: Id) => string
+  /**
+   * True once SessionDeck's auto-trust has answered this process's folder-trust menu (D101/W6).
+   * When set, waitUntilReady must not treat leftover menu text in rawOutput as an open trust prompt.
+   */
+  readonly wasTrustAnswered?: (id: Id) => boolean
   readonly timeline: (id: Id) => readonly TimelineTurn[]
   readonly search: (query: string) => Promise<ConversationSearchResult>
   /** D54/D79/D81: the reply to the last prompt from the saved conversation (a Claude transcript or an OpenCode export) or, for Cursor, its last reported reply; null when there is none. */
@@ -325,7 +330,13 @@ export function createJarvisTools(deps: JarvisToolDeps): JarvisToolkit {
         continue
       }
       if (!isTypeable(session, state)) return 'stopped'
-      if (agentOf(session!) === 'claude' && isTrustPrompt(stripAnsi(deps.rawOutput(id).slice(-4000)))) return 'trust'
+      if (
+        agentOf(session!) === 'claude' &&
+        isTrustPrompt(stripAnsi(deps.rawOutput(id).slice(-4000))) &&
+        deps.wasTrustAnswered?.(id) !== true
+      ) {
+        return 'trust'
+      }
       const quiet = now - (deps.lastOutputAt(id) ?? started)
       if (now - started >= READY_MIN_RUN_MS && quiet >= READY_QUIET_MS) return 'ready'
       if (now >= deadline) return 'timeout'

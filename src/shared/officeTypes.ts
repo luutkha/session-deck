@@ -385,6 +385,8 @@ export interface OfficeTaskView {
   readonly testerSession?: string
   readonly ticketId?: string
   readonly intent?: OfficeTaskIntent
+  /** Current adviser owner after PM handoff (absent = still with PM / unowned). */
+  readonly ownerRole?: OfficeAdvisorRole
   readonly notes: readonly string[]
   readonly updatedAt: number
   /** D102 */

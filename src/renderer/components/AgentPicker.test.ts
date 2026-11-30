@@ -11,16 +11,12 @@ describe('AGENT_OPTIONS (D81)', () => {
   })
 })
 
-describe('JARVIS_AGENT_OPTIONS (D81)', () => {
-  it('keeps Jarvis on Claude Code and OpenCode only', () => {
+describe('JARVIS_AGENT_OPTIONS', () => {
+  it('offers Claude Code, OpenCode and Cursor for Jarvis too', () => {
     expect(JARVIS_AGENT_OPTIONS).toEqual([
       { value: 'claude', label: 'Claude Code' },
-      { value: 'opencode', label: 'OpenCode' }
+      { value: 'opencode', label: 'OpenCode' },
+      { value: 'cursor', label: 'Cursor' }
     ])
-  })
-
-  it('does not mutate the shared option list', () => {
-    expect(AGENT_OPTIONS.some((option): boolean => option.value === 'cursor')).toBe(true)
-    expect(JARVIS_AGENT_OPTIONS.some((option): boolean => option.value === 'cursor')).toBe(false)
   })
 })

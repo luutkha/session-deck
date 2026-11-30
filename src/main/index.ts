@@ -621,6 +621,7 @@ if (!gotTheLock) {
           return renderScreenText(pty.replay(id).data, size.cols, size.rows, lines)
         },
         rawOutput: (id) => pty.replay(id).data,
+        wasTrustAnswered: (id) => controller.wasTrustAnswered(id),
         timeline: (id) => features.timeline.get(id),
         search: (query) => conversationSearch.search(store.get().sessions, query),
         lastAnswer: async (session) => {

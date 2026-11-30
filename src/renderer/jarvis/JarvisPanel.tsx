@@ -4,7 +4,8 @@
 // for a tiny width while the panel is closed.
 import { Bot, Mic, RotateCcw, Square, Undo2, Volume2, VolumeX, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactElement } from 'react'
-import type { Id, RuntimeState, StoreData } from '../../shared/types'
+import type { AgentKind, Id, RuntimeState, StoreData } from '../../shared/types'
+import { AgentPicker, JARVIS_AGENT_OPTIONS } from '../components/AgentPicker'
 import { Button } from '../components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../components/ui/tooltip'
 import { cn } from '../lib/utils'
@@ -131,6 +132,27 @@ export function JarvisPanel({ data, runtime }: JarvisPanelProps): ReactElement |
     window.api.resetJarvis().catch((err: unknown): void => setError(err instanceof Error ? err.message : String(err)))
   }, [])
 
+  const jarvisAgent: AgentKind = data?.settings?.jarvis.agent ?? 'claude'
+  const [agentBusy, setAgentBusy] = useState(false)
+
+  const changeAgent = useCallback(
+    (agent: AgentKind): void => {
+      if (agent !== 'claude' && agent !== 'opencode' && agent !== 'cursor') return
+      if (agent === jarvisAgent || agentBusy) return
+      setAgentBusy(true)
+      setError(null)
+      const label = agent === 'claude' ? 'Claude Code' : agent === 'opencode' ? 'OpenCode' : 'Cursor'
+      setNotice(`Switching Jarvis to ${label}…`)
+      window.api
+        .updateSettings({ jarvis: { agent } })
+        .then((): Promise<unknown> => window.api.openJarvis())
+        .then((): void => setNotice(`Jarvis now runs on ${label}.`))
+        .catch((err: unknown): void => setError(err instanceof Error ? err.message : String(err)))
+        .finally((): void => setAgentBusy(false))
+    },
+    [agentBusy, jarvisAgent]
+  )
+
   if (!mounted) return null
   const stopped = jarvis !== null && (state === undefined || state.run !== 'running') && state?.sleeping !== true
   const created = jarvisId !== null && panes.createdIds.includes(jarvisId)
@@ -157,6 +179,15 @@ export function JarvisPanel({ data, runtime }: JarvisPanelProps): ReactElement |
       <header className="flex h-9 shrink-0 items-center gap-2 border-b border-border bg-card pl-3 pr-1.5">
         <Bot className={cn('size-4 shrink-0 text-muted-foreground', state?.activity === 'working' && 'text-sky-400 motion-safe:animate-pulse')} strokeWidth={1.75} aria-hidden="true" />
         <span className="text-[13px] font-medium">Jarvis</span>
+        <div className="w-[7.5rem] shrink-0" data-jarvis-agent="">
+          <AgentPicker
+            value={jarvisAgent}
+            onChange={changeAgent}
+            ariaLabel="Jarvis engine"
+            options={JARVIS_AGENT_OPTIONS}
+            disabled={agentBusy}
+          />
+        </div>
         <span className="truncate text-[11px] text-muted-foreground" data-jarvis-state="">{jarvisRowState(jarvis, state)}</span>
         <div className="ml-auto flex items-center gap-0.5">
           <Tooltip>

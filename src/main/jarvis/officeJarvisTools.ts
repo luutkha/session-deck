@@ -12,7 +12,7 @@ import type { McpTool } from './mcpProtocol'
 import { optionalBool, optionalInt, optionalText, schema, text } from './toolArgs'
 
 const SUMMARY_MAX = 2000
-const TEAM_ACTIONS = ['start', 'fresh_adviser', 'create_developer', 'developer_settings', 'cleanup_developer'] as const
+const TEAM_ACTIONS = ['start', 'reset_advisers', 'fresh_adviser', 'create_developer', 'developer_settings', 'cleanup_developer'] as const
 const REPO_ACTIONS = ['add', 'remove', 'import_issues'] as const
 const TASK_MORE_ACTIONS = ['plan_feedback', 'priority', 'read_report', 'save_template'] as const
 const CONFIG_ACTIONS = ['export', 'preview_import', 'apply_import'] as const
@@ -175,13 +175,22 @@ export function createOfficeJarvisTools(
     {
       name: 'office_submit_task',
       description:
-        'Gives the Office team a task: it is saved and sent to the Tech Lead, who plans it, consults the advisers it needs and hands it to developers. Use it when the user asks you to give the team a job. Write a real description: the goal, the acceptance criteria and the area it touches. repo picks an office repo by id or name (optional; developers then work in a worktree of it). backlog true saves it for later instead of starting it now, and the person starts it when ready. A chore that repeats (a daily check, a weekly cleanup) fits a Jarvis schedule: schedule_add repeats this same instruction on the user\'s plan.',
+        'Gives the Office team a task: it is saved and sent to PM, who routes it to one first owner (Tech Lead for build work, tester path for testing-only). Use it when the user asks you to give the team a job. Write a real description: the goal, the acceptance criteria and the area it touches. repo picks an office repo by id or name (optional; developers then work in a worktree of it). intent is build or test (optional; test skips adviser tours). ticket_id binds Dev/Tester sessions to that ticket (optional). backlog true saves it for later instead of starting it now. A chore that repeats (a daily check, a weekly cleanup) fits a Jarvis schedule: schedule_add repeats this same instruction on the user\'s plan.',
       inputSchema: schema(
         {
           title: { type: 'string', description: 'Short task title.' },
           description: { type: 'string', description: 'The goal, the acceptance criteria and what it touches.' },
           repo: { type: 'string', description: 'Office repo id or name the task is about (optional).' },
-          backlog: { type: 'boolean', description: 'Save it in the backlog instead of sending it now (optional).' }
+          backlog: { type: 'boolean', description: 'Save it in the backlog instead of sending it now (optional).' },
+          intent: {
+            type: 'string',
+            enum: ['build', 'test'],
+            description: 'Routing intent: build (default) or testing-only (optional).'
+          },
+          ticket_id: {
+            type: 'string',
+            description: 'External ticket id to bind Dev/Tester sessions (optional, e.g. SHGHL-1234).'
+          }
         },
         ['title', 'description']
       ),
@@ -190,11 +199,16 @@ export function createOfficeJarvisTools(
         const description = text(args, 'description').trim()
         const repo = optionalText(args, 'repo')?.trim()
         const backlog = optionalBool(args, 'backlog')
+        const intentRaw = optionalText(args, 'intent')?.trim()
+        const intent = intentRaw === 'build' || intentRaw === 'test' ? intentRaw : undefined
+        const ticketId = optionalText(args, 'ticket_id')?.trim()
         return api().submitTask({
           title,
           description,
           ...(repo !== undefined ? { repo } : {}),
-          ...(backlog !== undefined ? { backlog } : {})
+          ...(backlog !== undefined ? { backlog } : {}),
+          ...(intent !== undefined ? { intent } : {}),
+          ...(ticketId !== undefined ? { ticketId } : {})
         })
       }
     },
@@ -348,7 +362,7 @@ export function createOfficeJarvisTools(
     {
       name: 'office_team',
       description:
-        "Runs the Office team sessions. start: start (or revive) every adviser. fresh_adviser (role): a new conversation for one adviser, its hub stays. create_developer (name, repo?, agent?): a new developer; repo = an office repo id or name, agent defaults to the Developer settings. developer_settings (developer, model?, extra_instructions?, reset?): one developer's model and extra instructions; reset true puts it back to the Developer settings, and an omitted field keeps its current value. cleanup_developer (developer): closes a finished developer; the person confirms first.",
+        "Runs the Office team sessions. start: start (or revive) every adviser. reset_advisers: destroy adviser sessions only (developers stay). fresh_adviser (role): a new conversation for one adviser, its hub stays. create_developer (name, repo?, agent?): a new developer; repo = an office repo id or name, agent defaults to the Developer settings. developer_settings (developer, model?, extra_instructions?, reset?): one developer's model and extra instructions; reset true puts it back to the Developer settings, and an omitted field keeps its current value. cleanup_developer (developer): closes a finished developer; the person confirms first.",
       inputSchema: schema(
         {
           action: { type: 'string', enum: [...TEAM_ACTIONS], description: 'What to do with the team.' },
@@ -377,6 +391,7 @@ export function createOfficeJarvisTools(
         const action = enumArg(args, 'action', TEAM_ACTIONS)
         const officeApi = api()
         if (action === 'start') return officeApi.startTeam()
+        if (action === 'reset_advisers') return officeApi.resetTeam()
         if (action === 'fresh_adviser') return officeApi.freshAdvisor(text(args, 'role').trim())
         if (action === 'create_developer') {
           const name = text(args, 'name').trim()

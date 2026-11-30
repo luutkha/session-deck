@@ -72,11 +72,14 @@ const FRESH_ADVISOR_CONFIRM =
   'The adviser forgets this conversation; its knowledge hub and the project memory stay.'
 const CLEANUP_DEVELOPER_CONFIRM =
   'Closes the developer and removes its worktree from the list; the folder and branch stay on disk.'
+const RESET_ADVISORS_CONFIRM =
+  'Destroys every adviser session. Developers and tasks stay. Knowledge hubs are kept.'
 
 /** The confirmation one adviser or developer card asks for before it changes the session. */
 type CardConfirm =
   | { readonly kind: 'fresh'; readonly role: OfficeAdvisorRole; readonly title: string }
   | { readonly kind: 'cleanup'; readonly sessionId: string; readonly title: string }
+  | { readonly kind: 'reset-advisors' }
 
 function StateDot({ state }: { readonly state: string }): ReactElement {
   const tone = stateTone(state)
@@ -117,6 +120,8 @@ export interface OfficeAdvisorsProps {
   ) => Promise<void>
   /** D105: the adviser starts a new conversation (its knowledge hub stays). */
   readonly onFreshAdvisor: (role: OfficeAdvisorRole) => Promise<void>
+  /** D111: destroys adviser sessions only (developers stay). */
+  readonly onResetAdvisors: () => Promise<void>
   /** D105: closes a cleanable developer and forgets its worktree. */
   readonly onCleanupDeveloper: (sessionId: string) => Promise<void>
 }
@@ -133,6 +138,7 @@ export function OfficeAdvisors(props: OfficeAdvisorsProps): ReactElement {
     onCreateDeveloper,
     onSetDeveloperConfig,
     onFreshAdvisor,
+    onResetAdvisors,
     onCleanupDeveloper
   } = props
   const [name, setName] = useState<string>('')
@@ -190,11 +196,15 @@ export function OfficeAdvisors(props: OfficeAdvisorsProps): ReactElement {
     if (confirm === null) return
     if (confirm.kind === 'fresh') {
       void onFreshAdvisor(confirm.role)
-    } else {
+    } else if (confirm.kind === 'cleanup') {
       void onCleanupDeveloper(confirm.sessionId)
+    } else {
+      void onResetAdvisors()
     }
     setConfirm(null)
   }
+
+  const anyAdvisorSession = advisors.some((advisor) => advisor.session !== undefined)
 
   return (
     <div className="flex flex-col gap-4">
@@ -213,6 +223,22 @@ export function OfficeAdvisors(props: OfficeAdvisorsProps): ReactElement {
           >
             {advisors.length}
           </Badge>
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            className="ml-auto"
+            data-office-reset-advisers=""
+            disabled={busy || !anyAdvisorSession}
+            title={
+              anyAdvisorSession
+                ? 'Destroy every adviser session (developers stay)'
+                : 'No adviser sessions to destroy'
+            }
+            onClick={(): void => setConfirm({ kind: 'reset-advisors' })}
+          >
+            Destroy advisers
+          </Button>
         </div>
         <ul className="grid gap-2 p-3 sm:grid-cols-2 xl:grid-cols-4">
           {advisors.map((advisor) => {
@@ -238,21 +264,23 @@ export function OfficeAdvisors(props: OfficeAdvisorsProps): ReactElement {
                           {developerAgentBadgeLabel(advisor.agent)}
                         </Badge>
                       ) : null}
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon-xs"
-                        data-office-advisor-fresh={advisor.role}
-                        className="shrink-0 text-muted-foreground hover:text-foreground"
-                        aria-label={`Start a fresh conversation with ${advisor.title}`}
-                        title="Start a fresh conversation"
-                        disabled={busy}
-                        onClick={(): void =>
-                          setConfirm({ kind: 'fresh', role: advisor.role, title: advisor.title })
-                        }
-                      >
-                        <RotateCcw className="size-3" aria-hidden="true" />
-                      </Button>
+                      {advisor.role !== 'tester' ? (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-xs"
+                          data-office-advisor-fresh={advisor.role}
+                          className="shrink-0 text-muted-foreground hover:text-foreground"
+                          aria-label={`Start a fresh conversation with ${advisor.title}`}
+                          title="Start a fresh conversation"
+                          disabled={busy}
+                          onClick={(): void =>
+                            setConfirm({ kind: 'fresh', role: advisor.role, title: advisor.title })
+                          }
+                        >
+                          <RotateCcw className="size-3" aria-hidden="true" />
+                        </Button>
+                      ) : null}
                     </div>
                     {session !== undefined ? (
                       <div className="flex min-w-0 items-center gap-2 text-[11px] text-muted-foreground">
@@ -271,21 +299,31 @@ export function OfficeAdvisors(props: OfficeAdvisorsProps): ReactElement {
                         </Button>
                       </div>
                     ) : (
-                      <p className="text-[11px] italic text-muted-foreground/60">Not started</p>
+                      <p className="text-[11px] italic text-muted-foreground/60">
+                        {advisor.role === 'tester'
+                          ? 'Starts as Tester · ticket on handoff'
+                          : 'Not started'}
+                      </p>
                     )}
                   </li>
                 </ContextMenuTrigger>
                 <ContextMenuContent>
-                  <ContextMenuItem
-                    data-office-advisor-menu="fresh"
-                    disabled={busy}
-                    onSelect={(): void =>
-                      setConfirm({ kind: 'fresh', role: advisor.role, title: advisor.title })
-                    }
-                  >
-                    <RotateCcw aria-hidden="true" />
-                    Start a fresh conversation
-                  </ContextMenuItem>
+                  {advisor.role !== 'tester' ? (
+                    <ContextMenuItem
+                      data-office-advisor-menu="fresh"
+                      disabled={busy}
+                      onSelect={(): void =>
+                        setConfirm({ kind: 'fresh', role: advisor.role, title: advisor.title })
+                      }
+                    >
+                      <RotateCcw aria-hidden="true" />
+                      Start a fresh conversation
+                    </ContextMenuItem>
+                  ) : (
+                    <ContextMenuItem data-office-advisor-menu="fresh" disabled>
+                      Ticket Testers only (no shared session)
+                    </ContextMenuItem>
+                  )}
                 </ContextMenuContent>
               </ContextMenu>
             )
@@ -569,14 +607,18 @@ export function OfficeAdvisors(props: OfficeAdvisorsProps): ReactElement {
                 ? ''
                 : confirm.kind === 'fresh'
                   ? `Start a fresh conversation with ${confirm.title}?`
-                  : `Clean up ${confirm.title}?`}
+                  : confirm.kind === 'cleanup'
+                    ? `Clean up ${confirm.title}?`
+                    : 'Destroy all adviser sessions?'}
             </DialogTitle>
             <DialogDescription>
               {confirm === null
                 ? ''
                 : confirm.kind === 'fresh'
                   ? FRESH_ADVISOR_CONFIRM
-                  : CLEANUP_DEVELOPER_CONFIRM}
+                  : confirm.kind === 'cleanup'
+                    ? CLEANUP_DEVELOPER_CONFIRM
+                    : RESET_ADVISORS_CONFIRM}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
@@ -584,7 +626,11 @@ export function OfficeAdvisors(props: OfficeAdvisorsProps): ReactElement {
               Keep it
             </Button>
             <Button type="button" size="sm" onClick={runConfirm}>
-              {confirm?.kind === 'fresh' ? 'Start fresh' : 'Clean up'}
+              {confirm?.kind === 'fresh'
+                ? 'Start fresh'
+                : confirm?.kind === 'cleanup'
+                  ? 'Clean up'
+                  : 'Destroy advisers'}
             </Button>
           </DialogFooter>
         </DialogContent>

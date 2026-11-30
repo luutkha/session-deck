@@ -4,6 +4,10 @@ import { join } from 'node:path'
 import { MCP_PATH } from './mcpHttpServer'
 import { MCP_SERVER_NAME } from './mcpProtocol'
 
+/** Project files a Cursor-engine Jarvis keeps under its own cwd. */
+export const JARVIS_CURSOR_MCP_FILE = '.cursor/mcp.json'
+export const JARVIS_CURSOR_RULE_FILE = '.cursor/rules/sessiondeck-jarvis.mdc'
+
 export const JARVIS_NAME = 'Jarvis'
 /** An unanswered Yes/No counts as No after this long (the model's tool call must not hang forever). */
 export const CONFIRM_TIMEOUT_MS = 120_000
@@ -73,4 +77,27 @@ export function mcpConfigText(port: number, token: string): string {
       [MCP_SERVER_NAME]: { type: 'http', url: `http://127.0.0.1:${port}${MCP_PATH}`, headers: { Authorization: `Bearer ${token}` } }
     }
   }, null, 2)
+}
+
+/** Cursor project MCP entry for Jarvis (Authorization only; no Office role headers). */
+export function jarvisCursorMcpEntry(port: number, token: string): { readonly url: string; readonly headers: Readonly<Record<string, string>> } {
+  return {
+    url: `http://127.0.0.1:${port}${MCP_PATH}`,
+    headers: { Authorization: `Bearer ${token}` }
+  }
+}
+
+/** Full `.cursor/mcp.json` text for a Cursor-engine Jarvis. */
+export function jarvisCursorMcpText(port: number, token: string): string {
+  return `${JSON.stringify({ mcpServers: { [MCP_SERVER_NAME]: jarvisCursorMcpEntry(port, token) } }, null, 2)}\n`
+}
+
+/** Always-on Cursor project rule carrying Jarvis's system prompt. */
+export function jarvisCursorRuleText(prompt: string): string {
+  return `---\nalwaysApply: true\n---\n\n${prompt.trim()}\n`
+}
+
+/** Launch args for a Cursor-engine Jarvis: approve MCP, optional model. */
+export function jarvisCursorArgs(model: string): readonly string[] {
+  return ['--approve-mcps', ...(model.trim().length > 0 ? ['--model', model.trim()] : [])]
 }

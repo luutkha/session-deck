@@ -22,8 +22,9 @@ const qa: OfficeCustomRole = {
 describe('officeWorkflow', () => {
   it('lists the Tech Lead first, then enabled built-ins, then custom roles', () => {
     const settings = { ...defaultOfficeSettingsFile(), customRoles: [qa] }
-    expect(activeAdvisorRoles(settings)).toEqual(['techlead', 'ba', 'sa', 'dba', 'tester', 'custom-qa'])
+    expect(activeAdvisorRoles(settings)).toEqual(['pm', 'techlead', 'ba', 'sa', 'dba', 'tester', 'custom-qa'])
     expect(activeAdvisorRoles({ ...settings, workflow: { ...DEFAULT_WORKFLOW, disabledRoles: ['ba', 'dba'] } })).toEqual([
+      'pm',
       'techlead',
       'sa',
       'tester',
@@ -37,7 +38,7 @@ describe('officeWorkflow', () => {
     const lean = applyWorkflowPreset(custom, 'lean')
     expect(lean).toMatchObject({ intake: [], testBeforeDone: false, disabledRoles: ['ba', 'sa', 'dba', 'tester'], reviewer: '' })
     expect(lean.routing).toEqual(custom.routing)
-    expect(applyWorkflowPreset(custom, 'full')).toMatchObject({ intake: ['ba'], testBeforeDone: true, disabledRoles: [] })
+    expect(applyWorkflowPreset(custom, 'full')).toMatchObject({ intake: [], testBeforeDone: true, disabledRoles: [] })
     expect(matchingPreset(DEFAULT_WORKFLOW)).toBe('standard')
     expect(matchingPreset(lean)).toBe('lean')
     expect(matchingPreset({ ...DEFAULT_WORKFLOW, intake: ['sa'] })).toBeUndefined()
@@ -45,7 +46,7 @@ describe('officeWorkflow', () => {
 
   it('D103: the Tester is a built-in adviser with a job description', () => {
     const tester = resolveTemplate('tester', { hubRoot: '', questionHubPath: '', templates: {} })
-    expect(tester.singleton).toBe(true)
+    expect(tester.singleton).toBe(false)
     expect(tester.systemPrompt).toMatch(/run the relevant ones/)
     expect(tester.systemPrompt).toMatch(/never change product code/)
   })

@@ -679,9 +679,11 @@ export interface JarvisSettings {
   /** Value of Claude's `--model` for Jarvis (an alias like "sonnet" or a full model id). Empty = Claude's own default. */
   readonly model: string
   /** D54: which agent runs Jarvis. Changing it starts a new Jarvis conversation on the next open. */
-  readonly agent: 'claude' | 'opencode'
+  readonly agent: 'claude' | 'opencode' | 'cursor'
   /** D54: "provider/model" when Jarvis runs on OpenCode; empty = OpenCode's own default. */
   readonly opencodeModel: string
+  /** Plain Cursor model name when Jarvis runs on Cursor; empty = Cursor's own default. */
+  readonly cursorModel: string
   /** D80: opt-in (default off). Jarvis checks the fleet on a timer and is told when a session needs it (stuck, waiting, failed). */
   readonly watchEnabled: boolean
   /** D80: minutes between watch checks (MIN_WATCH_MINUTES..MAX_WATCH_MINUTES). */
@@ -824,7 +826,15 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   reminder: { enabled: true, afterMinutes: 10 },
   code: { worktreesRoot: '', shell: 'powershell', autoTrustWorktrees: false },
   // D53: "use sonnet first, changeable".
-  jarvis: { model: 'sonnet', agent: 'claude', opencodeModel: '', watchEnabled: false, watchEveryMinutes: 10, plansEnabled: false }
+  jarvis: {
+    model: 'sonnet',
+    agent: 'claude',
+    opencodeModel: '',
+    cursorModel: '',
+    watchEnabled: false,
+    watchEveryMinutes: 10,
+    plansEnabled: false
+  }
 }
 
 export const MIN_SLEEP_MINUTES = 1

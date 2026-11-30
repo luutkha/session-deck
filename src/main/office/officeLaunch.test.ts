@@ -171,13 +171,26 @@ describe('office launch files', () => {
       expect(techlead).toContain(tool)
     }
 
-    for (const role of ['ba', 'sa', 'dba'] as const) {
+    const ba = officeToolGuide('ba', brief('ba'))
+    expect(ba).toContain('office_ask')
+    expect(ba).toContain('office_list_tasks')
+    expect(ba).toContain('office_raise_question')
+    expect(ba).not.toContain('office_create_task')
+    expect(ba).toContain('NEVER ask the real person in your session')
+
+    for (const role of ['sa', 'dba'] as const) {
       const guide = officeToolGuide(role, brief(role))
       expect(guide).toContain('office_ask')
       expect(guide).toContain('office_list_tasks')
       expect(guide).not.toContain('office_create_task')
       expect(guide).toContain('own session text')
+      expect(guide).toContain('NEVER ask the real person')
     }
+
+    const pm = officeToolGuide('pm', brief('pm'))
+    expect(pm).toContain('office_handoff')
+    expect(pm).toContain('office_set_task_status')
+    expect(pm).toContain('NEVER ask the real person in your session')
   })
 
   it('tells the Tech Lead to decide per task which advisers it needs and to use the Tester', () => {
@@ -193,25 +206,44 @@ describe('office launch files', () => {
   it('gives the Tester its own guide: test the developer folder, never edit, end with a verdict', () => {
     const tester = officeToolGuide('tester', brief('tester'))
     expect(tester).toContain('You are the Tester')
-    for (const tool of ['office_ask', 'office_list_tasks', 'office_test_report']) expect(tester).toContain(tool)
+    for (const tool of [
+      'office_ask',
+      'office_list_tasks',
+      'office_report',
+      'office_test_report',
+      'office_raise_question',
+      'office_list_questions',
+      'office_resume_task'
+    ]) {
+      expect(tester).toContain(tool)
+    }
     expect(tester).not.toContain('office_create_task')
     expect(tester).toContain('"[Office] Test task"')
-    expect(tester).toContain('developer folder')
+    expect(tester).toContain('work folder')
     expect(tester).toContain('acceptance criterion')
     expect(tester).toContain('edge cases')
     expect(tester).toContain('Never edit code or commit')
-    expect(tester).toContain('pass or fail')
-    expect(tester).toContain('commands you ran')
-    expect(tester).toContain('steps to reproduce')
+    expect(tester).toContain('pass/fail')
+    expect(tester).toContain('office_test_report')
+    expect(tester).toContain('NEVER ask the real person in your session')
+    expect(tester).toContain('Ask BA')
+    expect(tester).toContain('Tech Lead')
+    expect(tester).toContain('office_ask first')
+    expect(tester).toContain('office_report "blocked" alone does not reach them')
+    expect(tester).toContain('Reports inbox')
+    expect(tester).toContain('Jira')
     expect(tester).toContain('own session text')
   })
 
-  it('tells the Tech Lead to raise all questions at once, wait out a hold and close with a report', () => {
+  it('tells the Tech Lead to ask advisers before the Question hub, wait out a hold and close with a report', () => {
     const techlead = officeToolGuide('techlead', brief('techlead'))
     expect(techlead).toContain('office_list_repos')
-    expect(techlead).toContain('single, multi, confirm or text')
+    expect(techlead).toContain('Ask BA/SA/DBA with office_ask before the Question hub')
+    expect(techlead).toContain('office_raise_question')
+    expect(techlead).toContain('ALL questions at once')
     expect(techlead).toContain('recommendation')
     expect(techlead).toContain('on hold')
+    expect(techlead).toContain('NEVER ask the real person in your session')
     expect(techlead).toContain('report')
   })
 

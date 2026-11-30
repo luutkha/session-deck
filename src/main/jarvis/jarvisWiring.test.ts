@@ -107,13 +107,29 @@ describe('createJarvisWiring onHookEvent (D54/D79)', () => {
 })
 
 describe('jarvisSwitchPlan (D54/D79)', () => {
-  const settings = (agent: 'claude' | 'opencode', opencodeModel = '', model = 'sonnet'): JarvisSettings => ({ agent, model, opencodeModel, watchEnabled: false, watchEveryMinutes: 10, plansEnabled: false })
+  const settings = (
+    agent: 'claude' | 'opencode' | 'cursor',
+    opencodeModel = '',
+    model = 'sonnet',
+    cursorModel = ''
+  ): JarvisSettings => ({
+    agent,
+    model,
+    opencodeModel,
+    cursorModel,
+    watchEnabled: false,
+    watchEveryMinutes: 10,
+    plansEnabled: false
+  })
 
   it('does nothing without a Jarvis, for the same engine, or for a Claude model change', () => {
     expect(jarvisSwitchPlan(undefined, settings('opencode', 'p/m'))).toEqual({ kind: 'none' })
     expect(jarvisSwitchPlan(session('j', 'Jarvis'), settings('claude'))).toEqual({ kind: 'none' })
     expect(jarvisSwitchPlan(session('j', 'Jarvis', { agent: 'claude' }), settings('claude', '', 'opus'))).toEqual({ kind: 'none' })
     expect(jarvisSwitchPlan(session('j', 'Jarvis', { agent: 'opencode', model: 'p/m' }), settings('opencode', 'p/m'))).toEqual({ kind: 'none' })
+    expect(jarvisSwitchPlan(session('j', 'Jarvis', { agent: 'cursor', model: 'gpt-5' }), settings('cursor', '', 'sonnet', 'gpt-5'))).toEqual({
+      kind: 'none'
+    })
   })
 
   it('keeps an OpenCode conversation on a model change (the controller restarts it with -s)', () => {
@@ -133,9 +149,22 @@ describe('jarvisSwitchPlan (D54/D79)', () => {
     })
   })
 
+  it('keeps a Cursor conversation on a model change', () => {
+    expect(
+      jarvisSwitchPlan(session('j', 'Jarvis', { agent: 'cursor', model: 'gpt-5' }), settings('cursor', '', 'sonnet', 'sonnet-4-thinking'))
+    ).toEqual({ kind: 'model', model: 'sonnet-4-thinking' })
+    expect(jarvisSwitchPlan(session('j', 'Jarvis', { agent: 'cursor', model: 'gpt-5' }), settings('cursor', '', 'sonnet', ''))).toEqual({
+      kind: 'model',
+      model: undefined
+    })
+  })
+
   it('recreates Jarvis when the engine changes, or when a stored model id has no place on a session', () => {
     expect(jarvisSwitchPlan(session('j', 'Jarvis'), settings('opencode', 'p/m'))).toEqual({ kind: 'recreate' })
     expect(jarvisSwitchPlan(session('j', 'Jarvis', { agent: 'opencode', model: 'p/m' }), settings('claude'))).toEqual({ kind: 'recreate' })
+    expect(jarvisSwitchPlan(session('j', 'Jarvis', { agent: 'claude' }), settings('cursor', '', 'sonnet', 'gpt-5'))).toEqual({
+      kind: 'recreate'
+    })
     // The settings rule allows "@"; the per-session rule does not, so such a value still switches (as a new conversation).
     expect(jarvisSwitchPlan(session('j', 'Jarvis', { agent: 'opencode', model: 'p/old' }), settings('opencode', 'p/m@latest'))).toEqual({
       kind: 'recreate'

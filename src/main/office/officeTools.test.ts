@@ -16,6 +16,10 @@ import { createOfficeTools } from './officeTools'
 
 interface SetupOptions {
   readonly sessionId?: string
+  /** D117: display name used for ticket-bound Tester reclaim. */
+  readonly sessionName?: string
+  /** D117: which tester session ids still exist (default: all bound ids exist). */
+  readonly testerSessionExists?: (sessionId: string) => boolean
   readonly templateOverrides?: Partial<Record<OfficeRole, OfficeRoleTemplate>>
   /** null means no Tech Lead session exists. */
   readonly techLeadSession?: string | null
@@ -39,6 +43,10 @@ interface SetupOptions {
   readonly saveLessonsFails?: string
   /** Simulates adviser ask timeout/failure from Office wiring. */
   readonly askRoleFails?: string
+  /** Override adviser ask behavior per call (used for retry/reroute tests). */
+  readonly askRoleImpl?: (role: OfficeAdvisorRole, from: OfficeRole, question: string) => Promise<string>
+  /** Optional adviser routing hint from workflow rules. */
+  readonly suggestAdvisor?: (question: string, except?: OfficeAdvisorRole) => OfficeAdvisorRole | undefined
 }
 
 function setup(role: OfficeRole, options: SetupOptions = {}) {
@@ -106,10 +114,17 @@ function setup(role: OfficeRole, options: SetupOptions = {}) {
       // D105: null clears a pause, which a spread alone cannot do.
       const paused = patch.paused === undefined ? current.paused : patch.paused === null ? undefined : patch.paused
       const stuck = patch.stuck === undefined ? current.stuck : patch.stuck === null ? undefined : patch.stuck
+      const ownerRole =
+        patch.ownerRole === undefined
+          ? current.ownerRole
+          : patch.ownerRole === null
+            ? undefined
+            : patch.ownerRole
       const updated: OfficeTask = {
         ...current,
         ...(patch.status !== undefined ? { status: patch.status } : {}),
         ...(patch.developerSession !== undefined ? { developerSession: patch.developerSession } : {}),
+        ...(patch.testerSession !== undefined ? { testerSession: patch.testerSession } : {}),
         ...(patch.note !== undefined ? { notes: [...current.notes, patch.note] } : {}),
         ...(patch.heldFrom !== undefined && patch.heldFrom !== null ? { heldFrom: patch.heldFrom } : {}),
         ...(patch.lastStep !== undefined ? { lastStep: patch.lastStep } : {}),
@@ -120,11 +135,18 @@ function setup(role: OfficeRole, options: SetupOptions = {}) {
         ...(patch.plan !== undefined ? { plan: patch.plan } : {}),
         ...(paused !== undefined ? { paused } : {}),
         ...(stuck !== undefined ? { stuck } : {}),
+        ...(ownerRole !== undefined ? { ownerRole } : {}),
+        ...(patch.intent !== undefined ? { intent: patch.intent } : {}),
         ...(patch.priority !== undefined ? { priority: patch.priority } : {}),
         ...(patch.reviewed !== undefined ? { reviewed: patch.reviewed } : {}),
         ...(patch.budgetUsd !== undefined ? { budgetUsd: patch.budgetUsd } : {}),
         ...(patch.testStale !== undefined ? { testStale: patch.testStale } : {}),
         updatedAt: ++clock
+      }
+      if (patch.ownerRole === null) {
+        const { ownerRole: _cleared, ...rest } = updated
+        tasks[index] = rest
+        return rest
       }
       tasks[index] = updated
       return updated
@@ -212,10 +234,12 @@ function setup(role: OfficeRole, options: SetupOptions = {}) {
     },
     advisorRoles: () => options.advisorRoles ?? ['ba', 'sa', 'techlead', 'dba'],
     askRole: async (advisorRole, from, question) => {
+      if (options.askRoleImpl !== undefined) return options.askRoleImpl(advisorRole, from, question)
       if (options.askRoleFails !== undefined) throw new Error(options.askRoleFails)
       asks.push({ role: advisorRole, from, question })
       return `Answer from ${advisorRole}`
     },
+    suggestAdvisor: (question, except) => options.suggestAdvisor?.(question, except),
     createDeveloper: async (input) => {
       createdDevelopers.push(input)
       const developer: OfficeDeveloperInfo = { sessionId: `dev-${++developerCounter}`, name: input.name, state: 'starting' }
@@ -233,6 +257,14 @@ function setup(role: OfficeRole, options: SetupOptions = {}) {
     },
     saveReport: async (taskId, markdown) => {
       reports.push({ taskId, markdown })
+      const index = tasks.findIndex((task) => task.id === taskId)
+      if (index < 0) throw new Error(`No task with id ${taskId}.`)
+      const summaryLine = markdown.trim().split('\n').find((line) => line.trim().length > 0) ?? taskId
+      tasks[index] = {
+        ...tasks[index],
+        report: { summary: summaryLine.replace(/^#\s*/, '').slice(0, 120), at: ++clock, read: false },
+        notes: [...tasks[index].notes, 'Report ready']
+      }
     },
     repos: () => [...repos],
     reviewer: () => reviewer,
@@ -243,6 +275,14 @@ function setup(role: OfficeRole, options: SetupOptions = {}) {
       testerRequests += 1
       return { sessionId: 'tester-1', name: 'Tester', created: false }
     },
+    ensureAdvisor: async (advisorRole) => {
+      const sessionId = `${advisorRole}-session`
+      return { sessionId, name: template(advisorRole).title }
+    },
+    handoffBrief: (task, advisorRole, expected, constraints) => {
+      const extra = constraints.length > 0 ? ` [${constraints}]` : ''
+      return `Handoff ${task.id} -> ${advisorRole}: ${expected}${extra}`
+    },
     findDeveloper: (nameOrId) => {
       const wanted = nameOrId.trim().toLowerCase()
       const matches = developers.filter(
@@ -251,12 +291,17 @@ function setup(role: OfficeRole, options: SetupOptions = {}) {
       return matches.length === 1 ? matches[0] : undefined
     },
     techLeadSession: () => techLead,
+    pmSession: () => 'pm-session',
+    testerSessionExists: options.testerSessionExists,
     log: (tool, detail) => {
       logs.push({ tool, detail })
     }
   }
 
-  const tools = createOfficeTools({ role, sessionId }, deps)
+  const tools = createOfficeTools(
+    { role, sessionId, ...(options.sessionName !== undefined ? { sessionName: options.sessionName } : {}) },
+    deps
+  )
 
   const addTask = (input: {
     readonly id: string
@@ -264,6 +309,7 @@ function setup(role: OfficeRole, options: SetupOptions = {}) {
     readonly description?: string
     readonly status?: OfficeTaskStatus
     readonly developerSession?: string
+    readonly testerSession?: string
     readonly origin?: 'user' | 'techlead'
     readonly parentId?: string
     readonly repoId?: string
@@ -277,6 +323,10 @@ function setup(role: OfficeRole, options: SetupOptions = {}) {
     readonly paused?: OfficeTaskPaused
     readonly issue?: OfficeTaskIssue
     readonly testStale?: boolean
+    readonly intent?: 'build' | 'test'
+    readonly ownerRole?: OfficeAdvisorRole
+    readonly ticketId?: string
+    readonly report?: OfficeTask['report']
   }): OfficeTask => {
     const task: OfficeTask = {
       id: input.id,
@@ -284,6 +334,7 @@ function setup(role: OfficeRole, options: SetupOptions = {}) {
       description: input.description ?? 'Add an endpoint.',
       status: input.status ?? 'planning',
       ...(input.developerSession !== undefined ? { developerSession: input.developerSession } : {}),
+      ...(input.testerSession !== undefined ? { testerSession: input.testerSession } : {}),
       notes: input.notes ?? [],
       createdAt: ++clock,
       updatedAt: clock,
@@ -298,7 +349,11 @@ function setup(role: OfficeRole, options: SetupOptions = {}) {
       ...(input.priority !== undefined ? { priority: input.priority } : {}),
       ...(input.paused !== undefined ? { paused: input.paused } : {}),
       ...(input.issue !== undefined ? { issue: input.issue } : {}),
-      ...(input.testStale !== undefined ? { testStale: input.testStale } : {})
+      ...(input.testStale !== undefined ? { testStale: input.testStale } : {}),
+      ...(input.intent !== undefined ? { intent: input.intent } : {}),
+      ...(input.ownerRole !== undefined ? { ownerRole: input.ownerRole } : {}),
+      ...(input.ticketId !== undefined ? { ticketId: input.ticketId } : {}),
+      ...(input.report !== undefined ? { report: input.report } : {})
     }
     tasks.push(task)
     return task
@@ -370,14 +425,42 @@ describe('createOfficeTools tool lists', () => {
     )
   })
 
-  it('gives the Tester ask, list_tasks and test_report', () => {
-    expect(names('tester')).toEqual(['office_ask', 'office_list_tasks', 'office_test_report'].sort())
+  it('gives the Tester ask, list_tasks, report, test_report and Question hub tools', () => {
+    expect(names('tester')).toEqual(
+      [
+        'office_ask',
+        'office_list_questions',
+        'office_list_tasks',
+        'office_raise_question',
+        'office_report',
+        'office_resume_task',
+        'office_test_report'
+      ].sort()
+    )
   })
 
-  it('gives ba, sa and dba only ask and list_tasks', () => {
-    for (const role of ['ba', 'sa', 'dba'] as const) {
+  it('D116: gives BA ask, list_tasks and Question hub tools', () => {
+    expect(names('ba')).toEqual(
+      [
+        'office_ask',
+        'office_list_questions',
+        'office_list_tasks',
+        'office_raise_question',
+        'office_resume_task'
+      ].sort()
+    )
+  })
+
+  it('gives sa and dba only ask and list_tasks', () => {
+    for (const role of ['sa', 'dba'] as const) {
       expect(names(role)).toEqual(['office_ask', 'office_list_tasks'])
     }
+  })
+
+  it('gives PM ask, list_tasks, handoff and set_task_status', () => {
+    expect(names('pm')).toEqual(
+      ['office_ask', 'office_handoff', 'office_list_tasks', 'office_set_task_status'].sort()
+    )
   })
 
   it('gives a custom adviser only ask and list_tasks', () => {
@@ -388,6 +471,61 @@ describe('createOfficeTools tool lists', () => {
       hubFolder: 'po'
     }
     expect(names('custom-po', { templateOverrides: { 'custom-po': po } })).toEqual(['office_ask', 'office_list_tasks'])
+  })
+})
+
+describe('office_handoff', () => {
+  it('records owner and sends a brief to Tech Lead', async () => {
+    const { run, addTask, steps, tasks } = setup('pm', {
+      advisorRoles: ['pm', 'techlead', 'ba', 'sa', 'dba', 'tester']
+    })
+    addTask({ id: 't1', status: 'planning', origin: 'user' })
+
+    const result = await run('office_handoff', {
+      task_id: 't1',
+      role: 'techlead',
+      expected: 'Ship the API',
+      constraints: 'No schema change'
+    })
+
+    expect(result).toContain('Tech Lead')
+    expect(tasks[0]?.ownerRole).toBe('techlead')
+    expect(steps).toEqual([
+      {
+        taskId: 't1',
+        sessionId: 'techlead-session',
+        label: 'Handoff to Tech Lead',
+        text: 'Handoff t1 -> techlead: Ship the API [No schema change]'
+      }
+    ])
+  })
+
+  it('hands tester ownership to the ticket-bound Tester session', async () => {
+    const { run, addTask, steps, tasks } = setup('pm', {
+      advisorRoles: ['pm', 'techlead', 'tester']
+    })
+    addTask({ id: 't2', status: 'planning', origin: 'user', intent: 'build' })
+
+    const result = await run('office_handoff', {
+      task_id: 't2',
+      role: 'tester',
+      expected: 'Verify SHGHL-1'
+    })
+
+    expect(result).toContain('Tester')
+    expect(tasks[0]?.ownerRole).toBe('tester')
+    expect(tasks[0]?.intent).toBe('test')
+    expect(tasks[0]?.testerSession).toBe('tester-1')
+    expect(steps[0]?.sessionId).toBe('tester-1')
+    expect(steps[0]?.label).toBe('Handoff to Tester')
+  })
+
+  it('refuses handoff from non-PM roles', async () => {
+    const { run, addTask } = setup('ba', { advisorRoles: ['pm', 'ba', 'techlead'] })
+    addTask({ id: 't3' })
+    await expect(
+      run('office_handoff', { task_id: 't3', role: 'techlead', expected: 'Plan it' })
+    ).rejects.toThrow('No tool office_handoff')
   })
 })
 
@@ -523,6 +661,58 @@ describe('office_ask', () => {
       'Adviser Solution Architect did not respond: the adviser did not finish within 300 s.'
     ])
   })
+
+  it('retries once and succeeds without marking the task stuck', async () => {
+    let calls = 0
+    const { run, addTask, tasks } = setup('techlead', {
+      askRoleImpl: async (askedRole) => {
+        calls += 1
+        if (askedRole === 'sa' && calls === 1) throw new Error('temporary timeout')
+        return `Answer from ${askedRole}`
+      }
+    })
+    addTask({ id: 't1' })
+
+    await expect(run('office_ask', { role: 'sa', question: 'Which shape?', task_id: 't1' })).resolves.toBe(
+      'Solution Architect answers: Answer from sa'
+    )
+    expect(calls).toBe(2)
+    expect(tasks[0].stuck).toBeUndefined()
+  })
+
+  it('auto-reroutes to a suggested adviser after retry fails', async () => {
+    const { run, addTask, tasks } = setup('techlead', {
+      askRoleImpl: async (askedRole) => {
+        if (askedRole === 'sa') throw new Error('sa timeout')
+        return `Answer from ${askedRole}`
+      },
+      suggestAdvisor: () => 'ba'
+    })
+    addTask({ id: 't1' })
+
+    await expect(run('office_ask', { role: 'sa', question: 'Which shape?', task_id: 't1' })).resolves.toBe(
+      'Business Analyst answers: Answer from ba'
+    )
+    expect(tasks[0].consulted).toEqual(['ba'])
+    expect(tasks[0].stuck).toBeUndefined()
+    expect(tasks[0].notes).toEqual([
+      'Auto-rerouted from Solution Architect to Business Analyst',
+      'Consulted Business Analyst: Which shape?'
+    ])
+  })
+
+  it('blocks broad adviser tours for test-only tasks', async () => {
+    const pmTemplate: OfficeRoleTemplate = { ...DEFAULT_OFFICE_TEMPLATES.pm, mayAsk: ['sa', 'techlead'] }
+    const { run, addTask } = setup('pm', {
+      templateOverrides: { pm: pmTemplate },
+      advisorRoles: ['pm', 'sa', 'techlead']
+    })
+    addTask({ id: 't1', intent: 'test' })
+
+    await expect(run('office_ask', { role: 'sa', question: 'Any architecture input?', task_id: 't1' })).rejects.toThrow(
+      'Task t1 is test-only: ask tester or techlead first, and ask sa only for a concrete blocker.'
+    )
+  })
 })
 
 describe('office_list_tasks', () => {
@@ -639,7 +829,7 @@ describe('office_report', () => {
 
     const answer = await run('office_report', { task_id: 't1', status: 'in-progress', message: 'Half done.' })
 
-    expect(answer).toBe('Task t1 is now in-progress; the Tech Lead was told.')
+    expect(answer).toBe('Task t1 is now in-progress; the office was told.')
     expect(tasks[0].status).toBe('in-progress')
     expect(tasks[0].notes).toEqual(['Half done.'])
     expect(steps).toEqual([
@@ -675,15 +865,72 @@ describe('office_report', () => {
     expect(steps[0].text).toContain('reported on t1: done - Implemented and tested.')
   })
 
-  it('maps blocked to in-progress with a BLOCKED: note', async () => {
+  it('maps blocked to in-progress with a BLOCKED: note, stuck mark, and Question-hub hint', async () => {
     const { run, addTask, steps, tasks } = setup('developer')
     addTask({ id: 't1', status: 'assigned', developerSession: 'dev-1' })
 
-    await run('office_report', { task_id: 't1', status: 'blocked', message: 'No database access.' })
+    const answer = await run('office_report', {
+      task_id: 't1',
+      status: 'blocked',
+      message: 'No database access.'
+    })
 
     expect(tasks[0].status).toBe('in-progress')
     expect(tasks[0].notes).toEqual(['BLOCKED: No database access.'])
+    expect(tasks[0].stuck).toMatchObject({
+      role: 'techlead',
+      message: 'No database access.',
+      count: 1
+    })
     expect(steps[0].text).toContain('reported on t1: blocked - No database access.')
+    expect(answer).toContain('office_ask')
+    expect(answer).toContain('office_raise_question')
+  })
+
+  it('marks tester-owned blocked reports as stuck on tester and hints ask-first then raise', async () => {
+    const { run, addTask, tasks } = setup('tester')
+    addTask({
+      id: 't1',
+      status: 'in-progress',
+      ownerRole: 'tester',
+      testerSession: 'tester-1',
+      intent: 'test'
+    })
+
+    const answer = await run('office_report', {
+      task_id: 't1',
+      status: 'blocked',
+      message: 'Nothing to test on V2 staging.'
+    })
+
+    expect(tasks[0].status).toBe('in-progress')
+    expect(tasks[0].stuck).toMatchObject({ role: 'tester', count: 1 })
+    expect(answer).toContain('office_ask')
+    expect(answer).toContain('Never ask the real person in your session')
+  })
+
+  it('D117: ticket-named Tester can office_report after rebound from an older session', async () => {
+    const { run, addTask, tasks } = setup('tester', {
+      sessionId: '8f057d50',
+      sessionName: 'Tester · SHGHL-4231'
+    })
+    addTask({
+      id: '88e081fb',
+      status: 'in-progress',
+      ownerRole: 'tester',
+      intent: 'test',
+      ticketId: 'SHGHL-4231',
+      testerSession: '906abecb'
+    })
+
+    const answer = await run('office_report', {
+      task_id: '88e081fb',
+      status: 'in-progress',
+      message: 'PASS evidence ready.'
+    })
+
+    expect(tasks[0].testerSession).toBe('8f057d50')
+    expect(answer).toContain('88e081fb')
   })
 
   it("refuses another developer's task", async () => {
@@ -748,7 +995,7 @@ describe('office_report', () => {
     const answer = await run('office_report', { task_id: 't1', status: 'review', message: 'Stopped at the endpoint.' })
 
     expect(answer).toBe(
-      'Task t1 is now review; the Tech Lead was told. The task is paused: the budget was reached; stop and wait.'
+      'Task t1 is now review; the office was told. The task is paused: the budget was reached; stop and wait.'
     )
     expect(tasks[0].status).toBe('review')
     expect(tasks[0].notes).toEqual(['Stopped at the endpoint.'])
@@ -761,7 +1008,7 @@ describe('office_report', () => {
     addTask({ id: 't1', status: 'assigned', developerSession: 'dev-1', paused: { reason: 'quota', at: 5 } })
 
     expect(await run('office_report', { task_id: 't1', status: 'review', message: 'Cut off.' })).toBe(
-      'Task t1 is now review; the Tech Lead was told.'
+      'Task t1 is now review; the office was told.'
     )
   })
 })
@@ -1054,7 +1301,7 @@ describe('office_test_report', () => {
 
     const answer = await run('office_test_report', { task_id: 't1', verdict: 'pass', summary: 'All green.' })
 
-    expect(answer).toBe('Recorded task t1: PASS. The Tech Lead was told.')
+    expect(answer).toBe('Recorded task t1: PASS. The office was told.')
     expect(tasks[0].test).toEqual({ verdict: 'pass', summary: 'All green.', at: expect.any(Number) })
     expect(tasks[0].notes).toEqual(['Tested by Tester: PASS — All green.'])
     expect(steps).toEqual([
@@ -1065,7 +1312,8 @@ describe('office_test_report', () => {
         text: '[Office] Tester verdict on t1: PASS\nAll green.\nYou may close the task when everything else is done.'
       }
     ])
-    expect(logs.map((entry) => entry.tool)).toEqual(['office_test_report'])
+    expect(logs.map((entry) => entry.tool)).toContain('office_test_report')
+    expect(tasks[0].testerSession).toBe('tester-1')
   })
 
   it('asks the Tech Lead to send the failures back after a failed verdict', async () => {
@@ -1074,7 +1322,7 @@ describe('office_test_report', () => {
 
     const answer = await run('office_test_report', { task_id: 't1', verdict: 'fail', summary: 'login.test.ts: expected 200, got 500.' })
 
-    expect(answer).toBe('Recorded task t1: FAIL. The Tech Lead was told.')
+    expect(answer).toBe('Recorded task t1: FAIL. The office was told.')
     expect(tasks[0].test).toMatchObject({ verdict: 'fail' })
     expect(tasks[0].notes).toEqual(['Tested by Tester: FAIL — login.test.ts: expected 200, got 500.'])
     expect(steps[0].text).toBe(
@@ -1137,6 +1385,159 @@ describe('office_test_report', () => {
     await expect(run('office_test_report', { task_id: 't9', verdict: 'pass', summary: 'Fine.' })).rejects.toThrow(
       'No task with id t9.'
     )
+  })
+
+  it('D114: test-only pass saves the Reports inbox and stays in review without a ticket', async () => {
+    const { run, addTask, tasks, reports, questions } = setup('tester')
+    addTask({
+      id: 't1',
+      status: 'in-progress',
+      origin: 'user',
+      intent: 'test',
+      ownerRole: 'tester',
+      testerSession: 'tester-1'
+    })
+
+    const answer = await run('office_test_report', {
+      task_id: 't1',
+      verdict: 'pass',
+      summary: 'All acceptance criteria held.'
+    })
+
+    expect(tasks[0].status).toBe('review')
+    expect(tasks[0].report).toMatchObject({ read: false })
+    expect(reports).toHaveLength(1)
+    expect(reports[0].markdown).toContain('# QA Build API: PASS')
+    expect(reports[0].markdown).toContain('All acceptance criteria held.')
+    expect(questions).toEqual([])
+    expect(answer).toContain('Reports inbox updated')
+    expect(answer).toContain('office_raise_question')
+  })
+
+  it('D114: test-only pass with ticketId raises a Jira go confirm to the Question hub', async () => {
+    const { run, addTask, tasks, reports, questions, steps } = setup('tester')
+    addTask({
+      id: 't1',
+      title: 'QA SHGHL-4559',
+      status: 'in-progress',
+      origin: 'user',
+      intent: 'test',
+      ownerRole: 'tester',
+      ticketId: 'SHGHL-4559',
+      testerSession: 'tester-1'
+    })
+
+    const answer = await run('office_test_report', {
+      task_id: 't1',
+      verdict: 'pass',
+      summary: '## SHGHL-4559 QA Report\n\nBoth ACs passed.'
+    })
+
+    expect(tasks[0].status).toBe('pending-question')
+    expect(reports[0].markdown.startsWith('## SHGHL-4559')).toBe(true)
+    expect(questions).toHaveLength(1)
+    expect(questions[0]).toMatchObject({
+      task: 't1',
+      askedBy: 'tester',
+      kind: 'confirm',
+      recommended: 'yes',
+      text: 'Post the QA comment to Jira for SHGHL-4559?'
+    })
+    expect(answer).toContain('Question hub is waiting for go')
+    expect(steps[0].text).toContain('Waiting for you on whether to post the Jira QA comment')
+  })
+
+  it('D114: test-only fail saves the report and stays in progress without a Jira ask', async () => {
+    const { run, addTask, tasks, reports, questions } = setup('tester')
+    addTask({
+      id: 't1',
+      status: 'in-progress',
+      origin: 'user',
+      intent: 'test',
+      ownerRole: 'tester',
+      ticketId: 'SHGHL-4559',
+      testerSession: 'tester-1'
+    })
+
+    await run('office_test_report', {
+      task_id: 't1',
+      verdict: 'fail',
+      summary: 'AC1 returned 500.'
+    })
+
+    expect(tasks[0].status).toBe('in-progress')
+    expect(reports).toHaveLength(1)
+    expect(questions).toEqual([])
+  })
+
+  it('D117: ticket-named Tester rebinds testerSession then files pass', async () => {
+    const { run, addTask, tasks, reports, logs } = setup('tester', {
+      sessionId: '8f057d50',
+      sessionName: 'Tester · SHGHL-4231'
+    })
+    addTask({
+      id: '88e081fb',
+      title: 'QA SHGHL-4231',
+      status: 'in-progress',
+      origin: 'user',
+      intent: 'test',
+      ownerRole: 'tester',
+      ticketId: 'SHGHL-4231',
+      testerSession: '906abecb'
+    })
+
+    const answer = await run('office_test_report', {
+      task_id: '88e081fb',
+      verdict: 'pass',
+      summary: '# QA SHGHL-4231: PASS\n\n5/5.'
+    })
+
+    expect(tasks[0].testerSession).toBe('8f057d50')
+    expect(tasks[0].test?.verdict).toBe('pass')
+    expect(reports).toHaveLength(1)
+    expect(answer).toContain('Reports inbox updated')
+    expect(logs.some((entry) => entry.tool === 'office_tester_claim')).toBe(true)
+  })
+
+  it('D117: refuses reclaim when the session name does not match the ticket', async () => {
+    const { run, addTask, tasks } = setup('tester', {
+      sessionId: 'other-tester',
+      sessionName: 'Tester'
+    })
+    addTask({
+      id: 't1',
+      status: 'in-progress',
+      intent: 'test',
+      ownerRole: 'tester',
+      ticketId: 'SHGHL-4231',
+      testerSession: '906abecb'
+    })
+
+    await expect(
+      run('office_test_report', { task_id: 't1', verdict: 'pass', summary: 'ok' })
+    ).rejects.toThrow(/bound to another Tester session/)
+    expect(tasks[0].testerSession).toBe('906abecb')
+    expect(tasks[0].test).toBeUndefined()
+  })
+
+  it('D117: reclaim when the bound Tester session is gone', async () => {
+    const { run, addTask, tasks } = setup('tester', {
+      sessionId: 'live-tester',
+      sessionName: 'Tester',
+      testerSessionExists: () => false
+    })
+    addTask({
+      id: 't1',
+      status: 'in-progress',
+      intent: 'test',
+      ownerRole: 'tester',
+      ticketId: 'SHGHL-4231',
+      testerSession: 'dead-tester'
+    })
+
+    await run('office_test_report', { task_id: 't1', verdict: 'pass', summary: 'ok' })
+    expect(tasks[0].testerSession).toBe('live-tester')
+    expect(tasks[0].test?.verdict).toBe('pass')
   })
 })
 
@@ -1576,6 +1977,40 @@ describe('office_set_task_status reports and reviews', () => {
     expect(reports).toEqual([])
   })
 
+  it('D114: closes a user task without a new report when the Reports inbox already has one', async () => {
+    const { run, addTask, tasks, reports } = setup('techlead')
+    addTask({
+      id: 't1',
+      origin: 'user',
+      status: 'review',
+      report: { summary: 'QA PASS', at: 1, read: false }
+    })
+
+    expect(await run('office_set_task_status', { task_id: 't1', status: 'done' })).toBe('Task t1 is now done.')
+    expect(tasks[0].status).toBe('done')
+    expect(reports).toEqual([])
+  })
+
+  it('D114: PM may close or cancel, and refuses other statuses', async () => {
+    const { run, addTask, tasks } = setup('pm')
+    addTask({
+      id: 't1',
+      origin: 'user',
+      status: 'review',
+      report: { summary: 'QA PASS', at: 1, read: false }
+    })
+    addTask({ id: 't2', origin: 'user', status: 'review' })
+
+    expect(await run('office_set_task_status', { task_id: 't1', status: 'done' })).toBe('Task t1 is now done.')
+    expect(tasks[0].status).toBe('done')
+    expect(await run('office_set_task_status', { task_id: 't2', status: 'cancelled' })).toBe(
+      'Task t2 is now cancelled.'
+    )
+    await expect(run('office_set_task_status', { task_id: 't2', status: 'in-progress' })).rejects.toThrow(
+      'PM may only set status to done or cancelled.'
+    )
+  })
+
   it('closes a user task with its report and saves the markdown', async () => {
     const { run, addTask, tasks, reports } = setup('techlead')
     addTask({ id: 't1', origin: 'user' })
@@ -1837,9 +2272,47 @@ describe('office_raise_question and office_resume_task', () => {
     expect(prompts).toEqual([
       {
         sessionId: 'dev-1',
-        text: '[Office] Task t1 is on hold until the real person answers. Stop working on it and wait; the Tech Lead will tell you when to continue.'
+        text: '[Office] Task t1 is on hold until the real person answers. Stop working on it and wait; the office will tell you when to continue.'
       }
     ])
+  })
+
+  it('lets a Tester raise a Question hub question for its ticket task', async () => {
+    const { run, addTask, questions, tasks } = setup('tester', { sessionId: 'sess-tester' })
+    addTask({
+      id: 't9',
+      status: 'in-progress',
+      intent: 'test',
+      testerSession: 'sess-tester'
+    })
+
+    const raised = await run('office_raise_question', {
+      task_id: 't9',
+      context: 'Acceptance criteria unclear after asking BA.',
+      questions: [{ text: 'Which environments must pass?', kind: 'text' }]
+    })
+
+    expect(raised).toContain('raised to the Question hub')
+    expect(questions[0]?.askedBy).toBe('tester')
+    expect(tasks[0]?.status).toBe('pending-question')
+  })
+
+  it('D116: lets BA raise missing requirement decisions to the Question hub', async () => {
+    const { run, addTask, questions, tasks } = setup('ba')
+    addTask({ id: 't1', origin: 'user', status: 'planning' })
+
+    const raised = await run('office_raise_question', {
+      task_id: 't1',
+      context: 'Task text does not name the primary user or success metric.',
+      questions: [
+        { text: 'Who is the primary user?', kind: 'text' },
+        { text: 'What counts as done?', kind: 'text' }
+      ]
+    })
+
+    expect(raised).toContain('raised to the Question hub')
+    expect(questions.map((question) => question.askedBy)).toEqual(['ba', 'ba'])
+    expect(tasks[0].status).toBe('pending-question')
   })
 
   it('holds the parent task too, unless it is done, cancelled or already pending', async () => {

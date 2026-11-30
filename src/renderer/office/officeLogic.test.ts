@@ -839,6 +839,34 @@ describe('taskBadges', () => {
     })
   })
 
+  it('shows a Blocked badge from a BLOCKED: note when stuck is not set', () => {
+    const badges = taskBadges(makeTask({ notes: ['Earlier note', 'BLOCKED: Nothing on staging.'] }))
+    expect(badges[0]).toMatchObject({
+      id: 'blocked-note',
+      label: 'Blocked',
+      tone: 'amber',
+      title: 'BLOCKED: Nothing on staging.'
+    })
+  })
+
+  it('does not duplicate Blocked when stuck is already set', () => {
+    const badges = taskBadges(
+      makeTask({
+        notes: ['BLOCKED: Waiting on person.'],
+        stuck: { role: 'tester', message: 'Waiting on person.', at: 1, count: 1 }
+      })
+    )
+    expect(badges.map((badge) => badge.id)).toEqual(['stuck'])
+  })
+
+  it('shows the current owner after PM handoff', () => {
+    expect(taskBadges(makeTask({ ownerRole: 'techlead' }))[0]).toMatchObject({
+      id: 'owner',
+      label: 'Owner: techlead',
+      tone: 'muted'
+    })
+  })
+
   it('D105: shows a stale test, the review and the priority', () => {
     const badges = taskBadges(
       makeTask({ testStale: true, reviewed: { at: 1 }, priority: 2, costUsd: 0 })

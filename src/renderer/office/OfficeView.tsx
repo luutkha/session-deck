@@ -4,10 +4,18 @@
 // props are just open-a-session and the Code-mode worktrees a new developer can be put into.
 
 import { useState, type ReactElement } from 'react'
-import { ChevronDown, Settings2, Users } from 'lucide-react'
+import { ChevronDown, Settings2, Square, Users } from 'lucide-react'
 import type { OfficeReleaseNotes } from '../../shared/officeTypes'
 import { errorMessage } from '../../shared/guards'
 import { Button } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle
+} from '@/components/ui/dialog'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { cn } from '@/lib/utils'
 import { OfficeAdvisors } from './OfficeAdvisors'
@@ -54,6 +62,7 @@ export function OfficeView({ onOpenSession, worktrees }: OfficeViewProps): React
     releaseNotes,
     importIssues,
     freshAdvisor,
+    resetAdvisors,
     cleanupDeveloper,
     planFeedback,
     dismissErrors,
@@ -75,12 +84,20 @@ export function OfficeView({ onOpenSession, worktrees }: OfficeViewProps): React
   const [notesOpen, setNotesOpen] = useState<boolean>(false)
   const [notesLoading, setNotesLoading] = useState<boolean>(false)
   const [notesError, setNotesError] = useState<string | null>(null)
+  /** Confirm before destroying every adviser session (Stop team / Reset advisers). */
+  const [stopTeamConfirm, setStopTeamConfirm] = useState<boolean>(false)
 
-  // "Team running" means every adviser already has its one main session; only then is Start team pointless.
+  // "Team running" means every singleton adviser has its main session. Tester (D118) is ticket-bound only, so it
+  // does not block Start team / Team running when no "Tester · <ticket>" exists yet.
+  const singletonAdvisors =
+    snapshot?.advisors.filter((advisor) => advisor.role !== 'tester') ?? []
   const teamRunning =
     snapshot !== null &&
-    snapshot.advisors.length > 0 &&
-    snapshot.advisors.every((advisor) => advisor.session !== undefined)
+    singletonAdvisors.length > 0 &&
+    singletonAdvisors.every((advisor) => advisor.session !== undefined)
+  /** Any adviser session exists: Stop team is useful even when only some roles started. */
+  const anyAdvisorRunning =
+    snapshot !== null && snapshot.advisors.some((advisor) => advisor.session !== undefined)
 
   const techLeadSessionId = snapshot?.advisors.find((advisor) => advisor.role === 'techlead')
     ?.session?.sessionId
@@ -148,18 +165,33 @@ export function OfficeView({ onOpenSession, worktrees }: OfficeViewProps): React
               : 'What the office is made of and how a task moves through it.'}
           </p>
         </div>
-        <Button
-          type="button"
-          size="sm"
-          className="ml-auto shrink-0"
-          disabled={busy || teamRunning}
-          onClick={(): void => {
-            void startAdvisors()
-          }}
-        >
-          <Users className="size-3.5" aria-hidden="true" />
-          {teamRunning ? 'Team running' : 'Start team'}
-        </Button>
+        <div className="ml-auto flex shrink-0 items-center gap-2">
+          {anyAdvisorRunning ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              data-office-stop-team=""
+              disabled={busy}
+              onClick={(): void => setStopTeamConfirm(true)}
+            >
+              <Square className="size-3.5" aria-hidden="true" />
+              Stop team
+            </Button>
+          ) : null}
+          <Button
+            type="button"
+            size="sm"
+            data-office-start-team=""
+            disabled={busy || teamRunning}
+            onClick={(): void => {
+              void startAdvisors()
+            }}
+          >
+            <Users className="size-3.5" aria-hidden="true" />
+            {teamRunning ? 'Team running' : 'Start team'}
+          </Button>
+        </div>
       </header>
 
       {snapshot !== null ? (
@@ -248,6 +280,7 @@ export function OfficeView({ onOpenSession, worktrees }: OfficeViewProps): React
                 onCreateDeveloper={createDeveloper}
                 onSetDeveloperConfig={setDeveloperConfig}
                 onFreshAdvisor={freshAdvisor}
+                onResetAdvisors={resetAdvisors}
                 onCleanupDeveloper={cleanupDeveloper}
               />
 
@@ -346,6 +379,34 @@ export function OfficeView({ onOpenSession, worktrees }: OfficeViewProps): React
           }
         }}
       />
+
+      <Dialog open={stopTeamConfirm} onOpenChange={setStopTeamConfirm}>
+        <DialogContent data-office-stop-team-confirm="" className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Stop the office team?</DialogTitle>
+            <DialogDescription>
+              Destroys every adviser session (PM, Tech Lead, BA, SA, Tester, …). Developer sessions and tasks stay.
+              Knowledge hubs are kept. You can press Start team again afterwards.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button type="button" variant="outline" size="sm" onClick={(): void => setStopTeamConfirm(false)}>
+              Keep running
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              disabled={busy}
+              onClick={(): void => {
+                setStopTeamConfirm(false)
+                void resetAdvisors()
+              }}
+            >
+              Stop team
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

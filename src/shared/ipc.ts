@@ -55,6 +55,7 @@ export const IPC = {
   officeReleaseNotes: 'office:releaseNotes', // (days 1..365) -> OfficeReleaseNotes: notes from the reports of tasks done in that range, saved under office/release-notes (D105)
   officeImportIssues: 'office:importIssues', // (repoId) -> OfficeSnapshot: open GitHub issues of the repo become backlog tasks (gh; a re-import updates, never duplicates) (D105)
   officeFreshAdvisor: 'office:freshAdvisor', // (role) -> OfficeSnapshot: the adviser starts a new conversation (its knowledge hub stays) (D105)
+  officeResetAdvisors: 'office:resetAdvisors', // () -> OfficeSnapshot: destroys adviser sessions only (developers untouched)
   officeCleanupDeveloper: 'office:cleanupDeveloper', // (sessionId) -> OfficeSnapshot: closes the developer and forgets its worktree; folder and branch stay (D105)
   officeSetTaskPriority: 'office:setTaskPriority', // (taskId, 0..3) -> OfficeSnapshot (D105)
   officeExportConfig: 'office:exportConfig', // () -> string | null: asks where to save, writes OfficeConfigExport there, returns the path (null = cancelled) (D106)
@@ -262,6 +263,7 @@ export interface Api {
   officeReleaseNotes(days: number): Promise<OfficeReleaseNotes>
   officeImportIssues(repoId: string): Promise<OfficeSnapshot>
   officeFreshAdvisor(role: OfficeAdvisorRole): Promise<OfficeSnapshot>
+  officeResetAdvisors(): Promise<OfficeSnapshot>
   officeCleanupDeveloper(sessionId: string): Promise<OfficeSnapshot>
   officeSetTaskPriority(taskId: string, priority: OfficeTaskPriority): Promise<OfficeSnapshot>
   /** D106 */

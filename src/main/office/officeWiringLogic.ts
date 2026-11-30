@@ -167,13 +167,56 @@ export function plainError(error: unknown): Error {
 /** The part of Jarvis's send_prompt refusal that means Claude asked the folder-trust question and nothing was typed. */
 const TRUST_REFUSAL = 'asking whether to trust'
 
+/** True when Jarvis's send_prompt result is the folder-trust refusal (text, not a thrown error). */
+export function isTrustRefusal(result: string): boolean {
+  return result.toLowerCase().includes(TRUST_REFUSAL)
+}
+
+/** D118: separator between the Tester title and the ticket/task suffix in session names. */
+export const OFFICE_TESTER_NAME_SEP = ' · '
+
+/**
+ * D118: display name for a ticket/task-bound Tester session (`Tester · SHGHL-4231` or `Tester · <taskId>`).
+ *
+ * @param {string} suffix - ticket id or task id (required; bare "Tester" is never allowed)
+ * @returns {string} - the session name
+ * @throws {Error} - when the suffix is empty
+ */
+export function officeTesterSessionName(suffix: string): string {
+  const trimmed = suffix.trim()
+  if (trimmed.length === 0) throw new Error('A Tester session needs a ticket or task id in its name.')
+  return `Tester${OFFICE_TESTER_NAME_SEP}${trimmed}`
+}
+
+/**
+ * D118: true when a session name is the bare role title (or missing a suffix), which Office must never create.
+ *
+ * @param {string} name - session display name
+ * @returns {boolean} - true when the name is not a ticket/task-bound Tester name
+ */
+export function isBareOfficeTesterName(name: string): boolean {
+  const trimmed = name.trim()
+  if (trimmed === 'Tester') return true
+  const prefix = `Tester${OFFICE_TESTER_NAME_SEP}`
+  if (!trimmed.startsWith(prefix)) return true
+  return trimmed.slice(prefix.length).trim().length === 0
+}
+
+/**
+ * How many times Office re-sends after a trust refusal while D101 auto-trust answers the menu.
+ * Matches Jarvis's schedule/voice retry count so a freshly launched ticket Tester is not failed mid-handoff.
+ */
+export const OFFICE_TRUST_SEND_RETRIES = 3
+/** Pause between trust-refusal retries; covers auto-trust key gap plus enough pty output to leave the menu. */
+export const OFFICE_TRUST_SEND_RETRY_MS = 3000
+
 /**
  * Jarvis's send_prompt does not throw while Claude asks "Do you trust the files in this folder?"; it returns the
  * refusal as result text. A caller that drops that text reports a delivery that never happened, so every Office send
  * turns it into an error and lets the existing failure handling (a task note, an error to the person) take over.
  */
 export function assertPromptTyped(sessionName: string, result: string): void {
-  if (!result.toLowerCase().includes(TRUST_REFUSAL)) return
+  if (!isTrustRefusal(result)) return
   const detail = result.trim()
   throw new Error(
     detail === ''

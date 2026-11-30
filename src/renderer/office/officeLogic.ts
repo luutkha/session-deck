@@ -549,7 +549,9 @@ export type OfficeTaskBadgeTone = 'muted' | 'amber' | 'done'
 export type OfficeTaskBadgeId =
   | 'paused'
   | 'stuck'
+  | 'owner'
   | 'blocked'
+  | 'blocked-note'
   | 'hold'
   | 'plan'
   | 'stale'
@@ -610,9 +612,25 @@ export function taskBadges(task: OfficeTaskView): readonly OfficeTaskBadge[] {
       title: task.stuck.message
     })
   }
+  if (task.ownerRole !== undefined) {
+    badges.push({
+      id: 'owner',
+      label: `Owner: ${task.ownerRole}`,
+      tone: 'muted'
+    })
+  }
   const blocked = task.blockedBy?.length ?? 0
   if (blocked > 0) {
     badges.push({ id: 'blocked', label: `Blocked by ${String(blocked)}`, tone: 'amber' })
+  }
+  const blockedNote = [...task.notes].reverse().find((note) => note.trimStart().startsWith('BLOCKED:'))
+  if (blockedNote !== undefined && task.stuck === undefined) {
+    badges.push({
+      id: 'blocked-note',
+      label: 'Blocked',
+      tone: 'amber',
+      title: blockedNote.trim()
+    })
   }
   if (task.holdWithoutQuestions === true) {
     badges.push({

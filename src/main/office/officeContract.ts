@@ -43,6 +43,8 @@ export interface OfficeTask {
   readonly ticketId?: string
   /** Optional routing intent for PM/Tech Lead. */
   readonly intent?: OfficeTaskIntent
+  /** Current adviser owner after PM handoff (absent = still with PM / unowned). */
+  readonly ownerRole?: OfficeAdvisorRole
   /** Short log lines (what the Tech Lead or a developer reported), newest last, capped. */
   readonly notes: readonly string[]
   readonly createdAt: number
@@ -117,6 +119,10 @@ export interface OfficeTaskPatch {
   readonly repoId?: string
   /** D103: appended to `consulted` when not already in it. */
   readonly consulted?: OfficeAdvisorRole
+  /** Current adviser owner; null clears it. */
+  readonly ownerRole?: OfficeAdvisorRole | null
+  /** Routing intent (PM handoff may promote a task to test). */
+  readonly intent?: OfficeTaskIntent
   readonly test?: OfficeTestResult
   /** D104 */
   readonly plan?: OfficeTaskPlan
@@ -160,6 +166,11 @@ export interface OfficeQuestionDraft {
 export interface OfficeCaller {
   readonly role: OfficeRole
   readonly sessionId: string
+  /**
+   * D117: display name of the caller's session (e.g. `Tester · SHGHL-4231`).
+   * Used so a ticket-bound Tester can reclaim a task whose `testerSession` still points at an older session.
+   */
+  readonly sessionName?: string
 }
 
 export interface OfficeDeveloperInfo {
@@ -183,8 +194,18 @@ export interface OfficeToolDeps {
   readonly template: (role: OfficeRole) => OfficeRoleTemplate
   /** D102: the advisers that exist now (Tech Lead, enabled built-ins, custom roles). */
   readonly advisorRoles: () => readonly OfficeAdvisorRole[]
-  /** Types `question` into the main session of an adviser role and resolves with its answer text. Rejects (plain message) on timeout. */
-  readonly askRole: (role: OfficeAdvisorRole, from: OfficeRole, question: string) => Promise<string>
+  /**
+   * Types `question` into the main session of an adviser role and resolves with its answer text. Rejects (plain message) on timeout.
+   * D118: asking `tester` requires `taskId` so the ticket-bound Tester session is used (never a bare "Tester").
+   */
+  readonly askRole: (
+    role: OfficeAdvisorRole,
+    from: OfficeRole,
+    question: string,
+    options?: { readonly taskId?: string }
+  ) => Promise<string>
+  /** Suggests the best adviser role for a question from workflow routing; undefined = no match. */
+  readonly suggestAdvisor: (question: string, except?: OfficeAdvisorRole) => OfficeAdvisorRole | undefined
   /**
    * Creates a developer session (Claude). D102: with a repoId it gets its own new git worktree of that repo (Code
    * mode); without one it works in the Office folder.
@@ -212,10 +233,28 @@ export interface OfficeToolDeps {
   readonly ensureTester: (
     task: OfficeTask
   ) => Promise<{ readonly sessionId: string; readonly name: string; readonly created: boolean }>
+  /** Ensures an adviser session exists (PM handoff). */
+  readonly ensureAdvisor: (
+    role: OfficeAdvisorRole
+  ) => Promise<{ readonly sessionId: string; readonly name: string }>
+  /** Builds the prompt typed into a handoff target. */
+  readonly handoffBrief: (
+    task: OfficeTask,
+    role: OfficeAdvisorRole,
+    expected: string,
+    constraints: string
+  ) => string
   /** Resolves a developer by name or id (undefined when none or ambiguous). */
   readonly findDeveloper: (nameOrId: string) => OfficeDeveloperInfo | undefined
   /** The Tech Lead's main session id, if it exists (developers report there). */
   readonly techLeadSession: () => string | undefined
+  /** The PM's main session id, if it exists. */
+  readonly pmSession: () => string | undefined
+  /**
+   * D117: true when a Tester session id still exists in the store (even if closed).
+   * Missing/false means the task's bound Tester is gone and any matching Tester may reclaim it.
+   */
+  readonly testerSessionExists?: (sessionId: string) => boolean
   readonly log: (tool: string, detail: string) => void
 }
 
@@ -225,7 +264,14 @@ export interface OfficeToolDeps {
  */
 export interface OfficeJarvisApi {
   /** Sends a task to the team (or the backlog); returns its id and where it went. repo = an office repo id or name. */
-  submitTask(input: { readonly title: string; readonly description: string; readonly repo?: string; readonly backlog?: boolean }): Promise<string>
+  submitTask(input: {
+    readonly title: string
+    readonly description: string
+    readonly repo?: string
+    readonly backlog?: boolean
+    readonly intent?: 'build' | 'test'
+    readonly ticketId?: string
+  }): Promise<string>
   /** Active tasks, one line each (id, status, title, badges); finished ones too when asked. */
   listTasks(includeFinished: boolean): Promise<string>
   /** Runs a task action on a task given by id or exact title. */
@@ -252,6 +298,8 @@ export interface OfficeJarvisApi {
   resetRole(role: string): Promise<string>
   /** Starts (or revives) every adviser. */
   startTeam(): Promise<string>
+  /** Destroys adviser sessions only (developers stay). */
+  resetTeam(): Promise<string>
   /** Starts the adviser on a new conversation (its hub stays). */
   freshAdvisor(role: string): Promise<string>
   /** A new developer; repo = an office repo id or name; agent = claude | opencode | cursor (default: Developer settings). */

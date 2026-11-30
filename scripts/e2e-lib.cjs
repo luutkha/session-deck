@@ -34,7 +34,15 @@ function makeChecker() {
 async function launchApp({ port, userData, exePath, extraArgs = [] } = {}) {
   const debugPort = port ?? 9340
   const dataDir = userData ?? fs.mkdtempSync(path.join(os.tmpdir(), 'sessiondeck-e2e-'))
-  const electron = path.join(ROOT, 'node_modules', 'electron', 'dist', 'electron.exe')
+  const electronWin = path.join(ROOT, 'node_modules', 'electron', 'dist', 'electron.exe')
+  const electronMac = path.join(ROOT, 'node_modules', 'electron', 'dist', 'Electron.app', 'Contents', 'MacOS', 'Electron')
+  const electron =
+    exePath ??
+    (process.platform === 'win32'
+      ? electronWin
+      : fs.existsSync(electronMac)
+        ? electronMac
+        : require('electron'))
   // A stale app on this port would make the new run attach to the wrong window (and mix two suites' state).
   try {
     await fetch(`http://127.0.0.1:${debugPort}/json`, { signal: AbortSignal.timeout(3000) })
@@ -48,7 +56,7 @@ async function launchApp({ port, userData, exePath, extraArgs = [] } = {}) {
   const args = exePath
     ? [`--remote-debugging-port=${debugPort}`, `--user-data-dir=${dataDir}`, ...extraArgs]
     : [ROOT, `--remote-debugging-port=${debugPort}`, `--user-data-dir=${dataDir}`, ...extraArgs]
-  const app = spawn(exePath ?? electron, args, { stdio: ['ignore', log, log], cwd: exePath ? path.dirname(exePath) : ROOT })
+  const app = spawn(electron, args, { stdio: ['ignore', log, log], cwd: exePath ? path.dirname(exePath) : ROOT })
   const target = await waitFor(async () => (await (await fetch(`http://127.0.0.1:${debugPort}/json`, { signal: AbortSignal.timeout(3000) })).json()).find((t) => t.type === 'page' && !t.url.startsWith('devtools')) ?? null, 30000)
   if (!target) {
     let tail = ''
@@ -74,7 +82,26 @@ async function launchApp({ port, userData, exePath, extraArgs = [] } = {}) {
     if (r.result.exceptionDetails) throw new Error(r.result.exceptionDetails.exception?.description ?? 'eval failed')
     return r.result.result.value
   }
-  const kill = () => { try { ws.close() } catch { /* already closed */ } try { execSync(`taskkill /PID ${app.pid} /T /F`, { stdio: 'ignore' }) } catch { /* already gone */ } }
+  const kill = () => {
+    try {
+      ws.close()
+    } catch {
+      /* already closed */
+    }
+    try {
+      if (process.platform === 'win32') {
+        execSync(`taskkill /PID ${app.pid} /T /F`, { stdio: 'ignore' })
+      } else {
+        try {
+          process.kill(-app.pid, 'SIGKILL')
+        } catch {
+          process.kill(app.pid, 'SIGKILL')
+        }
+      }
+    } catch {
+      /* already gone */
+    }
+  }
   await waitFor(() => evaluate('typeof window.api.getStore === "function"'), 15000)
   return { evaluate, send, kill, userData: dataDir, logFile: log, pid: app.pid }
 }

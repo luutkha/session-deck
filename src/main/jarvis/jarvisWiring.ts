@@ -11,7 +11,21 @@ import { sessionModelProblem, type SessionController } from '../app/sessionContr
 import type { SessionStore } from '../store'
 import { createMcpHttpServer } from './mcpHttpServer'
 import type { McpTool } from './mcpProtocol'
-import { CONFIRM_TIMEOUT_MS, JARVIS_NAME, jarvisLaunchArgs, jarvisOpencodeConfig, jarvisSystemPrompt, jarvisPaths, mcpConfigText } from './jarvisLaunch'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import {
+  CONFIRM_TIMEOUT_MS,
+  JARVIS_CURSOR_MCP_FILE,
+  JARVIS_CURSOR_RULE_FILE,
+  JARVIS_NAME,
+  jarvisCursorArgs,
+  jarvisCursorMcpText,
+  jarvisCursorRuleText,
+  jarvisLaunchArgs,
+  jarvisOpencodeConfig,
+  jarvisSystemPrompt,
+  jarvisPaths,
+  mcpConfigText
+} from './jarvisLaunch'
 import type { LaunchExtras } from '../app/startOptions'
 import { createJarvisTools, type ConfirmRequest, type JarvisToolDeps } from './jarvisTools'
 import { isJarvis } from './targets'
@@ -39,7 +53,7 @@ import type { OfficeJarvisDeps } from '../office/officeContract'
 import { resolveSession } from './targets'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { isAbsolute } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 
 const ACTION_LOG_MAX_BYTES = 1024 * 1024
 /** D55: how long a window may take to carry out a screen command (a mode switch remounts the workspace). */
@@ -88,17 +102,25 @@ export type JarvisSwitchPlan =
 
 /**
  * D54: another engine cannot continue this conversation, so Jarvis is recreated. D79: an OpenCode model change on an
- * OpenCode Jarvis KEEPS the conversation (the controller restarts it on the new model and resumes with `-s`); the
- * Claude model is a launch argument and needs nothing here. A model id the per-session rule refuses still switches
- * (as a new conversation), so a value already stored in Settings can never stop Jarvis from opening.
+ * OpenCode Jarvis KEEPS the conversation (the controller restarts it on the new model and resumes with `-s`); Cursor
+ * model changes keep the conversation the same way when a chat id exists. The Claude model is a launch argument and
+ * needs nothing here. A model id the per-session rule refuses still switches (as a new conversation), so a value
+ * already stored in Settings can never stop Jarvis from opening.
  */
 export function jarvisSwitchPlan(current: Session | undefined, settings: JarvisSettings): JarvisSwitchPlan {
   if (current === undefined) return { kind: 'none' }
   if ((current.agent ?? 'claude') !== settings.agent) return { kind: 'recreate' }
-  if (settings.agent !== 'opencode' || (current.model ?? '') === settings.opencodeModel) return { kind: 'none' }
-  const model = settings.opencodeModel.trim()
-  if (model.length > 0 && sessionModelProblem(model) !== null) return { kind: 'recreate' }
-  return { kind: 'model', model: model.length > 0 ? model : undefined }
+  if (settings.agent === 'opencode') {
+    if ((current.model ?? '') === settings.opencodeModel) return { kind: 'none' }
+    const model = settings.opencodeModel.trim()
+    if (model.length > 0 && sessionModelProblem(model) !== null) return { kind: 'recreate' }
+    return { kind: 'model', model: model.length > 0 ? model : undefined }
+  }
+  if (settings.agent === 'cursor') {
+    if ((current.model ?? '') === settings.cursorModel) return { kind: 'none' }
+    return { kind: 'model', model: settings.cursorModel.trim().length > 0 ? settings.cursorModel.trim() : undefined }
+  }
+  return { kind: 'none' }
 }
 
 export function createJarvisWiring(deps: JarvisWiringDeps): JarvisWiring {
@@ -336,10 +358,15 @@ export function createJarvisWiring(deps: JarvisWiringDeps): JarvisWiring {
   async function openJarvis(): Promise<Session> {
     if (!started) throw new Error('Jarvis is not ready yet.')
     const settings = deps.store.getSettings().jarvis
-    const wantModel = settings.agent === 'opencode' ? settings.opencodeModel : ''
+    const wantModel =
+      settings.agent === 'opencode'
+        ? settings.opencodeModel
+        : settings.agent === 'cursor'
+          ? settings.cursorModel
+          : ''
     const current = findJarvis()
     // D54/D79: the engine (or an invalid OpenCode model) changed: the old conversation cannot move, start a new
-    // Jarvis. A valid OpenCode model change keeps the conversation (D79): the same session continues on the new model.
+    // Jarvis. A valid OpenCode/Cursor model change keeps the conversation (D79): the same session continues on the new model.
     const plan = jarvisSwitchPlan(current, settings)
     if (current !== undefined && plan.kind === 'recreate') {
       deps.controller.removeSession(current.id)
@@ -411,6 +438,21 @@ export function createJarvisWiring(deps: JarvisWiringDeps): JarvisWiring {
     launchExtrasFor(session: Session): LaunchExtras {
       if (!isJarvis(session) || !started) return {}
       if (session.agent === 'opencode') return { opencodeConfig: jarvisOpencodeConfig(port, token, paths.prompt) }
+      if (session.agent === 'cursor') {
+        try {
+          mkdirSync(join(paths.dir, '.cursor', 'rules'), { recursive: true })
+          writeFileSync(join(paths.dir, JARVIS_CURSOR_MCP_FILE), jarvisCursorMcpText(port, token), 'utf-8')
+          writeFileSync(
+            join(paths.dir, JARVIS_CURSOR_RULE_FILE),
+            jarvisCursorRuleText(jarvisSystemPrompt(served.map((tool) => tool.name))),
+            'utf-8'
+          )
+        } catch (error) {
+          deps.onError('jarvis cursor launch files', error)
+          return {}
+        }
+        return { cursorArgs: jarvisCursorArgs(deps.store.getSettings().jarvis.cursorModel) }
+      }
       return { claudeArgs: jarvisLaunchArgs(paths, deps.store.getSettings().jarvis.model) }
     },
 

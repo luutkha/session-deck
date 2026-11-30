@@ -321,6 +321,10 @@ const api: Api = {
     return ipcRenderer.invoke(IPC.officeFreshAdvisor, role)
   },
 
+  officeResetAdvisors(): Promise<OfficeSnapshot> {
+    return ipcRenderer.invoke(IPC.officeResetAdvisors)
+  },
+
   officeCleanupDeveloper(sessionId: string): Promise<OfficeSnapshot> {
     return ipcRenderer.invoke(IPC.officeCleanupDeveloper, sessionId)
   },

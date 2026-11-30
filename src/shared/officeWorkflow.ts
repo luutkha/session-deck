@@ -42,7 +42,7 @@ export type OfficeWorkflowPreset = 'lean' | 'standard' | 'full'
 export const WORKFLOW_PRESETS: readonly { readonly id: OfficeWorkflowPreset; readonly title: string; readonly summary: string }[] = [
   { id: 'lean', title: 'Lean', summary: 'PM routes tasks; Tech Lead and developers execute. No adviser reviews, no test gate.' },
   { id: 'standard', title: 'Standard', summary: 'Every adviser available; PM/Tech Lead consult only those a task needs.' },
-  { id: 'full', title: 'Full', summary: 'Every adviser; the BA always reviews a new task and the Tester must pass the work before done.' }
+  { id: 'full', title: 'Full', summary: 'Every adviser available; Tester must pass before done. PM/Tech Lead consult advisers only when needed.' }
 ]
 
 /**
@@ -57,7 +57,7 @@ export function applyWorkflowPreset(workflow: OfficeWorkflow, preset: OfficeWork
     case 'standard':
       return { ...workflow, intake: [], testBeforeDone: false, disabledRoles: [], reviewer: '' }
     case 'full':
-      return { ...workflow, intake: ['ba'], testBeforeDone: true, disabledRoles: [], reviewer: '' }
+      return { ...workflow, intake: [], testBeforeDone: true, disabledRoles: [], reviewer: '' }
   }
 }
 

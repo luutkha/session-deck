@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import { join } from 'node:path'
-import { jarvisLaunchArgs, jarvisOpencodeConfig, jarvisSystemPrompt, jarvisPaths, mcpConfigText } from './jarvisLaunch'
+import {
+  jarvisCursorArgs,
+  jarvisCursorMcpText,
+  jarvisCursorRuleText,
+  jarvisLaunchArgs,
+  jarvisOpencodeConfig,
+  jarvisSystemPrompt,
+  jarvisPaths,
+  mcpConfigText
+} from './jarvisLaunch'
 
 describe('jarvis launch', () => {
   const paths = jarvisPaths('C:/data')
@@ -47,5 +56,17 @@ describe('jarvis launch', () => {
     const prompt = jarvisSystemPrompt([])
     expect(prompt).toContain('office_get_state first')
     expect(prompt).toContain("never edit files under the app's office")
+  })
+
+  it('writes Cursor project MCP + rule and launch args for a Cursor-engine Jarvis', () => {
+    expect(JSON.parse(jarvisCursorMcpText(4321, 'tok'))).toEqual({
+      mcpServers: {
+        sessiondeck: { url: 'http://127.0.0.1:4321/mcp', headers: { Authorization: 'Bearer tok' } }
+      }
+    })
+    expect(jarvisCursorRuleText('You are Jarvis.')).toContain('alwaysApply: true')
+    expect(jarvisCursorRuleText('You are Jarvis.')).toContain('You are Jarvis.')
+    expect(jarvisCursorArgs('gpt-5')).toEqual(['--approve-mcps', '--model', 'gpt-5'])
+    expect(jarvisCursorArgs('')).toEqual(['--approve-mcps'])
   })
 })

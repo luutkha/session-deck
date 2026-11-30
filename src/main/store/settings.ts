@@ -23,6 +23,7 @@ import {
   resolveSettings
 } from '../../shared/types'
 import { MAX_OPENCODE_MODEL_LENGTH, OPENCODE_MODEL_RE } from '../opencode/values'
+import { isCursorModel } from './cursorValues'
 
 export const SETTINGS_SECTIONS = ['autoStatus', 'tray', 'quota', 'sleep', 'agents', 'hub', 'launch', 'away', 'reminder', 'code', 'jarvis'] as const
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number]
@@ -40,8 +41,10 @@ const isInteger: FieldCheck = (value) => typeof value === 'number' && Number.isI
 /** A status id (non-empty string) or null = no mapping. */
 const isIdOrNull: FieldCheck = (value) => value === null || (typeof value === 'string' && value.length > 0)
 const isAgentKind: FieldCheck = (value) => value === 'claude' || value === 'opencode' || value === 'cursor'
-/** Jarvis can only drive a Claude or OpenCode session, never Cursor. */
-const isJarvisAgent: FieldCheck = (value) => value === 'claude' || value === 'opencode'
+/** Jarvis may run on Claude, OpenCode or Cursor. */
+const isJarvisAgent: FieldCheck = (value) => value === 'claude' || value === 'opencode' || value === 'cursor'
+const isCursorModelString: FieldCheck = (value) =>
+  typeof value === 'string' && (value.length === 0 || isCursorModel(value))
 const SHELL_KINDS: readonly unknown[] = ['powershell', 'pwsh', 'cmd']
 const isShellKind: FieldCheck = (value) => SHELL_KINDS.includes(value)
 const isString: FieldCheck = (value) => typeof value === 'string'
@@ -114,6 +117,7 @@ const FIELD_CHECKS: { readonly [S in SettingsSection]: Readonly<Record<string, F
     model: isJarvisModel,
     agent: isJarvisAgent,
     opencodeModel: isOpencodeModelString,
+    cursorModel: isCursorModelString,
     watchEnabled: isBoolean,
     watchEveryMinutes: isInteger,
     plansEnabled: isBoolean
@@ -291,9 +295,18 @@ export function settingsProblem(settings: AppSettings): string | null {
   if (!isJarvisModel(settings.jarvis.model)) {
     return `jarvis.model must be a model name of at most ${JARVIS_MODEL_MAX} characters (letters, digits, ._:[]-), or empty`
   }
-  if (settings.jarvis.agent !== 'claude' && settings.jarvis.agent !== 'opencode') return 'jarvis.agent must be "claude" or "opencode"'
+  if (
+    settings.jarvis.agent !== 'claude' &&
+    settings.jarvis.agent !== 'opencode' &&
+    settings.jarvis.agent !== 'cursor'
+  ) {
+    return 'jarvis.agent must be "claude", "opencode" or "cursor"'
+  }
   if (!isOpencodeModelString(settings.jarvis.opencodeModel)) {
     return `jarvis.opencodeModel must be a model id of at most ${MAX_OPENCODE_MODEL_LENGTH} characters (letters, digits, ._:/@+-), or empty`
+  }
+  if (!isCursorModelString(settings.jarvis.cursorModel)) {
+    return 'jarvis.cursorModel must be a plain Cursor model name (letters, digits and . _ : / @ -), or empty'
   }
 
   if (typeof settings.jarvis.watchEnabled !== 'boolean') return 'jarvis.watchEnabled must be a boolean'

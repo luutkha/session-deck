@@ -317,6 +317,14 @@ describe('jarvis tools', () => {
     expect(writes).toEqual([])
   })
 
+  it('types after auto-trust even when the menu text is still in rawOutput', async () => {
+    const { call, raw, writes, deps } = setup([session('a', 'API')], [running('a')])
+    raw.set('a', TRUST_MENU)
+    Object.assign(deps, { wasTrustAnswered: () => true })
+    expect(await call('send_prompt', { session: 'API', text: 'hello' })).toContain('Sent to "API"')
+    expect(writes.map((w) => w[1])).toEqual(['hello', '\r'])
+  })
+
   it('gives up when the screen never settles', async () => {
     const { call, deps } = setup([session('a', 'API')], [running('a')])
     let t = 0
