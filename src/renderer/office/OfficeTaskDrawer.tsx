@@ -110,6 +110,9 @@ export function OfficeTaskDrawer(props: OfficeTaskDrawerProps): ReactElement {
   const consulted = task !== null ? consultedLabel(task.consulted, advisorTitles) : null
   const priority = task !== null ? priorityLabel(task.priority) : null
   const staleTest = task !== null && task.testStale === true
+  // D119: the branch, tag or commit a test-only task tests.
+  const testRef =
+    task?.testRef !== undefined && task.testRef.trim().length > 0 ? task.testRef.trim() : null
 
   return (
     <Dialog open={task !== null} onOpenChange={onOpenChange}>
@@ -257,8 +260,17 @@ export function OfficeTaskDrawer(props: OfficeTaskDrawerProps): ReactElement {
               </Section>
 
               <Section title="Tests">
-                {task.test !== undefined || staleTest ? (
-                  <div data-office-drawer-test={task.test?.verdict ?? 'stale'} className="flex flex-col gap-0.5">
+                {task.test !== undefined || staleTest || testRef !== null ? (
+                  <div
+                    data-office-drawer-test={task.test?.verdict ?? (staleTest ? 'stale' : 'ref')}
+                    className="flex flex-col gap-0.5"
+                  >
+                    {testRef !== null ? (
+                      <p data-office-drawer-test-ref="" className="break-all text-[11px] text-foreground">
+                        <span className="text-muted-foreground">Testing: </span>
+                        <span className="font-mono text-[10px]">{testRef}</span>
+                      </p>
+                    ) : null}
                     {task.test !== undefined ? (
                       <>
                         <Badge

@@ -255,6 +255,32 @@ export function validateTaskForm(title: string, description: string): string | n
   return null
 }
 
+/** D119: the longest accepted branch, tag or commit name a test-only task may name. */
+export const TEST_REF_MAX = 200
+
+/**
+ * D119: null when a test-only task's branch/tag/commit may be sent. Empty is fine (the repo's current branch); a real
+ * git ref or commit id never holds a space. Measured trimmed, because that is what main stores.
+ */
+export function validateTestRef(value: string): string | null {
+  const trimmed = value.trim()
+  if (trimmed.length === 0) return null
+  if (/\s/.test(trimmed)) return 'The branch, tag or commit must not contain spaces.'
+  if (trimmed.length > TEST_REF_MAX) {
+    return `Keep the branch, tag or commit to ${String(TEST_REF_MAX)} characters or fewer.`
+  }
+  return null
+}
+
+/** D119: the turn count from which an adviser's conversation is long enough to suggest starting fresh. */
+export const ADVISOR_TURNS_HINT_AT = 40
+
+/** D119: the "start fresh" hint of an adviser, or null while its conversation is still short (or unknown). */
+export function advisorTurnsHint(turns: number | undefined): string | null {
+  if (turns === undefined || !Number.isFinite(turns) || turns < ADVISOR_TURNS_HINT_AT) return null
+  return `Long conversation (${String(Math.floor(turns))} turns): start fresh to save tokens`
+}
+
 const TEST_INTENT_PATTERN = /\b(test|testing|qa|regression|verify|retest|uat)\b/i
 
 export interface OfficeIntentDetection {
@@ -555,8 +581,10 @@ export type OfficeTaskBadgeId =
   | 'hold'
   | 'plan'
   | 'stale'
+  | 'test-ref'
   | 'reviewed'
   | 'priority'
+  | 'needs-merge'
   | 'landed'
   | 'issue'
   | 'cost'
@@ -596,8 +624,9 @@ export function todayCostText(todayUsd: number, perDayUsd: number): string {
 
 /**
  * D104/D105: the extra badge lines a card shows, in reading order: a pause, blocked work, a hold without questions
- * (clickable), a waiting plan, a stale test, the person's review, the priority, the landing, the issue and the cost.
- * Only fields the task really has produce a badge, so an old task's card stays as small as before.
+ * (clickable), a waiting plan, a stale test, the tested ref, the person's review, the priority, a done branch that still
+ * needs its merge (clickable), the landing, the issue and the cost. Only fields the task really has produce a badge, so
+ * an old task's card stays as small as before.
  */
 export function taskBadges(task: OfficeTaskView): readonly OfficeTaskBadge[] {
   const badges: OfficeTaskBadge[] = []
@@ -651,12 +680,30 @@ export function taskBadges(task: OfficeTaskView): readonly OfficeTaskBadge[] {
       title: 'Another branch landed in this repo after the Tester passed this task'
     })
   }
+  const testRef = task.testRef?.trim()
+  if (testRef !== undefined && testRef.length > 0) {
+    badges.push({
+      id: 'test-ref',
+      label: `Test: ${testRef}`,
+      tone: 'muted',
+      title: 'Branch, tag or commit this task tests'
+    })
+  }
   if (task.reviewed !== undefined) {
     badges.push({ id: 'reviewed', label: 'Reviewed', tone: 'done' })
   }
   const priority = priorityLabel(task.priority)
   if (priority !== null) {
     badges.push({ id: 'priority', label: priority, tone: task.priority === 3 ? 'amber' : 'muted' })
+  }
+  if (task.needsMerge === true) {
+    badges.push({
+      id: 'needs-merge',
+      label: 'Needs merge',
+      tone: 'amber',
+      title: 'The branch was not merged into its base yet',
+      actionable: true
+    })
   }
   if (task.landed !== undefined) {
     badges.push({ id: 'landed', label: 'Landed', tone: 'done' })
@@ -680,6 +727,13 @@ export function taskBadges(task: OfficeTaskView): readonly OfficeTaskBadge[] {
     })
   }
   return badges
+}
+
+/** D119: what clicking an actionable badge runs; the card asks for its confirmation first. */
+export function badgeAction(id: OfficeTaskBadgeId): 'land' | 'release' | null {
+  if (id === 'hold') return 'release'
+  if (id === 'needs-merge') return 'land'
+  return null
 }
 
 /** One line of the details drawer's timeline. Notes have no time, hence the null. */

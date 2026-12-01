@@ -148,6 +148,8 @@ function taskView(task: OfficeTask, ctx: TaskViewContext): OfficeTaskView {
     ...(task.testerSession !== undefined ? { testerSession: task.testerSession } : {}),
     ...(task.ticketId !== undefined ? { ticketId: task.ticketId } : {}),
     ...(task.intent !== undefined ? { intent: task.intent } : {}),
+    // D119: the branch, tag or commit a test-only task tests.
+    ...(task.testRef !== undefined ? { testRef: task.testRef } : {}),
     ...(task.ownerRole !== undefined ? { ownerRole: task.ownerRole } : {}),
     notes: task.notes,
     updatedAt: task.updatedAt,
@@ -171,6 +173,8 @@ function taskView(task: OfficeTask, ctx: TaskViewContext): OfficeTaskView {
     ...(task.landed !== undefined ? { landed: task.landed } : {}),
     ...(holdWithoutQuestions(task, ctx) ? { holdWithoutQuestions: true } : {}),
     ...(worktreeId !== undefined ? { worktreeId } : {}),
+    // D119: done and still on its own branch (nothing landed): the card offers Merge until it lands.
+    ...(task.status === 'done' && worktreeId !== undefined && task.landed === undefined ? { needsMerge: true } : {}),
     ...(costUsd !== undefined ? { costUsd } : {}),
     // D105: the pause, the priority, the imported issue, the review mark, the cap and the stale test.
     ...(task.paused !== undefined ? { paused: task.paused } : {}),
@@ -221,7 +225,9 @@ export function buildOfficeSnapshot(input: OfficeSnapshotInput): OfficeSnapshot 
               session: {
                 ...sessionView(session, input.runtimeOf(session.id), activeTaskIdFor(input.tasks, session.id)),
                 agent: sessionAgent(session)
-              }
+              },
+              // D119: the screen suggests a fresh conversation once this count grows; no session means nothing to count.
+              turns: input.turnsOf(session.id).length
             }
           : {})
       }

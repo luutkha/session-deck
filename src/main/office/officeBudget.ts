@@ -1,5 +1,6 @@
-// D105: the USD caps on developer spend. Pure: the caller passes the tasks, the timeline turns and "now", so the
-// budget rules can be tested without a store or a clock. Advisers are shared and never counted.
+// D105: the USD caps on the work's spend. Pure: the caller passes the tasks, the timeline turns and "now", so the
+// budget rules can be tested without a store or a clock. D119: the Tester is ticket-bound, so its spend belongs to the
+// task too; advisers stay shared and are never counted.
 import type { OfficeBudgetSettings, OfficeTaskStatus } from '../../shared/officeTypes'
 import type { TimelineTurn } from '../../shared/types'
 import type { OfficeTask } from './officeContract'
@@ -16,40 +17,47 @@ function isFinished(task: OfficeTask): boolean {
   return FINISHED_STATUSES.includes(task.status)
 }
 
-/** The developer sessions whose spend belongs to a task: its own, plus a user task's sub-tasks' developers. */
+/** The sessions whose spend belongs to a task: its own, plus a user task's sub-tasks' sessions (D119: developer and Tester). */
 function sessionsOf(task: OfficeTask, tasks: readonly OfficeTask[]): ReadonlySet<string> {
   const ids = new Set<string>()
   if (task.developerSession !== undefined) ids.add(task.developerSession)
+  if (task.testerSession !== undefined) ids.add(task.testerSession)
   if (task.origin === 'user') {
     for (const child of tasks) {
-      if (child.parentId === task.id && child.developerSession !== undefined) ids.add(child.developerSession)
+      if (child.parentId !== task.id) continue
+      if (child.developerSession !== undefined) ids.add(child.developerSession)
+      if (child.testerSession !== undefined) ids.add(child.testerSession)
     }
   }
   return ids
 }
 
-/** Own session plus every child's, whatever the origin: only used to tell whether a root task has a developer at all. */
+/** Own sessions plus every child's, whatever the origin: only used to tell whether a root task has a session at all. */
 function anySessionsOf(task: OfficeTask, tasks: readonly OfficeTask[]): ReadonlySet<string> {
   const ids = new Set<string>()
   if (task.developerSession !== undefined) ids.add(task.developerSession)
+  if (task.testerSession !== undefined) ids.add(task.testerSession)
   for (const child of tasks) {
-    if (child.parentId === task.id && child.developerSession !== undefined) ids.add(child.developerSession)
+    if (child.parentId !== task.id) continue
+    if (child.developerSession !== undefined) ids.add(child.developerSession)
+    if (child.testerSession !== undefined) ids.add(child.testerSession)
   }
   return ids
 }
 
-/** Every developer session any task has had, so a day's spend covers work already finished too. */
+/** Every session any task has had (D119: developer and Tester), so a day's spend covers work already finished too. */
 function allSessions(tasks: readonly OfficeTask[]): ReadonlySet<string> {
   const ids = new Set<string>()
   for (const task of tasks) {
     if (task.developerSession !== undefined) ids.add(task.developerSession)
+    if (task.testerSession !== undefined) ids.add(task.testerSession)
   }
   return ids
 }
 
 /**
- * What the task's developers spent inside its lifetime, in USD. Undefined when no developer session is known or no turn
- * has a known cost, so the caller shows nothing rather than $0.00.
+ * What the task's sessions spent inside its lifetime, in USD (D119: developer and Tester). Undefined when no session is
+ * known or no turn has a known cost, so the caller shows nothing rather than $0.00.
  */
 export function taskSpend(
   task: OfficeTask,
@@ -73,7 +81,7 @@ export function taskSpend(
   return known ? total : undefined
 }
 
-/** All developer spend of the local day [dayStart, now], each session counted once. */
+/** All work spend of the local day [dayStart, now], each session counted once (D119: developer and Tester). */
 export function daySpend(
   tasks: readonly OfficeTask[],
   turnsOf: TurnsOf,

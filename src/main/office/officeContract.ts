@@ -43,6 +43,8 @@ export interface OfficeTask {
   readonly ticketId?: string
   /** Optional routing intent for PM/Tech Lead. */
   readonly intent?: OfficeTaskIntent
+  /** D119: for a test-only task, the branch, tag or commit to test. */
+  readonly testRef?: string
   /** Current adviser owner after PM handoff (absent = still with PM / unowned). */
   readonly ownerRole?: OfficeAdvisorRole
   /** Short log lines (what the Tech Lead or a developer reported), newest last, capped. */
@@ -105,6 +107,8 @@ export interface OfficeTaskCreateInput {
   readonly ticketId?: string
   /** Optional routing intent for PM/Tech Lead. */
   readonly intent?: OfficeTaskIntent
+  /** D119 */
+  readonly testRef?: string
 }
 
 export interface OfficeTaskPatch {
@@ -191,6 +195,11 @@ export interface OfficeToolDeps {
   readonly notifyPlan: (taskId: string) => void
   /** D104: appends lessons of a finished task to the project memory (Tech Lead hub). */
   readonly saveLessons: (taskId: string, lessons: readonly string[]) => Promise<void>
+  /**
+   * D119: the ONE cancel path (the window's Cancel and every tool's "cancelled" use it): withdraws the task's and its
+   * sub-tasks' open questions, cancels its active sub-tasks, stops and parks their sessions, and tells the owner once.
+   */
+  readonly cancelTask: (taskId: string, byRole: OfficeRole) => Promise<void>
   readonly template: (role: OfficeRole) => OfficeRoleTemplate
   /** D102: the advisers that exist now (Tech Lead, enabled built-ins, custom roles). */
   readonly advisorRoles: () => readonly OfficeAdvisorRole[]

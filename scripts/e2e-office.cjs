@@ -1551,6 +1551,205 @@ async function main() {
     t.check('D108: the BA template is back to Claude', d108Snap.settings.templates?.ba?.agent === 'claude',
       JSON.stringify(d108Snap.settings.templates?.ba))
 
+    // ======================================================================== D119 (Office v11)
+    // The flow fixes of D119 against the built app: a long brief becomes a file, a hold stops a handoff, one cancel
+    // path, a test-only submit skips the PM, the Jira go closes the task, the Tester works in the developer's folder,
+    // office_get_task for every role, office_assign_developer, needsMerge and the adviser turn counts.
+    const taskNow = async (id) => (await office()).tasks.find((x) => x.id === id)
+    /** The MCP config whose Office header names this session (null until its launch file is written). */
+    const configForSession = (sessionId) =>
+      reloadOfficeConfigs().find((config) => config.mcpServers?.office?.headers?.['x-office-session'] === sessionId) ?? null
+    const briefsDir = path.join(app.userData, 'office', 'briefs')
+
+    // ---------- 1. a long brief is written to a file and the session gets its path
+    const longSentence = 'The checkout flow must keep the receipt line and the tax total in the same currency. '
+    const longDescription = longSentence.repeat(Math.ceil(6000 / longSentence.length)).slice(0, 6000).trim()
+    const longTitle = 'D119 long brief: checkout currency'
+    const longSent = await ev(`window.api.officeSubmitTask(${js(longTitle)}, ${js(longDescription)}, ${js(officeRepo.id)}).then((s) => ({ ok: true }), (e) => ({ ok: false, message: String((e && e.message) || e) }))`)
+    const longTask = await waitFor(() => taskByTitle(longTitle), 20000, 400)
+    t.check('D119: a build task with a ~6000-character brief is stored', longSent.ok === true && !!longTask,
+      JSON.stringify({ ok: longSent.ok, message: longSent.message, chars: longTask?.description?.length }).slice(0, 300))
+    const longHandoff = longTask === undefined ? null : await handoffToLead(longTask.id, 'Deliver the long brief.')
+    const longBrief = longTask === undefined ? null : await waitFor(async () => {
+      const replay = await replayOf(leadSession.id)
+      if (!squeeze(replay).includes(squeeze('[Office] Your full brief is in this file'))) return null
+      const files = fs.existsSync(briefsDir)
+        ? fs.readdirSync(briefsDir).filter((name) => name.startsWith(`${longTask.id}-`) && name.endsWith('.md'))
+        : []
+      for (const name of files) {
+        if (!squeeze(replay).includes(squeeze(name))) continue
+        const filePath = path.join(briefsDir, name)
+        const fileText = fs.readFileSync(filePath, 'utf8')
+        if (fileText.includes(longDescription) && fileText.includes(longDescription.slice(-60))) {
+          return { filePath, fileText }
+        }
+      }
+      return null
+    }, 70000, 500)
+    t.check('D119: the Tech Lead replay points at a .md brief file', !!longBrief,
+      isError(longHandoff) ? toolText(longHandoff).slice(0, 240) : `task ${longTask?.id ?? '(missing)'}`)
+    t.check('D119: the brief file holds the whole description, its end too',
+      !!longBrief && longBrief.fileText.length >= 6000 && longBrief.fileText.includes(longDescription.slice(-60)),
+      longBrief?.filePath)
+
+    // ---------- 2. a handoff respects a hold
+    const holdTitle = 'D119 hold: no handoff'
+    await call(byRole.techlead, 'office_create_task', { title: holdTitle, description: 'A task whose open question blocks a handoff.' })
+    const holdTask = await waitFor(() => taskByTitle(holdTitle), 10000, 250)
+    if (holdTask !== undefined) {
+      await call(byRole.techlead, 'office_raise_question', {
+        task_id: holdTask.id,
+        question: 'D119: which colour is the accent?',
+        context: 'Asked the BA; it is the person\'s own call.'
+      })
+    }
+    const holdOn = holdTask === undefined ? null : await waitFor(async () => ((await taskNow(holdTask.id))?.status === 'pending-question' ? true : null), 10000, 250)
+    const heldHandoff = holdTask === undefined ? null : await call(byRole.pm, 'office_handoff', {
+      task_id: holdTask.id,
+      role: 'techlead',
+      expected: 'Deliver it after the answer.',
+      constraints: ''
+    })
+    t.check('D119: office_handoff refuses a task on hold ("on hold")',
+      !!holdOn && isError(heldHandoff) && /on hold/i.test(toolText(heldHandoff)), toolText(heldHandoff).slice(0, 240))
+    const holdReleased = holdTask === undefined ? null : await ev(`window.api.officeTaskAction(${js(holdTask.id)}, 'release')`)
+    const holdReleasedView = holdReleased?.tasks.find((x) => x.id === holdTask?.id)
+    t.check('D119: release takes the hold off so the run stays clean', holdReleasedView?.status === 'planning', holdReleasedView?.status)
+
+    // ---------- 3. one cancel path (the PM's tool, not the window's own patch)
+    const cancelTitle = 'D119 cancel: withdraw the question'
+    await call(byRole.techlead, 'office_create_task', { title: cancelTitle, description: 'Cancelled while its question is open.' })
+    const cancelTask = await waitFor(() => taskByTitle(cancelTitle), 10000, 250)
+    if (cancelTask !== undefined) {
+      await call(byRole.techlead, 'office_raise_question', {
+        task_id: cancelTask.id,
+        question: 'D119: do we still want this?',
+        context: 'Asked the team; only the person can decide.'
+      })
+    }
+    if (cancelTask !== undefined) {
+      await waitFor(async () => ((await taskNow(cancelTask.id))?.status === 'pending-question' ? true : null), 10000, 250)
+    }
+    const pmCancel = cancelTask === undefined ? null : await call(byRole.pm, 'office_set_task_status', { task_id: cancelTask.id, status: 'cancelled' })
+    const cancelView = cancelTask === undefined ? undefined : await taskNow(cancelTask.id)
+    const cancelQuestions = cancelTask === undefined ? [] : (await office()).questions.filter((q) => q.task === cancelTask.id)
+    t.check('D119: cancelling as the PM withdraws the question (one cancel path)',
+      !isError(pmCancel) && cancelView?.status === 'cancelled' && cancelQuestions.length > 0 && cancelQuestions.every((q) => q.status === 'withdrawn'),
+      JSON.stringify({ task: cancelView?.status, questions: cancelQuestions.map((q) => q.status), answer: toolText(pmCancel).slice(0, 160) }))
+
+    // ---------- 4. a test-only submit skips the PM
+    const qaTitle = 'D119 test-only: QA-1 smoke'
+    const qaSent = await ev(`window.api.officeSubmitTask(${js(qaTitle)}, 'Run the smoke suite on the release branch.', ${js(officeRepo.id)}, { intent: 'test', ticketId: 'QA-1', testRef: 'main' }).then(() => ({ ok: true }), (e) => ({ ok: false, message: String((e && e.message) || e) }))`)
+    const qaTask = await waitFor(() => taskByTitle(qaTitle), 20000, 400)
+    t.check('D119: a test-only submit stores testRef main and ownerRole tester',
+      qaSent.ok === true && qaTask?.testRef === 'main' && qaTask?.ownerRole === 'tester',
+      JSON.stringify({ ok: qaSent.ok, message: qaSent.message, testRef: qaTask?.testRef, ownerRole: qaTask?.ownerRole }).slice(0, 300))
+    const qaTester = await waitFor(async () => {
+      const sessions = (await ev('window.api.getStore()')).data.sessions
+      return sessions.find((s) => s.officeRole === 'tester' && String(s.name || '').startsWith('Tester · QA-1 ·')) ?? null
+    }, 20000, 300)
+    t.check('D119: the ticket Tester session is named "Tester · QA-1 · …"', !!qaTester, qaTester?.name)
+    const pmLive = (await ev('window.api.getStore()')).data.sessions.find((s) => s.officeRole === 'pm' && s.closedAt === undefined)
+    await sleep(5000)
+    const pmGotTestOnlyTitle = pmLive === undefined ? true : await replayHas(pmLive.id, qaTitle)
+    // Evidence, not a weaker check: the line the PM terminal shows around the title when it got one.
+    const pmReplayText = pmLive === undefined ? '' : norm(await replayOf(pmLive.id))
+    const pmTitleAt = pmReplayText.lastIndexOf(qaTitle)
+    const pmEvidence = pmTitleAt < 0 ? '' : pmReplayText.slice(Math.max(0, pmTitleAt - 120), pmTitleAt + qaTitle.length + 60)
+    t.check('D119: a test-only task skips the PM (no such title in its replay after 5 s)',
+      !!pmLive && pmGotTestOnlyTitle === false,
+      pmLive === undefined ? '(no PM session)' : pmGotTestOnlyTitle ? `the PM replay contains the title: …${pmEvidence}…` : '')
+    const qaCheckout = qaTester === null ? null : await waitFor(async () => ((await replayHas(qaTester.id, 'Check out main')) ? true : null), 60000, 500)
+    t.check('D119: the Tester brief says "Check out main"', !!qaCheckout)
+
+    // ---------- 5. the Jira go closes the task
+    const qaMcp = qaTester === null ? null : await waitFor(() => configForSession(qaTester.id), 30000, 500)
+    t.check('D119: the ticket Tester has an Office MCP config', !!qaMcp)
+    const qaReport = qaMcp === null || qaTask === undefined ? null : await call(qaMcp, 'office_test_report', {
+      task_id: qaTask.id,
+      verdict: 'pass',
+      summary: 'D119: the smoke suite passed on main.'
+    })
+    const jiraHold = qaTask === undefined ? null : await waitFor(async () => {
+      const state = await office()
+      const view = state.tasks.find((x) => x.id === qaTask.id)
+      const confirm = state.questions.find((q) => q.task === qaTask.id && q.status === 'open' && q.kind === 'confirm')
+      return view?.status === 'pending-question' && confirm ? confirm : null
+    }, 15000, 300)
+    t.check('D119: a test-only PASS raises the Jira confirm and holds the task',
+      qaReport !== null && !isError(qaReport) && !!jiraHold, toolText(qaReport).slice(0, 240))
+    const jiraAnswer = jiraHold === null ? 'no question' : await refused(`window.api.officeAnswerQuestions([{ questionId: ${js(jiraHold.id)}, selected: ['yes'], text: '' }])`)
+    const qaDone = qaTask === undefined ? null : await waitFor(async () => ((await taskNow(qaTask.id))?.status === 'done' ? true : null), 15000, 300)
+    t.check('D119: answering the Jira confirm closes the task done',
+      jiraAnswer === 'resolved' && !!qaDone, `${jiraAnswer} / ${qaTask === undefined ? '(no task)' : (await taskNow(qaTask.id))?.status}`)
+
+    // ---------- 8. office_assign_developer creates and assigns in one call (it supplies check 6's developer)
+    const subTitle = 'D119 sub-task: Quinn adds the toggle'
+    await call(byRole.techlead, 'office_create_task', {
+      title: subTitle,
+      description: 'A small settings toggle for the Tester to check.',
+      parent_id: longTask?.id ?? 'missing',
+      repo_id: officeRepo.id
+    })
+    const subTask = await waitFor(() => taskByTitle(subTitle), 10000, 250)
+    const quinnMade = subTask === undefined ? null : await call(byRole.techlead, 'office_assign_developer', {
+      task_id: subTask.id,
+      name: 'Quinn',
+      repo_id: officeRepo.id
+    })
+    const quinnAssigned = subTask === undefined ? null : await waitFor(async () => {
+      const state = await office()
+      const view = state.tasks.find((x) => x.id === subTask.id)
+      const developer = view?.developerSession === undefined ? undefined : state.developers.find((d) => d.sessionId === view.developerSession)
+      // D110: a per-task developer is named `<name> · <task id>`; a standalone one is the bare name.
+      const named = String(developer?.name ?? '')
+      return view?.status === 'assigned' && (named === 'Quinn' || named.startsWith('Quinn · ')) ? { view, developer } : null
+    }, 20000, 300)
+    t.check('D119: office_assign_developer creates a developer and assigns in one call',
+      !isError(quinnMade) && !!quinnAssigned, toolText(quinnMade).slice(0, 260))
+
+    // ---------- 6. the Tester of a build task works in the developer's folder
+    const quinnLive = quinnAssigned === null ? null : (await ev('window.api.getStore()')).data.sessions.find((s) => s.id === quinnAssigned.developer.sessionId)
+    const requestForSub = subTask === undefined ? null : await call(byRole.techlead, 'office_request_test', { task_id: subTask.id })
+    const buildTester = subTask === undefined ? null : await waitFor(async () => {
+      const view = await taskNow(subTask.id)
+      const sessions = (await ev('window.api.getStore()')).data.sessions
+      const tester = view?.testerSession === undefined ? undefined : sessions.find((s) => s.id === view.testerSession)
+      if (tester === undefined || quinnLive === null || typeof tester.cwd !== 'string') return null
+      return path.normalize(tester.cwd).toLowerCase() === path.normalize(String(quinnLive.cwd)).toLowerCase() ? tester : null
+    }, 30000, 300)
+    t.check('D119: the Tester of a build task runs in the developer\'s folder',
+      !isError(requestForSub) && !!buildTester, `${buildTester?.cwd} vs ${quinnLive?.cwd}`)
+
+    // ---------- 7. office_get_task reads a task whole, for the BA too
+    const baGet = holdTask === undefined ? null : await call(byRole.ba, 'office_get_task', { task_id: holdTask.id })
+    t.check('D119: the BA reads a task whole with office_get_task',
+      !isError(baGet) && toolText(baGet).includes('A task whose open question blocks a handoff.'), toolText(baGet).slice(0, 240))
+
+    // ---------- 9. a done task whose worktree is not landed is flagged needsMerge
+    const subTesterMcp = buildTester === null ? null : await waitFor(() => configForSession(buildTester.id), 30000, 500)
+    const subPass = subTesterMcp === null || subTask === undefined ? null : await call(subTesterMcp, 'office_test_report', {
+      task_id: subTask.id,
+      verdict: 'pass',
+      summary: 'D119: the toggle works; checked in the developer folder.'
+    })
+    const subClosed = subTask === undefined ? null : await call(byRole.techlead, 'office_set_task_status', { task_id: subTask.id, status: 'done' })
+    const merged = subTask === undefined ? null : await waitFor(async () => {
+      const view = await taskNow(subTask.id)
+      return view?.status === 'done' ? view : null
+    }, 15000, 300)
+    t.check('D119: a done task with an unlanded worktree has needsMerge',
+      subPass !== null && subClosed !== null && !isError(subPass) && !isError(subClosed) && merged?.needsMerge === true,
+      JSON.stringify({ pass: toolText(subPass).slice(0, 100), close: toolText(subClosed).slice(0, 100), status: merged?.status, worktreeId: merged?.worktreeId, needsMerge: merged?.needsMerge }).slice(0, 400))
+
+    // ---------- 10. advisers count their turns
+    const advisorsWithSession = (await office()).advisors.filter((a) => a.session !== undefined)
+    const turnsOk = advisorsWithSession.length > 0 && advisorsWithSession.every(
+      (a) => typeof a.turns === 'number' && Number.isFinite(a.turns) && a.turns >= 0
+    )
+    t.check('D119: advisers with a session report numeric turn counts', turnsOk,
+      advisorsWithSession.map((a) => `${a.role}:${String(a.turns)}`).join(','))
+
     // ---------- screenshot
     if (process.env.E2E_SHOT_DIR) {
       fs.mkdirSync(process.env.E2E_SHOT_DIR, { recursive: true })

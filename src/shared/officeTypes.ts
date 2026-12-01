@@ -320,6 +320,8 @@ export interface OfficeSubmitOptions {
    * Optional external ticket id (for example SHGHL-1234). Developer/Tester sessions for this task include this suffix.
    */
   readonly ticketId?: string
+  /** D119: for a test-only task, the branch, tag or commit to test (absent = the repo's current branch). */
+  readonly testRef?: string
 }
 
 /** D105: release notes built from the completion reports. */
@@ -385,6 +387,10 @@ export interface OfficeTaskView {
   readonly testerSession?: string
   readonly ticketId?: string
   readonly intent?: OfficeTaskIntent
+  /** D119: the branch, tag or commit a test-only task tests. */
+  readonly testRef?: string
+  /** D119: done, with a developer worktree, and not merged yet ("Needs merge"). */
+  readonly needsMerge?: boolean
   /** Current adviser owner after PM handoff (absent = still with PM / unowned). */
   readonly ownerRole?: OfficeAdvisorRole
   readonly notes: readonly string[]
@@ -553,6 +559,8 @@ export interface OfficeSnapshot {
     readonly session?: OfficeSessionView
     /** D108: the agent its template asks for (the session shows the one it actually runs on). */
     readonly agent?: OfficeDeveloperAgent
+    /** D119: turns in its current conversation (timeline), so the screen can suggest a fresh one. */
+    readonly turns?: number
   }[]
   readonly developers: readonly OfficeSessionView[]
   readonly tasks: readonly OfficeTaskView[]

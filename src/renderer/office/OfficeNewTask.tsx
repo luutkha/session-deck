@@ -27,12 +27,14 @@ import { cn } from '@/lib/utils'
 import {
   detectTaskIntent,
   PRIORITY_LABELS,
+  TEST_REF_MAX,
   applyTemplate,
   defaultRepoSelection,
   taskRepoArgs,
   toPriority,
   toggleRepoSelection,
-  validateTaskForm
+  validateTaskForm,
+  validateTestRef
 } from './officeLogic'
 
 /** Main caps the IPC payload at the same limits, so these fields never send a text main would reject after the wait. */
@@ -68,6 +70,8 @@ export function OfficeNewTask({
   const [description, setDescription] = useState<string>('')
   const [ticketId, setTicketId] = useState<string>('')
   const [intent, setIntent] = useState<'build' | 'test'>('build')
+  // D119: the branch, tag or commit a test-only task tests ('' = the repo's current branch).
+  const [testRef, setTestRef] = useState<string>('')
   const [repoChoice, setRepoChoice] = useState<readonly string[]>(() => defaultRepoSelection(repos))
   const [priority, setPriority] = useState<OfficeTaskPriority>(0)
   const [templateChoice, setTemplateChoice] = useState<string>(NO_TEMPLATE)
@@ -85,9 +89,11 @@ export function OfficeNewTask({
   }, [repoSig])
 
   const validation = validateTaskForm(title, description)
-  const canSend = validation === null && !busy
+  // D119: only a test-only task names a ref; the input is hidden (and ignored) for build tasks.
+  const testRefError = intent === 'test' ? validateTestRef(testRef) : null
+  const canSend = validation === null && testRefError === null && !busy
   // An untouched form is not an error: only nag once the user has typed something.
-  const touched = title.trim().length > 0 || description.trim().length > 0
+  const touched = title.trim().length > 0 || description.trim().length > 0 || testRef.trim().length > 0
   // A template deleted while it is picked must not leave a value the select cannot show.
   const templateValue =
     templateChoice !== NO_TEMPLATE && templates.some((template) => template.id === templateChoice)
@@ -115,6 +121,8 @@ export function OfficeNewTask({
         priority,
         intent,
         ...(ticketId.trim().length > 0 ? { ticketId: ticketId.trim() } : {}),
+        // D119: a test-only task may name the ref; a blank one means the repo's current branch (absent).
+        ...(intent === 'test' && testRef.trim().length > 0 ? { testRef: testRef.trim() } : {}),
         // D106: the primary is already repoId; repoIds only matters when the task spans several repos.
         ...(repoIds.length > 1 ? { repoIds } : {})
       })
@@ -125,6 +133,7 @@ export function OfficeNewTask({
     setTitle('')
     setDescription('')
     setTicketId('')
+    setTestRef('')
     setIntent('build')
     setTemplateChoice(NO_TEMPLATE)
   }
@@ -328,6 +337,30 @@ export function OfficeNewTask({
           />
         </div>
 
+        {intent === 'test' ? (
+          <div className="flex flex-col gap-1">
+            <Label htmlFor="office-task-test-ref" className="text-[13px] font-medium text-foreground">
+              Branch, tag or commit to test
+            </Label>
+            <Input
+              id="office-task-test-ref"
+              data-office-task-test-ref=""
+              type="text"
+              value={testRef}
+              onChange={(event): void => setTestRef(event.target.value)}
+              maxLength={TEST_REF_MAX}
+              placeholder="e.g. feature/login or a1b2c3d"
+              aria-label="Branch, tag or commit to test"
+              aria-invalid={testRefError !== null}
+              autoComplete="off"
+              className="h-8 text-xs"
+            />
+            <p className="text-[11px] text-muted-foreground">
+              Empty tests the repository&apos;s current branch.
+            </p>
+          </div>
+        ) : null}
+
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex items-center gap-1.5">
             <Label htmlFor="office-task-intent" className="text-[13px] font-medium text-foreground">
@@ -422,9 +455,9 @@ export function OfficeNewTask({
           <span className="text-[10px] tabular-nums text-muted-foreground/60">
             {description.length} / {DESCRIPTION_MAX}
           </span>
-          {validation !== null && touched ? (
+          {(validation ?? testRefError) !== null && touched ? (
             <p role="alert" className="text-[11px] text-destructive">
-              {validation}
+              {validation ?? testRefError}
             </p>
           ) : null}
         </div>

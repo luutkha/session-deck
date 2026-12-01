@@ -73,6 +73,17 @@ describe('default office templates', () => {
     expect(DEFAULT_OFFICE_TEMPLATES.pm.systemPrompt).toContain('NEVER ask the real person')
   })
 
+  it('D119: task-reading prompts name office_get_task; handed-off advisers report back to the PM', () => {
+    expect(DEFAULT_OFFICE_TEMPLATES.ba.systemPrompt).toContain('read it with office_get_task')
+    expect(DEFAULT_OFFICE_TEMPLATES.tester.systemPrompt).toContain('read the task with office_get_task')
+    for (const role of ['ba', 'sa', 'dba'] as const) {
+      const prompt = DEFAULT_OFFICE_TEMPLATES[role].systemPrompt
+      expect(prompt, role).toContain('report done with office_report so the PM picks the next owner')
+      // D116 stays: the adviser never asks the person in its own session.
+      expect(prompt, role).toContain('NEVER ask the real person')
+    }
+  })
+
   it('writes a real job description whose last paragraph is the knowledge hub', () => {
     for (const role of OFFICE_ROLES) {
       const prompt = DEFAULT_OFFICE_TEMPLATES[role].systemPrompt

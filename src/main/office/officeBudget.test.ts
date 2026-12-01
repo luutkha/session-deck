@@ -58,6 +58,21 @@ describe('taskSpend', () => {
     expect(taskSpend(parent, [parent, child, same], turnsOf(turns), 300)).toBe(3)
   })
 
+  it('adds the Tester session of the task, which is ticket-bound (D119)', () => {
+    const tested = task({ developerSession: 'dev-a', testerSession: 'qa-a' })
+    // An adviser turn is shared and never counted.
+    const turns = [turn('dev-a', 150, 1), turn('qa-a', 160, 2), turn('ba-1', 150, 9)]
+    expect(taskSpend(tested, [tested], turnsOf(turns), 300)).toBe(3)
+  })
+
+  it("adds a user task's sub-tasks' Tester sessions too, deduplicated", () => {
+    const parent = task({ id: 'u1', testerSession: 'qa-a' })
+    const child = task({ id: 's1', origin: 'techlead', parentId: 'u1', developerSession: 'dev-b', testerSession: 'qa-b' })
+    const same = task({ id: 's2', origin: 'techlead', parentId: 'u1', testerSession: 'qa-a' })
+    const turns = [turn('qa-a', 150, 1), turn('qa-b', 150, 2), turn('dev-b', 150, 4)]
+    expect(taskSpend(parent, [parent, child, same], turnsOf(turns), 300)).toBe(7)
+  })
+
   it('does not count sub-tasks for a Tech Lead task', () => {
     const parent = task({ id: 's1', origin: 'techlead', developerSession: 'dev-a' })
     const child = task({ id: 's2', origin: 'techlead', parentId: 's1', developerSession: 'dev-b' })
@@ -88,6 +103,16 @@ describe('daySpend', () => {
       turn('dev-b', 300, 8)
     ]
     expect(daySpend(tasks, turnsOf(turns), 100, 200)).toBe(3)
+  })
+
+  it('counts Tester sessions of finished and active tasks, once each (D119)', () => {
+    const tasks = [
+      task({ id: 't1', developerSession: 'dev-a', testerSession: 'qa-a' }),
+      task({ id: 't2', status: 'done', testerSession: 'qa-a' }),
+      task({ id: 't3', status: 'done', testerSession: 'qa-b' })
+    ]
+    const turns = [turn('dev-a', 100, 1), turn('qa-a', 110, 2), turn('qa-b', 120, 4), turn('qa-b', 300, 8)]
+    expect(daySpend(tasks, turnsOf(turns), 100, 200)).toBe(7)
   })
 })
 
@@ -183,6 +208,20 @@ describe('budgetBreaches', () => {
     expect(
       budgetBreaches({
         tasks: [root, child],
+        budget: { perTaskUsd: 0, perDayUsd: 1 },
+        turnsOf: turnsOf(turns),
+        now: 300,
+        dayStart: 0
+      })
+    ).toEqual([{ taskId: 'root', reason: 'day', spent: 2, cap: 1 }])
+  })
+
+  it('charges the day cap to a root task whose only session is its Tester (D119)', () => {
+    const root = task({ id: 'root', testerSession: 'qa-a' })
+    const turns = [turn('qa-a', 150, 2)]
+    expect(
+      budgetBreaches({
+        tasks: [root],
         budget: { perTaskUsd: 0, perDayUsd: 1 },
         turnsOf: turnsOf(turns),
         now: 300,

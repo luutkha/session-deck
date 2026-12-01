@@ -167,7 +167,7 @@ describe('office launch files', () => {
     expect(developer).toContain('mcp__office__office_')
 
     const techlead = officeToolGuide('techlead', brief('techlead'))
-    for (const tool of ['office_create_task', 'office_create_developer', 'office_assign', 'office_ask', 'office_raise_question', 'office_list_questions', 'office_resume_task', 'office_set_task_status', 'office_list_repos']) {
+    for (const tool of ['office_create_task', 'office_assign_developer', 'office_ask', 'office_raise_question', 'office_list_questions', 'office_resume_task', 'office_set_task_status', 'office_list_repos']) {
       expect(techlead).toContain(tool)
     }
 
@@ -245,6 +245,36 @@ describe('office launch files', () => {
     expect(techlead).toContain('on hold')
     expect(techlead).toContain('NEVER ask the real person in your session')
     expect(techlead).toContain('report')
+  })
+
+  it('gives every role office_get_task, so any brief can point at the task text (D119)', () => {
+    for (const role of OFFICE_ROLES) {
+      expect(officeToolGuide(role, brief(role)), role).toContain('office_get_task')
+    }
+    const custom = officeToolGuide('custom-ux', { title: 'UX Reviewer', summary: 'Checks flows.' })
+    expect(custom).toContain('office_get_task')
+  })
+
+  it('gives the Tech Lead office_assign_developer: create and assign in one call (D119)', () => {
+    const techlead = officeToolGuide('techlead', brief('techlead'))
+    expect(techlead).toContain('office_assign_developer starts a developer and assigns it that task in one call')
+    expect(techlead).toContain('office_create_task turns the solution into a developer task')
+  })
+
+  it('gives an adviser that can own a handed-off task office_report, back to the PM (D119)', () => {
+    const handback = 'report done with office_report; the task goes back to the PM to pick the next owner.'
+    for (const role of ['ba', 'sa', 'dba'] as const) {
+      expect(officeToolGuide(role, brief(role)), role).toContain(handback)
+    }
+    const custom = officeToolGuide('custom-ux', { title: 'UX Reviewer', summary: 'Checks flows.' })
+    expect(custom).toContain(handback)
+    expect(officeToolGuide('developer', brief('developer'))).not.toContain(handback)
+  })
+
+  it('tells the PM when to close a task (D119)', () => {
+    expect(officeToolGuide('pm', brief('pm'))).toContain(
+      'Close a task with office_set_task_status done once its owner reports done and a report exists.'
+    )
   })
 
   it('differs per role and stays a short paragraph', () => {

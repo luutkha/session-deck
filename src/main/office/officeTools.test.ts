@@ -67,6 +67,7 @@ function setup(role: OfficeRole, options: SetupOptions = {}) {
   const logs: { readonly tool: string; readonly detail: string }[] = []
   const planNotices: string[] = []
   const savedLessons: { readonly taskId: string; readonly lessons: readonly string[] }[] = []
+  const cancelled: { readonly taskId: string; readonly byRole: OfficeRole }[] = []
   const sessionId = options.sessionId ?? (role === 'developer' ? 'dev-1' : `${role}-1`)
   let techLead = options.techLeadSession === undefined ? 'lead-1' : options.techLeadSession ?? undefined
   const repos = options.repos ?? []
@@ -232,6 +233,13 @@ function setup(role: OfficeRole, options: SetupOptions = {}) {
       if (options.saveLessonsFails !== undefined) throw new Error(options.saveLessonsFails)
       savedLessons.push({ taskId, lessons })
     },
+    // D119: the one cancel path; the fake keeps the tool from patching the status itself.
+    cancelTask: async (taskId, byRole) => {
+      cancelled.push({ taskId, byRole })
+      const index = tasks.findIndex((task) => task.id === taskId)
+      if (index < 0) throw new Error(`No task with id ${taskId}.`)
+      tasks[index] = { ...tasks[index], status: 'cancelled', updatedAt: ++clock }
+    },
     advisorRoles: () => options.advisorRoles ?? ['ba', 'sa', 'techlead', 'dba'],
     askRole: async (advisorRole, from, question) => {
       if (options.askRoleImpl !== undefined) return options.askRoleImpl(advisorRole, from, question)
@@ -326,6 +334,7 @@ function setup(role: OfficeRole, options: SetupOptions = {}) {
     readonly intent?: 'build' | 'test'
     readonly ownerRole?: OfficeAdvisorRole
     readonly ticketId?: string
+    readonly testRef?: string
     readonly report?: OfficeTask['report']
   }): OfficeTask => {
     const task: OfficeTask = {
@@ -353,6 +362,7 @@ function setup(role: OfficeRole, options: SetupOptions = {}) {
       ...(input.intent !== undefined ? { intent: input.intent } : {}),
       ...(input.ownerRole !== undefined ? { ownerRole: input.ownerRole } : {}),
       ...(input.ticketId !== undefined ? { ticketId: input.ticketId } : {}),
+      ...(input.testRef !== undefined ? { testRef: input.testRef } : {}),
       ...(input.report !== undefined ? { report: input.report } : {})
     }
     tasks.push(task)
@@ -373,6 +383,7 @@ function setup(role: OfficeRole, options: SetupOptions = {}) {
     logs,
     planNotices,
     savedLessons,
+    cancelled,
     sessionId,
     addTask,
     testerRequests: () => testerRequests,
@@ -401,8 +412,8 @@ const names = (role: OfficeRole, options: SetupOptions = {}): string[] =>
   setup(role, options).tools.map((tool) => tool.name).sort()
 
 describe('createOfficeTools tool lists', () => {
-  it('gives a developer only ask, list_tasks and report', () => {
-    expect(names('developer')).toEqual(['office_ask', 'office_list_tasks', 'office_report'].sort())
+  it('gives a developer only ask, list_tasks, report and get_task', () => {
+    expect(names('developer')).toEqual(['office_ask', 'office_get_task', 'office_list_tasks', 'office_report'].sort())
   })
 
   it('gives the Tech Lead all of its tools', () => {
@@ -410,8 +421,10 @@ describe('createOfficeTools tool lists', () => {
       [
         'office_ask',
         'office_assign',
+        'office_assign_developer',
         'office_create_developer',
         'office_create_task',
+        'office_get_task',
         'office_list_developers',
         'office_list_questions',
         'office_list_repos',
@@ -425,10 +438,11 @@ describe('createOfficeTools tool lists', () => {
     )
   })
 
-  it('gives the Tester ask, list_tasks, report, test_report and Question hub tools', () => {
+  it('gives the Tester ask, list_tasks, report, test_report, get_task and Question hub tools', () => {
     expect(names('tester')).toEqual(
       [
         'office_ask',
+        'office_get_task',
         'office_list_questions',
         'office_list_tasks',
         'office_raise_question',
@@ -439,38 +453,45 @@ describe('createOfficeTools tool lists', () => {
     )
   })
 
-  it('D116: gives BA ask, list_tasks and Question hub tools', () => {
+  it('D116: gives BA ask, list_tasks, report, get_task and Question hub tools', () => {
     expect(names('ba')).toEqual(
       [
         'office_ask',
+        'office_get_task',
         'office_list_questions',
         'office_list_tasks',
         'office_raise_question',
+        'office_report',
         'office_resume_task'
       ].sort()
     )
   })
 
-  it('gives sa and dba only ask and list_tasks', () => {
+  it('gives sa and dba ask, list_tasks, report and get_task', () => {
     for (const role of ['sa', 'dba'] as const) {
-      expect(names(role)).toEqual(['office_ask', 'office_list_tasks'])
+      expect(names(role)).toEqual(['office_ask', 'office_get_task', 'office_list_tasks', 'office_report'])
     }
   })
 
-  it('gives PM ask, list_tasks, handoff and set_task_status', () => {
+  it('gives PM ask, list_tasks, handoff, set_task_status and get_task', () => {
     expect(names('pm')).toEqual(
-      ['office_ask', 'office_handoff', 'office_list_tasks', 'office_set_task_status'].sort()
+      ['office_ask', 'office_get_task', 'office_handoff', 'office_list_tasks', 'office_set_task_status'].sort()
     )
   })
 
-  it('gives a custom adviser only ask and list_tasks', () => {
+  it('gives a custom adviser ask, list_tasks, report and get_task', () => {
     const po: OfficeRoleTemplate = {
       ...DEFAULT_OFFICE_TEMPLATES.ba,
       role: 'custom-po',
       title: 'Product Owner',
       hubFolder: 'po'
     }
-    expect(names('custom-po', { templateOverrides: { 'custom-po': po } })).toEqual(['office_ask', 'office_list_tasks'])
+    expect(names('custom-po', { templateOverrides: { 'custom-po': po } })).toEqual([
+      'office_ask',
+      'office_get_task',
+      'office_list_tasks',
+      'office_report'
+    ])
   })
 })
 
@@ -526,6 +547,53 @@ describe('office_handoff', () => {
     await expect(
       run('office_handoff', { task_id: 't3', role: 'techlead', expected: 'Plan it' })
     ).rejects.toThrow('No tool office_handoff')
+  })
+
+  it('D119: refuses a task on hold for the real person', async () => {
+    const { run, deps, addTask, tasks, steps } = setup('pm', {
+      advisorRoles: ['pm', 'techlead', 'ba']
+    })
+    addTask({ id: 't1' })
+    await deps.questions.raise({ task: 't1', askedBy: 'techlead', text: 'Which port?' })
+
+    await expect(
+      run('office_handoff', { task_id: 't1', role: 'techlead', expected: 'Ship it' })
+    ).rejects.toThrow('Task t1 is on hold until the real person answers; hand it off after the answers.')
+    expect(tasks[0].ownerRole).toBeUndefined()
+    expect(steps).toEqual([])
+  })
+
+  it('D119: refuses a sub-task whose parent is on hold', async () => {
+    const { run, deps, addTask, tasks, steps } = setup('pm', {
+      advisorRoles: ['pm', 'techlead', 'ba']
+    })
+    addTask({ id: 'p1', origin: 'user' })
+    addTask({ id: 't1', parentId: 'p1' })
+    await deps.questions.raise({ task: 'p1', askedBy: 'techlead', text: 'Which port?' })
+
+    await expect(
+      run('office_handoff', { task_id: 't1', role: 'ba', expected: 'Write the requirements' })
+    ).rejects.toThrow('on hold until the real person answers')
+    expect(tasks[1].ownerRole).toBeUndefined()
+    expect(steps).toEqual([])
+  })
+
+  it('D119: refuses a paused task, or a sub-task of a paused one', async () => {
+    const { run, addTask, tasks, steps } = setup('pm', {
+      advisorRoles: ['pm', 'techlead', 'ba']
+    })
+    addTask({ id: 't1', paused: { reason: 'quota', at: 5 } })
+    addTask({ id: 'p2', origin: 'user', paused: { reason: 'budget', at: 5 } })
+    addTask({ id: 't2', parentId: 'p2' })
+
+    await expect(
+      run('office_handoff', { task_id: 't1', role: 'techlead', expected: 'Ship it' })
+    ).rejects.toThrow('Task t1 is paused (quota): the person must press Continue first.')
+    await expect(
+      run('office_handoff', { task_id: 't2', role: 'techlead', expected: 'Ship it' })
+    ).rejects.toThrow('Task p2 is paused (budget): the person must press Continue first.')
+    expect(tasks.every((task) => task.ownerRole === undefined)).toBe(true)
+    expect(steps).toEqual([])
   })
 })
 
@@ -649,17 +717,75 @@ describe('office_ask', () => {
     expect(tasks[0].notes).toEqual([])
   })
 
-  it('records adviser timeout/failure on the task when task_id is given', async () => {
-    const { run, addTask, tasks } = setup('techlead', { askRoleFails: 'the adviser did not finish within 300 s' })
+  it('D119: a timed-out ask is not retried, not rerouted, and answers busy', async () => {
+    let calls = 0
+    const { run, addTask, tasks } = setup('techlead', {
+      askRoleImpl: async () => {
+        calls += 1
+        throw new Error('Office could not get an answer from sa: the adviser did not finish within 300 s')
+      },
+      suggestAdvisor: () => 'ba'
+    })
     addTask({ id: 't1' })
 
-    await expect(run('office_ask', { role: 'sa', question: 'Which shape?', task_id: 't1' })).rejects.toThrow(
-      'the adviser did not finish within 300 s'
+    await expect(run('office_ask', { role: 'sa', question: 'Which shape?', task_id: 't1' })).resolves.toBe(
+      'Solution Architect is busy and did not answer within the wait. Continue without it, ask another role, or try again later.'
     )
+    expect(calls).toBe(1)
     expect(tasks[0].consulted).toBeUndefined()
-    expect(tasks[0].notes).toEqual([
-      'Adviser Solution Architect did not respond: the adviser did not finish within 300 s.'
-    ])
+    expect(tasks[0].stuck).toBeUndefined()
+    expect(tasks[0].notes).toEqual([])
+  })
+
+  it('D119: an adviser cut by the usage limit is busy too, without a retry', async () => {
+    let calls = 0
+    const { run, addTask, tasks } = setup('techlead', {
+      askRoleImpl: async () => {
+        calls += 1
+        throw new Error("Office could not get an answer from sa: the adviser hit Claude's usage limit")
+      },
+      suggestAdvisor: () => 'ba'
+    })
+    addTask({ id: 't1' })
+
+    const answer = await run('office_ask', { role: 'sa', question: 'Which shape?', task_id: 't1' })
+
+    expect(answer).toContain('is busy and did not answer within the wait')
+    expect(calls).toBe(1)
+    expect(tasks[0].notes).toEqual([])
+  })
+
+  it('D119: sends the task id with the question so the asked role can read it', async () => {
+    const { run, addTask, asks } = setup('techlead')
+    addTask({ id: 't1' })
+
+    await run('office_ask', { role: 'sa', question: 'Which shape?', task_id: 't1' })
+
+    expect(asks).toEqual([{ role: 'sa', from: 'techlead', question: 'Task t1: Which shape?' }])
+  })
+
+  it('D119: mentions office_get_task in the ask description', () => {
+    const { tools } = setup('techlead')
+    const ask = tools.find((tool) => tool.name === 'office_ask')
+    expect(ask?.description).toContain('office_get_task')
+  })
+
+  it('still retries a transient ask failure that is not a timeout', async () => {
+    let calls = 0
+    const { run, addTask, tasks } = setup('techlead', {
+      askRoleImpl: async (askedRole) => {
+        calls += 1
+        if (askedRole === 'sa' && calls === 1) throw new Error('temporary socket error')
+        return `Answer from ${askedRole}`
+      }
+    })
+    addTask({ id: 't1' })
+
+    await expect(run('office_ask', { role: 'sa', question: 'Which shape?', task_id: 't1' })).resolves.toBe(
+      'Solution Architect answers: Answer from sa'
+    )
+    expect(calls).toBe(2)
+    expect(tasks[0].stuck).toBeUndefined()
   })
 
   it('retries once and succeeds without marking the task stuck', async () => {
@@ -1011,6 +1137,157 @@ describe('office_report', () => {
       'Task t1 is now review; the office was told.'
     )
   })
+
+  it('D119: an adviser done records the deliverable and hands the task back to the PM in planning', async () => {
+    const { run, addTask, tasks, steps, logs } = setup('ba')
+    addTask({ id: 't1', status: 'in-progress', ownerRole: 'ba' })
+
+    const answer = await run('office_report', {
+      task_id: 't1',
+      status: 'done',
+      message: 'Requirements are ready'
+    })
+
+    expect(answer).toBe('Task t1 is back with the PM in planning; the PM was told.')
+    expect(tasks[0].status).toBe('planning')
+    expect(tasks[0].ownerRole).toBe('pm')
+    expect(tasks[0].stuck).toBeUndefined()
+    expect(tasks[0].notes).toEqual(['Requirements are ready'])
+    expect(steps).toEqual([
+      {
+        taskId: 't1',
+        sessionId: 'pm-session',
+        label: 'Business Analyst finished t1',
+        text: '[Office] Business Analyst finished its part of task t1: Requirements are ready. Decide the next owner with office_handoff, or close it.'
+      }
+    ])
+    expect(logs.map((entry) => entry.tool)).toEqual(['office_report'])
+  })
+
+  it('D119: an adviser blocked marks the task stuck and tells the PM', async () => {
+    const { run, addTask, tasks, steps } = setup('sa')
+    addTask({ id: 't1', status: 'in-progress', ownerRole: 'sa' })
+
+    const answer = await run('office_report', {
+      task_id: 't1',
+      status: 'blocked',
+      message: 'The schema owner is unknown.'
+    })
+
+    expect(answer).toBe('Task t1 is now in-progress and marked stuck; the PM was told.')
+    expect(tasks[0].status).toBe('in-progress')
+    expect(tasks[0].ownerRole).toBe('sa')
+    expect(tasks[0].notes).toEqual(['BLOCKED: The schema owner is unknown.'])
+    expect(tasks[0].stuck).toMatchObject({ role: 'sa', message: 'The schema owner is unknown.', count: 1 })
+    expect(steps[0]).toMatchObject({ sessionId: 'pm-session', label: 'Solution Architect is blocked on t1' })
+    expect(steps[0].text).toContain('[Office] Solution Architect is blocked on task t1: The schema owner is unknown.')
+  })
+
+  it('D119: a custom adviser can hand its task back too', async () => {
+    const po: OfficeRoleTemplate = {
+      ...DEFAULT_OFFICE_TEMPLATES.ba,
+      role: 'custom-po',
+      title: 'Product Owner',
+      hubFolder: 'po'
+    }
+    const { run, addTask, tasks } = setup('custom-po', { templateOverrides: { 'custom-po': po } })
+    addTask({ id: 't1', status: 'in-progress', ownerRole: 'custom-po' })
+
+    await run('office_report', { task_id: 't1', status: 'done', message: 'Scope agreed' })
+
+    expect(tasks[0]).toMatchObject({ status: 'planning', ownerRole: 'pm' })
+  })
+
+  it('D119: refuses an adviser report when another role owns the task', async () => {
+    const { run, addTask, tasks, steps } = setup('ba')
+    addTask({ id: 't1', status: 'in-progress', ownerRole: 'sa' })
+
+    await expect(
+      run('office_report', { task_id: 't1', status: 'done', message: 'Mine now.' })
+    ).rejects.toThrow('Task t1 is not assigned to you (session ba-1).')
+    expect(tasks[0].status).toBe('in-progress')
+    expect(tasks[0].notes).toEqual([])
+    expect(steps).toEqual([])
+  })
+
+  it('D119: refuses an adviser report while the task waits for the real person', async () => {
+    const { run, deps, addTask, tasks } = setup('ba')
+    addTask({ id: 't1', status: 'in-progress', ownerRole: 'ba' })
+    await deps.questions.raise({ task: 't1', askedBy: 'techlead', text: 'Which port?' })
+
+    await expect(
+      run('office_report', { task_id: 't1', status: 'done', message: 'Ready.' })
+    ).rejects.toThrow('Task t1 is on hold until the real person answers')
+    expect(tasks[0].ownerRole).toBe('ba')
+  })
+})
+
+describe('office_get_task', () => {
+  it('D119: returns the task in full for any role, with the last 10 notes', async () => {
+    const { run, addTask, tasks } = setup('developer', {
+      repos: [{ id: 'repo-a', name: 'Repo A', path: 'C:\\a' }]
+    })
+    addTask({
+      id: 't1',
+      title: 'Build API',
+      description: 'Add /health.\nThen its tests.',
+      status: 'in-progress',
+      intent: 'test',
+      ticketId: 'SHGHL-1',
+      testRef: 'release/1.2',
+      repoIds: ['repo-a', 'repo-b'],
+      ownerRole: 'tester',
+      parentId: 'p1',
+      notes: Array.from({ length: 12 }, (_, index) => `note ${String(index + 1)}`),
+      test: { verdict: 'pass', summary: 'All green.', at: 1 },
+      plan: { text: 'The plan.', at: 1, status: 'approved' },
+      report: { summary: 'QA PASS', at: 1, read: false }
+    })
+
+    const answer = await run('office_get_task', { task_id: 't1' })
+
+    expect(answer).toContain('Task t1: Build API')
+    expect(answer).toContain('Status: in-progress')
+    expect(answer).toContain('Intent: test')
+    expect(answer).toContain('Ticket: SHGHL-1')
+    expect(answer).toContain('Test ref: release/1.2')
+    expect(answer).toContain('Repos: Repo A, repo-b')
+    expect(answer).toContain('Owner: tester')
+    expect(answer).toContain('Parent: p1')
+    expect(answer).toContain('Add /health.\nThen its tests.')
+    expect(answer).toContain('Last notes (10 of 12):')
+    expect(answer).not.toContain('note 2\n')
+    expect(answer).toContain('- note 3')
+    expect(answer).toContain('- note 12')
+    expect(answer).toContain('Test: pass — All green.')
+    expect(answer).toContain('Plan: approved')
+    expect(answer).toContain('Report: QA PASS')
+    // Read-only: reading must not add a note of its own.
+    expect(tasks[0].notes).toHaveLength(12)
+  })
+
+  it('D119: says none for the fields a fresh task does not have', async () => {
+    const { run, addTask } = setup('sa')
+    addTask({ id: 't1' })
+
+    const answer = await run('office_get_task', { task_id: 't1' })
+
+    expect(answer).toContain('Intent: none')
+    expect(answer).toContain('Ticket: none')
+    expect(answer).toContain('Test ref: none')
+    expect(answer).toContain('Repos: none')
+    expect(answer).toContain('Owner: none')
+    expect(answer).toContain('Parent: none')
+    expect(answer).toContain('Last notes (0 of 0):\n- none')
+    expect(answer).toContain('Test: none')
+    expect(answer).toContain('Plan: none')
+    expect(answer).toContain('Report: none')
+  })
+
+  it('D119: rejects an unknown task', async () => {
+    const { run } = setup('tester')
+    await expect(run('office_get_task', { task_id: 't9' })).rejects.toThrow('No task with id t9.')
+  })
 })
 
 describe('office_assign', () => {
@@ -1200,6 +1477,133 @@ describe('office_assign', () => {
     await run('office_assign', { task_id: 't1', developer: 'Alice' })
 
     expect(tasks[1].status).toBe('assigned')
+  })
+})
+
+describe('office_assign_developer', () => {
+  it('creates a developer and assigns the task in one call', async () => {
+    const { run, addTask, tasks, steps, createdDevelopers, developers, logs } = setup('techlead')
+    addTask({ id: 't1', title: 'Build API' })
+
+    const answer = await run('office_assign_developer', {
+      task_id: 't1',
+      name: 'Bob',
+      instructions: 'Use Express.'
+    })
+
+    expect(answer).toContain('Developer Bob · t1 created (session dev-1).')
+    expect(answer).toContain('Assigned task t1 to Bob · t1.')
+    expect(createdDevelopers).toEqual([{ name: 'Bob · t1' }])
+    expect(developers.map((developer) => developer.name)).toEqual(['Bob · t1'])
+    expect(tasks[0].status).toBe('assigned')
+    expect(tasks[0].developerSession).toBe('dev-1')
+    expect(steps).toHaveLength(1)
+    expect(steps[0]).toMatchObject({ taskId: 't1', sessionId: 'dev-1', label: 'Assignment to Bob · t1' })
+    expect(steps[0].text).toContain('Use Express.')
+    expect(logs.map((entry) => entry.tool)).toEqual(['office_assign_developer', 'office_assign_developer'])
+  })
+
+  it('passes repo_id and agent to the developer', async () => {
+    const { run, addTask, createdDevelopers } = setup('techlead', {
+      repos: [
+        { id: 'repo-a', name: 'Repo A', path: 'C:\\a' },
+        { id: 'repo-b', name: 'Repo B', path: 'C:\\b' }
+      ]
+    })
+    addTask({ id: 't1', repoId: 'repo-b' })
+
+    await run('office_assign_developer', { task_id: 't1', name: 'Bob', repo_id: 'repo-b', agent: 'opencode' })
+
+    expect(createdDevelopers).toEqual([{ name: 'Bob · t1', repoId: 'repo-b', agent: 'opencode' }])
+  })
+
+  it('rejects an unknown agent before creating anything', async () => {
+    const { run, addTask, createdDevelopers, tasks } = setup('techlead')
+    addTask({ id: 't1' })
+
+    await expect(
+      run('office_assign_developer', { task_id: 't1', name: 'Bob', agent: 'gemini' })
+    ).rejects.toThrow('"agent" must be one of claude, opencode, cursor.')
+    expect(createdDevelopers).toEqual([])
+    expect(tasks[0].status).toBe('planning')
+  })
+
+  it('D106: refuses a task across several repos without repo_id, before creating a developer', async () => {
+    const { run, addTask, createdDevelopers, tasks } = setup('techlead', {
+      repos: [
+        { id: 'repo-a', name: 'Repo A', path: 'C:\\a' },
+        { id: 'repo-b', name: 'Repo B', path: 'C:\\b' }
+      ]
+    })
+    addTask({ id: 't1', repoIds: ['repo-a', 'repo-b'] })
+
+    await expect(run('office_assign_developer', { task_id: 't1', name: 'Bob' })).rejects.toThrow(
+      'Task t1 spans several repositories (repo-a, repo-b): pass repo_id to say which one this developer works in.'
+    )
+    expect(createdDevelopers).toEqual([])
+    expect(tasks[0].status).toBe('planning')
+  })
+
+  it('runs the office_assign checks before creating a developer', async () => {
+    const backlog = setup('techlead')
+    backlog.addTask({ id: 't1', status: 'backlog' })
+    await expect(backlog.run('office_assign_developer', { task_id: 't1', name: 'Bob' })).rejects.toThrow(
+      'Task t1 is in the backlog; the person starts it.'
+    )
+    expect(backlog.createdDevelopers).toEqual([])
+
+    const paused = setup('techlead')
+    paused.addTask({ id: 't2', paused: { reason: 'quota', at: 5 } })
+    await expect(paused.run('office_assign_developer', { task_id: 't2', name: 'Bob' })).rejects.toThrow(
+      'Task t2 is paused (quota): the person must press Continue first.'
+    )
+    expect(paused.createdDevelopers).toEqual([])
+
+    const held = setup('techlead')
+    held.addTask({ id: 't3' })
+    await held.deps.questions.raise({ task: 't3', askedBy: 'techlead', text: 'Which port?' })
+    await expect(held.run('office_assign_developer', { task_id: 't3', name: 'Bob' })).rejects.toThrow(
+      "Task t3 is pending the real person's answer; resume it with office_resume_task before assigning it."
+    )
+    expect(held.createdDevelopers).toEqual([])
+
+    const blocked = setup('techlead')
+    blocked.addTask({ id: 't4', dependsOn: ['t0'] })
+    blocked.addTask({ id: 't0', status: 'in-progress' })
+    await expect(blocked.run('office_assign_developer', { task_id: 't4', name: 'Bob' })).rejects.toThrow(
+      'Task t4 is blocked by t0: finish those first.'
+    )
+    expect(blocked.createdDevelopers).toEqual([])
+
+    const plan = setup('techlead', { approvePlan: true })
+    plan.addTask({ id: 't5' })
+    await expect(plan.run('office_assign_developer', { task_id: 't5', name: 'Bob' })).rejects.toThrow(
+      "Task t5 waits for the person's approval of the plan"
+    )
+    expect(plan.createdDevelopers).toEqual([])
+  })
+
+  it('says plainly that the developer was created when only the assignment failed', async () => {
+    const { run, addTask, createdDevelopers, developers, tasks } = setup('techlead', { sendStepFails: true })
+    addTask({ id: 't1' })
+
+    const answer = await run('office_assign_developer', { task_id: 't1', name: 'Bob' })
+
+    expect(answer).toContain('Developer Bob · t1 (session dev-1) was created')
+    expect(answer).toContain('assigning task t1 failed: session is closed')
+    expect(answer).toContain('Use office_assign with "Bob · t1" to finish it.')
+    expect(createdDevelopers).toHaveLength(1)
+    expect(developers.map((developer) => developer.name)).toEqual(['Bob · t1'])
+    // The task is assigned in the store, but the developer never got its brief: the Tech Lead must finish it.
+    expect(tasks[0].status).toBe('assigned')
+  })
+
+  it('is Tech Lead only', async () => {
+    const { run, addTask } = setup('ba')
+    addTask({ id: 't1' })
+    await expect(run('office_assign_developer', { task_id: 't1', name: 'Bob' })).rejects.toThrow(
+      'No tool office_assign_developer'
+    )
   })
 })
 
@@ -1916,6 +2320,26 @@ describe('tech lead task and developer tools', () => {
 
     expect(await run('office_set_task_status', { task_id: 't2', status: 'cancelled' })).toBe('Task t2 is now cancelled.')
     expect(tasks[1].status).toBe('cancelled')
+  })
+
+  it('D119: cancelling goes through deps.cancelTask for the Tech Lead and the PM', async () => {
+    const lead = setup('techlead')
+    lead.addTask({ id: 't1', status: 'in-progress' })
+
+    expect(await lead.run('office_set_task_status', { task_id: 't1', status: 'cancelled' })).toBe(
+      'Task t1 is now cancelled.'
+    )
+    expect(lead.cancelled).toEqual([{ taskId: 't1', byRole: 'techlead' }])
+    expect(lead.tasks[0].status).toBe('cancelled')
+
+    const pm = setup('pm')
+    pm.addTask({ id: 't2', status: 'review' })
+
+    expect(await pm.run('office_set_task_status', { task_id: 't2', status: 'cancelled' })).toBe(
+      'Task t2 is now cancelled.'
+    )
+    expect(pm.cancelled).toEqual([{ taskId: 't2', byRole: 'pm' }])
+    expect(pm.tasks[0].status).toBe('cancelled')
   })
 })
 

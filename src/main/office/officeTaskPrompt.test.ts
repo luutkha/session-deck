@@ -3,7 +3,11 @@
 // Tester gate, the reviewer) with the Office tools the Tech Lead is expected to call, or a real session would invent
 // its own flow. D106: the text is the person's template, filled with those values.
 import { describe, expect, it } from 'vitest'
-import { buildPmTaskPrompt, buildTechLeadTaskPrompt, type OfficeTaskPromptContext } from './officeTaskPrompt'
+import {
+  buildPmTaskPrompt,
+  buildTechLeadTaskPrompt,
+  type OfficeTaskPromptContext
+} from './officeTaskPrompt'
 
 const TASK = { id: 't-42', title: 'Add dark mode', description: 'Follow the operating system theme in the whole app.' }
 
@@ -46,9 +50,9 @@ function context(overrides: Partial<OfficeTaskPromptContext> = {}): OfficeTaskPr
 /** The tools the prompt must mention: asking advisers, splitting, staffing, asking the person, closing. */
 const REQUIRED_TOOLS = [
   'office_ask',
+  'office_get_task',
   'office_create_task',
-  'office_create_developer',
-  'office_assign',
+  'office_assign_developer',
   'office_raise_question',
   'office_set_task_status'
 ] as const
@@ -69,18 +73,18 @@ describe('buildTechLeadTaskPrompt', () => {
 
 Follow the operating system theme in the whole app.
 
-Repository: SessionDeck at C:\\code\\session-deck (id repo-7); create developers with repo_id so each gets its own worktree.
+Repository: SessionDeck at C:\\code\\session-deck (id repo-7); staff it with office_assign_developer repo_id so each developer gets its own worktree.
 
 Project memory (lessons from earlier tasks):
 - 2026-11-01 [shop] Run npm test first.
 
 You own this task and the team. Steps:
-1. Read the task and decide which advisers it needs:
+1. Read the task text with office_get_task t-42 and decide which advisers it needs:
    Business Analyst (ba): Turns the task into clear requirements and acceptance criteria. [hints: requirement, acceptance, scope]
    Solution Architect (sa): Owns architecture, infrastructure and the non-functional needs. [hints: deploy, docker]
    Tester (tester): Owns quality: test scenarios, running the tests and the verdict. [hints: test, qa, regression]
    Consult only those; a small, clear task may need none. Pass task_id to office_ask so the person sees who was consulted.
-2. Write the solution, then split it into small developer tasks with office_create_task, parent_id t-42; create and assign a developer per sub-task with office_create_developer and office_assign.
+2. Write the solution, then split it into small developer tasks with office_create_task, parent_id t-42; staff each sub-task with office_assign_developer (create + assign in one call).
 3. When a sub-task needs another one finished first, pass depends_on in office_create_task.
 4. If no role can answer a question, raise ALL the task's questions at once with office_raise_question (single, multi, confirm or text, with options and a recommendation). The task is then on hold: do not work on it until the office says the answers are in.
 5. When a developer reports done, call office_request_test so the Tester runs the work. Send any failure back to the developer.
@@ -136,7 +140,7 @@ A task can be paused by the person (restart, quota, budget); stop when the offic
   it('names the repo and asks for repo_id, or says developers work in the Office folder', () => {
     const withRepo = buildTechLeadTaskPrompt(TASK, context({ repos: [REPO] }))
     expect(withRepo).toContain('Repository: SessionDeck at C:\\code\\session-deck (id repo-7)')
-    expect(withRepo).toContain('repo_id')
+    expect(withRepo).toContain('office_assign_developer repo_id')
 
     const withoutRepo = buildTechLeadTaskPrompt(TASK, context())
     expect(withoutRepo).toContain('No repository is set: developers work in the Office folder.')
@@ -153,7 +157,7 @@ A task can be paused by the person (restart, quota, budget); stop when the offic
     expect(prompt).toContain(
       'Repositories (this task spans them): SessionDeck at C:\\code\\session-deck (id repo-7); Shop at C:\\code\\shop (id repo-8)'
     )
-    expect(prompt).toContain('Create one developer per repository with office_create_developer repo_id')
+    expect(prompt).toContain('Staff one developer per repository with office_assign_developer repo_id')
     expect(prompt).toContain('split the work so each sub-task stays in one repository')
     expect(prompt).not.toContain('Repository: SessionDeck')
   })
@@ -174,7 +178,7 @@ A task can be paused by the person (restart, quota, budget); stop when the offic
     expect(prompt).toContain('Always: Business Analyst (ba).')
     expect(prompt).toContain('Reviewer: Solution Architect.')
     expect(prompt).toContain('Gate: A passing Tester verdict is required before done.')
-    expect(prompt).toContain('1. Read the task and decide')
+    expect(prompt).toContain('1. Read the task text with office_get_task')
     expect(prompt).not.toContain('[Office]')
     expect(prompt).not.toContain('You own this task and the team')
   })
@@ -349,5 +353,27 @@ describe('buildPmTaskPrompt', () => {
     expect(prompt).toContain('[Description clipped for safe delivery.')
     expect(prompt).toContain('task_id=t-9')
     expect(prompt).toContain('CUT_OFF task_id=t-9')
+  })
+
+  it('does not ask PM to create developers (no such tool) and names office_get_task', () => {
+    const prompt = buildPmTaskPrompt({ id: 't-1', title: 'X', description: 'Y' }, context({ repos: [REPO] }))
+    expect(prompt).toContain('Repository: SessionDeck at C:\\code\\session-deck (id repo-7).')
+    expect(prompt).not.toContain('create developers')
+    expect(prompt).not.toContain('office_create_developer')
+    expect(prompt).not.toContain('repo_id')
+    expect(prompt).toContain('office_get_task t-1')
+    // The routing rules stay.
+    expect(prompt).toContain('hand off to tester')
+    expect(prompt).toContain('hand off to techlead')
+  })
+
+  it('keeps the PM routing rules for several repos without the staffing instruction', () => {
+    const prompt = buildPmTaskPrompt(
+      { id: 't-1', title: 'X', description: 'Y' },
+      context({ repos: [REPO, { id: 'repo-8', name: 'Shop', path: 'C:\\code\\shop' }] })
+    )
+    expect(prompt).toContain('Repositories (this task spans them): SessionDeck at C:\\code\\session-deck (id repo-7); Shop at C:\\code\\shop (id repo-8)')
+    expect(prompt).not.toContain('office_assign_developer')
+    expect(prompt).not.toContain('one developer per repository')
   })
 })

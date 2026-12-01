@@ -9,12 +9,16 @@ import type {
   OfficeTaskView
 } from '../../shared/officeTypes'
 import {
+  ADVISOR_TURNS_HINT_AT,
   PLAN_FEEDBACK_MAX,
   PRIORITY_LABELS,
   RELEASE_HOLD_CONFIRM,
   REVIEW_GATE_HINT,
   TASK_COLUMNS,
+  TEST_REF_MAX,
+  advisorTurnsHint,
   applyTemplate,
+  badgeAction,
   childTasks,
   consultedLabel,
   continueConfirmText,
@@ -51,7 +55,8 @@ import {
   validateDeveloperName,
   validatePlanFeedback,
   validateSettingsForm,
-  validateTaskForm
+  validateTaskForm,
+  validateTestRef
 } from './officeLogic'
 
 let taskCounter = 0
@@ -444,6 +449,41 @@ describe('validateTaskForm', () => {
 
   it('measures both fields trimmed', () => {
     expect(validateTaskForm(`  ${'a'.repeat(120)}  `, `  ${'d'.repeat(8000)}  `)).toBeNull()
+  })
+})
+
+describe('D119: validateTestRef', () => {
+  it('accepts an empty ref (the repo current branch) and a normal branch or commit', () => {
+    expect(validateTestRef('')).toBeNull()
+    expect(validateTestRef('   ')).toBeNull()
+    expect(validateTestRef('feature/login')).toBeNull()
+    expect(validateTestRef('a1b2c3d')).toBeNull()
+    expect(validateTestRef(`  feature/login  `)).toBeNull()
+  })
+
+  it('rejects a ref with a space inside', () => {
+    expect(validateTestRef('feature login')).not.toBeNull()
+    expect(validateTestRef('feature/login\nmore')).not.toBeNull()
+  })
+
+  it('accepts 200 characters and rejects 201', () => {
+    expect(validateTestRef('a'.repeat(TEST_REF_MAX))).toBeNull()
+    expect(validateTestRef('a'.repeat(TEST_REF_MAX + 1))).not.toBeNull()
+  })
+})
+
+describe('D119: advisorTurnsHint', () => {
+  it('stays quiet below the threshold and without a turn count', () => {
+    expect(advisorTurnsHint(undefined)).toBeNull()
+    expect(advisorTurnsHint(ADVISOR_TURNS_HINT_AT - 1)).toBeNull()
+    expect(advisorTurnsHint(Number.NaN)).toBeNull()
+  })
+
+  it('suggests starting fresh from 40 turns on', () => {
+    expect(advisorTurnsHint(ADVISOR_TURNS_HINT_AT)).toBe(
+      'Long conversation (40 turns): start fresh to save tokens'
+    )
+    expect(advisorTurnsHint(97)).toBe('Long conversation (97 turns): start fresh to save tokens')
   })
 })
 
@@ -908,6 +948,38 @@ describe('taskBadges', () => {
       }
     ])
     expect(taskBadges(makeTask({ costUsd: 1.2, budgetCapUsd: 0 }))[0]?.label).toBe('$1.20')
+  })
+
+  it('D119: shows the branch, tag or commit a test-only task tests', () => {
+    expect(taskBadges(makeTask({ testRef: 'feature/login' }))).toEqual([
+      {
+        id: 'test-ref',
+        label: 'Test: feature/login',
+        tone: 'muted',
+        title: 'Branch, tag or commit this task tests'
+      }
+    ])
+    expect(taskBadges(makeTask({ testRef: '   ' }))).toEqual([])
+  })
+
+  it('D119: gives a done task that still needs a merge an amber, clickable badge', () => {
+    const badges = taskBadges(makeTask({ status: 'done', needsMerge: true }))
+    expect(badges).toHaveLength(1)
+    expect(badges[0]).toEqual({
+      id: 'needs-merge',
+      label: 'Needs merge',
+      tone: 'amber',
+      title: 'The branch was not merged into its base yet',
+      actionable: true
+    })
+    expect(taskBadges(makeTask({ status: 'done', needsMerge: false }))).toEqual([])
+  })
+
+  it('D119: maps an actionable badge to the action its click runs', () => {
+    expect(badgeAction('needs-merge')).toBe('land')
+    expect(badgeAction('hold')).toBe('release')
+    expect(badgeAction('paused')).toBeNull()
+    expect(badgeAction('landed')).toBeNull()
   })
 })
 

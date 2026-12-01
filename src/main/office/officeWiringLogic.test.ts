@@ -9,9 +9,18 @@ import {
   asTaskAction,
   asTaskPriority,
   assertPromptTyped,
+  briefNeedsFile,
+  briefPointerText,
+  expectsJiraConfirm,
   isBareOfficeTesterName,
+  isJiraGoQuestion,
+  isQueuedSend,
+  isTesterSessionForTask,
   isTrustRefusal,
+  isUnreadableAnswer,
   officeTesterSessionName,
+  officeTesterTaskSessionName,
+  testerTestRefLine,
   buildAnswersMessage,
   createDefaultIo,
   openQuestionsForTask,
@@ -69,6 +78,77 @@ describe('officeTesterSessionName / isBareOfficeTesterName (D118)', () => {
     expect(isBareOfficeTesterName('Tester · ')).toBe(true)
     expect(isBareOfficeTesterName('QA')).toBe(true)
     expect(isBareOfficeTesterName('Tester · SHGHL-4231')).toBe(false)
+  })
+})
+
+describe('D119 Tester names and reclaim', () => {
+  it('adds the first 6 task-id characters to a ticket name, and uses the id when there is no ticket', () => {
+    expect(officeTesterTaskSessionName({ id: 'abcdef1234', ticketId: 'SHGHL-42' })).toBe('Tester · SHGHL-42 · abcdef')
+    expect(officeTesterTaskSessionName({ id: 'abc', ticketId: '  ' })).toBe('Tester · abc')
+  })
+
+  it('finds an older ticket-named Tester and the new one, but never another task', () => {
+    const task = { id: 'abcdef1234', ticketId: 'SHGHL-42' }
+    expect(isTesterSessionForTask('Tester · SHGHL-42', task)).toBe(true)
+    expect(isTesterSessionForTask('Tester · SHGHL-42 · abcdef', task)).toBe(true)
+    expect(isTesterSessionForTask('Tester · SHGHL-43 · abcdef', task)).toBe(false)
+    expect(isTesterSessionForTask('Tester · abcdef1234', task)).toBe(false)
+    expect(isTesterSessionForTask('Tester · abcdef1234', { id: 'abcdef1234' })).toBe(true)
+  })
+
+  it('adds the checkout line to a Tester brief only when a ref is given', () => {
+    expect(testerTestRefLine('release/1.2')).toBe(
+      'Check out release/1.2 in your folder before testing (git fetch && git checkout release/1.2).'
+    )
+    expect(testerTestRefLine('  ')).toBeUndefined()
+    expect(testerTestRefLine(undefined)).toBeUndefined()
+  })
+})
+
+describe('D119 ask/answer result texts', () => {
+  it('detects a queued send (the prompt was not typed now)', () => {
+    expect(isQueuedSend('Queued for "Tech Lead" (position 1); it is typed in when the current turn finishes.')).toBe(true)
+    expect(isQueuedSend('Queued as number 2 for "Tech Lead".')).toBe(true)
+    expect(isQueuedSend('Sent to "Tech Lead"; it started working.')).toBe(false)
+  })
+
+  it('detects get_last_answer texts that are not an answer', () => {
+    expect(isUnreadableAnswer('No saved conversation to read; "X" is idle. Its screen:')).toBe(true)
+    expect(isUnreadableAnswer('The last prompt has no reply yet; "X" is working.')).toBe(true)
+    expect(isUnreadableAnswer('Last reply of "X":\nAdvice')).toBe(false)
+  })
+})
+
+describe('D119 long briefs', () => {
+  it('writes a brief to a file only when it is over the cap', () => {
+    expect(briefNeedsFile('a'.repeat(3500))).toBe(false)
+    expect(briefNeedsFile('a'.repeat(3501))).toBe(true)
+  })
+
+  it('points the session at the file and repeats the first line', () => {
+    const text = '\n[Office] Task t-1: do it\nmore details'
+    expect(briefPointerText('C:\\data\\office\\briefs\\t-1-1.md', text)).toBe(
+      '[Office] Your full brief is in this file; read it completely before you act: C:\\data\\office\\briefs\\t-1-1.md\n[Office] Task t-1: do it'
+    )
+  })
+})
+
+describe('D119 Jira go on a test-only PASS', () => {
+  const passed = { intent: 'test' as const, ownerRole: 'tester', ticketId: 'SHGHL-42', test: { verdict: 'pass' as const } }
+
+  it('expects the Jira confirm only for a test-only PASS with a ticket', () => {
+    expect(expectsJiraConfirm(passed)).toBe(true)
+    expect(expectsJiraConfirm({ ...passed, ticketId: ' ' })).toBe(false)
+    expect(expectsJiraConfirm({ ...passed, test: { verdict: 'fail' } })).toBe(false)
+    expect(expectsJiraConfirm({ ...passed, intent: 'build' })).toBe(false)
+  })
+
+  it('recognises the answered Jira question of a test-only PASS with a report', () => {
+    const base = question({ id: 'q1', status: 'answered', createdAt: 1, askedBy: 'tester', kind: 'confirm' })
+    const jira = { ...base, text: 'Post the QA comment to Jira for SHGHL-42?' }
+    expect(isJiraGoQuestion(jira, { ...passed, report: { summary: 'QA', at: 1, read: false } })).toBe(true)
+    expect(isJiraGoQuestion({ ...jira, kind: 'text' }, { ...passed, report: { summary: 'QA', at: 1, read: false } })).toBe(false)
+    expect(isJiraGoQuestion(jira, passed)).toBe(false)
   })
 })
 
@@ -362,6 +442,15 @@ describe('asSubmitOptions', () => {
     expect(() => asSubmitOptions({ repoIds: ['r1', '  '] })).toThrow(/repo id/)
     expect(() => asSubmitOptions({ repoIds: [42] })).toThrow(/repo id/)
     expect(() => asSubmitOptions({ repoIds: ['x'.repeat(101)] })).toThrow(/repo id/)
+  })
+
+  it('D119: takes a test ref as a short ref without whitespace', () => {
+    expect(asSubmitOptions({ testRef: '  release/1.2  ' })).toEqual({ testRef: 'release/1.2' })
+    expect(asSubmitOptions({ testRef: '  ' })).toEqual({})
+    expect(asSubmitOptions({ testRef: 'a'.repeat(200) }).testRef).toHaveLength(200)
+    expect(() => asSubmitOptions({ testRef: 42 })).toThrow(/test ref must be text/)
+    expect(() => asSubmitOptions({ testRef: 'a'.repeat(201) })).toThrow(/200 characters/)
+    expect(() => asSubmitOptions({ testRef: 'release 1' })).toThrow(/whitespace/)
   })
 })
 

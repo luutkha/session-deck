@@ -855,3 +855,14 @@ describe('D105: backlog title and description', () => {
     expect(() => patchTask(started.list, task.id, { title: 'Again' }, 5)).toThrow('only a backlog task')
   })
 })
+
+describe('D119: the ref a test-only task tests', () => {
+  it('stores a valid ref on create, keeps it across patches and drops a broken one', () => {
+    const { list, task } = addTask([], { title: 'Test login', description: '', origin: 'user', testRef: ' feature/login ' }, 't1', 1)
+    expect(task.testRef).toBe('feature/login')
+    expect(patchTask(list, 't1', { note: 'Started' }, 2).task.testRef).toBe('feature/login')
+    expect(addTask([], { title: 'x', description: '', testRef: 'two words' }, 't2', 1).task.testRef).toBeUndefined()
+    expect(parseTasks({ version: 1, tasks: [{ ...task, testRef: 'a'.repeat(201) }] })[0]?.testRef).toBeUndefined()
+    expect(parseTasks({ version: 1, tasks: [task] })[0]?.testRef).toBe('feature/login')
+  })
+})

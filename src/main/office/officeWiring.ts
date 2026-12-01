@@ -85,16 +85,24 @@ import {
   asTaskPriority,
   answeredQuestionsForTask,
   assertPromptTyped,
+  briefNeedsFile,
+  briefPointerText,
   buildAnswersMessage,
   createDefaultIo,
   createOfficeSettingsStore,
+  expectsJiraConfirm,
   findDeveloper,
   isBareOfficeTesterName,
+  isJiraGoQuestion,
+  isQueuedSend,
+  isTesterSessionForTask,
   isTrustRefusal,
+  isUnreadableAnswer,
   LESSONS_FILE,
   LESSONS_IN_BRIEF,
   LESSONS_MAX,
   officeTesterSessionName,
+  officeTesterTaskSessionName,
   OFFICE_TRUST_SEND_RETRIES,
   OFFICE_TRUST_SEND_RETRY_MS,
   openQuestionsForTask,
@@ -103,12 +111,14 @@ import {
   parseTaskTemplates,
   plainError,
   questionsNotice,
+  questionsForTask,
   reportSummary,
   resolvedHubRoot,
   resolvedQuestionPath,
   serializeDevelopersFile,
   serializeTaskTemplates,
   TEMPLATES_MAX,
+  testerTestRefLine,
   validateDeveloperConfig,
   type OfficeWiringIo
 } from './officeWiringLogic'
@@ -336,7 +346,9 @@ export interface OfficeSubmitTaskInput {
   readonly ticketId?: string
   /** Optional routing intent for PM/Tech Lead. */
   readonly intent?: 'build' | 'test'
-  /** D105: the New task form's extras (backlog, priority). */
+  /** D119: for a test-only task, the branch, tag or commit to test. */
+  readonly testRef?: string
+  /** D105: the New task form's extras (backlog, priority, test ref). */
   readonly options?: OfficeSubmitOptions
 }
 
@@ -396,6 +408,7 @@ export async function submitTaskToPm(
     origin: 'user',
     ...(input.ticketId !== undefined ? { ticketId: input.ticketId } : {}),
     ...(input.intent !== undefined ? { intent: input.intent } : {}),
+    ...(input.testRef !== undefined ? { testRef: input.testRef } : {}),
     ...(first !== undefined ? { repoId: first } : {}),
     ...(repoIds.length > 1 ? { repoIds } : {})
   })
@@ -420,6 +433,8 @@ export interface OfficeReportDeps {
   readonly notify: (title: string, body: string) => void
   readonly reportSound: () => boolean
   readonly playSound: (event: 'office-report') => void
+  /** D119: a test-only PASS with a ticket raises the Jira confirm next: its report is not announced as "task done". */
+  readonly expectsJiraConfirm?: (task: OfficeTask) => boolean
 }
 
 /**
@@ -438,8 +453,11 @@ export async function saveTaskReport(deps: OfficeReportDeps, taskId: string, mar
     report: { summary: reportSummary(text) || task.title, at: deps.now(), read: false },
     note: 'Report ready'
   })
-  deps.notify('Office: task done', task.title)
-  if (deps.reportSound()) deps.playSound('office-report')
+  // D119: a PASS that is about to ask the Jira question gets ONE notice then (with the question), not "task done".
+  if (deps.expectsJiraConfirm?.(task) !== true) {
+    deps.notify('Office: task done', task.title)
+    if (deps.reportSound()) deps.playSound('office-report')
+  }
 }
 
 /** D102: the report's markdown, and the inbox dot goes away. A task without a report says so instead of failing. */
@@ -465,6 +483,7 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
   const knowledgePath = io.join(officeDir, 'knowledge.json')
   const templatesPath = io.join(officeDir, 'templates.json')
   const reportsDir = io.join(officeDir, 'reports')
+  const briefsDir = io.join(officeDir, 'briefs')
   const releaseNotesDir = io.join(officeDir, 'release-notes')
   const defaultHubRoot = io.join(officeDir, 'hubs')
   const workspaceDir = io.join(officeDir, 'workspace')
@@ -737,12 +756,16 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
         const isTerminal = task.status === 'done' || task.status === 'cancelled'
         const wasTerminal = prev?.status === 'done' || prev?.status === 'cancelled'
         if (isTerminal && !wasTerminal) sleepTaskSessions(task)
+        // D119: done work that still sits in a developer worktree needs a merge; say it once, at the transition.
+        if (task.status === 'done' && prev?.status !== 'done' && task.landed === undefined) {
+          const session = deps.store
+            .get()
+            .sessions.find((candidate) => candidate.id === task.developerSession)
+          if (session?.worktreeId !== undefined) deps.notify('Office: merge needed', task.title)
+        }
       }
       knownTasks = tasks
       pushNow()
-      // D110: auto-cleanup no longer removes ticket-bound Dev/Tester sessions.
-      // D105: existing cleanup behavior remains for other office flows.
-      void autoCleanup(tasks).catch((error: unknown) => reportError('Office cleanup', error))
     }
   })
 
@@ -773,9 +796,23 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
       // ONE notice and one sound per change, even when the Tech Lead raised a whole batch: a card is one event.
       const open = questions.filter((question) => question.status === 'open')
       const fresh = open.filter((question) => !knownOpenQuestionIds.has(question.id))
-      if (fresh.length > 0) {
-        const notice = questionsNotice(fresh)
+      // D119: the Jira-go confirm of a test-only PASS is the one notice for that PASS ("Test passed: one answer needed").
+      const freshJira: OfficeQuestion[] = []
+      const freshOther = fresh.filter((question) => {
+        const task = knownTasks.find((candidate) => candidate.id === question.task)
+        if (task !== undefined && isJiraGoQuestion(question, task)) {
+          freshJira.push(question)
+          return false
+        }
+        return true
+      })
+      if (freshOther.length > 0) {
+        const notice = questionsNotice(freshOther)
         deps.notify(notice.title, notice.body)
+        deps.playSound('office-question')
+      }
+      for (const question of freshJira) {
+        deps.notify('Test passed: one answer needed', question.text)
         deps.playSound('office-question')
       }
       knownOpenQuestionIds = new Set(open.map((question) => question.id))
@@ -866,10 +903,27 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     return result
   }
 
+  /**
+   * D119: send_prompt refuses a prompt over 4000 characters, so a long brief is written under briefs/ and the session
+   * gets the file's path plus the brief's first line. Returns send_prompt's own result text.
+   */
+  const sendOfficeText = async (fileKey: string, sessionId: string, text: string): Promise<string> => {
+    let payload = text
+    if (briefNeedsFile(text)) {
+      const path = io.join(briefsDir, `${officeFileId(fileKey)}-${io.now()}.md`)
+      await io.mkdir(briefsDir)
+      await io.writeFile(path, text.endsWith('\n') ? text : `${text}\n`)
+      payload = briefPointerText(path, text)
+    }
+    const result = await sendPromptResistingTrust(sessionId, payload)
+    assertPromptTyped(sessionNameOf(sessionId), result)
+    return result
+  }
+
   /** D102: the one path for "send a prompt for a task"; what it typed becomes the task's last step (Retry). */
   const sendStep = async (taskId: string, sessionId: string, label: string, text: string): Promise<void> => {
-    const result = await sendPromptResistingTrust(sessionId, text)
-    assertPromptTyped(sessionNameOf(sessionId), result)
+    await sendOfficeText(taskId, sessionId, text)
+    // D119: even when only the pointer was typed, the FULL brief is the step Retry must resend (through a file again).
     await officeTasks.update(taskId, { lastStep: { sessionId, label, prompt: text, at: io.now() } })
   }
 
@@ -921,7 +975,9 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     now: io.now,
     notify: deps.notify,
     reportSound: () => readSettings().reportSound,
-    playSound: deps.playSound
+    playSound: deps.playSound,
+    // D119: a test-only PASS with a ticket is followed by the Jira confirm; the person gets that one notice instead.
+    expectsJiraConfirm: (task) => expectsJiraConfirm(task)
   }
 
   const saveReport = (taskId: string, markdown: string): Promise<void> => saveTaskReport(reportDeps, taskId, markdown)
@@ -1115,6 +1171,7 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
       task.description,
       '',
       `Ticket: ${task.ticketId ?? 'none'}`,
+      testerTestRefLine(task.testRef),
       `Expected: ${expected.trim()}`,
       constraints.trim().length > 0 ? `Constraints: ${constraints.trim()}` : undefined,
       folder !== undefined ? `Work folder: ${folder}` : 'Work folder: Office tester workspace (no repo was set on the task).',
@@ -1172,19 +1229,9 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
       note: 'Auto-routed test task to Tester'
     })
     await sendStep(task.id, tester.sessionId, 'Handoff to Tester (test)', brief)
-    const pm = sessionsApi.findAdvisor('pm')?.id
-    if (pm !== undefined) {
-      try {
-        await sendStep(
-          task.id,
-          pm,
-          'Notice to PM (test auto-route)',
-          `[Office] Task ${task.id} (${task.title}) was auto-routed to Tester. Re-route only if that was wrong.`
-        )
-      } catch (error) {
-        deps.onError('office test auto-route notice', error)
-      }
-    }
+    // D119: a test-only task skips the PM entirely (no brief, no notice): a notice would still cost a PM turn. The
+    // board shows the Tester as owner, and the PM hears from the task again only when it must close it.
+
   }
 
   /**
@@ -1220,6 +1267,7 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
       throw new Error('That repository is not one of the office repos.')
     }
     const firstRepoId = repoIds[0]
+    const testRef = options.testRef ?? input.testRef
     if (options.backlog === true) {
       // A backlog task must not start the team or spend anything: it waits for the person's Start.
       const task = await officeTasks.create({
@@ -1229,19 +1277,38 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
         ...(ticketId !== undefined ? { ticketId } : {}),
         intent,
         backlog: true,
+        ...(testRef !== undefined ? { testRef } : {}),
         ...(firstRepoId !== undefined ? { repoId: firstRepoId } : {}),
         ...(repoIds.length > 1 ? { repoIds } : {}),
         ...(options.priority !== undefined ? { priority: options.priority } : {})
       })
       return { task, snapshot: await buildSnapshot() }
     }
+    if (intent === 'test') {
+      // D119: a test-only task skips PM entirely: no PM brief and no PM step (lastStep stays the Tester brief).
+      const task = await officeTasks.create({
+        title: input.title,
+        description: input.description,
+        origin: 'user',
+        ...(ticketId !== undefined ? { ticketId } : {}),
+        intent,
+        ...(testRef !== undefined ? { testRef } : {}),
+        ...(firstRepoId !== undefined ? { repoId: firstRepoId } : {}),
+        ...(repoIds.length > 1 ? { repoIds } : {}),
+        ...(options.priority !== undefined ? { priority: options.priority } : {})
+      })
+      await handoffTestTask(task)
+      return { task: (await officeTasks.get(task.id)) ?? task, snapshot: await buildSnapshot() }
+    }
+    // D119: at submit only the PM starts; the other advisers start when a handoff or ask first needs them.
     const task = await submitTaskToPm(
-      { ...briefDeps, tasks: officeTasks, ensureAdvisors: () => service.ensureAllAdvisors() },
+      { ...briefDeps, tasks: officeTasks, ensureAdvisors: () => service.ensureAdvisor('pm') },
       {
         title: input.title,
         description: input.description,
         ...(ticketId !== undefined ? { ticketId } : {}),
         intent,
+        ...(testRef !== undefined ? { testRef } : {}),
         ...(firstRepoId !== undefined ? { repoId: firstRepoId } : {}),
         ...(repoIds.length > 1 ? { repoIds } : {}),
         ...(options.priority !== undefined ? { priority: options.priority } : {})
@@ -1249,10 +1316,6 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     )
     // A priority is not part of the brief, so it is patched after the task exists (the store validates it).
     if (options.priority !== undefined) await officeTasks.update(task.id, { priority: options.priority })
-    // Test intent: do not wait for PM's LLM — hand ownership to Tech Lead on the tester-first path immediately.
-    if (intent === 'test') {
-      await handoffTestTask(task)
-    }
     return { task: (await officeTasks.get(task.id)) ?? task, snapshot: await buildSnapshot() }
   }
 
@@ -1300,10 +1363,13 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
           session = { id: ensured.id, name: ensured.name }
         }
         askedSessionId = session.id
-        const typed = await sendPromptResistingTrust(
+        const typed = await sendOfficeText(
+          session.id,
           session.id,
           `[Office] ${template(from).title} asks: ${question}\n\nAnswer concisely.`
         )
+        // D119: a queued prompt was not typed now; reading the previous turn's answer would be a wrong answer.
+        if (isQueuedSend(typed)) throw new Error('the adviser is busy (the question was queued)')
         // A refused prompt (e.g. the folder-trust question) must fail now, not after waiting minutes for no answer.
         assertPromptTyped(session.name, typed)
         const waited = await deps.runJarvisTool('wait_for_session', {
@@ -1315,6 +1381,8 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
           throw new Error(`the adviser did not finish within ${ASK_TIMEOUT_SECONDS} s`)
         }
         const answer = await deps.runJarvisTool('get_last_answer', { session: session.id })
+        // D119: get_last_answer's "no conversation"/"no reply yet" texts carry a screen dump, not an answer.
+        if (isUnreadableAnswer(answer)) throw new Error('the adviser gave no readable answer')
         if (answer.trim() === '') throw new Error('the adviser gave no answer')
         return answer
       } catch (error) {
@@ -1347,23 +1415,21 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
       throw new Error('The tester adviser is switched off in the workflow.')
     }
     const suffix = taskSessionSuffix(task)
-    const expectedName = officeTesterSessionName(suffix)
+    const expectedName = officeTesterTaskSessionName(task)
     const byId = task.testerSession
       ? deps.store.get().sessions.find((session) => session.id === task.testerSession && session.officeRole === 'tester')
       : undefined
+    // D119: one Tester per task — the ticket in the name keeps an older `Tester · <ticket>` session reclaimable.
+    const matching = deps.store
+      .get()
+      .sessions.filter(
+        (session) => session.officeRole === 'tester' && isTesterSessionForTask(session.name, task)
+      )
     // A bare "Tester" bind from older builds must not be reused — create/find the suffixed session instead.
     const wanted =
       byId !== undefined && !isBareOfficeTesterName(byId.name)
         ? byId
-        : deps.store.get().sessions.find(
-            (session) =>
-              session.officeRole === 'tester' &&
-              session.name === expectedName &&
-              session.closedAt === undefined
-          ) ??
-          deps.store.get().sessions.find(
-            (session) => session.officeRole === 'tester' && session.name === expectedName
-          )
+        : matching.find((session) => session.closedAt === undefined) ?? matching[0]
     if (wanted !== undefined) {
       sessionsApi.revive(wanted.id)
       if (task.testerSession !== wanted.id) {
@@ -1373,8 +1439,13 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     }
     const name = expectedName
     let cwd = officeAdvisorCwd('tester')
+    // D119: the Tester of a build task tests the developer's own worktree; it gets no second worktree of the repo.
+    const developerCwd = await developerWorktreeCwd(task)
     let worktreeId: string | undefined
-    if (task.repoId !== undefined) {
+    if (developerCwd !== undefined) {
+      cwd = developerCwd
+    } else if (task.repoId !== undefined && task.intent === 'test') {
+      // Only a test-only task with a repo and no developer gets a worktree of its own.
       try {
         const slug = suffix
           .toLowerCase()
@@ -1398,6 +1469,21 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     })
     await officeTasks.update(task.id, { testerSession: created.id })
     return { sessionId: created.id, name: created.name, created: true }
+  }
+
+  /**
+   * D119: the folder a developer works in for this task (its own, or a sub-task's), when that folder is a worktree.
+   * The Tester runs there so it tests the code the developer actually changed.
+   */
+  const developerWorktreeCwd = async (task: OfficeTask): Promise<string | undefined> => {
+    const children = (await officeTasks.list()).filter((child) => child.parentId === task.id)
+    const sessions = deps.store.get().sessions
+    for (const candidate of [task, ...children]) {
+      if (candidate.developerSession === undefined) continue
+      const session = sessions.find((entry) => entry.id === candidate.developerSession)
+      if (session?.worktreeId !== undefined) return session.cwd
+    }
+    return undefined
   }
 
   const toolDeps: OfficeToolDeps = {
@@ -1424,9 +1510,11 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     },
     listDevelopers: () => sessionsApi.developers(),
     sendPrompt: async (sessionId, text) => {
-      const result = await sendPromptResistingTrust(sessionId, text)
-      assertPromptTyped(sessionNameOf(sessionId), result)
+      // D119: a long prompt goes to briefs/ too; send_prompt refuses anything over 4000 characters.
+      await sendOfficeText(sessionId, sessionId, text)
     },
+    // D119: the ONE cancel path: the window's Cancel, Jarvis and every tool's "cancelled" call this.
+    cancelTask: async (taskId, byRole) => cancelTaskForRole(taskId, byRole),
     findDeveloper: (nameOrId) => findDeveloper(sessionsApi.developers(), nameOrId),
     techLeadSession: () => sessionsApi.findAdvisor('techlead')?.id,
     pmSession: () => sessionsApi.findAdvisor('pm')?.id,
@@ -1594,9 +1682,19 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     for (const taskId of [...new Set(answered.map((question) => question.task))]) {
       const task = await officeTasks.get(taskId)
       if (task === undefined) continue
+      // D119: a cancelled (or already closed) task never gets "continue the task now" for a late answer.
+      if (task.status === 'cancelled' || task.status === 'done') continue
       if (openQuestionsForTask(questions, task).length > 0) continue
+      // D119: the Jira-go confirm of a test-only PASS is answered after the Tester's report: the Tester hears it first.
+      const jiraGoAnswered = answered.some(
+        (question) => questionsForTask([question], task).length > 0 && isJiraGoQuestion(question, task)
+      )
       const released = await releaseTask(task, questions)
       await tellOwnerAnswers(released, questions)
+      if (jiraGoAnswered) {
+        // The report already exists, so the close asks for no new one (the tool path's rule, done directly here).
+        await officeTasks.update(released.id, { status: 'done', note: 'Closed after the Jira answer' })
+      }
     }
   }
 
@@ -1678,32 +1776,38 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     await officeTasks.update(task.id, { reviewed: { at: io.now() }, note: 'Changes reviewed by the user' })
   }
 
-  /** Session that currently owns the work for nudge/stuck (developer when assigned, else ownerRole adviser, else PM). */
+  /**
+   * D119: the session that owns the work for nudge/stuck: the task's ticket Tester, the developer of assigned/in-progress/
+   * review work when the Tech Lead (or nobody) owns it, else the owner role's adviser (PM when nothing says otherwise).
+   */
   const ownerSessionId = (task: OfficeTask): string | undefined => {
-    if (task.developerSession !== undefined && DEVELOPER_OWNED_STATUSES.includes(task.status)) {
-      return task.developerSession
+    if (task.ownerRole === 'tester') return task.testerSession
+    if (task.ownerRole === 'techlead' || task.ownerRole === undefined) {
+      if (task.developerSession !== undefined && DEVELOPER_OWNED_STATUSES.includes(task.status)) {
+        return task.developerSession
+      }
     }
     if (task.ownerRole !== undefined) return sessionsApi.findAdvisor(task.ownerRole)?.id
     return sessionsApi.findAdvisor('pm')?.id ?? sessionsApi.findAdvisor('techlead')?.id
   }
 
-  /** A nudge asks the current owner how far it is (developer, ownerRole adviser, else PM). */
+  /** D119: the PM owns a task while ownerRole is absent ("still with PM") or PM. Such a task is never auto-rerouted. */
+  const isPmOwned = (task: OfficeTask): boolean => task.ownerRole === undefined || task.ownerRole === 'pm'
+
+  /** A nudge asks the current owner how far it is (developer, ownerRole adviser or ticket Tester, else PM). */
   const nudgeTask = async (task: OfficeTask): Promise<void> => {
-    const developer =
-      task.developerSession !== undefined && DEVELOPER_OWNED_STATUSES.includes(task.status)
-        ? task.developerSession
-        : undefined
-    if (developer !== undefined) {
+    const target = ownerSessionId(task)
+    if (target === undefined) throw new Error('There is no one to nudge for this task yet.')
+    // The developer's own wording: it reports with office_report; an adviser continues or explains the block.
+    if (target === task.developerSession) {
       await sendStep(
         task.id,
-        developer,
+        target,
         'Nudge',
         `[Office] Status check on task ${task.id}: report where you are with office_report and continue.`
       )
       return
     }
-    const target = ownerSessionId(task)
-    if (target === undefined) throw new Error('There is no one to nudge for this task yet.')
     await sendStep(
       task.id,
       target,
@@ -1727,54 +1831,81 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     await sendBriefToPm(briefDeps, refreshed)
   }
 
-  /** Cancel ends the task in the store first; telling the people working on it is best effort. */
-  const cancelTask = async (task: OfficeTask): Promise<void> => {
-    const cancelled = await officeTasks.update(task.id, { status: 'cancelled', note: 'Cancelled by the user' })
+  /** D119: a task in one of these is still worked on, so a cancel (and the cancel of a sub-task) ends it. */
+  const CANCELLABLE_STATUSES: readonly OfficeTaskStatus[] = [
+    'planning',
+    'assigned',
+    'in-progress',
+    'pending-question',
+    'review'
+  ]
 
-    // D104: the questions of the task and of its sub-tasks asked about work nobody will do now; leaving them open
-    // would keep the person answering questions for a cancelled task.
-    const tasks = await officeTasks.list()
-    const questionTasks = [cancelled, ...tasks.filter((candidate) => candidate.parentId === cancelled.id)]
-    for (const questionTask of questionTasks) {
+  /** D104: Esc interrupts a running turn in each session the task bound, before the status change parks them. */
+  const escTaskSessions = async (task: OfficeTask): Promise<void> => {
+    for (const sessionId of [task.developerSession, task.testerSession]) {
+      if (sessionId === undefined) continue
       try {
-        await questionHub.withdrawForTask(questionTask.id, 'Withdrawn: the task was cancelled')
-      } catch (error) {
-        deps.onError('office cancel questions', error)
-      }
-    }
-
-    const notices: { readonly sessionId: string; readonly text: string }[] = []
-    if (cancelled.developerSession !== undefined) {
-      // D104: Esc interrupts the developer's running turn, so it stops working before it reads the notice.
-      try {
-        await deps.runJarvisTool('press_keys', { session: cancelled.developerSession, keys: ['esc'] })
+        await deps.runJarvisTool('press_keys', { session: sessionId, keys: ['esc'] })
       } catch (error) {
         deps.onError('office cancel stop', error)
       }
-      notices.push({
-        sessionId: cancelled.developerSession,
-        text: `[Office] Task ${cancelled.id} was cancelled by the user. Stop working on it.`
-      })
     }
-    const pm = sessionsApi.findAdvisor('pm')?.id
-    if (pm !== undefined) {
-      notices.push({ sessionId: pm, text: `[Office] Task ${cancelled.id} was cancelled by the user.` })
+  }
+
+  /** D119: who hears about the cancel: the task's owner (ticket Tester for tester-owned work, else its adviser), else PM. */
+  const cancelOwnerSession = (task: OfficeTask): string | undefined => {
+    if (task.ownerRole === 'tester') return task.testerSession ?? sessionsApi.findAdvisor('pm')?.id
+    if (task.ownerRole !== undefined && task.ownerRole !== 'pm') {
+      return sessionsApi.findAdvisor(task.ownerRole)?.id ?? sessionsApi.findAdvisor('pm')?.id
     }
-    const owner =
-      cancelled.ownerRole !== undefined && cancelled.ownerRole !== 'pm'
-        ? sessionsApi.findAdvisor(cancelled.ownerRole)?.id
-        : undefined
-    if (owner !== undefined && owner !== pm) {
-      notices.push({ sessionId: owner, text: `[Office] Task ${cancelled.id} was cancelled by the user.` })
+    return sessionsApi.findAdvisor('pm')?.id
+  }
+
+  /**
+   * D119: the ONE cancel. Esc first (so the status change, which sleeps the sessions, cannot be undone by a notice
+   * waking them), then the status, the task's and its sub-tasks' questions, and the sub-tasks themselves, recursively.
+   * The owner is told once; the cancelled task's developer is only stopped, never woken with a notice.
+   */
+  const cancelTaskTree = async (task: OfficeTask, by: string, tellOwner: boolean): Promise<void> => {
+    const owner = tellOwner ? cancelOwnerSession(task) : undefined
+    await escTaskSessions(task)
+    await officeTasks.update(task.id, { status: 'cancelled', note: `Cancelled by ${by}` })
+    // The questions asked about work nobody will do now would keep the person answering for a cancelled task.
+    try {
+      await questionHub.withdrawForTask(task.id, 'Withdrawn: the task was cancelled')
+    } catch (error) {
+      deps.onError('office cancel questions', error)
     }
-    for (const notice of notices) {
+    // Re-read: a sub-task's cancel changes the same file, so the list from before the update is stale.
+    const children = (await officeTasks.list()).filter(
+      (candidate) => candidate.parentId === task.id && CANCELLABLE_STATUSES.includes(candidate.status)
+    )
+    for (const child of children) await cancelTaskTree(child, by, false)
+    if (owner !== undefined) {
       try {
-        const result = await sendPromptResistingTrust(notice.sessionId, notice.text)
-        assertPromptTyped(sessionNameOf(notice.sessionId), result)
+        const result = await sendPromptResistingTrust(
+          owner,
+          `[Office] Task ${task.id} (${task.title}) was cancelled by ${by}. Stop any work on it.`
+        )
+        assertPromptTyped(sessionNameOf(owner), result)
       } catch (error) {
         reportError('office cancel notice', error)
       }
     }
+  }
+
+  /** D119: the cancel a tool asks for, with its caller's role in the note ("Cancelled by techlead"). */
+  const cancelTaskForRole = async (taskId: string, byRole: OfficeRole): Promise<void> => {
+    const task = await officeTasks.get(taskId)
+    if (task === undefined) throw new Error(`No task with id ${taskId}.`)
+    if (task.status === 'done') throw new Error(`Task ${task.id} is done and cannot be cancelled.`)
+    await cancelTaskTree(task, byRole, true)
+  }
+
+  /** D119: the person's cancel (the window's Cancel and Jarvis), noted as "Cancelled by the user". */
+  const cancelTaskAsUser = async (task: OfficeTask): Promise<void> => {
+    if (task.status === 'done') throw new Error(`Task ${task.id} is done and cannot be cancelled.`)
+    await cancelTaskTree(task, 'the user', true)
   }
 
   /** A cancelled user task goes back to planning and PM re-routes; sub-tasks brief their previous owner or PM. */
@@ -1897,6 +2028,20 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     return next
   }
 
+  /** D119: a land (success or failure) leaves one line in the task's report file, when it has one. */
+  const appendMergeReport = async (taskId: string, message: string): Promise<void> => {
+    try {
+      const path = io.join(reportsDir, `${officeFileId(taskId)}.md`)
+      const text = await io.readFile(path)
+      if (text === null) return
+      const base = text.endsWith('\n') ? text : `${text}\n`
+      await io.writeFile(path, `${base}Merge: ${message}\n`)
+    } catch (error) {
+      // The merge result stands even when the report file cannot be written.
+      deps.onError('office merge report', error)
+    }
+  }
+
   /** D104: merges the developer's branch into its base from the task card and records what happened. */
   const landTaskOnce = async (task: OfficeTask, worktreeId: string): Promise<void> => {
     if (task.landed !== undefined) throw new Error(`Task ${task.id} was already landed: ${task.landed.message}`)
@@ -1911,18 +2056,21 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     } catch (error) {
       // The merge itself failed (a dirty worktree, a git refusal): keep the reason on the task for the next reader.
       await officeTasks.update(task.id, { note: `Land failed: ${errorMessage(error)}` })
+      await appendMergeReport(task.id, `failed (${errorMessage(error)})`)
       throw error
     }
     if (!result.merged) {
       const conflicts = result.conflicts ?? []
       const failure = conflicts.length > 0 ? `${result.message} Conflicts: ${conflicts.join(', ')}` : result.message
       await officeTasks.update(task.id, { note: `Land failed: ${failure}` })
+      await appendMergeReport(task.id, failure)
       throw new Error(failure)
     }
     const landed = await officeTasks.update(task.id, {
       landed: { at: io.now(), message: result.message },
       note: `Landed: ${result.message}`
     })
+    await appendMergeReport(task.id, result.message)
 
     // D105: the other open tasks of the same repo passed their test on an older base now: ask the Tester again.
     const tasks = await officeTasks.list()
@@ -1986,7 +2134,7 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     if (action === 'continue') return continueTask(task)
     if (action === 'start') return startBacklogTask(task)
     if (action === 'mark-reviewed') return markReviewedTask(task)
-    return cancelTask(task)
+    return cancelTaskAsUser(task)
   }
 
   /** D102: one developer's model and instructions; null (or an empty config) removes the override. */
@@ -2024,17 +2172,21 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     await writeDeveloperConfigs(developers)
   }
 
-  /** D105: the developers cleaned up in this run, so a task change cannot clean the same card twice. */
-  const cleanedDevelopers = new Set<string>()
+  /**
+   * D119: forgets a session for good. A worktree's sessions are removed through Code mode, so the folder and branch stay
+   * but Code mode forgets the worktree (a Tester's own worktree goes the same way as a developer's).
+   */
+  const removeSessionForGood = (sessionId: string): void => {
+    const session = deps.store.get().sessions.find((candidate) => candidate.id === sessionId)
+    if (session?.worktreeId !== undefined) deps.removeWorktree(session.worktreeId)
+    else deps.removeSession(sessionId)
+  }
 
   /** Closes a clean developer: its worktree's sessions go (folder and branch stay), or just the session. */
   const cleanupDeveloperNow = async (sessionId: string): Promise<void> => {
-    const session = deps.store.get().sessions.find((candidate) => candidate.id === sessionId)
     await forgetDeveloperOverride(sessionId)
     // Removing (not closing) the session takes the card away; the files it wrote in its folder stay on disk.
-    if (session?.worktreeId !== undefined) deps.removeWorktree(session.worktreeId)
-    else deps.removeSession(sessionId)
-    cleanedDevelopers.add(sessionId)
+    removeSessionForGood(sessionId)
   }
 
   /** D105: the Clean up button; only a developer the cleanup rule lists may go, so active work is never closed. */
@@ -2046,11 +2198,6 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
       )
     }
     await cleanupDeveloperNow(sessionId)
-  }
-
-  /** D110: disabled auto-cleanup. Task-bound sessions stay until the user explicitly cleans them up. */
-  async function autoCleanup(tasks: readonly OfficeTask[]): Promise<void> {
-    void tasks
   }
 
   /**
@@ -2074,8 +2221,9 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
   const resetAdvisors = async (): Promise<void> => {
     for (const role of advisorRoles()) {
       if (role === 'tester') {
+        // D119: a Tester's own worktree is forgotten through Code mode, so its folder and branch stay.
         for (const session of deps.store.get().sessions.filter((candidate) => candidate.officeRole === 'tester')) {
-          deps.removeSession(session.id)
+          removeSessionForGood(session.id)
         }
         continue
       }
@@ -2335,6 +2483,8 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
   let budgetRunning = false
   let stuckTimer: ReturnType<typeof setTimeout> | null = null
   let stuckRunning = false
+  /** D119: tasks whose missing-owner recovery already failed, so the banner hears it once, not every minute. */
+  const stuckOwnerErrors = new Set<string>()
 
   const scheduleBudgetCheck = (): void => {
     budgetTimer = io.setTimeout(() => {
@@ -2348,23 +2498,63 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
   }
 
   /**
-   * Idle-owner watchdog: nudge once after STUCK_NUDGE_MS, auto-reroute to PM after STUCK_REROUTE_MS when already nudged.
-   * Skips owners that are actively working and tasks with no owner/step yet.
+   * Idle-owner watchdog: nudge once after STUCK_NUDGE_MS; a non-PM owner is auto-rerouted to PM after STUCK_REROUTE_MS,
+   * while a PM-owned task is nudged once more and then left for the person. A missing owner counts as stuck: a test task
+   * gets its ticket Tester recreated, anything else goes back to PM once. Skips working owners and tasks with no step yet.
    */
   const checkStuckOwners = async (): Promise<void> => {
     const now = io.now()
     const tasks = await officeTasks.list()
+    const sessionExists = (id: string): boolean =>
+      deps.store.get().sessions.some((session) => session.id === id)
     for (const task of tasks) {
       if (task.status === 'done' || task.status === 'cancelled' || task.status === 'backlog') continue
       if (task.paused !== undefined || task.status === 'pending-question') continue
       if (task.ownerRole === undefined && task.lastStep === undefined) continue
       const sessionId = ownerSessionId(task)
-      if (sessionId !== undefined && deps.getRuntime(sessionId)?.activity === 'working') continue
+      // D119: no session (none was ever made, or the one bound was removed) is stuck, not "nothing to do".
+      const ownerMissing = sessionId === undefined || !sessionExists(sessionId)
+      if (!ownerMissing && deps.getRuntime(sessionId)?.activity === 'working') continue
       const lastAt = task.lastStep?.at ?? task.updatedAt
       const idleMs = now - lastAt
       if (idleMs < STUCK_NUDGE_MS) continue
       const role = task.ownerRole ?? task.stuck?.role ?? 'pm'
+      if (ownerMissing) {
+        await recoverMissingOwner(task, role)
+        continue
+      }
       if (idleMs >= STUCK_REROUTE_MS && (task.stuck?.count ?? 0) >= 1) {
+        if (isPmOwned(task)) {
+          // D119: a PM-owned task is never rerouted. One more nudge, then it waits for the person.
+          const count = task.stuck?.count ?? 0
+          if (count < 2) {
+            try {
+              await nudgeTask(task)
+            } catch (error) {
+              deps.onError('office stuck nudge', error)
+            }
+            await officeTasks.update(task.id, {
+              stuck: {
+                role,
+                message: `No progress for ${String(Math.round(idleMs / 60_000))}m; nudged PM again`,
+                at: now,
+                count: 2
+              },
+              note: 'Stuck watchdog: nudged PM again'
+            })
+          } else if (!(task.stuck?.message ?? '').includes('left for the person')) {
+            await officeTasks.update(task.id, {
+              stuck: {
+                role,
+                message: `No progress for ${String(Math.round(idleMs / 60_000))}m; left for the person`,
+                at: now,
+                count: count + 1
+              },
+              note: 'Stuck watchdog: waiting for the person'
+            })
+          }
+          continue
+        }
         await officeTasks.update(task.id, {
           stuck: {
             role,
@@ -2378,6 +2568,7 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
         const refreshed = await officeTasks.get(task.id)
         if (refreshed !== undefined) {
           try {
+            await service.ensureAdvisor('pm')
             await sendBriefToPm(briefDeps, refreshed)
           } catch (error) {
             deps.onError('office stuck reroute', error)
@@ -2400,6 +2591,57 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
         },
         note: `Stuck watchdog: nudged ${role}`
       })
+    }
+  }
+
+  /** D119: a task whose owner session is gone is stuck: re-brief its ticket Tester, or send it back to PM once. */
+  const recoverMissingOwner = async (task: OfficeTask, role: string): Promise<void> => {
+    try {
+      const now = io.now()
+      if (task.intent === 'test' && advisorRoles().includes('tester')) {
+        const tester = await ensureTesterForTask(task)
+        const folder = deps.store.get().sessions.find((session) => session.id === tester.sessionId)?.cwd
+        const brief = buildTesterOwnedBrief(
+          { ...task, intent: 'test', ownerRole: 'tester', testerSession: tester.sessionId },
+          folder,
+          'Resume the test work and report pass/fail with evidence',
+          'Test-only: do not implement features; do not tour BA/SA/DBA'
+        )
+        await officeTasks.update(task.id, {
+          testerSession: tester.sessionId,
+          ownerRole: 'tester',
+          stuck: {
+            role: 'tester',
+            message: `Owner missing; the Tester was recreated`,
+            at: now,
+            count: (task.stuck?.count ?? 0) + 1
+          },
+          note: 'Stuck watchdog: recreated the missing Tester'
+        })
+        await sendStep(task.id, tester.sessionId, 'Tester brief (recovered)', brief)
+        return
+      }
+      await officeTasks.update(task.id, {
+        stuck: {
+          role: task.ownerRole ?? 'pm',
+          message: `Owner missing; rerouted to PM`,
+          at: now,
+          count: (task.stuck?.count ?? 0) + 1
+        },
+        ownerRole: null,
+        note: `Stuck watchdog: owner (${role}) was missing; rerouted to PM`
+      })
+      const refreshed = await officeTasks.get(task.id)
+      if (refreshed !== undefined) {
+        await service.ensureAdvisor('pm')
+        await sendBriefToPm(briefDeps, refreshed)
+      }
+    } catch (error) {
+      // Never throw out of the timer every minute: the same task's recovery failure is reported once.
+      if (!stuckOwnerErrors.has(task.id)) {
+        stuckOwnerErrors.add(task.id)
+        reportError('office stuck owner', error)
+      }
     }
   }
 

@@ -40,7 +40,13 @@ import {
 import { cn } from '@/lib/utils'
 import { OfficeDeveloperDialog } from './OfficeDeveloperDialog'
 import { OFFICE_AGENT_LABELS, configAgent } from './officeEditorLogic'
-import { developerAgentBadgeLabel, stateTone, validateDeveloperName, type OfficeStateTone } from './officeLogic'
+import {
+  advisorTurnsHint,
+  developerAgentBadgeLabel,
+  stateTone,
+  validateDeveloperName,
+  type OfficeStateTone
+} from './officeLogic'
 
 export interface OfficeAdvisorEntry {
   readonly role: OfficeAdvisorRole
@@ -48,6 +54,8 @@ export interface OfficeAdvisorEntry {
   readonly session?: OfficeSessionView
   /** D108: the agent its template asks for; the session shows the one it actually runs on. */
   readonly agent?: OfficeDeveloperAgent
+  /** D119: turns in its current conversation, so a long one can suggest starting fresh. */
+  readonly turns?: number
 }
 
 const TONE_DOT: Readonly<Record<OfficeStateTone, string>> = {
@@ -243,6 +251,8 @@ export function OfficeAdvisors(props: OfficeAdvisorsProps): ReactElement {
         <ul className="grid gap-2 p-3 sm:grid-cols-2 xl:grid-cols-4">
           {advisors.map((advisor) => {
             const session = advisor.session
+            // D119: a long conversation costs tokens; the hint is the existing fresh-conversation action.
+            const turnsHint = advisor.role === 'tester' ? null : advisorTurnsHint(advisor.turns)
             return (
               <ContextMenu key={advisor.role}>
                 <ContextMenuTrigger asChild>
@@ -305,6 +315,22 @@ export function OfficeAdvisors(props: OfficeAdvisorsProps): ReactElement {
                           : 'Not started'}
                       </p>
                     )}
+                    {turnsHint !== null ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="xs"
+                        data-office-advisor-turns={advisor.role}
+                        className="h-auto justify-start whitespace-normal px-0 text-left text-[10px] font-normal text-muted-foreground hover:bg-transparent hover:text-foreground"
+                        title="Start a fresh conversation"
+                        disabled={busy}
+                        onClick={(): void =>
+                          setConfirm({ kind: 'fresh', role: advisor.role, title: advisor.title })
+                        }
+                      >
+                        {turnsHint}
+                      </Button>
+                    ) : null}
                   </li>
                 </ContextMenuTrigger>
                 <ContextMenuContent>

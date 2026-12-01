@@ -6,12 +6,13 @@
 import { errorMessage, isRecord } from '../../shared/guards'
 import type {
   OfficeAdvisorRole,
+  OfficeDeveloperAgent,
   OfficeQuestion,
   OfficeQuestionKind,
   OfficeQuestionOption,
   OfficeRole
 } from '../../shared/officeTypes'
-import { isAdvisorRole, OFFICE_QUESTION_KINDS } from '../../shared/officeTypes'
+import { isAdvisorRole, OFFICE_DEVELOPER_AGENTS, OFFICE_QUESTION_KINDS } from '../../shared/officeTypes'
 import type { McpTool } from '../jarvis/mcpProtocol'
 import { clip, optionalText, schema, text } from '../jarvis/toolArgs'
 import type { OfficeCaller, OfficeQuestionDraft, OfficeTask, OfficeTaskStatus, OfficeToolDeps } from './officeContract'
@@ -119,6 +120,16 @@ function testVerdictArg(args: Readonly<Record<string, unknown>>): TestVerdict {
     throw new Error(`"verdict" must be one of ${TEST_VERDICTS.join(', ')}.`)
   }
   return verdict as TestVerdict
+}
+
+/** D119: an optional developer agent; absent = the Developer settings' agent (same as office_create_developer). */
+function developerAgentArg(args: Readonly<Record<string, unknown>>): OfficeDeveloperAgent | undefined {
+  const raw = optionalText(args, 'agent')?.trim()
+  if (raw === undefined) return undefined
+  if (!(OFFICE_DEVELOPER_AGENTS as readonly string[]).includes(raw)) {
+    throw new Error(`"agent" must be one of ${OFFICE_DEVELOPER_AGENTS.join(', ')}.`)
+  }
+  return raw as OfficeDeveloperAgent
 }
 
 /** D104: every dependency must exist, else the task could never be assigned and the Tech Lead would not know why. */
@@ -432,6 +443,10 @@ function handoffTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
         throw new Error(`Task ${task.id} is ${task.status}; there is nothing to hand off.`)
       }
       await requireTaskStartable(deps, task)
+      // D119: handing work to a new owner while the person's answers are open would route around their decision.
+      if (await taskIsOnHold(deps, task)) {
+        throw new Error(`Task ${task.id} is on hold until the real person answers; hand it off after the answers.`)
+      }
       if (!deps.advisorRoles().includes(ownerRole)) {
         throw new Error(`${ownerRole} is not an adviser now; hand off to ${advisorList(deps.advisorRoles())}.`)
       }
@@ -463,12 +478,21 @@ function handoffTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
   }
 }
 
+/**
+ * D119: the adviser never answered (timed out, still busy, or cut by the usage limit). A retry or a reroute cannot
+ * change that, so the asker is told and continues without it.
+ */
+function adviserWasBusy(message: string): boolean {
+  const detail = message.toLowerCase()
+  return detail.includes('did not finish') || detail.includes('busy') || detail.includes('usage limit')
+}
+
 function askTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
   const advisors = deps.advisorRoles()
   const titled = advisorTitledList(advisors, deps)
   return {
     name: 'office_ask',
-    description: `Asks one of the office advisers (${titled}) a question and returns their answer. Use it when you need a decision or information from another role before you can continue. Your role's template lists which roles you may ask; asking yourself or a role outside that list fails. The answer is prefixed with the adviser's title. Consult only the advisers a task needs, not all of them; pass task_id so the task records who was consulted and the person can see why.`,
+    description: `Asks one of the office advisers (${titled}) a question and returns their answer. Use it when you need a decision or information from another role before you can continue. Your role's template lists which roles you may ask; asking yourself or a role outside that list fails. The answer is prefixed with the adviser's title. Consult only the advisers a task needs, not all of them; pass task_id so the task records who was consulted and the person can see why. The asked role can read the task with office_get_task.`,
     inputSchema: schema(
       {
         role: { type: 'string', enum: [...advisors], description: 'The adviser role to ask.' },
@@ -509,20 +533,27 @@ function askTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
         throw new Error('Asking the Tester requires task_id so the ticket-bound Tester session is used.')
       }
       const askOpts = taskId !== undefined ? { taskId } : undefined
+      // D119: the adviser can read the task itself with office_get_task, so the ask carries the id it names.
+      const askedQuestion = taskId !== undefined ? `Task ${taskId}: ${question}` : question
       deps.log('office_ask', `${caller.role} asks ${role}: ${clip(question, LOG_TEXT_MAX)}`)
       let answer = ''
       let answeredBy: OfficeAdvisorRole = role
       try {
         try {
-          answer = await deps.askRole(role, caller.role, question, askOpts)
+          answer = await deps.askRole(role, caller.role, askedQuestion, askOpts)
         } catch (firstError) {
+          // D119: an adviser that never answered is not retried and not rerouted; the asker is told it is busy.
+          if (adviserWasBusy(errorMessage(firstError))) {
+            deps.log('office_ask', `${role} busy for ${caller.role}`)
+            return `${deps.template(role).title} is busy and did not answer within the wait. Continue without it, ask another role, or try again later.`
+          }
           // One automatic retry on the same adviser for transient failures.
-          answer = await deps.askRole(role, caller.role, question, askOpts).catch(async (secondError) => {
+          answer = await deps.askRole(role, caller.role, askedQuestion, askOpts).catch(async (secondError) => {
             if (task !== undefined) {
               const fallback = deps.suggestAdvisor(question, role)
               if (fallback !== undefined && fallback !== role && allowed.includes(fallback)) {
                 try {
-                  const fallbackAnswer = await deps.askRole(fallback, caller.role, question, {
+                  const fallbackAnswer = await deps.askRole(fallback, caller.role, askedQuestion, {
                     taskId: task.id
                   })
                   answeredBy = fallback
@@ -643,10 +674,116 @@ function listTasksTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
   }
 }
 
+function getTaskTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
+  return {
+    name: 'office_get_task',
+    description:
+      'Reads one task in full, read-only: id, title, status, intent, ticket, the branch or commit a test-only task tests, the repos by name, the owner role, the parent, the whole description, the last 10 notes, the Tester verdict, the plan status and the report summary. Use it for the task you are asked about (office_ask names it), or before deciding the next step. Works for every role.',
+    inputSchema: schema(
+      {
+        task_id: { type: 'string', description: 'The task id to read.' }
+      },
+      ['task_id']
+    ),
+    run: async (args) => {
+      const task = await requireTask(deps, text(args, 'task_id').trim())
+      deps.log('office_get_task', `${caller.role} read ${task.id}`)
+      const repos = taskRepos(task)
+      const repoNames = repos.map((id) => deps.repos().find((repo) => repo.id === id)?.name ?? id)
+      const notes = task.notes.slice(-10)
+      return [
+        `Task ${task.id}: ${task.title}`,
+        `Status: ${task.status}`,
+        `Intent: ${task.intent ?? 'none'}`,
+        `Ticket: ${task.ticketId ?? 'none'}`,
+        `Test ref: ${task.testRef ?? 'none'}`,
+        `Repos: ${repoNames.length === 0 ? 'none' : repoNames.join(', ')}`,
+        `Owner: ${task.ownerRole ?? 'none'}`,
+        `Parent: ${task.parentId ?? 'none'}`,
+        'Description:',
+        task.description,
+        `Last notes (${notes.length} of ${task.notes.length}):`,
+        ...(notes.length === 0 ? ['- none'] : notes.map((note) => `- ${note}`)),
+        `Test: ${task.test === undefined ? 'none' : `${task.test.verdict} — ${task.test.summary}`}`,
+        `Plan: ${task.plan?.status ?? 'none'}`,
+        `Report: ${task.report?.summary ?? 'none'}`
+      ].join('\n')
+    }
+  }
+}
+
+/**
+ * D119: an adviser that owns a task through a handoff reports back to the PM. "done" records the deliverable and puts the
+ * task back with the PM in planning, so one owner is chosen again; "blocked" marks it stuck for the PM.
+ */
+async function adviserReport(
+  deps: OfficeToolDeps,
+  role: OfficeAdvisorRole,
+  task: OfficeTask,
+  status: ReportStatus,
+  message: string
+): Promise<string> {
+  const title = deps.template(role).title
+  const pm = deps.pmSession()
+  if (status === 'done') {
+    const updated = await deps.tasks.update(task.id, {
+      ownerRole: 'pm',
+      status: 'planning',
+      stuck: null,
+      note: message
+    })
+    if (pm !== undefined) {
+      await deps.sendStep(
+        task.id,
+        pm,
+        `${title} finished ${task.id}`,
+        `[Office] ${title} finished its part of task ${task.id}: ${message}. Decide the next owner with office_handoff, or close it.`
+      )
+    }
+    deps.log('office_report', `${role} done ${task.id}`)
+    return pm === undefined
+      ? `Task ${updated.id} is back with the PM in planning.`
+      : `Task ${updated.id} is back with the PM in planning; the PM was told.`
+  }
+  if (status === 'blocked') {
+    const updated = await deps.tasks.update(task.id, {
+      status: 'in-progress',
+      note: `BLOCKED: ${message}`,
+      stuck: { role, message: clip(message, CONSULT_NOTE_MAX), at: Date.now(), count: (task.stuck?.count ?? 0) + 1 }
+    })
+    if (pm !== undefined) {
+      await deps.sendStep(
+        task.id,
+        pm,
+        `${title} is blocked on ${task.id}`,
+        `[Office] ${title} is blocked on task ${task.id}: ${message}. Decide how to unblock it, choose another owner with office_handoff, or close it.`
+      )
+    }
+    deps.log('office_report', `${role} blocked ${task.id}`)
+    return pm === undefined
+      ? `Task ${updated.id} is now in-progress and marked stuck.`
+      : `Task ${updated.id} is now in-progress and marked stuck; the PM was told.`
+  }
+  // Any other progress: the adviser keeps the task and the PM hears where it stands.
+  const updated = await deps.tasks.update(task.id, { status, note: message, stuck: null })
+  if (pm !== undefined) {
+    await deps.sendStep(
+      task.id,
+      pm,
+      `${title} reported ${status}`,
+      `[Office] ${title} reported on ${task.id}: ${status} - ${message}`
+    )
+  }
+  deps.log('office_report', `${role} ${status} ${task.id}`)
+  return pm === undefined
+    ? `Task ${updated.id} is now ${updated.status}.`
+    : `Task ${updated.id} is now ${updated.status}; the PM was told.`
+}
+
 function reportTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
   return {
     name: 'office_report',
-    description: `Reports progress on the task assigned to you. status is one of ${REPORT_STATUSES.join(', ')}. "done" is recorded as "review" because only the Tech Lead (or a test-only pass) closes a task; "blocked" is recorded as "in-progress" with a "BLOCKED: " note and a stuck mark — it does NOT put the task in Waiting for you or the Question hub. If the real person must decide, call office_raise_question after (or instead of) blocked; never ask them in your session. The message is added to the task notes and sent to the Tech Lead (or PM for Tester-owned work). The developer or ticket-bound Tester for the task may report. Fails while the task or its parent is on hold for the real person's answers. A task paused for its budget still takes the report, and the answer tells you to stop and wait.`,
+    description: `Reports progress on the task assigned to you. status is one of ${REPORT_STATUSES.join(', ')}. "done" is recorded as "review" because only the Tech Lead (or a test-only pass) closes a task; "blocked" is recorded as "in-progress" with a "BLOCKED: " note and a stuck mark — it does NOT put the task in Waiting for you or the Question hub. If the real person must decide, call office_raise_question after (or instead of) blocked; never ask them in your session. The message is added to the task notes and sent to the Tech Lead (or PM for Tester-owned work). The developer or ticket-bound Tester for the task may report. Fails while the task or its parent is on hold for the real person's answers. A task paused for its budget still takes the report, and the answer tells you to stop and wait. An adviser that owns a task through a handoff may report too: "done" records the deliverable and gives the task back to the PM in planning, "blocked" marks it stuck, and the PM is told both times.`,
     inputSchema: schema(
       {
         task_id: { type: 'string', description: 'The task id you were assigned.' },
@@ -665,12 +802,19 @@ function reportTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
       }
       const isDeveloper = task.developerSession === caller.sessionId
       const isTester = task.testerSession === caller.sessionId && caller.role === 'tester'
-      if (!isDeveloper && !isTester) {
+      // D119: an adviser may own the task after a handoff; it reports back to the PM, never as a developer or Tester.
+      const adviserRole = isAdvisorRole(caller.role) ? caller.role : undefined
+      const isAdviserOwner =
+        !isDeveloper && !isTester && adviserRole !== undefined && task.ownerRole === adviserRole
+      if (!isDeveloper && !isTester && !isAdviserOwner) {
         throw new Error(`Task ${task.id} is not assigned to you (session ${caller.sessionId}).`)
       }
       // The assignee must stop, not keep changing the code while the person decides.
       if (await taskIsOnHold(deps, task)) {
         throw new Error(`Task ${task.id} is on hold until the real person answers; wait for the Tech Lead.`)
+      }
+      if (isAdviserOwner && adviserRole !== undefined) {
+        return adviserReport(deps, adviserRole, task, status, message)
       }
 
       // blocked still keeps the assignee working; done waits for review.
@@ -790,11 +934,100 @@ function createTaskTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
   }
 }
 
+interface DeveloperCreation {
+  readonly developer: { readonly sessionId: string; readonly name: string }
+  /** The repo name (or id) the developer branches from, when it has one. */
+  readonly repoLabel?: string
+  /** True when the service gave it a new worktree of a repo (no existing worktree was named). */
+  readonly newWorktree: boolean
+}
+
+/**
+ * D119: the shared body of office_create_developer and office_assign_developer. Both run the same checks (plan approval,
+ * backlog, pause, the one-repo-per-developer rule), the same name suffix and the same worktree notice.
+ */
+async function createDeveloperForCaller(
+  caller: OfficeCaller,
+  deps: OfficeToolDeps,
+  args: Readonly<Record<string, unknown>>,
+  tool: 'office_create_developer' | 'office_assign_developer'
+): Promise<DeveloperCreation> {
+  const name = text(args, 'name').trim()
+  const worktreeId = optionalText(args, 'worktree_id')?.trim()
+  const cwd = optionalText(args, 'cwd')?.trim()
+  const taskId = optionalText(args, 'task_id')?.trim()
+  const agent = developerAgentArg(args)
+  const approvePlan = deps.approvePlan()
+  const repos = deps.repos()
+  if (approvePlan && taskId === undefined) {
+    throw new Error('"task_id" is required while the person approves plans: send the plan with office_submit_plan and wait.')
+  }
+
+  let repoId = optionalText(args, 'repo_id')?.trim()
+  let task: OfficeTask | undefined
+  if (repoId !== undefined && !repos.some((repo) => repo.id === repoId)) {
+    throw new Error(`No repo with id ${repoId}; choose one of ${repoIdsText(repos)}.`)
+  }
+  if (taskId !== undefined) {
+    task = await requireTask(deps, taskId)
+    // D105: creating the developer is starting the work, so the person's backlog and pause hold here too.
+    await requireTaskStartable(deps, task)
+    if (approvePlan && (await needsPlanApproval(deps, task))) {
+      throw new Error(`Task ${task.id} waits for the person's approval of the plan: send it with office_submit_plan and wait.`)
+    }
+    // D106: a task across several repos gets one developer per repo, so it must say which one this one works in.
+    if (repoId !== undefined && task.repoIds !== undefined && !task.repoIds.includes(repoId)) {
+      throw new Error(`Repo ${repoId} is not one of task ${task.id}'s repositories (${task.repoIds.join(', ')}).`)
+    }
+    if (repoId === undefined) {
+      const wanted = taskRepos(task)
+      if (wanted.length > 1) {
+        throw new Error(
+          `Task ${task.id} spans several repositories (${wanted.join(', ')}): pass repo_id to say which one this developer works in.`
+        )
+      }
+      repoId = wanted[0]
+    }
+  }
+  // One repo is not a choice: a developer must still be able to start without the Tech Lead naming it.
+  if (repoId === undefined && repos.length === 1) repoId = repos[0].id
+
+  const developerName =
+    task === undefined
+      ? name
+      : task.ticketId?.trim().length
+        ? `${name} · ${task.ticketId.trim()} · ${task.id}`
+        : `${name} · ${task.id}`
+  const developer = await deps.createDeveloper({
+    name: developerName,
+    ...(worktreeId !== undefined ? { worktreeId } : {}),
+    ...(repoId !== undefined ? { repoId } : {}),
+    ...(cwd !== undefined ? { cwd } : {}),
+    ...(agent !== undefined ? { agent } : {})
+  })
+  deps.log(tool, `${caller.role} created ${developer.name} (${developer.sessionId})`)
+  const repo = repoId === undefined ? undefined : repos.find((candidate) => candidate.id === repoId)
+  return {
+    developer,
+    ...(repoId !== undefined ? { repoLabel: repo?.name ?? repoId } : {}),
+    newWorktree: repoId !== undefined && worktreeId === undefined
+  }
+}
+
+/** The creation result line, with the new-worktree notice when the developer got one. */
+function developerCreatedLine(created: DeveloperCreation): string {
+  const worktree =
+    created.newWorktree && created.repoLabel !== undefined
+      ? ` It has a new worktree of ${created.repoLabel} and its own branch.`
+      : ''
+  return `Developer ${created.developer.name} created (session ${created.developer.sessionId}).${worktree}`
+}
+
 function createDeveloperTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
   return {
     name: 'office_create_developer',
     description:
-      'Creates a developer session (a Claude Code or OpenCode session that implements tasks). Give a repo id (or a task id whose repo is known) and it gets its own NEW worktree of that repo on its own branch; give a worktree id to run it in an existing worktree instead (that wins), or a cwd for its folder. When the task spans several repos (repo_ids), repo_id is required and must be one of them: one developer works in one repo. With plan approval on, name the task with task_id and it must have the person\'s approved plan first (office_submit_plan). A task_id that is in the backlog, paused (app restart, quota, budget) or a sub-task of a paused task is refused: the person starts and continues those. Returns the session id; use office_assign to give it a task.',
+      'Creates a developer session (a Claude Code or OpenCode session that implements tasks). Give a repo id (or a task id whose repo is known) and it gets its own NEW worktree of that repo on its own branch; give a worktree id to run it in an existing worktree instead (that wins), or a cwd for its folder. When the task spans several repos (repo_ids), repo_id is required and must be one of them: one developer works in one repo. With plan approval on, name the task with task_id and it must have the person\'s approved plan first (office_submit_plan). A task_id that is in the backlog, paused (app restart, quota, budget) or a sub-task of a paused task is refused: the person starts and continues those. Returns the session id; use office_assign to give it a task, or office_assign_developer to create and assign in one call.',
     inputSchema: schema(
       {
         name: { type: 'string', description: 'Name for the developer, e.g. "Alice".' },
@@ -811,67 +1044,7 @@ function createDeveloperTool(caller: OfficeCaller, deps: OfficeToolDeps): McpToo
       },
       ['name']
     ),
-    run: async (args) => {
-      const name = text(args, 'name').trim()
-      const worktreeId = optionalText(args, 'worktree_id')?.trim()
-      const cwd = optionalText(args, 'cwd')?.trim()
-      const taskId = optionalText(args, 'task_id')?.trim()
-      const approvePlan = deps.approvePlan()
-      const repos = deps.repos()
-      if (approvePlan && taskId === undefined) {
-        throw new Error('"task_id" is required while the person approves plans: send the plan with office_submit_plan and wait.')
-      }
-
-      let repoId = optionalText(args, 'repo_id')?.trim()
-      let task: OfficeTask | undefined
-      if (repoId !== undefined && !repos.some((repo) => repo.id === repoId)) {
-        throw new Error(`No repo with id ${repoId}; choose one of ${repoIdsText(repos)}.`)
-      }
-      if (taskId !== undefined) {
-        task = await requireTask(deps, taskId)
-        // D105: creating the developer is starting the work, so the person's backlog and pause hold here too.
-        await requireTaskStartable(deps, task)
-        if (approvePlan && (await needsPlanApproval(deps, task))) {
-          throw new Error(
-            `Task ${task.id} waits for the person's approval of the plan: send it with office_submit_plan and wait.`
-          )
-        }
-        // D106: a task across several repos gets one developer per repo, so it must say which one this one works in.
-        if (repoId !== undefined && task.repoIds !== undefined && !task.repoIds.includes(repoId)) {
-          throw new Error(`Repo ${repoId} is not one of task ${task.id}'s repositories (${task.repoIds.join(', ')}).`)
-        }
-        if (repoId === undefined) {
-          const wanted = taskRepos(task)
-          if (wanted.length > 1) {
-            throw new Error(
-              `Task ${task.id} spans several repositories (${wanted.join(', ')}): pass repo_id to say which one this developer works in.`
-            )
-          }
-          repoId = wanted[0]
-        }
-      }
-      // One repo is not a choice: a developer must still be able to start without the Tech Lead naming it.
-      if (repoId === undefined && repos.length === 1) repoId = repos[0].id
-
-      const developerName =
-        task === undefined
-          ? name
-          : task.ticketId?.trim().length
-            ? `${name} · ${task.ticketId.trim()} · ${task.id}`
-            : `${name} · ${task.id}`
-      const developer = await deps.createDeveloper({
-        name: developerName,
-        ...(worktreeId !== undefined ? { worktreeId } : {}),
-        ...(repoId !== undefined ? { repoId } : {}),
-        ...(cwd !== undefined ? { cwd } : {})
-      })
-      deps.log('office_create_developer', `${caller.role} created ${developer.name} (${developer.sessionId})`)
-      const repo = repoId === undefined ? undefined : repos.find((candidate) => candidate.id === repoId)
-      const worktree = repoId !== undefined && worktreeId === undefined
-        ? ` It has a new worktree of ${repo?.name ?? repoId} and its own branch.`
-        : ''
-      return `Developer ${developer.name} created (session ${developer.sessionId}).${worktree}`
-    }
+    run: async (args) => developerCreatedLine(await createDeveloperForCaller(caller, deps, args, 'office_create_developer'))
   }
 }
 
@@ -910,6 +1083,38 @@ function listDevelopersTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool
   }
 }
 
+/** The checks every assignment makes, so office_assign and office_assign_developer refuse exactly the same work. */
+async function requireAssignable(deps: OfficeToolDeps, task: OfficeTask): Promise<void> {
+  // D105: the backlog and a pause both wait for the person, and a sub-task waits behind its parent.
+  await requireTaskStartable(deps, task)
+  // The hub may have been given either the task id or its title when the question was raised, so check both.
+  if (await taskIsOnHold(deps, task)) {
+    throw new Error(`Task ${task.id} is pending the real person's answer; resume it with office_resume_task before assigning it.`)
+  }
+  const blocked = blockedBy(task, await deps.tasks.list())
+  if (blocked.length > 0) {
+    throw new Error(`Task ${task.id} is blocked by ${blocked.join(', ')}: finish those first.`)
+  }
+  if (deps.approvePlan() && (await needsPlanApproval(deps, task))) {
+    throw new Error(`Task ${task.id} waits for the person's approval of the plan: send it with office_submit_plan and wait.`)
+  }
+}
+
+/** Marks the task assigned and sends the brief; shared by office_assign and office_assign_developer. */
+async function assignTaskToDeveloper(
+  caller: OfficeCaller,
+  deps: OfficeToolDeps,
+  task: OfficeTask,
+  developer: { readonly sessionId: string; readonly name: string },
+  instructions: string | undefined,
+  tool: 'office_assign' | 'office_assign_developer'
+): Promise<OfficeTask> {
+  const updated = await deps.tasks.update(task.id, { status: 'assigned', developerSession: developer.sessionId })
+  await deps.sendStep(task.id, developer.sessionId, `Assignment to ${developer.name}`, assignmentPrompt(updated, instructions))
+  deps.log(tool, `${caller.role} assigned ${task.id} to ${developer.name}`)
+  return updated
+}
+
 function assignTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
   return {
     name: 'office_assign',
@@ -931,26 +1136,55 @@ function assignTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
       if (developer === undefined) throw new Error(`No single developer matches '${nameOrId}'.`)
 
       const task = await requireTask(deps, taskId)
-      // D105: the backlog and a pause both wait for the person, and a sub-task waits behind its parent.
-      await requireTaskStartable(deps, task)
-      // The hub may have been given either the task id or its title when the question was raised, so check both.
-      if (await taskIsOnHold(deps, task)) {
-        throw new Error(`Task ${task.id} is pending the real person's answer; resume it with office_resume_task before assigning it.`)
-      }
-      const blocked = blockedBy(task, await deps.tasks.list())
-      if (blocked.length > 0) {
-        throw new Error(`Task ${task.id} is blocked by ${blocked.join(', ')}: finish those first.`)
-      }
-      if (deps.approvePlan() && (await needsPlanApproval(deps, task))) {
-        throw new Error(
-          `Task ${task.id} waits for the person's approval of the plan: send it with office_submit_plan and wait.`
-        )
-      }
-
-      const updated = await deps.tasks.update(task.id, { status: 'assigned', developerSession: developer.sessionId })
-      await deps.sendStep(task.id, developer.sessionId, `Assignment to ${developer.name}`, assignmentPrompt(updated, instructions))
-      deps.log('office_assign', `${caller.role} assigned ${task.id} to ${developer.name}`)
+      await requireAssignable(deps, task)
+      await assignTaskToDeveloper(caller, deps, task, developer, instructions, 'office_assign')
       return `Assigned task ${task.id} to ${developer.name} (session ${developer.sessionId}).`
+    }
+  }
+}
+
+function assignDeveloperTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
+  return {
+    name: 'office_assign_developer',
+    description:
+      'Creates a developer and assigns a task to it in ONE call. Give the task and a name; repo_id, instructions and agent are optional. It runs every check of office_create_developer (plan approval, backlog, pause, one developer per repo when the task spans several) and of office_assign (task and parent not on hold, not blocked by unfinished tasks, approved plan), so a refused task leaves no developer behind. If the developer was created but the assignment could not be sent, the answer says so with the developer\'s name; use office_assign to finish it. office_create_developer and office_assign still work separately.',
+    inputSchema: schema(
+      {
+        task_id: { type: 'string', description: 'The task to assign.' },
+        name: { type: 'string', description: 'Name for the developer, e.g. "Alice".' },
+        repo_id: {
+          type: 'string',
+          description: 'Repo to branch a new worktree from (optional; defaults to the task\'s repo, else the only repo; required when the task spans several).'
+        },
+        instructions: { type: 'string', description: 'What this developer should do first, in your words (optional).' },
+        agent: {
+          type: 'string',
+          enum: [...OFFICE_DEVELOPER_AGENTS],
+          description: 'The agent the developer runs on (optional; defaults to the Developer settings).'
+        }
+      },
+      ['task_id', 'name']
+    ),
+    run: async (args) => {
+      const taskId = text(args, 'task_id').trim()
+      const instructions = optionalText(args, 'instructions')?.trim()
+      const task = await requireTask(deps, taskId)
+      // Validate the assignment before a developer exists: a refusal must not leave an idle session behind.
+      await requireAssignable(deps, task)
+      const created = await createDeveloperForCaller(caller, deps, args, 'office_assign_developer')
+      try {
+        const updated = await assignTaskToDeveloper(
+          caller,
+          deps,
+          task,
+          created.developer,
+          instructions,
+          'office_assign_developer'
+        )
+        return `${developerCreatedLine(created)} Assigned task ${updated.id} to ${created.developer.name}.`
+      } catch (error) {
+        return `Developer ${created.developer.name} (session ${created.developer.sessionId}) was created, but assigning task ${task.id} failed: ${errorMessage(error)}. Use office_assign with "${created.developer.name}" to finish it.`
+      }
     }
   }
 }
@@ -1236,6 +1470,14 @@ function setTaskStatusTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool 
         }
       }
 
+      // D119: one cancel path for the window and every tool: it withdraws open questions, cancels sub-tasks and stops
+      // the sessions, so the tool never patches the status itself (the note is dropped: cancelTask owns the wording).
+      if (status === 'cancelled') {
+        await deps.cancelTask(task.id, caller.role)
+        deps.log('office_set_task_status', `${caller.role} cancelled ${task.id}`)
+        return `Task ${task.id} is now cancelled.`
+      }
+
       const updated = await deps.tasks.update(task.id, { status, ...(note !== undefined ? { note } : {}) })
       // The report belongs to tasks the person submitted; skip rewrite when the Reports inbox already has one and none was passed.
       if (status === 'done' && task.origin === 'user' && report !== undefined && report.length > 0) {
@@ -1446,7 +1688,7 @@ function resumeTaskTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
  */
 export function createOfficeTools(caller: OfficeCaller, deps: OfficeToolDeps): readonly McpTool[] {
   if (caller.role === 'developer') {
-    return [askTool(caller, deps), listTasksTool(caller, deps), reportTool(caller, deps)]
+    return [askTool(caller, deps), listTasksTool(caller, deps), reportTool(caller, deps), getTaskTool(caller, deps)]
   }
 
   if (caller.role === 'tester') {
@@ -1457,7 +1699,8 @@ export function createOfficeTools(caller: OfficeCaller, deps: OfficeToolDeps): r
       testReportTool(caller, deps),
       raiseQuestionTool(caller, deps),
       listQuestionsTool(caller, deps),
-      resumeTaskTool(caller, deps)
+      resumeTaskTool(caller, deps),
+      getTaskTool(caller, deps)
     ]
   }
 
@@ -1471,11 +1714,13 @@ export function createOfficeTools(caller: OfficeCaller, deps: OfficeToolDeps): r
       listReposTool(caller, deps),
       listDevelopersTool(caller, deps),
       assignTool(caller, deps),
+      assignDeveloperTool(caller, deps),
       requestTestTool(caller, deps),
       setTaskStatusTool(caller, deps),
       raiseQuestionTool(caller, deps),
       listQuestionsTool(caller, deps),
-      resumeTaskTool(caller, deps)
+      resumeTaskTool(caller, deps),
+      getTaskTool(caller, deps)
     ]
   }
 
@@ -1484,7 +1729,8 @@ export function createOfficeTools(caller: OfficeCaller, deps: OfficeToolDeps): r
       askTool(caller, deps),
       listTasksTool(caller, deps),
       handoffTool(caller, deps),
-      setTaskStatusTool(caller, deps)
+      setTaskStatusTool(caller, deps),
+      getTaskTool(caller, deps)
     ]
   }
 
@@ -1495,9 +1741,12 @@ export function createOfficeTools(caller: OfficeCaller, deps: OfficeToolDeps): r
       listTasksTool(caller, deps),
       raiseQuestionTool(caller, deps),
       listQuestionsTool(caller, deps),
-      resumeTaskTool(caller, deps)
+      resumeTaskTool(caller, deps),
+      reportTool(caller, deps),
+      getTaskTool(caller, deps)
     ]
   }
 
-  return [askTool(caller, deps), listTasksTool(caller, deps)]
+  // D119: every other adviser (sa, dba, custom roles) can own a task through a handoff and hand it back to the PM.
+  return [askTool(caller, deps), listTasksTool(caller, deps), reportTool(caller, deps), getTaskTool(caller, deps)]
 }

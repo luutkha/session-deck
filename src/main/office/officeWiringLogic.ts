@@ -172,6 +172,43 @@ export function isTrustRefusal(result: string): boolean {
   return result.toLowerCase().includes(TRUST_REFUSAL)
 }
 
+/** D119: the checkout line of a Tester brief; undefined when the task names no ref. */
+export function testerTestRefLine(testRef: string | undefined): string | undefined {
+  const ref = testRef?.trim() ?? ''
+  if (ref.length === 0) return undefined
+  return `Check out ${ref} in your folder before testing (git fetch && git checkout ${ref}).`
+}
+
+/** D119: send_prompt's result when the session was busy and the prompt only joined its queue (not typed now). */
+export function isQueuedSend(result: string): boolean {
+  return /^(queued for|queued as number)\b/i.test(result.trim())
+}
+
+/** D119: get_last_answer's "no conversation"/"no reply yet" texts are not an answer. */
+export function isUnreadableAnswer(answer: string): boolean {
+  const text = answer.trim()
+  return text.startsWith('No saved conversation to read') || text.startsWith('The last prompt has no reply yet')
+}
+
+/** D119: a brief longer than this is written to a file and the session gets its path (send_prompt's 4000 cap). */
+export const OFFICE_BRIEF_FILE_MAX = 3500
+
+/** D119: true when the text must go to the briefs folder instead of the session. */
+export function briefNeedsFile(text: string): boolean {
+  return text.length > OFFICE_BRIEF_FILE_MAX
+}
+
+/** D119: the first non-empty line of a brief, kept in the pointer so the session knows what it is about. */
+export function firstBriefLine(text: string): string {
+  const line = text.split(/\r?\n/).find((candidate) => candidate.trim().length > 0)
+  return (line ?? '').trim()
+}
+
+/** D119: what the session is told when its full brief was written to a file. */
+export function briefPointerText(path: string, text: string): string {
+  return `[Office] Your full brief is in this file; read it completely before you act: ${path}\n${firstBriefLine(text)}`
+}
+
 /** D118: separator between the Tester title and the ticket/task suffix in session names. */
 export const OFFICE_TESTER_NAME_SEP = ' · '
 
@@ -200,6 +237,32 @@ export function isBareOfficeTesterName(name: string): boolean {
   const prefix = `Tester${OFFICE_TESTER_NAME_SEP}`
   if (!trimmed.startsWith(prefix)) return true
   return trimmed.slice(prefix.length).trim().length === 0
+}
+
+/** D119: one Tester per task: `<ticket> · <first 6 chars of the task id>` when the task has a ticket, else the id. */
+export function officeTesterTaskSessionName(task: { readonly id: string; readonly ticketId?: string }): string {
+  const ticket = task.ticketId?.trim() ?? ''
+  if (ticket.length > 0) {
+    return officeTesterSessionName(`${ticket}${OFFICE_TESTER_NAME_SEP}${task.id.trim().slice(0, 6)}`)
+  }
+  return officeTesterSessionName(task.id)
+}
+
+/**
+ * D119: whether a Tester session belongs to this task. The ticket is the stable part of the name (D117), so both the
+ * older `Tester · <ticket>` and the new `Tester · <ticket> · <id>` match; a task without a ticket matches its id.
+ */
+export function isTesterSessionForTask(
+  name: string,
+  task: { readonly id: string; readonly ticketId?: string }
+): boolean {
+  const trimmed = name.trim()
+  const prefix = `Tester${OFFICE_TESTER_NAME_SEP}`
+  if (!trimmed.startsWith(prefix)) return false
+  const suffix = trimmed.slice(prefix.length).trim()
+  const ticket = task.ticketId?.trim() ?? ''
+  if (ticket.length > 0) return suffix === ticket || suffix.startsWith(`${ticket}${OFFICE_TESTER_NAME_SEP}`)
+  return suffix === task.id.trim()
 }
 
 /**
@@ -305,6 +368,43 @@ export function answeredQuestionsForTask(
   return questionsForTask(questions, task)
     .filter((question) => question.status === 'answered')
     .sort((a, b) => (a.answeredAt ?? a.createdAt) - (b.answeredAt ?? b.createdAt))
+}
+
+/** D114/D119: the confirm the Tester's PASS raises for posting the Jira QA comment. */
+export const JIRA_GO_QUESTION_PREFIX = 'Post the QA comment to Jira for '
+
+/** D119: a test-only PASS with a ticket gets the Jira-go confirm, so its report is not a plain "task done". */
+export function expectsJiraConfirm(task: {
+  readonly intent?: 'build' | 'test'
+  readonly ownerRole?: string
+  readonly ticketId?: string
+  readonly test?: { readonly verdict: 'pass' | 'fail' }
+}): boolean {
+  return (
+    task.intent === 'test' &&
+    task.ownerRole === 'tester' &&
+    task.test?.verdict === 'pass' &&
+    (task.ticketId?.trim().length ?? 0) > 0
+  )
+}
+
+/** D119: the answered question that closes a test-only task once its Jira QA comment answer is in. */
+export function isJiraGoQuestion(
+  question: OfficeQuestion,
+  task: {
+    readonly intent?: 'build' | 'test'
+    readonly report?: unknown
+    readonly test?: { readonly verdict: 'pass' | 'fail' }
+  }
+): boolean {
+  return (
+    question.kind === 'confirm' &&
+    question.askedBy === 'tester' &&
+    question.text.trim().startsWith(JIRA_GO_QUESTION_PREFIX) &&
+    task.intent === 'test' &&
+    task.test?.verdict === 'pass' &&
+    task.report !== undefined
+  )
 }
 
 /**
@@ -518,7 +618,13 @@ export function asSubmitOptions(raw: unknown): OfficeSubmitOptions {
   if (raw === null || raw === undefined) return {}
   if (!isRecord(raw)) throw new Error('Task options must be an object.')
   const unknown = Object.keys(raw).filter(
-    (key) => key !== 'backlog' && key !== 'priority' && key !== 'repoIds' && key !== 'ticketId' && key !== 'intent'
+    (key) =>
+      key !== 'backlog' &&
+      key !== 'priority' &&
+      key !== 'repoIds' &&
+      key !== 'ticketId' &&
+      key !== 'intent' &&
+      key !== 'testRef'
   )
   if (unknown.length > 0) throw new Error(`Unknown task options: ${unknown.join(', ')}.`)
   if (raw.backlog !== undefined && typeof raw.backlog !== 'boolean') {
@@ -528,12 +634,14 @@ export function asSubmitOptions(raw: unknown): OfficeSubmitOptions {
   const repoIds = raw.repoIds === undefined ? undefined : asSubmitRepoIds(raw.repoIds)
   const ticketId = raw.ticketId === undefined ? undefined : asSubmitTicketId(raw.ticketId)
   const intent = raw.intent === undefined ? undefined : asSubmitIntent(raw.intent)
+  const testRef = raw.testRef === undefined ? undefined : asSubmitTestRef(raw.testRef)
   return {
     ...(typeof raw.backlog === 'boolean' ? { backlog: raw.backlog } : {}),
     ...(priority !== undefined ? { priority } : {}),
     ...(repoIds !== undefined ? { repoIds } : {}),
     ...(ticketId !== undefined ? { ticketId } : {}),
-    ...(intent !== undefined ? { intent } : {})
+    ...(intent !== undefined ? { intent } : {}),
+    ...(testRef !== undefined ? { testRef } : {})
   }
 }
 
@@ -574,6 +682,20 @@ function asSubmitTicketId(raw: unknown): string | undefined {
 function asSubmitIntent(raw: unknown): 'build' | 'test' {
   if (raw === 'build' || raw === 'test') return raw
   throw new Error('The task intent must be "build" or "test".')
+}
+
+/** D119: the branch, tag or commit a test-only task tests. A ref never contains whitespace. */
+const SUBMIT_TEST_REF_MAX = 200
+
+function asSubmitTestRef(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') throw new Error('The test ref must be text.')
+  const ref = raw.trim()
+  if (ref.length === 0) return undefined
+  if (ref.length > SUBMIT_TEST_REF_MAX) {
+    throw new Error(`The test ref must be at most ${SUBMIT_TEST_REF_MAX} characters.`)
+  }
+  if (/\s/.test(ref)) throw new Error('The test ref must not contain whitespace.')
+  return ref
 }
 
 /** D105: 0 = none, 1 = low, 2 = normal, 3 = high; a fractional or larger value is a bug, not a priority. */

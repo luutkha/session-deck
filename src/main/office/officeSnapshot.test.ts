@@ -115,7 +115,8 @@ describe('buildOfficeSnapshot', () => {
       role: 'techlead',
       title: 'Tech Lead',
       agent: 'claude',
-      session: { sessionId: 'a-tl', name: 'TL', state: 'stopped', agent: 'claude' }
+      session: { sessionId: 'a-tl', name: 'TL', state: 'stopped', agent: 'claude' },
+      turns: 0
     })
     expect(snapshot.advisors[2]).toEqual({ role: 'sa', title: 'Solution Architect', agent: 'claude' })
   })
@@ -137,7 +138,8 @@ describe('buildOfficeSnapshot', () => {
       role: 'custom-ux',
       title: 'UX Reviewer',
       agent: 'claude',
-      session: { sessionId: 'ux-1', name: 'UX', state: 'stopped', agent: 'claude' }
+      session: { sessionId: 'ux-1', name: 'UX', state: 'stopped', agent: 'claude' },
+      turns: 0
     })
     expect(snapshot.advisors.some((advisor) => advisor.role === 'sa')).toBe(false)
   })
@@ -177,6 +179,18 @@ describe('buildOfficeSnapshot', () => {
     })
     expect(snapshot.advisors[0].agent).toBe('claude')
     expect(snapshot.advisors[2].agent).toBe('claude')
+  })
+
+  it('counts the turns of an adviser’s current session, and omits them when there is no session (D119)', () => {
+    const snapshot = buildOfficeSnapshot(
+      input({
+        sessions: [session({ id: 'a-ba', name: 'BA', officeRole: 'ba' })],
+        turnsOf: (id) => (id === 'a-ba' ? [turn('a-ba', 1, null), turn('a-ba', 2, null)] : [])
+      })
+    )
+    expect(snapshot.advisors[1]).toMatchObject({ role: 'ba', turns: 2 })
+    expect(snapshot.advisors[0]).toEqual({ role: 'techlead', title: 'Tech Lead', agent: 'claude' })
+    expect('turns' in (snapshot.advisors[0] ?? {})).toBe(false)
   })
 
   it('lists developers with their state and the first active task', () => {
@@ -370,6 +384,43 @@ describe('buildOfficeSnapshot', () => {
     expect('worktreeId' in (byId.get('no-developer') ?? {})).toBe(false)
   })
 
+  it('flags a done task that still sits on an unlanded developer worktree (D119)', () => {
+    const snapshot = buildOfficeSnapshot(
+      input({
+        sessions: [
+          session({ id: 'dev-1', name: 'Ada', officeRole: 'developer', worktreeId: 'wt-9' }),
+          session({ id: 'dev-2', name: 'Grace', officeRole: 'developer' })
+        ],
+        tasks: [
+          task({ id: 'needs-merge', updatedAt: 10, status: 'done', developerSession: 'dev-1' }),
+          task({ id: 'landed', updatedAt: 20, status: 'done', developerSession: 'dev-1', landed: { at: 5, message: 'Merged.' } }),
+          task({ id: 'active', updatedAt: 30, status: 'in-progress', developerSession: 'dev-1' }),
+          task({ id: 'no-worktree', updatedAt: 40, status: 'done', developerSession: 'dev-2' }),
+          task({ id: 'no-developer', updatedAt: 50, status: 'done' })
+        ]
+      })
+    )
+    const byId = new Map(snapshot.tasks.map((view) => [view.id, view]))
+    expect(byId.get('needs-merge')?.needsMerge).toBe(true)
+    for (const id of ['landed', 'active', 'no-worktree', 'no-developer']) {
+      expect('needsMerge' in (byId.get(id) ?? {}), id).toBe(false)
+    }
+  })
+
+  it('passes a test-only task’s ref through and leaves it off when there is none (D119)', () => {
+    const snapshot = buildOfficeSnapshot(
+      input({
+        tasks: [
+          task({ id: 'ref', updatedAt: 10, intent: 'test', testRef: 'release/2.4' }),
+          task({ id: 'no-ref', updatedAt: 20, intent: 'test' })
+        ]
+      })
+    )
+    const byId = new Map(snapshot.tasks.map((view) => [view.id, view]))
+    expect(byId.get('ref')).toMatchObject({ intent: 'test', testRef: 'release/2.4' })
+    expect('testRef' in (byId.get('no-ref') ?? {})).toBe(false)
+  })
+
   it('flags a hold with no open question left, on the task or any of its sub-tasks', () => {
     const snapshot = buildOfficeSnapshot(
       input({
@@ -433,6 +484,22 @@ describe('buildOfficeSnapshot', () => {
     expect(byId.get('techlead-task')?.costUsd).toBeCloseTo(0.25)
     expect(byId.get('nobody')?.costUsd).toBeUndefined()
     expect(byId.get('unknown-cost')?.costUsd).toBeUndefined()
+  })
+
+  it('adds the Tester turns to the task and to the day (D119)', () => {
+    const turns = {
+      'dev-1': [turn('dev-1', NOW, 1)],
+      'qa-1': [turn('qa-1', NOW + 10, 2)]
+    }
+    const snapshot = buildOfficeSnapshot(
+      input({
+        now: NOW + 100,
+        turnsOf: (id) => turns[id as keyof typeof turns] ?? [],
+        tasks: [task({ id: 't', updatedAt: NOW + 100, status: 'in-progress', developerSession: 'dev-1', testerSession: 'qa-1' })]
+      })
+    )
+    expect(snapshot.tasks[0]?.costUsd).toBeCloseTo(3)
+    expect(snapshot.todayCostUsd).toBeCloseTo(3)
   })
 
   it('lists the Office errors, the phone page and the project memory count', () => {

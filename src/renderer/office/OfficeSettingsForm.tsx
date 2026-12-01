@@ -4,6 +4,9 @@
 // the draft only while the form is clean, so a background snapshot cannot wipe what the person is typing; a dirty draft
 // gets a notice with a button to take the new settings instead (D109).
 
+// D119: the automatic-cleanup switch is gone (finished sessions are put to sleep); cleanupDevelopers stays in the draft
+// untouched, so a save still sends the value main keeps for old configs.
+
 import { useEffect, useRef, useState, type FormEvent, type ReactElement } from 'react'
 import type { OfficeRemoteView, OfficeSettingsFile } from '../../shared/officeTypes'
 import { Button } from '@/components/ui/button'
@@ -16,8 +19,7 @@ import {
   editorProblems,
   nextDraftOnSnapshot,
   sameOfficeSettings,
-  setBudgets,
-  setCleanupDevelopers
+  setBudgets
 } from './officeEditorLogic'
 import { OFFICE_BUDGET_MAX_USD, validateSettingsForm } from './officeLogic'
 
@@ -190,19 +192,9 @@ export function OfficeSettingsForm(props: OfficeSettingsFormProps): ReactElement
           </Label>
         </div>
 
-        <div className="flex items-center gap-2">
-          <Switch
-            id="office-cleanup-developers"
-            checked={draft.cleanupDevelopers}
-            data-office-cleanup-developers=""
-            onCheckedChange={(checked): void =>
-              setDraft(setCleanupDevelopers(draft, checked === true))
-            }
-          />
-          <Label htmlFor="office-cleanup-developers" className="text-[12px] font-normal text-foreground">
-            Clean up finished developers automatically
-          </Label>
-        </div>
+        <p className="text-[11px] text-muted-foreground" data-office-cleanup-hint="">
+          Finished sessions are put to sleep; Clean up removes a finished developer.
+        </p>
 
         <OfficeRemoteCard
           settings={draft.remoteAnswers}

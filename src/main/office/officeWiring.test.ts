@@ -74,6 +74,11 @@ interface StoredTask {
   readonly updatedAt?: number
   readonly origin?: string
   readonly developerSession?: string
+  readonly testerSession?: string
+  readonly ticketId?: string
+  readonly intent?: string
+  readonly ownerRole?: string
+  readonly stuck?: { readonly role: string; readonly message: string; readonly at: number; readonly count: number }
   readonly parentId?: string
   readonly repoId?: string
   readonly repoIds?: readonly string[]
@@ -159,6 +164,8 @@ interface SetupOptions {
   readonly failAskJarvis?: string
   /** When set, wait_for_session returns this text (the adviser did not finish => "still working"). */
   readonly waitResult?: string
+  /** When set, get_last_answer returns this text (e.g. its "no reply yet" screen dump). */
+  readonly lastAnswer?: string
   /** When set, the first wait_for_session blocks until the test calls releaseWait(). */
   readonly holdFirstWait?: boolean
   /** The merge Code mode would report; a plain success when absent. */
@@ -230,6 +237,7 @@ function setup(options: SetupOptions = {}) {
   let sessions: readonly Session[] = options.sessions ?? []
   let repos: readonly Repo[] = options.repos ?? []
   let worktrees: readonly Worktree[] = options.worktrees ?? []
+  let runtimes: Readonly<Record<string, RuntimeState>> = options.runtimes ?? {}
   let stopped = 0
   let remoteStops = 0
   let hostTools: ((headers?: IncomingHttpHeaders) => readonly McpTool[]) | null = null
@@ -347,7 +355,7 @@ function setup(options: SetupOptions = {}) {
     userDataDir: USER_DATA,
     store,
     controller,
-    getRuntime: (id: string): RuntimeState | undefined => options.runtimes?.[id],
+    getRuntime: (id: string): RuntimeState | undefined => runtimes[id],
     runJarvisTool: async (name, args) => {
       toolCalls.push({ name, args })
       if (name === 'send_prompt' && options.failSendPrompt !== undefined) throw new Error(options.failSendPrompt)
@@ -361,6 +369,7 @@ function setup(options: SetupOptions = {}) {
         }
         if (options.waitResult !== undefined) return options.waitResult
       }
+      if (name === 'get_last_answer' && options.lastAnswer !== undefined) return options.lastAnswer
       return 'the answer'
     },
     broadcast: (channel, ...args) => {
@@ -501,6 +510,13 @@ function setup(options: SetupOptions = {}) {
     },
     setSessions: (next: readonly Session[]) => {
       sessions = next
+    },
+    /** A test can put a session to work (start recovery leaves it alone) and then let it go idle for the watchdog. */
+    setRuntime: (id: string, state: RuntimeState | undefined) => {
+      const next: Record<string, RuntimeState> = { ...runtimes }
+      if (state === undefined) delete next[id]
+      else next[id] = state
+      runtimes = next
     }
   }
 }
@@ -1340,7 +1356,7 @@ describe('createOfficeWiring task actions', () => {
     )
   })
 
-  it('cancels the task, notes who did it and tells the developer and the PM (best effort)', async () => {
+  it('cancels the task, notes who did it and tells the owner (PM), never the developer', async () => {
     const { wiring, files, toolCalls } = setup({ sessions: [pm, techLead, developer] })
     writeTasks(files, [storedTask({ id: 't-1', title: 'Dark mode', status: 'in-progress', developerSession: 'dev-1' })])
     await wiring.start()
@@ -1351,7 +1367,8 @@ describe('createOfficeWiring task actions', () => {
     expect(task?.status).toBe('cancelled')
     expect(task?.notes).toContain('Cancelled by the user')
     const sent = toolCalls.filter((call) => call.name === 'send_prompt')
-    expect(sent.map((call) => call.args.session)).toEqual(['dev-1', 'pm-1'])
+    // D119: the cancelled task's developer is only stopped (Esc), the owner hears about the cancel once.
+    expect(sent.map((call) => call.args.session)).toEqual(['pm-1'])
     expect(String(sent[0]?.args.text)).toContain('cancelled by the user')
   })
 
@@ -1366,7 +1383,7 @@ describe('createOfficeWiring task actions', () => {
     expect(errors.join('\n')).toMatch(/cancel notice/)
   })
 
-  it('cancels pressing Esc in the developer session before the notice reaches it', async () => {
+  it('cancels pressing Esc in the developer session before the one owner notice is sent', async () => {
     const { wiring, files, toolCalls } = setup({ sessions: [pm, techLead, developer] })
     writeTasks(files, [storedTask({ id: 't-1', title: 'Dark mode', status: 'in-progress', developerSession: 'dev-1' })])
     await wiring.start()
@@ -1377,7 +1394,8 @@ describe('createOfficeWiring task actions', () => {
     expect(calls[0]?.name).toBe('press_keys')
     expect(calls[0]?.args.session).toBe('dev-1')
     expect(calls[0]?.args.keys).toEqual(['esc'])
-    expect(calls.filter((call) => call.name === 'send_prompt')).toHaveLength(2)
+    expect(calls.filter((call) => call.name === 'send_prompt')).toHaveLength(1)
+    expect(calls[1]?.args.session).toBe('pm-1')
   })
 
   it('withdraws the open questions of the cancelled task and of its sub-tasks', async () => {
@@ -1886,9 +1904,9 @@ describe('createOfficeWiring askRole', () => {
     })
     await wiring.start()
 
-    await expect(
-      callTool('techlead', 'tl-1', 'office_ask', { role: 'sa', question: 'Which stack?' })
-    ).rejects.toThrow(/did not finish within 300 s/)
+    // D119: the asker hears "busy", never a previous turn's answer. The tool turns it into one line for the asker.
+    const text = await callTool('techlead', 'tl-1', 'office_ask', { role: 'sa', question: 'Which stack?' })
+    expect(text).toContain('Solution Architect is busy and did not answer within the wait')
 
     // The stale answer must never be read: that is how a previous question's answer leaked into a new one.
     expect(toolCalls.some((call) => call.name === 'get_last_answer')).toBe(false)
@@ -2550,7 +2568,7 @@ describe('createOfficeWiring D105 quota', () => {
     expect(toolCalls.filter((call) => call.name === 'send_prompt')).toHaveLength(1)
   })
 
-  it('says the adviser hit the usage limit when its ask would otherwise look slow', async () => {
+  it('treats an ask cut by the usage limit as busy, not as a slow adviser', async () => {
     const { wiring, callTool, releaseWait } = setup({
       sessions: [techLead, architect],
       holdFirstWait: true,
@@ -2563,7 +2581,8 @@ describe('createOfficeWiring D105 quota', () => {
     wiring.onUsageLimit('sa-1')
     releaseWait()
 
-    await expect(ask).rejects.toThrow("the adviser hit Claude's usage limit")
+    // D119: the tool never retries an unanswered ask; the asker hears that the adviser is busy.
+    await expect(ask).resolves.toContain('Solution Architect is busy and did not answer within the wait')
   })
 })
 
@@ -3581,5 +3600,566 @@ describe('createOfficeWiring D109 Jarvis Office API', () => {
       'This is not a SessionDeck Office config file.'
     )
     await expect(wiring.jarvis.importConfig(join('C:\\gone', 'x.json'), false)).rejects.toThrow(/could not be read/)
+  })
+})
+
+describe('createOfficeWiring D119 long briefs', () => {
+  const techLead = session({ id: 'tl-1', name: 'Tech Lead', officeRole: 'techlead' })
+  const pm = session({ id: 'pm-1', name: 'Project Manager', officeRole: 'pm' })
+  const architect = session({ id: 'sa-1', name: 'Solution Architect', officeRole: 'sa' })
+  const MEMORY_PATH = join(HUB_ROOT, 'techlead', 'project-memory.md')
+
+  it('writes an over-long brief to briefs/ and records the full text as the last step', async () => {
+    const harness = setup({ sessions: [pm, techLead] })
+    const { wiring, files, toolCalls } = harness
+    const lessons = Array.from(
+      { length: 15 },
+      (_, index) => `- 2026-11-01 [general] ${String(index).padStart(2, '0')} ${'x'.repeat(260)}`
+    )
+    files.set(MEMORY_PATH, ['# Project memory (lessons from finished tasks)', ...lessons, ''].join('\n'))
+    await wiring.start()
+
+    await wiring.submitTask({ title: 'Long brief', description: 'Do it.' })
+    const taskId = readTasks(files)[0]?.id ?? ''
+    await handOffToTechLead(harness, taskId)
+
+    const sent = toolCalls.find((call) => call.name === 'send_prompt' && call.args.session === 'tl-1')
+    const prompt = String(sent?.args.text)
+    const path = join(USER_DATA, 'office', 'briefs', `${taskId}-1000.md`)
+    expect(prompt.startsWith(`[Office] Your full brief is in this file; read it completely before you act: ${path}`)).toBe(
+      true
+    )
+    const stored = files.get(path) ?? ''
+    expect(stored.length).toBeGreaterThan(3500)
+    // The pointer names the brief's first line, not the whole text.
+    expect(prompt.split('\n')[1]).toBe(stored.split('\n')[0])
+    expect(prompt.length).toBeLessThan(500)
+    // Retry must resend the full brief (through a file again), not the pointer.
+    expect(readTasks(files)[0]?.lastStep?.prompt).toBe(stored.replace(/\n$/, ''))
+
+    await invoke(IPC.officeTaskAction, taskId, 'retry')
+    const retrySend = [...toolCalls].reverse().find((call) => call.name === 'send_prompt' && call.args.session === 'tl-1')
+    expect(String(retrySend?.args.text).startsWith('[Office] Your full brief is in this file; read it completely')).toBe(
+      true
+    )
+    // The retry sends the original step again, so a second Retry does not resend the retry itself.
+    expect(readTasks(files)[0]?.lastStep?.prompt).toBe(stored.replace(/\n$/, ''))
+  })
+
+  it('writes a long ask to briefs/ before sending it to the adviser', async () => {
+    const harness = setup({ sessions: [techLead, architect] })
+    const { wiring, files, callTool, toolCalls } = harness
+    await wiring.start()
+
+    const long = 'q'.repeat(3500)
+    const text = await callTool('techlead', 'tl-1', 'office_ask', { role: 'sa', question: long })
+
+    expect(text).toContain('answers: the answer')
+    const path = join(USER_DATA, 'office', 'briefs', 'sa-1-1000.md')
+    expect(files.get(path)).toContain(long)
+    const sent = [...toolCalls].reverse().find((call) => call.name === 'send_prompt' && call.args.session === 'sa-1')
+    const prompt = String(sent?.args.text)
+    expect(prompt.split('\n')[0]).toBe(
+      `[Office] Your full brief is in this file; read it completely before you act: ${path}`
+    )
+    // The first line of a one-line ask is all of it, but the send itself stays under the 4000-character cap.
+    expect(prompt.length).toBeLessThan(4000)
+  })
+})
+
+describe('createOfficeWiring D119 Tester placement and names', () => {
+  const techLead = session({ id: 'tl-1', name: 'Tech Lead', officeRole: 'techlead' })
+  const developer = session({
+    id: 'dev-1',
+    name: 'Ada',
+    officeRole: 'developer',
+    cwd: 'C:\\wt\\ada',
+    worktreeId: 'wt-1'
+  })
+
+  it('starts the Tester in the developer worktree and creates no second worktree', async () => {
+    const harness = setup({ sessions: [techLead, developer], repos: [repo('r1', 'shop', 'C:\\src\\shop')] })
+    harness.files.set(CONFIG_PATH, settingsText({ repoIds: ['r1'] }))
+    writeTasks(harness.files, [
+      storedTask({
+        id: 't-1',
+        title: 'Dark mode',
+        status: 'in-progress',
+        origin: 'techlead',
+        developerSession: 'dev-1',
+        repoId: 'r1'
+      })
+    ])
+    await harness.wiring.start()
+
+    await harness.callTool('techlead', 'tl-1', 'office_request_test', { task_id: 't-1' })
+
+    expect(harness.created[0]?.cwd).toBe('C:\\wt\\ada')
+    expect(harness.created[0]?.worktreeId).toBeUndefined()
+    expect(harness.worktreesCreated).toEqual([])
+    expect(harness.created[0]?.name).toBe('Tester · t-1')
+  })
+
+  it('gives a test-only task its own worktree and a ticket+id name when there is no developer', async () => {
+    const harness = setup({ repos: [repo('r1', 'shop', 'C:\\src\\shop')] })
+    harness.files.set(CONFIG_PATH, settingsText({ repoIds: ['r1'] }))
+    await harness.wiring.start()
+
+    await harness.wiring.submitTask({
+      title: 'Test SHGHL-9',
+      description: 'Run the suite.',
+      repoId: 'r1',
+      intent: 'test',
+      options: { intent: 'test' }
+    })
+
+    expect(harness.worktreesCreated).toEqual([{ repoId: 'r1', name: 'office-tester-shghl-9' }])
+    expect(harness.created[0]?.worktreeId).toBe('wt-new')
+    // The task id is the fake store's fixed id: its first 6 characters name the session.
+    expect(harness.created[0]?.name).toBe('Tester · SHGHL-9 · genera')
+  })
+
+  it('reuses a Tester whose name carries the ticket, so one task has one Tester', async () => {
+    const oldTester = session({ id: 'tester-old', name: 'Tester · SHGHL-9', officeRole: 'tester' })
+    const harness = setup({ sessions: [techLead, oldTester] })
+    writeTasks(harness.files, [
+      storedTask({ id: 't-1', title: 'Test the fix', status: 'in-progress', intent: 'test', ticketId: 'SHGHL-9' })
+    ])
+    await harness.wiring.start()
+
+    await harness.callTool('techlead', 'tl-1', 'office_ask', {
+      role: 'tester',
+      question: 'Is the fix testable?',
+      task_id: 't-1'
+    })
+
+    expect(harness.created).toEqual([])
+    expect(readTasks(harness.files)[0]?.testerSession).toBe('tester-old')
+    expect(
+      harness.toolCalls.some((call) => call.name === 'send_prompt' && call.args.session === 'tester-old')
+    ).toBe(true)
+  })
+})
+
+describe('createOfficeWiring D119 asks never return a wrong answer', () => {
+  const techLead = session({ id: 'tl-1', name: 'Tech Lead', officeRole: 'techlead' })
+  const architect = session({ id: 'sa-1', name: 'Solution Architect', officeRole: 'sa' })
+
+  it('turns a queued ask into "busy" and never waits for the previous answer', async () => {
+    const harness = setup({
+      sessions: [techLead, architect],
+      sendPromptResult: 'Queued for "Solution Architect" (position 1); it is typed in when the current turn finishes.'
+    })
+    await harness.wiring.start()
+
+    const text = await harness.callTool('techlead', 'tl-1', 'office_ask', {
+      role: 'sa',
+      question: 'Which stack?'
+    })
+
+    expect(text).toContain('Solution Architect is busy and did not answer within the wait')
+    expect(harness.toolCalls.some((call) => call.name === 'wait_for_session')).toBe(false)
+    expect(harness.toolCalls.some((call) => call.name === 'get_last_answer')).toBe(false)
+  })
+
+  it('refuses an answer screen with no reply instead of returning it as the answer', async () => {
+    const harness = setup({
+      sessions: [techLead, architect],
+      lastAnswer: 'The last prompt has no reply yet; "Solution Architect" is working. Its screen:\n----- screen -----'
+    })
+    await harness.wiring.start()
+
+    await expect(
+      harness.callTool('techlead', 'tl-1', 'office_ask', { role: 'sa', question: 'Which stack?' })
+    ).rejects.toThrow(/gave no readable answer/)
+    expect(harness.toolCalls.some((call) => call.name === 'get_last_answer')).toBe(true)
+  })
+})
+
+describe('createOfficeWiring D119 one cancel path', () => {
+  const pm = session({ id: 'pm-1', name: 'Project Manager', officeRole: 'pm' })
+  const techLead = session({ id: 'tl-1', name: 'Tech Lead', officeRole: 'techlead' })
+
+  it('notes the calling role when a tool cancels, and tells the owner once', async () => {
+    const harness = setup({ sessions: [pm, techLead] })
+    writeTasks(harness.files, [
+      storedTask({ id: 't-1', title: 'Dark mode', status: 'in-progress', ownerRole: 'pm' })
+    ])
+    await harness.wiring.start()
+
+    await harness.callTool('techlead', 'tl-1', 'office_set_task_status', { task_id: 't-1', status: 'cancelled' })
+
+    expect(readTasks(harness.files)[0]?.notes).toContain('Cancelled by techlead')
+    const sent = harness.toolCalls.filter((call) => call.name === 'send_prompt')
+    expect(sent.map((call) => call.args.session)).toEqual(['pm-1'])
+  })
+
+  it('cancels active sub-tasks recursively and withdraws their questions', async () => {
+    const harness = setup({ sessions: [pm] })
+    writeTasks(harness.files, [
+      storedTask({ id: 'p-1', title: 'Dark mode', status: 'in-progress' }),
+      storedTask({ id: 'c-1', title: 'Theme', status: 'in-progress', parentId: 'p-1' }),
+      storedTask({ id: 'g-1', title: 'Colours', status: 'assigned', parentId: 'c-1' }),
+      storedTask({ id: 'done-1', title: 'Finished', status: 'done', parentId: 'p-1' })
+    ])
+    writeQuestions(harness.files, [
+      { id: 'q1', task: 'c-1', text: 'Which theme?' },
+      { id: 'q2', task: 'g-1', text: 'Which colours?' }
+    ])
+    await harness.wiring.start()
+
+    await invoke(IPC.officeTaskAction, 'p-1', 'cancel')
+
+    const byId = new Map(readTasks(harness.files).map((task) => [task.id, task]))
+    expect(byId.get('p-1')?.status).toBe('cancelled')
+    expect(byId.get('c-1')?.status).toBe('cancelled')
+    expect(byId.get('g-1')?.status).toBe('cancelled')
+    expect(byId.get('done-1')?.status).toBe('done')
+    const questions = (
+      JSON.parse(harness.files.get(QUESTIONS_PATH) ?? '{}') as { questions: { id: string; status: string }[] }
+    ).questions
+    expect(questions.map((question) => question.status)).toEqual(['withdrawn', 'withdrawn'])
+  })
+
+  it('never sends "continue the task" for an answer that arrives after the cancel', async () => {
+    const dev = session({ id: 'dev-1', name: 'Ada', officeRole: 'developer' })
+    const harness = setup({ sessions: [pm, dev] })
+    writeTasks(harness.files, [
+      storedTask({
+        id: 't-1',
+        title: 'Dark mode',
+        status: 'cancelled',
+        developerSession: 'dev-1',
+        lastStep: { sessionId: 'dev-1', label: 'Assignment', prompt: 'Go.', at: 1 }
+      })
+    ])
+    writeQuestions(harness.files, [{ id: 'q1', task: 't-1', text: 'Which theme?' }])
+    await harness.wiring.start()
+
+    await invoke(IPC.officeAnswerQuestion, 'q1', 'Dark')
+
+    const sends = harness.toolCalls.filter((call) => call.name === 'send_prompt')
+    expect(sends).toEqual([])
+    expect(readTasks(harness.files)[0]?.status).toBe('cancelled')
+  })
+})
+
+describe('createOfficeWiring D119 Jira go closes a test-only task', () => {
+  const tester = session({ id: 'tester-1', name: 'Tester · SHGHL-9 · genera', officeRole: 'tester' })
+
+  it('plays one "Test passed" notice, then closes the task done after the answer', async () => {
+    const harness = setup({ sessions: [tester] })
+    writeTasks(harness.files, [
+      storedTask({
+        id: 't-1',
+        title: 'QA the fix',
+        status: 'review',
+        intent: 'test',
+        ownerRole: 'tester',
+        ticketId: 'SHGHL-9',
+        testerSession: 'tester-1',
+        report: { summary: 'QA PASS', at: 1, read: false },
+        test: { verdict: 'pass', summary: 'All green.', at: 1 }
+      })
+    ])
+    await harness.wiring.start()
+
+    await harness.callTool('tester', 'tester-1', 'office_test_report', {
+      task_id: 't-1',
+      verdict: 'pass',
+      summary: 'All green.'
+    })
+
+    // D119: not "task done" plus a question: the one Jira notice carries the question.
+    expect(harness.notices.some((notice) => notice.title === 'Office: task done')).toBe(false)
+    expect(harness.notices.some((notice) => notice.title === 'Test passed: one answer needed')).toBe(true)
+
+    const question = (
+      JSON.parse(harness.files.get(QUESTIONS_PATH) ?? '{}') as {
+        questions: { id: string; status: string; text: string }[]
+      }
+    ).questions[0]
+    expect(question?.text).toContain('Post the QA comment to Jira for SHGHL-9?')
+
+    await invoke(IPC.officeAnswerQuestions, [{ questionId: question?.id ?? '', selected: ['yes'], text: '' }])
+
+    const task = readTasks(harness.files)[0]
+    expect(task?.status).toBe('done')
+    expect(task?.notes).toContain('Closed after the Jira answer')
+    // The Tester heard the answer first (it may need to post the Jira comment).
+    const sends = harness.toolCalls.filter((call) => call.name === 'send_prompt')
+    expect(String(sends.at(-1)?.args.text)).toContain('All questions for task t-1 are answered; continue the task now.')
+  })
+})
+
+describe('createOfficeWiring D119 needs merge', () => {
+  const techLead = session({ id: 'tl-1', name: 'Tech Lead', officeRole: 'techlead' })
+  const developer = session({ id: 'dev-1', name: 'Ada', officeRole: 'developer', cwd: 'C:\\wt\\ada', worktreeId: 'wt-1' })
+
+  it('notifies once when a task is done but its developer worktree is not landed', async () => {
+    const harness = setup({ sessions: [techLead, developer] })
+    writeTasks(harness.files, [
+      storedTask({
+        id: 't-1',
+        title: 'Dark mode',
+        status: 'review',
+        origin: 'techlead',
+        developerSession: 'dev-1',
+        test: { verdict: 'pass', summary: 'ok', at: 1 }
+      })
+    ])
+    await harness.wiring.start()
+
+    await harness.callTool('techlead', 'tl-1', 'office_set_task_status', { task_id: 't-1', status: 'done' })
+    await harness.wiring.jarvis.setPriority('t-1', 1)
+
+    expect(harness.notices.filter((notice) => notice.title === 'Office: merge needed')).toEqual([
+      { title: 'Office: merge needed', body: 'Dark mode' }
+    ])
+  })
+
+  it('writes the merge result into the report file after a land', async () => {
+    const reportPath = join(REPORTS_DIR, 't-1.md')
+    const harness = setup({
+      sessions: [techLead, developer],
+      repos: [repo('r1', 'shop', 'C:\\src\\shop')],
+      worktrees: [worktree('wt-1', 'r1', 'C:\\wt\\ada')]
+    })
+    writeTasks(harness.files, [
+      storedTask({
+        id: 't-1',
+        title: 'Dark mode',
+        status: 'review',
+        origin: 'techlead',
+        developerSession: 'dev-1',
+        report: { summary: 'All good.', at: 1, read: false }
+      })
+    ])
+    harness.files.set(reportPath, '# Dark mode\n\nAll good.\n')
+    await harness.wiring.start()
+
+    await invoke(IPC.officeTaskAction, 't-1', 'land')
+
+    expect(harness.files.get(reportPath)).toBe('# Dark mode\n\nAll good.\nMerge: Merged wt-1 into main.\n')
+  })
+
+  it('writes a failed merge into the report file too', async () => {
+    const reportPath = join(REPORTS_DIR, 't-1.md')
+    const harness = setup({
+      sessions: [techLead, developer],
+      worktrees: [worktree('wt-1', 'r1', 'C:\\wt\\ada')],
+      failMerge: 'the worktree has uncommitted changes'
+    })
+    writeTasks(harness.files, [
+      storedTask({
+        id: 't-1',
+        title: 'Dark mode',
+        status: 'review',
+        origin: 'techlead',
+        developerSession: 'dev-1',
+        report: { summary: 'All good.', at: 1, read: false }
+      })
+    ])
+    harness.files.set(reportPath, '# Dark mode\n\nAll good.\n')
+    await harness.wiring.start()
+
+    await expect(invoke(IPC.officeTaskAction, 't-1', 'land')).rejects.toThrow('uncommitted changes')
+
+    expect(harness.files.get(reportPath)).toBe(
+      '# Dark mode\n\nAll good.\nMerge: failed (the worktree has uncommitted changes)\n'
+    )
+  })
+})
+
+describe('createOfficeWiring D119 start only what is needed', () => {
+  it('skips the PM entirely for a test-only task and keeps the Tester brief as the last step', async () => {
+    const harness = setup()
+    await harness.wiring.start()
+
+    await harness.wiring.submitTask({
+      title: 'Test SHGHL-9',
+      description: 'Run the suite.',
+      intent: 'test',
+      options: { intent: 'test' }
+    })
+
+    expect(harness.created.map((input) => input.officeRole)).toEqual(['tester'])
+    const sends = harness.toolCalls.filter((call) => call.name === 'send_prompt')
+    expect(sends).toHaveLength(1)
+    expect(sends[0]?.args.session).toBe('created-1')
+    expect(readTasks(harness.files)[0]?.lastStep).toMatchObject({ label: 'Handoff to Tester (test)' })
+  })
+
+  it('starts only the PM for a build task and sends it the brief', async () => {
+    const harness = setup()
+    await harness.wiring.start()
+
+    await harness.wiring.submitTask({ title: 'Build it', description: 'Do the work.' })
+
+    expect(harness.created.map((input) => input.officeRole)).toEqual(['pm'])
+    const sends = harness.toolCalls.filter((call) => call.name === 'send_prompt')
+    expect(sends).toHaveLength(1)
+    expect(readTasks(harness.files)[0]?.lastStep).toMatchObject({ label: 'Brief to PM' })
+  })
+})
+
+describe('createOfficeWiring D119 Tester worktree cleanup', () => {
+  it('Stop team forgets a Tester worktree through Code mode instead of only the session', async () => {
+    const tester = session({
+      id: 'tester-1',
+      name: 'Tester · SHGHL-9 · genera',
+      officeRole: 'tester',
+      worktreeId: 'wt-1'
+    })
+    const harness = setup({
+      sessions: [tester],
+      worktrees: [worktree('wt-1', 'r1', 'C:\\wt\\tester')]
+    })
+    await harness.wiring.start()
+
+    await harness.wiring.jarvis.resetTeam()
+
+    expect(harness.removedWorktrees).toEqual(['wt-1'])
+    expect(harness.removedSessions).toEqual([])
+  })
+})
+
+describe('createOfficeWiring D119 stuck watchdog', () => {
+  const pm = session({ id: 'pm-1', name: 'Project Manager', officeRole: 'pm' })
+  const techLead = session({ id: 'tl-1', name: 'Tech Lead', officeRole: 'techlead' })
+  const tester = session({ id: 'tester-1', name: 'Tester · SHGHL-9 · genera', officeRole: 'tester' })
+
+  function staleStep(sessionId: string, at = -400_000): { sessionId: string; label: string; prompt: string; at: number } {
+    return { sessionId, label: 'Hand-off', prompt: 'Do it.', at }
+  }
+
+  it('nudges the ticket Tester of tester-owned work, not an adviser', async () => {
+    const harness = setup({ sessions: [pm, techLead, tester] })
+    writeTasks(harness.files, [
+      storedTask({
+        id: 't-1',
+        title: 'QA the fix',
+        status: 'in-progress',
+        intent: 'test',
+        ownerRole: 'tester',
+        testerSession: 'tester-1',
+        lastStep: staleStep('tester-1')
+      })
+    ])
+    harness.setRuntime('tester-1', { ...runtime('tester-1'), activity: 'working' })
+    await harness.wiring.start()
+    // The app opened while it was working; now it went quiet and the watchdog must notice.
+    harness.setRuntime('tester-1', undefined)
+
+    await harness.fireTimers(60_000)
+
+    const sends = harness.toolCalls.filter((call) => call.name === 'send_prompt')
+    expect(sends.map((call) => call.args.session)).toEqual(['tester-1'])
+    expect(readTasks(harness.files)[0]?.stuck?.message).toContain('nudged owner')
+  })
+
+  it('never auto-reroutes a PM-owned task: one more nudge, then it waits for the person', async () => {
+    const harness = setup({ sessions: [pm] })
+    writeTasks(harness.files, [
+      storedTask({
+        id: 't-1',
+        title: 'Dark mode',
+        status: 'in-progress',
+        ownerRole: 'pm',
+        lastStep: staleStep('pm-1', -1_200_000),
+        stuck: { role: 'pm', message: 'No progress; nudged owner', at: 1, count: 1 }
+      })
+    ])
+    harness.setRuntime('pm-1', { ...runtime('pm-1'), activity: 'working' })
+    await harness.wiring.start()
+    harness.setRuntime('pm-1', undefined)
+
+    await harness.fireTimers(60_000)
+
+    let task = readTasks(harness.files)[0]
+    expect(harness.toolCalls.filter((call) => call.name === 'send_prompt')).toHaveLength(1)
+    expect(task?.stuck?.count).toBe(2)
+    expect(task?.notes.join('\n')).not.toContain('auto-rerouted')
+
+    // At the reroute time again, with the same old step: it is left for the person, not sent anywhere.
+    const stored = readTasks(harness.files)[0]
+    writeTasks(harness.files, [{ ...storedTask(stored), lastStep: staleStep('pm-1', -1_200_000) }])
+    await harness.fireTimers(60_000)
+
+    task = readTasks(harness.files)[0]
+    expect(harness.toolCalls.filter((call) => call.name === 'send_prompt')).toHaveLength(1)
+    expect(task?.notes.join('\n')).toContain('waiting for the person')
+  })
+
+  it('reroutes a task whose owner session is gone to the PM once', async () => {
+    const harness = setup({ sessions: [] })
+    await harness.wiring.start()
+    // Written after start: start recovery only sees what existed when the app opened.
+    writeTasks(harness.files, [
+      storedTask({
+        id: 't-1',
+        title: 'Dark mode',
+        status: 'in-progress',
+        developerSession: 'gone-1',
+        lastStep: staleStep('gone-1', -600_000)
+      })
+    ])
+
+    await harness.fireTimers(60_000)
+
+    expect(harness.created.map((input) => input.officeRole)).toEqual(['pm'])
+    const sends = harness.toolCalls.filter((call) => call.name === 'send_prompt')
+    expect(sends).toHaveLength(1)
+    expect(sends[0]?.args.session).toBe('created-1')
+    const task = readTasks(harness.files)[0]
+    expect(task?.notes.join('\n')).toContain('was missing; rerouted to PM')
+    expect(task?.ownerRole).toBeUndefined()
+  })
+
+  it('recreates the ticket Tester of a test task whose owner session is gone', async () => {
+    const harness = setup({ sessions: [] })
+    await harness.wiring.start()
+    writeTasks(harness.files, [
+      storedTask({
+        id: 't-1',
+        title: 'QA the fix',
+        status: 'in-progress',
+        intent: 'test',
+        ownerRole: 'tester',
+        testerSession: 'gone-1',
+        ticketId: 'SHGHL-9',
+        lastStep: staleStep('gone-1', -600_000)
+      })
+    ])
+
+    await harness.fireTimers(60_000)
+
+    expect(harness.created.map((input) => input.officeRole)).toEqual(['tester'])
+    expect(harness.created[0]?.name).toBe('Tester · SHGHL-9 · t-1')
+    const task = readTasks(harness.files)[0]
+    expect(task?.testerSession).toBe('created-1')
+    expect(task?.notes.join('\n')).toContain('recreated the missing Tester')
+    expect(harness.toolCalls.filter((call) => call.name === 'send_prompt')).toHaveLength(1)
+  })
+
+  it('reports a recovery that keeps failing once, not every minute', async () => {
+    const harness = setup({ sessions: [], failCreateSession: 'the folder is gone' })
+    await harness.wiring.start()
+    writeTasks(harness.files, [
+      storedTask({
+        id: 't-1',
+        title: 'QA the fix',
+        status: 'in-progress',
+        intent: 'test',
+        ownerRole: 'tester',
+        testerSession: 'gone-1',
+        lastStep: staleStep('gone-1', -600_000)
+      })
+    ])
+
+    await harness.fireTimers(60_000)
+    await harness.fireTimers(60_000)
+
+    expect(harness.errors.filter((entry) => entry.startsWith('office stuck owner:'))).toHaveLength(1)
   })
 })

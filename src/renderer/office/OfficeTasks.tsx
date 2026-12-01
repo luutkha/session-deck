@@ -66,6 +66,7 @@ import { OfficeTaskDrawer } from './OfficeTaskDrawer'
 import {
   PRIORITY_LABELS,
   RELEASE_HOLD_CONFIRM,
+  badgeAction,
   consultedLabel,
   continueConfirmText,
   formatAgo,
@@ -78,7 +79,6 @@ import {
   taskReposLabel,
   toPriority,
   todayCostText,
-  type OfficeTaskBadgeId,
   type OfficeTaskBadgeTone,
   type OfficeTaskMenuItemId
 } from './officeLogic'
@@ -109,8 +109,8 @@ const BADGE_TONES: Readonly<Record<OfficeTaskBadgeTone, string>> = {
   done: 'border-[var(--attn-done)]/50 text-[var(--attn-done)]'
 }
 
-/** What a badge's click runs: releasing a hold always asks first. */
-const ACTIONABLE_BADGES: ReadonlySet<OfficeTaskBadgeId> = new Set<OfficeTaskBadgeId>(['hold'])
+/** What a badge's click runs: releasing a hold or merging a done branch always asks first. */
+const ACTIONABLE_BADGE_TONE = 'cursor-pointer hover:bg-[var(--attn-permission)]/10'
 
 const MENU_ICONS: Readonly<Record<OfficeTaskMenuItemId, LucideIcon>> = {
   retry: RotateCcw,
@@ -388,20 +388,22 @@ function TaskCard(props: TaskCardProps): ReactElement {
                 'h-4 shrink-0 px-1 text-[9px] font-medium leading-none',
                 BADGE_TONES[badge.tone]
               )
-              if (ACTIONABLE_BADGES.has(badge.id)) {
+              const action = badgeAction(badge.id)
+              if (action !== null) {
                 return (
                   <Badge
                     key={badge.id}
                     asChild
                     variant="outline"
                     data-office-task-badge={badge.id}
-                    className={cn(classes, 'cursor-pointer hover:bg-[var(--attn-permission)]/10')}
+                    className={cn(classes, ACTIONABLE_BADGE_TONE)}
+                    title={badge.title}
                   >
                     <button
                       type="button"
                       onClick={(event): void => {
                         event.stopPropagation()
-                        onAskConfirm(task, 'release')
+                        onAskConfirm(task, action)
                       }}
                     >
                       {badge.label}

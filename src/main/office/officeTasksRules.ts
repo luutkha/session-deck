@@ -109,6 +109,14 @@ function parseTicketId(value: unknown): string | undefined {
   return id.length > 0 ? id : undefined
 }
 
+/** D119: the branch, tag or commit a test-only task tests: one git ref, no whitespace, capped. */
+export const TASK_TEST_REF_MAX = 200
+function parseTestRef(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const ref = value.trim()
+  return ref.length > 0 && ref.length <= TASK_TEST_REF_MAX && !/\s/.test(ref) ? ref : undefined
+}
+
 /** Optional routing intent: build (default) or test. */
 function parseIntent(value: unknown): OfficeTaskIntent | undefined {
   return typeof value === 'string' && TASK_INTENTS.includes(value as OfficeTaskIntent)
@@ -317,6 +325,7 @@ function parseTask(raw: unknown): OfficeTask | null {
 
   const parentId = parseId(raw.parentId)
   const ticketId = parseTicketId(raw.ticketId)
+  const testRef = parseTestRef(raw.testRef)
   const intent = parseIntent(raw.intent)
   const ownerRole =
     typeof raw.ownerRole === 'string' && isAdvisorRole(raw.ownerRole) ? raw.ownerRole : undefined
@@ -354,6 +363,7 @@ function parseTask(raw: unknown): OfficeTask | null {
     ...(session.length > 0 ? { developerSession: session } : {}),
     ...(tester.length > 0 ? { testerSession: tester } : {}),
     ...(ticketId !== undefined ? { ticketId } : {}),
+    ...(testRef !== undefined ? { testRef } : {}),
     ...(intent !== undefined ? { intent } : {}),
     ...(ownerRole !== undefined ? { ownerRole } : {}),
     notes,
@@ -436,6 +446,7 @@ export function addTask(
   const repoId = repoIds[0]
   const dependsOn = parseDependsOn(input.dependsOn, id)
   const ticketId = parseTicketId(input.ticketId)
+  const testRef = parseTestRef(input.testRef)
   const intent = parseIntent(input.intent)
   // The tool path makes sub-tasks; the person's New task form passes 'user'.
   const origin: OfficeTaskOrigin = input.origin === 'user' ? 'user' : 'techlead'
@@ -473,6 +484,7 @@ export function addTask(
     ...(priority !== undefined ? { priority } : {}),
     ...(issue !== undefined ? { issue } : {}),
     ...(ticketId !== undefined ? { ticketId } : {}),
+    ...(testRef !== undefined ? { testRef } : {}),
     ...(intent !== undefined ? { intent } : {})
   }
 
@@ -713,6 +725,7 @@ export function patchTask(
     origin: current.origin,
     ...(current.parentId !== undefined ? { parentId: current.parentId } : {}),
     ...(current.ticketId !== undefined ? { ticketId: current.ticketId } : {}),
+    ...(current.testRef !== undefined ? { testRef: current.testRef } : {}),
     ...(intent !== undefined ? { intent } : {}),
     ...(ownerRole !== undefined ? { ownerRole } : {}),
     ...(repoId !== undefined && repoId.length > 0 ? { repoId } : {}),

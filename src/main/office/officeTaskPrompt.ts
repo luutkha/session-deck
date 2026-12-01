@@ -50,7 +50,7 @@ function pmContext(
   task: { id: string; title: string; description: string; ticketId?: string },
   ctx: OfficeTaskPromptContext
 ): string {
-  const repo = repoText(ctx.repos)
+  const repo = repoText(ctx.repos, false)
   const ticket = `Ticket id: ${task.ticketId ?? 'none'}`
   const intent = `Intent: ${ctx.intent ?? 'build'}`
   return `${repo}\n${ticket}\n${intent}`
@@ -72,6 +72,7 @@ export function buildPmTaskPrompt(
     pmContext(task, ctx),
     '',
     'You are PM. Do not deep-analyze. Decide the first handoff quickly:',
+    `- Read the full task text with office_get_task ${task.id} before routing.`,
     '- Testing-only work: hand off to tester (Tester owns a ticket session/worktree; no developer hop).',
     '- Implementation work: hand off to techlead.',
     '- Requirement/architecture/database clarifications: hand off only to the one needed role.',
@@ -113,16 +114,22 @@ function consultNames(alwaysConsult: readonly OfficeTaskAdviser[]): readonly str
 
 /**
  * The repository context every step needs: one line with repo_id, several lines when the task spans repos (one
- * developer per repo, else two worktrees of the same task would collide), or the Office-folder fallback.
+ * developer per repo, else two worktrees of the same task would collide), or the Office-folder fallback. `canStaff` is
+ * false for PM, which routes but has no tool to create developers (D119 item 11).
  */
-function repoText(repos: readonly OfficeRepoView[]): string {
+function repoText(repos: readonly OfficeRepoView[], canStaff: boolean): string {
   const [first] = repos
   if (first === undefined) return 'No repository is set: developers work in the Office folder.'
   if (repos.length === 1) {
-    return `Repository: ${first.name} at ${first.path} (id ${first.id}); create developers with repo_id so each gets its own worktree.`
+    return canStaff
+      ? `Repository: ${first.name} at ${first.path} (id ${first.id}); staff it with office_assign_developer repo_id so each developer gets its own worktree.`
+      : `Repository: ${first.name} at ${first.path} (id ${first.id}).`
   }
   const list = repos.map((repo) => `${repo.name} at ${repo.path} (id ${repo.id})`).join('; ')
-  return `Repositories (this task spans them): ${list}\nCreate one developer per repository with office_create_developer repo_id, and split the work so each sub-task stays in one repository.`
+  const span = `Repositories (this task spans them): ${list}`
+  return canStaff
+    ? `${span}\nStaff one developer per repository with office_assign_developer repo_id, and split the work so each sub-task stays in one repository.`
+    : span
 }
 
 /** D104: what earlier tasks learned (the project memory file), as a block that starts with a blank line. */
@@ -158,7 +165,7 @@ function workflowSteps(task: { id: string }, ctx: OfficeTaskPromptContext): read
   if (ctx.advisers.length === 0) {
     lines.push(`${step++}. ${advisersText(ctx)}`)
   } else {
-    lines.push(`${step++}. Read the task and decide which advisers it needs:`)
+    lines.push(`${step++}. Read the task text with office_get_task ${task.id} and decide which advisers it needs:`)
     for (const adviser of ctx.advisers) lines.push(adviserLine(adviser))
     lines.push(
       '   Consult only those; a small, clear task may need none. Pass task_id to office_ask so the person sees who was consulted.'
@@ -178,7 +185,7 @@ function workflowSteps(task: { id: string }, ctx: OfficeTaskPromptContext): read
   }
 
   lines.push(
-    `${step++}. Write the solution, then split it into small developer tasks with office_create_task, parent_id ${task.id}; create and assign a developer per sub-task with office_create_developer and office_assign.`,
+    `${step++}. Write the solution, then split it into small developer tasks with office_create_task, parent_id ${task.id}; staff each sub-task with office_assign_developer (create + assign in one call).`,
     `${step++}. When a sub-task needs another one finished first, pass depends_on in office_create_task.`,
     `${step++}. If no role can answer a question, raise ALL the task's questions at once with office_raise_question (single, multi, confirm or text, with options and a recommendation). The task is then on hold: do not work on it until the office says the answers are in.`
   )
@@ -219,7 +226,7 @@ export function buildTechLeadTaskPrompt(
     TASK_ID: task.id,
     TASK_TITLE: task.title,
     TASK_DESCRIPTION: task.description,
-    REPOS: repoText(ctx.repos),
+    REPOS: repoText(ctx.repos, true),
     LESSONS: lessonsText(ctx.lessons),
     STEPS: workflowSteps(task, ctx).join('\n'),
     ADVISERS: advisersText(ctx),

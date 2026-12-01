@@ -37,6 +37,7 @@ import {
   removeCustomRole,
   resetTemplate,
   roleCards,
+  sameOfficeSettings,
   setAdvisorAgent,
   setAdvisorModel,
   setAlwaysConsult,
@@ -463,6 +464,18 @@ describe('setCleanupDevelopers', () => {
     expect(off.cleanupDevelopers).toBe(false)
     expect(setCleanupDevelopers(off, false)).toBe(off)
     expect(setCleanupDevelopers(off, true).cleanupDevelopers).toBe(true)
+  })
+
+  it('D119: the value still round-trips through the form draft though the switch is gone', () => {
+    const settings = makeSettings({ cleanupDevelopers: false })
+    // The form edits another field; the cleanup value it never touches must survive the same draft and a save.
+    const draft = setBudgets(settings, { perTaskUsd: 5 })
+    expect(draft.cleanupDevelopers).toBe(false)
+    expect(sameOfficeSettings(draft, settings)).toBe(false)
+    const clean = nextDraftOnSnapshot(settings, draft, draft)
+    expect(clean.draft.cleanupDevelopers).toBe(false)
+    expect(clean.base.cleanupDevelopers).toBe(false)
+    expect(editorProblems(draft)).toEqual([])
   })
 })
 
