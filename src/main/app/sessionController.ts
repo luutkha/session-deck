@@ -193,6 +193,11 @@ export interface SessionController {
   /** D81: the text of the last Cursor reply (its `afterAgentResponse` hook), or null when none arrived this run. */
   lastCursorAnswer(id: Id): string | null
   /**
+   * True after D101/W6 auto-trust has committed to answering this process's folder-trust menu.
+   * Jarvis uses this so send_prompt does not keep refusing while the menu text is still in rawOutput.
+   */
+  wasTrustAnswered(id: Id): boolean
+  /**
    * D79: where one-line notices go (the app's banner). The wiring sets it; notices are advisory and never errors.
    */
   setNoticeHandler(handler: (message: string) => void): void
