@@ -458,6 +458,8 @@ function setup(options: SetupOptions = {}) {
     broadcasts,
     revived,
     restarted,
+    /** D110: the controller's sleepSession calls (task-bound sessions are parked, never removed). */
+    sleeping: () => [...sleeping],
     addedRepoFolders,
     askedJarvis,
     worktreesCreated,
@@ -527,6 +529,30 @@ async function invoke(channel: string, ...args: unknown[]): Promise<unknown> {
   const handler = ipcHandlers.get(channel)
   if (handler === undefined) throw new Error(`IPC ${channel} was not registered`)
   return handler(undefined, ...args)
+}
+
+/**
+ * D111: the Tech Lead only gets its brief when the PM transfers ownership with office_handoff (role techlead).
+ * The test drives that tool as the PM session would, so the brief content stays covered.
+ */
+async function handOffToTechLead(
+  harness: Pick<Awaited<ReturnType<typeof setup>>, 'callTool'>,
+  taskId: string
+): Promise<void> {
+  await harness.callTool('pm', 'pm-1', 'office_handoff', {
+    task_id: taskId,
+    role: 'techlead',
+    expected: 'Plan and split the task.',
+    constraints: 'No adviser tour.'
+  })
+}
+
+/** The last brief typed into the Tech Lead's session (the PM handoff). */
+function techLeadPrompt(harness: Pick<Awaited<ReturnType<typeof setup>>, 'toolCalls'>): string {
+  const sent = [...harness.toolCalls]
+    .reverse()
+    .find((call) => call.name === 'send_prompt' && call.args.session === 'tl-1')
+  return String(sent?.args.text)
 }
 
 describe('findDeveloper', () => {
@@ -801,7 +827,8 @@ describe('createOfficeWiring', () => {
     const { wiring } = setup()
     await wiring.start()
     const snapshot = await wiring.snapshot()
-    expect(snapshot.advisors.map((advisor) => advisor.role)).toEqual(['techlead', 'ba', 'sa', 'dba', 'tester'])
+    // D110: the PM is the first adviser (it routes every new task).
+    expect(snapshot.advisors.map((advisor) => advisor.role)).toEqual(['pm', 'techlead', 'ba', 'sa', 'dba', 'tester'])
     expect(snapshot.advisors.every((advisor) => advisor.session === undefined)).toBe(true)
   })
 
@@ -818,7 +845,7 @@ describe('createOfficeWiring', () => {
     )
     await wiring.start()
     const snapshot = await wiring.snapshot()
-    expect(snapshot.advisors.map((advisor) => advisor.role)).toEqual(['techlead', 'ba', 'dba', 'tester', 'custom-qa'])
+    expect(snapshot.advisors.map((advisor) => advisor.role)).toEqual(['pm', 'techlead', 'ba', 'dba', 'tester', 'custom-qa'])
     expect(snapshot.advisors.at(-1)?.title).toBe('QA')
   })
 
@@ -856,9 +883,11 @@ describe('createOfficeWiring', () => {
 
 describe('createOfficeWiring submitTask', () => {
   const techLead = session({ id: 'tl-1', name: 'Tech Lead', officeRole: 'techlead' })
+  // D110: every new task goes to the PM first; the PM routes it on.
+  const pm = session({ id: 'pm-1', name: 'Project Manager', officeRole: 'pm' })
 
-  it('stores the task in planning and sends the prompt to the Tech Lead', async () => {
-    const { wiring, files, toolCalls } = setup({ sessions: [techLead] })
+  it('stores the task in planning and sends the prompt to the PM', async () => {
+    const { wiring, files, toolCalls } = setup({ sessions: [pm, techLead] })
     await wiring.start()
 
     const snapshot = await wiring.submitTask({ title: 'Add dark mode', description: 'Follow the operating system theme.' })
@@ -867,20 +896,21 @@ describe('createOfficeWiring submitTask', () => {
     expect(task?.title).toBe('Add dark mode')
     expect(task?.status).toBe('planning')
     expect(task?.origin).toBe('user')
-    expect(task?.notes).toContain('Sent to the Tech Lead')
+    expect(task?.notes).toContain('Sent to PM')
     expect(snapshot.tasks.map((view) => view.id)).toContain(task?.id)
 
     const sent = toolCalls.filter((call) => call.name === 'send_prompt')
     expect(sent).toHaveLength(1)
-    expect(sent[0]?.args.session).toBe('tl-1')
+    expect(sent[0]?.args.session).toBe('pm-1')
     expect(sent[0]?.args.when).toBe('auto')
     expect(String(sent[0]?.args.text)).toContain('Add dark mode')
     // The send is recorded as the task's last step, so Retry can send the brief again.
-    expect(task?.lastStep).toMatchObject({ sessionId: 'tl-1', label: 'Brief to the Tech Lead' })
+    expect(task?.lastStep).toMatchObject({ sessionId: 'pm-1', label: 'Brief to PM' })
   })
 
   it('follows the workflow in the brief: every adviser with its hints, the always-consult list and the reviewer', async () => {
-    const { wiring, files, toolCalls } = setup({ sessions: [techLead] })
+    const harness = setup({ sessions: [pm, techLead] })
+    const { wiring, files } = harness
     files.set(
       CONFIG_PATH,
       settingsText({
@@ -899,8 +929,9 @@ describe('createOfficeWiring submitTask', () => {
     await wiring.start()
 
     await wiring.submitTask({ title: 'Add dark mode', description: 'Follow the system theme.' })
+    await handOffToTechLead(harness, readTasks(files)[0]?.id ?? '')
 
-    const prompt = String(toolCalls.find((call) => call.name === 'send_prompt')?.args.text)
+    const prompt = techLeadPrompt(harness)
     // Every active adviser is a possible consult, with its own title and the keywords that point at it.
     expect(prompt).toContain('Product Owner (ba): Turns the task into clear requirements')
     expect(prompt).toContain('Solution Architect (sa): Owns architecture')
@@ -915,12 +946,14 @@ describe('createOfficeWiring submitTask', () => {
   })
 
   it('consults nobody automatically by default and still lists every adviser with its hints', async () => {
-    const { wiring, toolCalls } = setup({ sessions: [techLead] })
+    const harness = setup({ sessions: [pm, techLead] })
+    const { wiring, files } = harness
     await wiring.start()
 
     await wiring.submitTask({ title: 'Add dark mode', description: 'Follow the system theme.' })
+    await handOffToTechLead(harness, readTasks(files)[0]?.id ?? '')
 
-    const prompt = String(toolCalls.find((call) => call.name === 'send_prompt')?.args.text)
+    const prompt = techLeadPrompt(harness)
     expect(prompt).toContain('[hints: database, db, sql')
     expect(prompt).toContain('Tester (tester)')
     // D103: the old fixed intake is gone; an empty always-consult list adds no step at all.
@@ -928,7 +961,8 @@ describe('createOfficeWiring submitTask', () => {
   })
 
   it('drops the test gate while the Tester is switched off', async () => {
-    const { wiring, files, toolCalls } = setup({ sessions: [techLead] })
+    const harness = setup({ sessions: [pm, techLead] })
+    const { wiring, files } = harness
     files.set(
       CONFIG_PATH,
       settingsText({
@@ -946,8 +980,9 @@ describe('createOfficeWiring submitTask', () => {
     await wiring.start()
 
     await wiring.submitTask({ title: 'Add dark mode', description: 'Follow the system theme.' })
+    await handOffToTechLead(harness, readTasks(files)[0]?.id ?? '')
 
-    const prompt = String(toolCalls.find((call) => call.name === 'send_prompt')?.args.text)
+    const prompt = techLeadPrompt(harness)
     expect(prompt).not.toContain('Tester (tester)')
     expect(prompt).not.toContain('office_request_test')
     expect(prompt).not.toContain('A passing verdict is required')
@@ -993,7 +1028,8 @@ describe('createOfficeWiring submitTask', () => {
   })
 
   it('uses the workflow prompt from the settings, with its placeholders filled', async () => {
-    const { wiring, files, toolCalls } = setup({ sessions: [techLead], repos: [repo('r1', 'shop', 'C:\\src\\shop')] })
+    const harness = setup({ sessions: [pm, techLead], repos: [repo('r1', 'shop', 'C:\\src\\shop')] })
+    const { wiring, files } = harness
     files.set(
       CONFIG_PATH,
       settingsText({
@@ -1004,11 +1040,12 @@ describe('createOfficeWiring submitTask', () => {
     await wiring.start()
 
     await wiring.submitTask({ title: 'Add dark mode', description: 'Follow the system theme.', repoId: 'r1' })
+    await handOffToTechLead(harness, readTasks(files)[0]?.id ?? '')
 
-    const prompt = String(toolCalls.find((call) => call.name === 'send_prompt')?.args.text)
+    // D106: the person's own flow is the Tech Lead's whole message, not a wrapper around the built-in steps.
+    const prompt = techLeadPrompt(harness)
     expect(prompt).toContain('Custom flow for Add dark mode in Repository: shop at C:\\src\\shop (id r1)')
     expect(prompt).toContain('Task generated-id.')
-    // The built-in steps are not added around a custom prompt: it is the person's whole message.
     expect(prompt).not.toContain('You own this task and the team.')
   })
 
@@ -1065,8 +1102,8 @@ describe('createOfficeWiring submitTask', () => {
     expect(toolCalls.filter((call) => call.name === 'send_prompt')).toHaveLength(0)
   })
 
-  it('notes the failure and throws when the Tech Lead cannot be reached', async () => {
-    const { wiring, files } = setup({ sessions: [techLead], failSendPrompt: 'session is closed' })
+  it('notes the failure and throws when the PM cannot be reached', async () => {
+    const { wiring, files } = setup({ sessions: [pm, techLead], failSendPrompt: 'session is closed' })
     await wiring.start()
 
     await expect(wiring.submitTask({ title: 'Add dark mode', description: 'Follow the system theme.' })).rejects.toThrow(
@@ -1074,15 +1111,15 @@ describe('createOfficeWiring submitTask', () => {
     )
 
     const [task] = readTasks(files)
-    // The task stays planning: the Tech Lead never saw it, so it must not look delivered.
+    // The task stays planning: the PM never saw it, so it must not look delivered.
     expect(task?.status).toBe('planning')
-    expect(task?.notes.some((note) => note === 'Could not reach the Tech Lead: session is closed')).toBe(true)
+    expect(task?.notes.some((note) => note === 'Could not reach PM: session is closed')).toBe(true)
   })
 
   it('treats a folder-trust refusal returned as text as a failed send', async () => {
     const refusal =
-      '"Tech Lead" is asking whether to trust its folder. Nothing was typed. Ask the user, then answer with press_keys (Enter = the highlighted option), and send the prompt again.'
-    const { wiring, files } = setup({ sessions: [techLead], sendPromptResult: refusal })
+      '"Project Manager" is asking whether to trust its folder. Nothing was typed. Ask the user, then answer with press_keys (Enter = the highlighted option), and send the prompt again.'
+    const { wiring, files } = setup({ sessions: [pm, techLead], sendPromptResult: refusal })
     await wiring.start()
 
     await expect(wiring.submitTask({ title: 'Add dark mode', description: 'Follow the system theme.' })).rejects.toThrow(
@@ -1093,7 +1130,7 @@ describe('createOfficeWiring submitTask', () => {
     expect(task?.status).toBe('planning')
     expect(
       task?.notes.some(
-        (note) => note.startsWith('Could not reach the Tech Lead: ') && note.includes('asking whether to trust its folder')
+        (note) => note.startsWith('Could not reach PM: ') && note.includes('asking whether to trust its folder')
       )
     ).toBe(true)
   })
@@ -1222,6 +1259,8 @@ describe('createOfficeWiring answers', () => {
 describe('createOfficeWiring task actions', () => {
   const techLead = session({ id: 'tl-1', name: 'Tech Lead', officeRole: 'techlead' })
   const developer = session({ id: 'dev-1', name: 'Ada', officeRole: 'developer' })
+  // D111: cancel and reopen notices go through the PM now, not the Tech Lead.
+  const pm = session({ id: 'pm-1', name: 'Project Manager', officeRole: 'pm' })
 
   const STEP = { sessionId: 'dev-1', label: 'Assignment to Ada', prompt: 'Build the theme switch.', at: 5 }
 
@@ -1301,8 +1340,8 @@ describe('createOfficeWiring task actions', () => {
     )
   })
 
-  it('cancels the task, notes who did it and tells the developer and the Tech Lead (best effort)', async () => {
-    const { wiring, files, toolCalls } = setup({ sessions: [techLead, developer] })
+  it('cancels the task, notes who did it and tells the developer and the PM (best effort)', async () => {
+    const { wiring, files, toolCalls } = setup({ sessions: [pm, techLead, developer] })
     writeTasks(files, [storedTask({ id: 't-1', title: 'Dark mode', status: 'in-progress', developerSession: 'dev-1' })])
     await wiring.start()
 
@@ -1312,12 +1351,12 @@ describe('createOfficeWiring task actions', () => {
     expect(task?.status).toBe('cancelled')
     expect(task?.notes).toContain('Cancelled by the user')
     const sent = toolCalls.filter((call) => call.name === 'send_prompt')
-    expect(sent.map((call) => call.args.session)).toEqual(['dev-1', 'tl-1'])
+    expect(sent.map((call) => call.args.session)).toEqual(['dev-1', 'pm-1'])
     expect(String(sent[0]?.args.text)).toContain('cancelled by the user')
   })
 
   it('keeps the cancel when a notice cannot be sent', async () => {
-    const { wiring, files, errors } = setup({ sessions: [techLead], failSendPrompt: 'session is gone' })
+    const { wiring, files, errors } = setup({ sessions: [pm, techLead], failSendPrompt: 'session is gone' })
     writeTasks(files, [storedTask({ id: 't-1', title: 'Dark mode', status: 'planning' })])
     await wiring.start()
 
@@ -1328,7 +1367,7 @@ describe('createOfficeWiring task actions', () => {
   })
 
   it('cancels pressing Esc in the developer session before the notice reaches it', async () => {
-    const { wiring, files, toolCalls } = setup({ sessions: [techLead, developer] })
+    const { wiring, files, toolCalls } = setup({ sessions: [pm, techLead, developer] })
     writeTasks(files, [storedTask({ id: 't-1', title: 'Dark mode', status: 'in-progress', developerSession: 'dev-1' })])
     await wiring.start()
 
@@ -1933,9 +1972,11 @@ describe('createOfficeWiring errors', () => {
 describe('createOfficeWiring D104 task actions', () => {
   const techLead = session({ id: 'tl-1', name: 'Tech Lead', officeRole: 'techlead' })
   const developer = session({ id: 'dev-1', name: 'Ada', officeRole: 'developer', worktreeId: 'wt-1' })
+  // D111: a reopen goes back through the PM, which picks one owner again.
+  const pm = session({ id: 'pm-1', name: 'Project Manager', officeRole: 'pm' })
 
-  it('reopens a cancelled user task to planning and sends the brief again', async () => {
-    const { wiring, files, toolCalls } = setup({ sessions: [techLead] })
+  it('reopens a cancelled user task to planning and sends the brief to the PM again', async () => {
+    const { wiring, files, toolCalls } = setup({ sessions: [pm, techLead] })
     writeTasks(files, [storedTask({ id: 't-1', title: 'Dark mode', status: 'cancelled' })])
     await wiring.start()
 
@@ -1944,18 +1985,18 @@ describe('createOfficeWiring D104 task actions', () => {
     const task = readTasks(files)[0]
     expect(task?.status).toBe('planning')
     expect(task?.notes).toContain('Reopened by the user')
+    expect(task?.notes).toContain('Sent to PM')
     expect(task?.events?.some((event) => event.text === 'Reopened: cancelled → planning')).toBe(true)
     const sent = toolCalls.filter((call) => call.name === 'send_prompt')
     expect(sent).toHaveLength(1)
-    expect(sent[0]?.args.session).toBe('tl-1')
+    expect(sent[0]?.args.session).toBe('pm-1')
     const text = String(sent[0]?.args.text)
-    expect(text.startsWith('[Office] The user reopened task t-1.\n\n')).toBe(true)
     expect(text).toContain('[Office] New task from the user (id t-1): Dark mode')
-    expect(task?.lastStep).toMatchObject({ sessionId: 'tl-1', label: 'Brief to the Tech Lead (reopened)' })
+    expect(task?.lastStep).toMatchObject({ sessionId: 'pm-1', label: 'Brief to PM' })
   })
 
-  it('asks the Tech Lead to plan a reopened sub-task again', async () => {
-    const { wiring, files, toolCalls } = setup({ sessions: [techLead] })
+  it('asks the PM to route a reopened sub-task again', async () => {
+    const { wiring, files, toolCalls } = setup({ sessions: [pm, techLead] })
     writeTasks(files, [
       storedTask({
         id: 'c-1',
@@ -1969,8 +2010,11 @@ describe('createOfficeWiring D104 task actions', () => {
 
     await invoke(IPC.officeTaskAction, 'c-1', 'reopen')
 
-    const text = String(toolCalls.find((call) => call.name === 'send_prompt')?.args.text)
-    expect(text).toBe('[Office] The user reopened task c-1 (Theme switcher); plan it again.')
+    const sent = toolCalls.filter((call) => call.name === 'send_prompt')
+    expect(sent[0]?.args.session).toBe('pm-1')
+    expect(String(sent[0]?.args.text)).toBe(
+      '[Office] The user reopened task c-1 (Theme switcher); choose one owner again with office_handoff.'
+    )
   })
 
   it('refuses to reopen a task that is not cancelled', async () => {
@@ -2152,6 +2196,7 @@ describe('createOfficeWiring D104 task actions', () => {
 
 describe('createOfficeWiring lessons', () => {
   const techLead = session({ id: 'tl-1', name: 'Tech Lead', officeRole: 'techlead' })
+  const pm = session({ id: 'pm-1', name: 'Project Manager', officeRole: 'pm' })
   const MEMORY_PATH = join(HUB_ROOT, 'techlead', 'project-memory.md')
 
   it('saves the lessons of a closed task to the Tech Lead hub, dated and tagged with its repo', async () => {
@@ -2187,14 +2232,17 @@ describe('createOfficeWiring lessons', () => {
   })
 
   it('carries only the newest 15 lessons in a new brief', async () => {
-    const { wiring, files, toolCalls } = setup({ sessions: [techLead] })
+    const harness = setup({ sessions: [pm, techLead] })
+    const { wiring, files } = harness
     const lines = Array.from({ length: 16 }, (_, index) => `- 2026-11-01 [general] lesson ${String(index + 1).padStart(2, '0')}`)
     files.set(MEMORY_PATH, ['# Project memory (lessons from finished tasks)', ...lines, ''].join('\n'))
     await wiring.start()
 
     await wiring.submitTask({ title: 'Add dark mode', description: 'Follow the system theme.' })
+    // D104/D111: the lessons ride on the Tech Lead's brief, which the PM sends at the handoff.
+    await handOffToTechLead(harness, readTasks(files)[0]?.id ?? '')
 
-    const prompt = String(toolCalls.find((call) => call.name === 'send_prompt')?.args.text)
+    const prompt = techLeadPrompt(harness)
     expect(prompt).toContain('Project memory (lessons from earlier tasks):')
     expect(prompt).toContain('- 2026-11-01 [general] lesson 16')
     expect(prompt).not.toContain('lesson 01')
@@ -2578,8 +2626,8 @@ describe('createOfficeWiring D105 cleanup', () => {
     expect(removedWorktrees).toEqual([])
   })
 
-  it('cleans a developer up by itself when a change leaves it with nothing to do', async () => {
-    const { wiring, files, removedWorktrees } = setup({
+  it('D110: sleeps a developer when its task is cancelled and removes nothing', async () => {
+    const { wiring, files, removedWorktrees, closedSessions, removedSessions, sleeping } = setup({
       sessions: [developer],
       worktrees: [worktree('wt-1', 'r1', 'C:\\wt\\one')]
     })
@@ -2591,7 +2639,11 @@ describe('createOfficeWiring D105 cleanup', () => {
     await invoke(IPC.officeTaskAction, 't-1', 'cancel')
     await tick(20)
 
-    expect(removedWorktrees).toEqual(['wt-1'])
+    // D110: the ticket-bound session is parked (sleep), and auto-cleanup no longer removes it or its worktree.
+    expect(sleeping()).toContain('dev-1')
+    expect(removedWorktrees).toEqual([])
+    expect(removedSessions).toEqual([])
+    expect(closedSessions).toEqual([])
   })
 
   it('shows the cleanable flag on the developer card', async () => {
@@ -2748,6 +2800,7 @@ describe('createOfficeWiring D105 review before merge', () => {
 
 describe('createOfficeWiring D105 backlog', () => {
   const techLead = session({ id: 'tl-1', name: 'Tech Lead', officeRole: 'techlead' })
+  const pm = session({ id: 'pm-1', name: 'Project Manager', officeRole: 'pm' })
 
   it('saves a backlog task without sending anything', async () => {
     const { wiring, files, toolCalls, created } = setup()
@@ -2765,8 +2818,8 @@ describe('createOfficeWiring D105 backlog', () => {
     expect(created).toEqual([])
   })
 
-  it('starts a backlog task: planning, then the brief to the Tech Lead', async () => {
-    const { wiring, files, toolCalls } = setup({ sessions: [techLead] })
+  it('starts a backlog task: planning, then the brief to the PM', async () => {
+    const { wiring, files, toolCalls } = setup({ sessions: [pm, techLead] })
     writeTasks(files, [storedTask({ id: 't-1', title: 'Later idea', status: 'backlog' })])
     await wiring.start()
 
@@ -2775,10 +2828,10 @@ describe('createOfficeWiring D105 backlog', () => {
     const task = readTasks(files)[0]
     expect(task?.status).toBe('planning')
     expect(task?.notes).toContain('Started by the user')
-    expect(task?.notes).toContain('Sent to the Tech Lead')
+    expect(task?.notes).toContain('Sent to PM')
     const sent = toolCalls.filter((call) => call.name === 'send_prompt')
     expect(sent).toHaveLength(1)
-    expect(sent[0]?.args.session).toBe('tl-1')
+    expect(sent[0]?.args.session).toBe('pm-1')
     expect(String(sent[0]?.args.text)).toContain('[Office] New task from the user (id t-1): Later idea')
   })
 
@@ -2988,7 +3041,7 @@ describe('createOfficeWiring D105 Jarvis API', () => {
 
     const text = await wiring.jarvis.submitTask({ title: 'Dark mode', description: 'Theme.', repo: 'shop' })
 
-    expect(text).toMatch(/^Task .+ was sent to the Tech Lead\.$/)
+    expect(text).toMatch(/^Task .+ was sent to PM\.$/)
     expect(readTasks(files)[0]?.repoId).toBe('r1')
   })
 
@@ -3293,9 +3346,11 @@ describe('createOfficeWiring D109 Jarvis Office API', () => {
 
     const text = await wiring.jarvis.startTeam()
 
+    expect(text).toContain('Project Manager (pm): stopped')
     expect(text).toContain('Tech Lead (techlead): stopped')
     expect(text).toContain('Business Analyst (ba): stopped')
-    expect(created.map((input) => input.officeRole)).toEqual(['ba', 'sa', 'dba', 'tester'])
+    // D118: Start team never creates a bare Tester session.
+    expect(created.map((input) => input.officeRole)).toEqual(['pm', 'ba', 'sa', 'dba'])
   })
 
   it('starts one adviser on a fresh conversation and refuses a role that does not advise', async () => {

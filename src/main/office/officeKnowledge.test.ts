@@ -271,7 +271,8 @@ describe('createKnowledgeStore', () => {
 
 describe('ROLE_FOCUS', () => {
   it('says what every built-in role needs from a project', () => {
-    expect(Object.keys(ROLE_FOCUS).sort()).toEqual(['ba', 'dba', 'developer', 'sa', 'techlead', 'tester'])
+    expect(Object.keys(ROLE_FOCUS).sort()).toEqual(['ba', 'dba', 'developer', 'pm', 'sa', 'techlead', 'tester'])
+    expect(ROLE_FOCUS.pm).toContain('routing')
     expect(ROLE_FOCUS.tester).toContain('end-to-end')
     expect(ROLE_FOCUS.dba).toContain('migrations')
     expect(ROLE_FOCUS.developer).toContain('commit rules')

@@ -217,7 +217,8 @@ describe('setTemplateOverride', () => {
   })
 
   it('treats the same mayAsk set in another order as the default', () => {
-    const next = setTemplateOverride(makeSettings(), 'techlead', { mayAsk: ['ba', 'sa', 'dba'] })
+    // D111: the Tech Lead's shipped ladder also names the PM and the Tester.
+    const next = setTemplateOverride(makeSettings(), 'techlead', { mayAsk: ['pm', 'tester', 'ba', 'sa', 'dba'] })
     expect(next.templates.techlead).toBeUndefined()
   })
 
@@ -356,7 +357,9 @@ describe('setReviewer', () => {
 describe('D103: the Tester is a built-in adviser', () => {
   it('sits in the editor order and in the role cards', () => {
     expect(EDITOR_ROLE_ORDER).toContain('tester')
+    // D110: the PM routes first, so its card comes before the Tech Lead's.
     expect(roleCards(makeSettings()).map((card) => card.role)).toEqual([
+      'pm',
       'techlead',
       'ba',
       'sa',
@@ -470,7 +473,8 @@ describe('workflow presets', () => {
     expect(currentPreset(lean)).toBe('lean')
 
     const full = applyPreset(makeSettings(), 'full')
-    expect(full.workflow).toMatchObject({ intake: ['ba'], testBeforeDone: true, disabledRoles: [], reviewer: '' })
+    // D111: the Full preset no longer forces the BA into the intake.
+    expect(full.workflow).toMatchObject({ intake: [], testBeforeDone: true, disabledRoles: [], reviewer: '' })
     expect(currentPreset(full)).toBe('full')
   })
 
@@ -597,6 +601,7 @@ describe('roleCards', () => {
       customRoles: [makeCustomRole('custom-qa', { title: 'QA' }), makeCustomRole('custom-ops', { title: 'Ops' })]
     })
     expect(roleCards(settings).map((card) => card.role)).toEqual([
+      'pm',
       'techlead',
       'ba',
       'sa',

@@ -311,6 +311,11 @@ async function main() {
 
     // ---------- a Tech Lead tool call reaches the task store and the Question hub
     const call = (config, name, args) => rpc(config, 'tools/call', { name, arguments: args })
+    const isError = (response) => response?.result?.isError === true || response?.error !== undefined
+    // D110/D111: a new task goes to the PM first; the PM (not the person) hands it to the Tech Lead through the Office
+    // MCP server, exactly as the real PM session would.
+    const handoffToLead = (taskId, expected = 'Own this task and deliver it.') =>
+      call(byRole.pm, 'office_handoff', { task_id: taskId, role: 'techlead', expected, constraints: '' })
     const made = await call(byRole.techlead, 'office_create_task', { title: 'Build login page', description: 'Email + password login' })
     const taskText = JSON.stringify(made)
     t.check('office_create_task answers with a task id', /Build login page|task/i.test(taskText) && !made.result?.isError)
@@ -346,13 +351,31 @@ async function main() {
       return state.tasks.find((x) => x.title === 'Add dark mode') || null
     }, 20000, 400)
     t.check('the form stores the task (planning)', !!sent && sent.status === 'planning')
-    t.check('the task log says it went to the Tech Lead', !!sent && sent.notes.some((n) => /Tech Lead/.test(n)))
+    // D110: the person's task reaches the PM first (its note says so, its session shows the PM brief). Only the PM's
+    // office_handoff gives the Tech Lead the full Tech Lead brief.
+    const pmSession = (await ev('window.api.getStore()')).data.sessions.find((x) => x.officeRole === 'pm' && x.closedAt === undefined)
+    const pmTyped = await waitFor(async () => {
+      if (pmSession === undefined) return null
+      const replay = await ev(`window.api.ptyReplay(${js(pmSession.id)})`)
+      const text = typeof replay === 'string' ? replay : String(replay.data || '')
+      const state = await ev('window.api.officeState()')
+      const now = state.tasks.find((x) => x.id === sent?.id)
+      return text.includes('Add dark mode') && now?.notes.some((n) => /Sent to PM/.test(n)) ? true : null
+    }, 70000, 500)
+    t.check('the task log says it went to the PM (and the PM session got its brief)', !!pmTyped)
+    if (!pmTyped) {
+      const replay = pmSession === undefined ? null : await ev(`window.api.ptyReplay(${js(pmSession.id)})`)
+      const state = await ev('window.api.officeState()')
+      console.log('DEBUG notes:', JSON.stringify(state.tasks.find((x) => x.title === 'Add dark mode')?.notes))
+      console.log('DEBUG PM replay tail:', JSON.stringify(String(replay?.data || replay || '').slice(-500)))
+    }
+    const handoffAdd = sent === null ? null : await handoffToLead(sent.id, 'Plan and deliver the dark mode toggle.')
     const leadSession = (await ev('window.api.getStore()')).data.sessions.find((x) => x.officeRole === 'techlead')
     const typed = await waitFor(async () => {
       const replay = await ev(`window.api.ptyReplay(${js(leadSession.id)})`)
       return /New task from the user/.test(typeof replay === 'string' ? replay : replay.data || '') ? true : null
     }, 70000, 500)
-    t.check('the Tech Lead session received the task prompt', !!typed)
+    t.check('the Tech Lead session received the task prompt', !!typed, isError(handoffAdd) ? toolText(handoffAdd) : '')
     if (!typed) {
       const replay = await ev(`window.api.ptyReplay(${js(leadSession.id)})`)
       const state = await ev('window.api.officeState()')
@@ -367,7 +390,6 @@ async function main() {
       const replay = await ev(`window.api.ptyReplay(${js(sessionId)})`)
       return typeof replay === 'string' ? replay : String(replay.data || '')
     }
-    const isError = (response) => response?.result?.isError === true || response?.error !== undefined
 
     // ---------- structured questions raised as one batch; the task waits for ALL of them
     const batch = await call(byRole.techlead, 'office_raise_question', {
@@ -427,8 +449,16 @@ async function main() {
     }
     await sleep(400)
     await click(`document.querySelector('[data-office-task-menu="retry"]')`, 'Retry menu item')
-    const retried = await waitFor(async () => ((await replayOf(leadSession.id)).includes('Retry of the last step') ? true : null), 30000, 500)
-    t.check('D102: right-click > Retry sends the last step to the Tech Lead again', !!retried)
+    // D110: Retry resends the task's LAST step to the session that step went to (here the PM's handoff brief to the
+    // Tech Lead, or the PM brief itself before a handoff).
+    const retryStep = (await ev('window.api.officeState()')).tasks.find((x) => x.id === sent.id)?.lastStep
+    const retrySession = retryStep?.sessionId ?? leadSession.id
+    const retried = await waitFor(async () => {
+      if ((await replayOf(retrySession)).includes('Retry of the last step')) return 'terminal'
+      const queued = (await ev('window.api.getStore()')).data.sessions.find((s) => s.id === retrySession)?.queue ?? []
+      return queued.some((item) => item.text.includes('Retry of the last step')) ? 'queue' : null
+    }, 30000, 500)
+    t.check('D102: right-click > Retry resends the task\'s last step to its session', !!retried, `${retryStep?.label ?? '(none)'} -> ${retrySession} (${String(retried)})`)
 
     // ---------- a finished user task needs a report; the person is notified and can read it later
     const noReport = await call(byRole.techlead, 'office_set_task_status', { task_id: sent.id, status: 'done' })
@@ -689,8 +719,10 @@ async function main() {
       return state.settings.workflow.disabledRoles.length === 4 ? state : null
     }, 15000, 300)
     const leanRoles = lean ? lean.advisors.map((a) => a.role) : []
-    t.check('D103: the Lean preset leaves only the Tech Lead (and custom advisers)',
-      !!lean && leanRoles.includes('techlead') && leanRoles.every((role) => role === 'techlead' || role.startsWith('custom-')), leanRoles.join(','))
+    // D110: Lean keeps the PM as the first hop, then the Tech Lead (plus any custom adviser).
+    t.check('D103: the Lean preset leaves the PM and the Tech Lead (and custom advisers)',
+      !!lean && leanRoles.includes('pm') && leanRoles.includes('techlead') &&
+        leanRoles.every((role) => role === 'pm' || role === 'techlead' || role.startsWith('custom-')), leanRoles.join(','))
     await click(`document.querySelector('[data-office-preset="standard"]')`, 'Standard preset')
     await saveSetup('Save the Standard preset')
     const standard = await waitFor(async () => {
@@ -964,6 +996,9 @@ async function main() {
     await typeInto('[data-office-task-description]', 'Any small change; the memory should come along.')
     await waitFor(() => ev(`(() => { const b = document.querySelector('[data-office-task-send]'); return b && !b.disabled ? true : null })()`), 8000, 200)
     await click(`document.querySelector('[data-office-task-send]')`, 'Send the second task')
+    // D110: the task goes to the PM first; the PM hands it to the Tech Lead, whose brief carries the lesson.
+    const lessonTask = await waitFor(() => taskByTitle('Check the lessons reach the brief'), 20000, 400)
+    const handoffLesson = lessonTask === null ? null : await handoffToLead(lessonTask.id, 'Deliver the small change.')
     // The brief reaches the Tech Lead typed into its terminal, or (while its turn is open) in its prompt queue.
     const briefWithLesson = await waitFor(async () => {
       if (await replayHas(leadSession.id, 'Run npm test before done')) return 'terminal'
@@ -973,7 +1008,7 @@ async function main() {
     const secondTask = await taskByTitle('Check the lessons reach the brief')
     const leadTail = briefWithLesson ? '' : norm(await replayOf(leadSession.id)).slice(-600)
     t.check('D104: the next brief tells the Tech Lead the lesson', !!briefWithLesson,
-      String(briefWithLesson ?? `not delivered; task ${secondTask ? secondTask.status + ' ' + JSON.stringify(secondTask.notes) : 'missing'}; lead tail: ${leadTail}`))
+      String(briefWithLesson ?? `not delivered; handoff: ${toolText(handoffLesson).slice(0, 160)}; task ${secondTask ? secondTask.status + ' ' + JSON.stringify(secondTask.notes) : 'missing'}; lead tail: ${leadTail}`))
 
     // ======================================================================== D105 (Office v5)
     /** An IPC call that must fail: its message, so the check reads why instead of ending the suite. */
@@ -1005,8 +1040,15 @@ async function main() {
     t.check('D105: Start puts a backlog task into planning',
       backlogStarted.tasks.find((x) => x.id === backlogTask.id)?.status === 'planning',
       backlogStarted.tasks.find((x) => x.id === backlogTask.id)?.status)
-    const backlogBrief = await waitFor(async () => ((await replayHas(leadSession.id, backlogTitle)) ? true : null), 70000, 500)
-    t.check('D105: the Tech Lead receives the started task brief', !!backlogBrief)
+    // D110: a started backlog task also goes to the PM first; the PM hands it on to the Tech Lead.
+    const handoffBacklog = await handoffToLead(backlogTask.id, 'Own and deliver the CSV fix.')
+    // Typed into the terminal, or (while its turn is open) in the Tech Lead's prompt queue, like the D104 lesson check.
+    const backlogBrief = await waitFor(async () => {
+      if (await replayHas(leadSession.id, backlogTitle)) return 'terminal'
+      const queued = (await ev('window.api.getStore()')).data.sessions.find((s) => s.id === leadSession.id)?.queue ?? []
+      return queued.some((item) => item.text.includes(backlogTitle)) ? 'queue' : null
+    }, 70000, 500)
+    t.check('D105: the Tech Lead receives the started task brief', !!backlogBrief, isError(handoffBacklog) ? toolText(handoffBacklog) : '')
 
     // ---------- templates: save one, see it in the form, delete it
     const savedTemplate = await ev(`window.api.officeSaveTemplate(${js(backlogTask.id)})`)
@@ -1126,9 +1168,9 @@ async function main() {
     const baOldGone = baBefore !== undefined && !(await ev('window.api.getStore()')).data.sessions.some((x) => x.id === baBefore)
     t.check('D105: the old adviser session is gone from the store', baOldGone)
 
-    // ---------- cleanup: automatic while on, then manual with the switch off
+    // ---------- cleanup: D110 sleeps finished task sessions (automatic cleanup removes nothing), then manual cleanup
     const tempName = 'Temp Cleanup'
-    // A worktree developer: the automatic cleanup forgets its worktree and its session, the case the rule is named for.
+    // A worktree developer whose only task is cancelled: D110 parks (sleeps) it and keeps the card.
     const tempCreated = await ev(`window.api.officeCreateDeveloper(${js(tempName)}, null, ${js(officeRepo.id)})`)
     const tempDev = tempCreated.developers.find((x) => x.name === tempName)
     await call(byRole.techlead, 'office_create_task', { title: 'Temp: cancelled work', description: 'Created only to check cleanup.' })
@@ -1140,8 +1182,14 @@ async function main() {
     const tempAssigned = tempDev === undefined ? null : await call(byRole.techlead, 'office_assign', { task_id: tempTask.id, developer: tempName })
     t.check('D105: the temp developer has its task', !!tempAssigned && !isError(tempAssigned), toolText(tempAssigned).slice(0, 200))
     await ev(`window.api.officeTaskAction(${js(tempTask.id)}, 'cancel')`)
-    const tempGone = tempDev === undefined ? false : await waitFor(async () => !(await office()).developers.some((x) => x.sessionId === tempDev.sessionId), 15000, 300)
-    t.check('D105: with automatic cleanup on (the default) the idle developer is already gone', tempGone === true)
+    // D110: automatic cleanup removes nothing, so the card stays. It is parked: asleep (the task change sleeps it)
+    // or, because cancelling tells the developer to stop, awake but not working. Never closed or gone by itself.
+    const tempKept = tempDev === undefined ? null : await waitFor(async () => {
+      const dev = (await office()).developers.find((x) => x.sessionId === tempDev.sessionId)
+      return dev && ['sleeping', 'idle', 'stopped', 'closed'].includes(dev.state) ? dev : null
+    }, 15000, 300)
+    t.check('D110: with automatic cleanup on (the default) the finished developer is still there, not removed', !!tempKept,
+      JSON.stringify(tempKept ?? (await office()).developers.find((x) => x.sessionId === tempDev?.sessionId)))
     snap = await office()
     snap = await ev(`window.api.officeSetSettings(${js({ ...snap.settings, cleanupDevelopers: false })})`)
     t.check('D105: the automatic cleanup switch can be turned off', snap.settings.cleanupDevelopers === false)
@@ -1188,14 +1236,20 @@ async function main() {
     t.check('D106: the workflow prompt saves as a custom template', snap.settings.workflowPrompt === customFlow)
     const flowMade = await ev(`window.api.officeSubmitTask(${js(flowTitle)}, 'A task that must arrive in the custom flow.', ${js(officeRepo.id)}).then(() => ({ ok: true }), (e) => ({ ok: false, message: String((e && e.message) || e) }))`)
     t.check('D106: a task can be sent while a custom workflow prompt is saved', flowMade.ok === true, JSON.stringify(flowMade))
+    // D110: the task goes to the PM; only the PM's handoff gives the Tech Lead the custom workflow brief.
+    const customFlowTask = await waitFor(() => taskByTitle(flowTitle), 20000, 400)
+    const handoffFlow = customFlowTask === null ? null : await handoffToLead(customFlowTask.id, 'Follow the custom flow and deliver the change.')
     // The custom prompt replaces the built-in brief, so the phrase and the filled title are in what was typed into the
     // Tech Lead's terminal (the whole brief, not just the task line).
     const customTail = await waitFor(async () => {
       const text = norm(await replayOf(leadSession.id))
       const at = text.lastIndexOf('CUSTOM FLOW')
-      return at < 0 ? null : text.slice(at)
+      if (at >= 0) return text.slice(at)
+      const queued = (await ev('window.api.getStore()')).data.sessions.find((s) => s.id === leadSession.id)?.queue ?? []
+      const item = queued.find((q) => q.text.includes('CUSTOM FLOW'))
+      return item ? norm(item.text) : null
     }, 70000, 500)
-    t.check('D106: the Tech Lead receives the custom workflow prompt', !!customTail)
+    t.check('D106: the Tech Lead receives the custom workflow prompt', !!customTail, isError(handoffFlow) ? toolText(handoffFlow) : '')
     t.check('D106: ...with the task title filled in for {{TASK_TITLE}}', !!customTail && customTail.includes(flowTitle))
     snap = await office()
     snap = await ev(`window.api.officeSetSettings(${js({ ...snap.settings, workflowPrompt: '' })})`)
@@ -1244,15 +1298,21 @@ async function main() {
       multiMade.ok === true && JSON.stringify(multiTask?.repoIds ?? null) === JSON.stringify([officeRepo.id, officeRepoB?.id]),
       JSON.stringify({ ok: multiMade.ok, message: multiMade.message, repoId: multiTask?.repoId, repoIds: multiTask?.repoIds }))
     const multiTaskId = multiTask?.id ?? 'missing'
+    // D110: the PM hands this task to the Tech Lead; the Tech Lead brief is the one that lists both repos.
+    const handoffMulti = multiTask === undefined ? null : await handoffToLead(multiTask.id, 'Deliver the change in both repositories.')
     // Read only the brief of THIS task: the first repo's name is in earlier briefs too.
     const multiBrief = await waitFor(async () => {
       const text = norm(await replayOf(leadSession.id))
       const at = text.lastIndexOf(norm(multiTitle))
-      if (at < 0) return null
-      const tail = text.slice(at)
-      return tail.includes(officeRepo.name) && tail.includes(officeRepoB.name) ? tail : null
+      if (at >= 0) {
+        const tail = text.slice(at)
+        if (tail.includes(officeRepo.name) && tail.includes(officeRepoB.name)) return tail
+      }
+      const queued = (await ev('window.api.getStore()')).data.sessions.find((s) => s.id === leadSession.id)?.queue ?? []
+      const item = queued.find((q) => q.text.includes(multiTitle) && q.text.includes(officeRepo.name) && q.text.includes(officeRepoB.name))
+      return item ? item.text : null
     }, 70000, 500)
-    t.check('D106: the Tech Lead\'s brief lists both repository names', !!multiBrief)
+    t.check('D106: the Tech Lead\'s brief lists both repository names', !!multiBrief, isError(handoffMulti) ? toolText(handoffMulti) : '')
     const devWithoutRepo = await call(byRole.techlead, 'office_create_developer', { name: 'MultiDev', task_id: multiTaskId })
     t.check('D106: office_create_developer without repo_id is refused for a task across several repositories',
       isError(devWithoutRepo) && /several repositories/i.test(toolText(devWithoutRepo)), toolText(devWithoutRepo).slice(0, 240))
