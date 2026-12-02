@@ -11,6 +11,9 @@ import type {
   OfficeCustomRole,
   OfficeDeveloperAgent,
   OfficeDeveloperConfig,
+  OfficeEffort,
+  OfficeLandMode,
+  OfficeRepoCommands,
   OfficeRepoView,
   OfficeRole,
   OfficeRoleTemplate,
@@ -18,7 +21,16 @@ import type {
   OfficeTemplateOverride,
   OptionalAdvisorRole
 } from '../../shared/officeTypes'
-import { ADVISOR_ROLES, CUSTOM_ROLES_MAX, OFFICE_ROLES, isAdvisorRole, isCustomRole } from '../../shared/officeTypes'
+import {
+  ADVISOR_ROLES,
+  CUSTOM_ROLES_MAX,
+  OFFICE_EFFORTS,
+  OFFICE_JIRA_GUIDE_MAX,
+  OFFICE_LAND_MODES,
+  OFFICE_ROLES,
+  isAdvisorRole,
+  isCustomRole
+} from '../../shared/officeTypes'
 import { DEFAULT_OFFICE_TEMPLATES, hubFolderName, resolveTemplate } from '../../shared/officeTemplates'
 import { DEFAULT_WORKFLOW_PROMPT, WORKFLOW_PROMPT_MAX, effectiveWorkflowPrompt } from '../../shared/officeWorkflowPrompt'
 import { applyWorkflowPreset, activeAdvisorRoles, matchingPreset, type OfficeWorkflowPreset } from '../../shared/officeWorkflow'
@@ -33,6 +45,14 @@ export const TEMPLATE_SUMMARY_MAX = 200
 export const TEMPLATE_PROMPT_MAX = 12000
 /** Mirrors DEV_INSTRUCTIONS_MAX in src/main/office/officeConfigFile.ts. */
 export const DEV_INSTRUCTIONS_MAX = 4000
+/** Mirrors REPO_COMMAND_MAX in src/main/office/officeConfigFile.ts. D120 */
+export const REPO_COMMAND_MAX = 1000
+/** Mirrors COPY_FILES_MAX in src/main/office/officeConfigFile.ts. D120 */
+export const COPY_FILES_MAX = 20
+/** Mirrors COPY_FILE_PATH_MAX in src/main/office/officeConfigFile.ts. D120 */
+export const COPY_FILE_PATH_MAX = 260
+/** Mirrors isMaxParallelDevelopers in src/main/office/officeConfigFile.ts (0 = no cap). D120 */
+export const MAX_PARALLEL_DEVELOPERS_MAX = 20
 /** Mirrors MAX_MODEL_CHARS in src/main/office/officeConfigFile.ts. */
 export const DEVELOPER_MODEL_MAX = 80
 /** The characters a Claude model id uses (same rule as MODEL_RE in src/main/office/officeConfigFile.ts). */
@@ -190,6 +210,8 @@ function cleanOverride(role: BuiltinOfficeRole, raw: OfficeTemplateOverride): Of
   // D108: the shipped agent (Claude) and an empty model are the defaults, so they are never stored.
   if (raw.agent !== undefined && raw.agent !== DEFAULT_ADVISOR_AGENT) out.agent = raw.agent
   if (typeof raw.model === 'string' && raw.model.trim().length > 0) out.model = raw.model
+  // D120: '' is "the agent's default", so only a real effort is stored and an effort alone never keeps "Edited" on.
+  if (raw.effort !== undefined && raw.effort !== '') out.effort = raw.effort
   return out
 }
 
@@ -756,6 +778,240 @@ export function setReviewer(settings: OfficeSettingsFile, role: OfficeAdvisorRol
   return { ...settings, workflow: { ...settings.workflow, reviewer: role } }
 }
 
+// D120: how work moves and lands, the per-role effort, the repo commands and the Jira guide. Every reader goes through the
+// D120 default, because an older settings file has none of these keys and must keep working unchanged.
+
+/** D120: what Land does when the file says nothing: the local merge Office always did. */
+export const DEFAULT_LAND_MODE: OfficeLandMode = 'merge'
+
+/** D120: the labels of the "When a task lands" select. */
+export const OFFICE_LAND_MODE_LABELS: Readonly<Record<OfficeLandMode, string>> = {
+  merge: 'Merge into the base branch',
+  pr: 'Push the branch and open a pull request'
+}
+
+/** D120: the labels of a role's effort select; the names are Claude Code's own --effort words ('' = default). */
+export const OFFICE_EFFORT_LABELS: Readonly<Record<OfficeEffort, string>> = {
+  '': 'Default',
+  low: 'low',
+  medium: 'medium',
+  high: 'high',
+  xhigh: 'xhigh',
+  max: 'max'
+}
+
+/** D120: the app makes the obvious moves itself; absent in an older file = on. */
+export function autoFlowOn(settings: OfficeSettingsFile): boolean {
+  return settings.workflow.autoFlow !== false
+}
+
+/** D120: sets auto flow; the default stays absent so toggling back to on leaves nothing stored. */
+export function setAutoFlow(settings: OfficeSettingsFile, on: boolean): OfficeSettingsFile {
+  if (autoFlowOn(settings) === on) return settings
+  return { ...settings, workflow: { ...settings.workflow, autoFlow: on } }
+}
+
+/** D120: what Land, Land all and auto-land do; a value this build does not know reads as the merge default. */
+export function landMode(settings: OfficeSettingsFile): OfficeLandMode {
+  return OFFICE_LAND_MODES.find((mode) => mode === settings.workflow.landMode) ?? DEFAULT_LAND_MODE
+}
+
+export function setLandMode(settings: OfficeSettingsFile, mode: OfficeLandMode): OfficeSettingsFile {
+  if (landMode(settings) === mode) return settings
+  return { ...settings, workflow: { ...settings.workflow, landMode: mode } }
+}
+
+/** D120: lands by itself once tested and reviewed; absent in an older file = off. */
+export function autoLandOn(settings: OfficeSettingsFile): boolean {
+  return settings.workflow.autoLand === true
+}
+
+export function setAutoLand(settings: OfficeSettingsFile, on: boolean): OfficeSettingsFile {
+  if (autoLandOn(settings) === on) return settings
+  return { ...settings, workflow: { ...settings.workflow, autoLand: on } }
+}
+
+/** D120: most developers working at once (0 = no cap); a value outside 0..20 reads as no cap, like main does. */
+export function maxParallelDevelopers(settings: OfficeSettingsFile): number {
+  const value = settings.workflow.maxParallelDevelopers
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= MAX_PARALLEL_DEVELOPERS_MAX
+    ? value
+    : 0
+}
+
+/** D120: sets the developer cap, clamped to a whole number in 0..20 so a paste can never reach main's refusal. */
+export function setMaxParallelDevelopers(settings: OfficeSettingsFile, value: number): OfficeSettingsFile {
+  const next = Number.isFinite(value)
+    ? Math.min(Math.max(Math.trunc(value), 0), MAX_PARALLEL_DEVELOPERS_MAX)
+    : 0
+  if (maxParallelDevelopers(settings) === next) return settings
+  return { ...settings, workflow: { ...settings.workflow, maxParallelDevelopers: next } }
+}
+
+/** D120: an adviser's effort ('' = its agent's default); a value this build does not know reads as the default. */
+export function advisorEffort(settings: OfficeSettingsFile, role: OfficeAdvisorRole): OfficeEffort {
+  const stored = isCustomRole(role)
+    ? settings.customRoles.find((item) => item.id === role)?.effort
+    : settings.templates[role]?.effort
+  return OFFICE_EFFORTS.find((effort) => effort === stored) ?? ''
+}
+
+/** D120: sets an adviser's effort; '' drops it from a built-in override, like the model field does. */
+export function setAdvisorEffort(
+  settings: OfficeSettingsFile,
+  role: OfficeAdvisorRole,
+  effort: OfficeEffort
+): OfficeSettingsFile {
+  const picked = OFFICE_EFFORTS.find((value) => value === effort)
+  if (picked === undefined || advisorEffort(settings, role) === picked) return settings
+  return isCustomRole(role)
+    ? updateCustomRole(settings, role, { effort: picked })
+    : setTemplateOverride(settings, role, { effort: picked })
+}
+
+/** D120: the cheap Claude models Economy puts the routing and planning advisers on (the person still saves). */
+export const ECONOMY_ROLES = ['pm', 'ba', 'sa', 'dba'] as const
+
+/** D120: Economy: PM on haiku, BA/SA/DBA on sonnet, all with low effort; advisers on another agent stay untouched. */
+export function applyEconomyPreset(settings: OfficeSettingsFile): OfficeSettingsFile {
+  let next = settings
+  for (const role of ECONOMY_ROLES) {
+    // An adviser on another agent ignores an effort and may not even have a "haiku", so its model stays.
+    if (advisorAgent(next, role) !== 'claude') continue
+    next = setTemplateOverride(next, role, { model: role === 'pm' ? 'haiku' : 'sonnet', effort: 'low' })
+  }
+  return next
+}
+
+/** D120: the empty commands of a repo the person has not set up yet. */
+export const EMPTY_REPO_COMMANDS: OfficeRepoCommands = { test: '', build: '', setup: '', copyFiles: [] }
+
+/** D120: one repo's commands; a repo with none reads as empty (never undefined at the field). */
+export function repoCommandsFor(settings: OfficeSettingsFile, repoId: string): OfficeRepoCommands {
+  return settings.repoCommands?.[repoId] ?? EMPTY_REPO_COMMANDS
+}
+
+/** true when every field is blank: such an entry is dropped instead of saved as a dead key. */
+function isEmptyRepoCommands(commands: OfficeRepoCommands): boolean {
+  return (
+    commands.test.trim().length === 0 &&
+    commands.build.trim().length === 0 &&
+    commands.setup.trim().length === 0 &&
+    commands.copyFiles.length === 0
+  )
+}
+
+/** D120: stores one repo's commands; an all-empty entry is removed from repoCommands. */
+export function setRepoCommands(
+  settings: OfficeSettingsFile,
+  repoId: string,
+  commands: OfficeRepoCommands
+): OfficeSettingsFile {
+  if (repoId.trim().length === 0) return settings
+  const all: Record<string, OfficeRepoCommands> = { ...(settings.repoCommands ?? {}) }
+  if (isEmptyRepoCommands(commands)) {
+    delete all[repoId]
+  } else {
+    all[repoId] = commands
+  }
+  return { ...settings, repoCommands: all }
+}
+
+/** D120: the three shell commands of a repo, in the order the form shows them. */
+export type OfficeRepoCommandField = 'test' | 'build' | 'setup'
+export const OFFICE_REPO_COMMAND_FIELDS: readonly OfficeRepoCommandField[] = ['test', 'build', 'setup']
+
+/** D120: replaces one command of a repo. */
+export function setRepoCommand(
+  settings: OfficeSettingsFile,
+  repoId: string,
+  field: OfficeRepoCommandField,
+  value: string
+): OfficeSettingsFile {
+  const current = repoCommandsFor(settings, repoId)
+  return setRepoCommands(settings, repoId, { ...current, [field]: value })
+}
+
+/** D120: the "Copy into new worktrees" field: one relative path per line, blanks dropped, duplicates collapsed. */
+export function parseCopyFiles(text: string): readonly string[] {
+  return [
+    ...new Set(
+      text
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter((line) => line.length > 0)
+    )
+  ]
+}
+
+/** D120: replaces a repo's copy list from its textarea text. */
+export function setRepoCopyFiles(settings: OfficeSettingsFile, repoId: string, text: string): OfficeSettingsFile {
+  const current = repoCommandsFor(settings, repoId)
+  return setRepoCommands(settings, repoId, { ...current, copyFiles: parseCopyFiles(text) })
+}
+
+/** D120: the inline problems of one repo's commands; null = that field is fine. */
+export interface OfficeRepoCommandsProblems {
+  readonly test: string | null
+  readonly build: string | null
+  readonly setup: string | null
+  readonly copyFiles: string | null
+}
+
+/** D120: a command is one shell line; the same cap main enforces (measured trimmed). */
+function repoCommandProblem(value: string): string | null {
+  return value.trim().length > REPO_COMMAND_MAX
+    ? `Must be ${String(REPO_COMMAND_MAX)} characters or fewer.`
+    : null
+}
+
+/** D120: the same rule main applies to a copy path: relative, short, no drive letter and no "..". */
+function copyPathProblem(path: string): string | null {
+  if (path.length === 0 || path.length > COPY_FILE_PATH_MAX) {
+    return `Each path must be ${String(COPY_FILE_PATH_MAX)} characters or fewer.`
+  }
+  if (path.includes('\0')) return 'A path cannot contain control characters.'
+  if (/^[\\/]/.test(path)) return 'Use a path relative to the repository.'
+  if (/^[A-Za-z]:/.test(path)) return 'A drive letter is not a relative path.'
+  if (path.split(/[\\/]+/).includes('..')) return 'A path cannot contain "..".'
+  return null
+}
+
+/** D120: what blocks Save in one repo's commands, as short inline sentences. */
+export function repoCommandsProblems(commands: OfficeRepoCommands): OfficeRepoCommandsProblems {
+  const copyFiles =
+    commands.copyFiles.length > COPY_FILES_MAX
+      ? `At most ${String(COPY_FILES_MAX)} paths.`
+      : (commands.copyFiles.map(copyPathProblem).find((problem) => problem !== null) ?? null)
+  return {
+    test: repoCommandProblem(commands.test),
+    build: repoCommandProblem(commands.build),
+    setup: repoCommandProblem(commands.setup),
+    copyFiles
+  }
+}
+
+/** D120: the person's Jira guide; '' = Jira stays off. */
+export function jiraGuide(settings: OfficeSettingsFile): string {
+  return settings.jiraGuide ?? ''
+}
+
+/** D120: stores the guide as typed (main trims it on save); the cap is checked by editorProblems. */
+export function setJiraGuide(settings: OfficeSettingsFile, text: string): OfficeSettingsFile {
+  if (jiraGuide(settings) === text) return settings
+  return { ...settings, jiraGuide: text }
+}
+
+/** D120: tasks paused by an app restart continue by themselves once Office is up; absent = off. */
+export function autoContinueAfterRestart(settings: OfficeSettingsFile): boolean {
+  return settings.autoContinueAfterRestart === true
+}
+
+export function setAutoContinueAfterRestart(settings: OfficeSettingsFile, on: boolean): OfficeSettingsFile {
+  if (autoContinueAfterRestart(settings) === on) return settings
+  return { ...settings, autoContinueAfterRestart: on }
+}
+
 /**
  * Everything that stops Save, as plain sentences for the person. The same limits main enforces on save (title, summary
  * and prompt per role; developer instructions) plus the custom-role count and a missing title, which main would refuse.
@@ -783,6 +1039,20 @@ export function editorProblems(settings: OfficeSettingsFile): readonly string[] 
   }
   if (effectiveWorkflowPrompt(settings.workflowPrompt).length > WORKFLOW_PROMPT_MAX) {
     problems.push(`The workflow prompt must be ${String(WORKFLOW_PROMPT_MAX)} characters or fewer.`)
+  }
+  // D120: Repo commands and the Jira guide block Save on exactly what main would refuse.
+  for (const [repoId, commands] of Object.entries(settings.repoCommands ?? {})) {
+    const commandProblems = repoCommandsProblems(commands)
+    for (const field of OFFICE_REPO_COMMAND_FIELDS) {
+      const problem = commandProblems[field]
+      if (problem !== null) problems.push(`The ${field} command for "${repoId}": ${problem}`)
+    }
+    if (commandProblems.copyFiles !== null) {
+      problems.push(`The "Copy into new worktrees" paths for "${repoId}": ${commandProblems.copyFiles}`)
+    }
+  }
+  if (jiraGuide(settings).length > OFFICE_JIRA_GUIDE_MAX) {
+    problems.push(`The Jira guide must be ${String(OFFICE_JIRA_GUIDE_MAX)} characters or fewer.`)
   }
   for (const role of settings.customRoles) {
     if (role.title.trim().length === 0) problems.push(`The custom role "${role.id}" needs a title.`)

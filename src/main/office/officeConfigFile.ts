@@ -9,7 +9,10 @@ import type {
   OfficeCustomRole,
   OfficeDeveloperAgent,
   OfficeDeveloperConfig,
+  OfficeEffort,
+  OfficeLandMode,
   OfficeRemoteAnswersSettings,
+  OfficeRepoCommands,
   OfficeRole,
   OfficeRoutingRule,
   OfficeSettingsFile,
@@ -20,6 +23,9 @@ import type {
 import {
   CUSTOM_ROLES_MAX,
   OFFICE_DEVELOPER_AGENTS,
+  OFFICE_EFFORTS,
+  OFFICE_JIRA_GUIDE_MAX,
+  OFFICE_LAND_MODES,
   OFFICE_REMOTE_DEFAULT_PORT,
   OFFICE_ROLES,
   OPTIONAL_ADVISOR_ROLES,
@@ -62,9 +68,17 @@ const REMOTE_PORT_MAX = 65535
 const BUDGET_USD_MAX = 10000
 /** D105: the default spend caps: no cap at all. */
 const DEFAULT_BUDGET: OfficeBudgetSettings = { perTaskUsd: 0, perDayUsd: 0 }
+/** D120: a build/test/setup command is one shell line; a longer paste is a document, not a command. */
+export const REPO_COMMAND_MAX = 1000
+/** D120: a repo's copyFiles list and each relative path in it. */
+const COPY_FILES_MAX = 20
+export const COPY_FILE_PATH_MAX = 260
+
+/** D120: the settings a renderer may leave out (an old caller or an old file): they default instead of failing. */
+const OPTIONAL_SETTINGS_KEYS = ['repoCommands', 'jiraGuide', 'autoContinueAfterRestart'] as const
 
 /** The fields of the file, in one place so the parser, the validator and the error text cannot drift. */
-const SETTINGS_KEYS = [
+const REQUIRED_SETTINGS_KEYS = [
   'hubRoot',
   'questionHubPath',
   'model',
@@ -79,6 +93,8 @@ const SETTINGS_KEYS = [
   'cleanupDevelopers',
   'workflowPrompt'
 ] as const
+
+const SETTINGS_KEYS = [...REQUIRED_SETTINGS_KEYS, ...OPTIONAL_SETTINGS_KEYS] as const
 
 export function defaultOfficeSettings(): OfficeSettingsFile {
   return defaultOfficeSettingsFile()
@@ -125,6 +141,15 @@ export function parseDeveloperAgent(value: unknown): OfficeDeveloperAgent | unde
   return OFFICE_DEVELOPER_AGENTS.find((agent) => agent === value)
 }
 
+/**
+ * D120: an adviser's effort; absent or unknown means the agent's default (undefined). '' is a real value: the person
+ * chose "default" and it is kept so an import can reset it.
+ */
+export function parseEffort(value: unknown): OfficeEffort | undefined {
+  if (value === undefined || value === null) return undefined
+  return OFFICE_EFFORTS.find((effort) => effort === value)
+}
+
 /** D106: the workflow prompt is the person's text: only its end is trimmed (leading indentation may be the point). */
 export function parseWorkflowPrompt(value: unknown): string {
   if (typeof value !== 'string') return ''
@@ -143,6 +168,8 @@ function parseOverride(value: unknown): OfficeTemplateOverride | undefined {
   // D108: a bad agent or model is dropped, so the template keeps its default instead of a value we cannot run.
   const agent = parseDeveloperAgent(value.agent)
   const model = parseModel(value.model)
+  // D120: same for effort (a value Claude would refuse).
+  const effort = parseEffort(value.effort)
   if (title.length > 0) out.title = title
   if (summary.length > 0) out.summary = summary
   if (systemPrompt.length > 0) out.systemPrompt = systemPrompt
@@ -150,6 +177,7 @@ function parseOverride(value: unknown): OfficeTemplateOverride | undefined {
   if (mayAsk !== undefined) out.mayAsk = mayAsk
   if (agent !== undefined) out.agent = agent
   if (model.length > 0) out.model = model
+  if (effort !== undefined) out.effort = effort
   return Object.keys(out).length > 0 ? out : undefined
 }
 
@@ -170,6 +198,8 @@ export function parseCustomRole(value: unknown): OfficeCustomRole | null {
   // D108: absent or bad means the default (Claude, its own model).
   const agent = parseDeveloperAgent(value.agent)
   const model = parseModel(value.model)
+  // D120: absent or bad effort means the agent's default.
+  const effort = parseEffort(value.effort)
   return {
     id: value.id,
     title,
@@ -178,7 +208,8 @@ export function parseCustomRole(value: unknown): OfficeCustomRole | null {
     hubFolder: hubFolderName(parseText(value.hubFolder, TEMPLATE_TITLE_MAX) || value.id),
     mayAsk: parseRoles(value.mayAsk) ?? ['techlead'],
     ...(agent !== undefined ? { agent } : {}),
-    ...(model.length > 0 ? { model } : {})
+    ...(model.length > 0 ? { model } : {}),
+    ...(effort !== undefined ? { effort } : {})
   }
 }
 
@@ -236,7 +267,34 @@ export function parseWorkflow(value: unknown): OfficeWorkflow {
   // D105: the review-before-merge switch is off for every file written before it existed too.
   const reviewBeforeLand =
     typeof value.reviewBeforeLand === 'boolean' ? value.reviewBeforeLand : DEFAULT_WORKFLOW.reviewBeforeLand
-  return { intake, testBeforeDone, disabledRoles, routing, reviewer, approvePlan, reviewBeforeLand }
+  // D120: an old file has none of these; each falls back to the D120 default (auto flow on, local merge, no auto-land,
+  // no developer cap). A bad land mode reads as 'merge' rather than a mode no land call knows.
+  const autoFlow = typeof value.autoFlow === 'boolean' ? value.autoFlow : DEFAULT_WORKFLOW.autoFlow === true
+  const landMode: OfficeLandMode = (OFFICE_LAND_MODES as readonly unknown[]).includes(value.landMode)
+    ? (value.landMode as OfficeLandMode)
+    : 'merge'
+  const autoLand = typeof value.autoLand === 'boolean' ? value.autoLand : DEFAULT_WORKFLOW.autoLand === true
+  const maxParallelDevelopers = isMaxParallelDevelopers(value.maxParallelDevelopers)
+    ? value.maxParallelDevelopers
+    : 0
+  return {
+    intake,
+    testBeforeDone,
+    disabledRoles,
+    routing,
+    reviewer,
+    approvePlan,
+    reviewBeforeLand,
+    autoFlow,
+    landMode,
+    autoLand,
+    maxParallelDevelopers
+  }
+}
+
+/** D120: a developer cap is a whole number from 0 (no cap) to 20; a paste or a fraction is no cap at all. */
+export function isMaxParallelDevelopers(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 20
 }
 
 /**
@@ -271,6 +329,59 @@ function parseRepoIds(value: unknown): readonly string[] {
 /** D104: a port the phone page may listen on; anything else falls back to the fixed default so a bookmark keeps working. */
 function isRemotePort(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= REMOTE_PORT_MIN && value <= REMOTE_PORT_MAX
+}
+
+/** D120: a command field: trimmed, and a value longer than one command is dropped, not cut. */
+function parseCommand(value: unknown): string {
+  if (typeof value !== 'string') return ''
+  const trimmed = value.trim()
+  return trimmed.length <= REPO_COMMAND_MAX ? trimmed : ''
+}
+
+/**
+ * D120: a relative path a new worktree may copy in. Absolute paths, a drive letter and any '..' segment are refused
+ * because the copy must stay inside the worktree (the same rule on read and on save).
+ */
+function isCopyFilePath(value: unknown): value is string {
+  if (typeof value !== 'string') return false
+  if (value.length === 0 || value.length > COPY_FILE_PATH_MAX || value.includes('\0')) return false
+  if (/^[\\/]/.test(value)) return false
+  if (/^[A-Za-z]:/.test(value)) return false
+  return !value.split(/[\\/]+/).includes('..')
+}
+
+/** D120: one repo's commands; a missing string is '', bad copy paths are dropped and the list is capped. */
+function parseRepoCommandsOf(value: unknown): OfficeRepoCommands | null {
+  if (!isRecord(value)) return null
+  const copyFiles = Array.isArray(value.copyFiles)
+    ? [...new Set(value.copyFiles.filter(isCopyFilePath))].slice(0, COPY_FILES_MAX)
+    : []
+  return {
+    test: parseCommand(value.test),
+    build: parseCommand(value.build),
+    setup: parseCommand(value.setup),
+    copyFiles
+  }
+}
+
+/** D120: build/test/setup keyed by office repo id; absent or broken means nothing set. */
+export function parseRepoCommands(value: unknown): Readonly<Record<string, OfficeRepoCommands>> {
+  if (!isRecord(value)) return {}
+  const out: Record<string, OfficeRepoCommands> = {}
+  for (const [key, raw] of Object.entries(value)) {
+    const repoId = key.trim()
+    if (repoId.length === 0 || repoId.length > ID_MAX) continue
+    const commands = parseRepoCommandsOf(raw)
+    if (commands !== null) out[repoId] = commands
+  }
+  return out
+}
+
+/** D120: the Jira guide is the person's text, trimmed; a paste over the cap means Jira stays off, never half a guide. */
+export function parseJiraGuide(value: unknown): string {
+  if (typeof value !== 'string') return ''
+  const trimmed = value.trim()
+  return trimmed.length <= OFFICE_JIRA_GUIDE_MAX ? trimmed : ''
 }
 
 /** D104: the phone page settings; absent or broken means off on the default port. */
@@ -313,7 +424,13 @@ export function filterWorkflowRoles(
     routing: workflow.routing.filter((rule) => exists(rule.role)),
     reviewer: workflow.reviewer !== '' && exists(workflow.reviewer) ? workflow.reviewer : '',
     approvePlan: workflow.approvePlan,
-    reviewBeforeLand: workflow.reviewBeforeLand
+    reviewBeforeLand: workflow.reviewBeforeLand,
+    // D120: filtering roles changes nothing about how work flows or lands; keep the person's choices (defaults when an
+    // older in-memory workflow has none yet).
+    autoFlow: workflow.autoFlow ?? true,
+    landMode: workflow.landMode ?? 'merge',
+    autoLand: workflow.autoLand ?? false,
+    maxParallelDevelopers: workflow.maxParallelDevelopers ?? 0
   }
 }
 
@@ -341,7 +458,11 @@ export function parseOfficeSettings(raw: unknown, options: { readonly migrate: b
     // D105: cleanup is on unless the person turned it off; an old file never says otherwise.
     cleanupDevelopers: typeof raw.cleanupDevelopers === 'boolean' ? raw.cleanupDevelopers : true,
     // D106: an old file has no workflow prompt, which means the built-in one ('').
-    workflowPrompt: parseWorkflowPrompt(raw.workflowPrompt)
+    workflowPrompt: parseWorkflowPrompt(raw.workflowPrompt),
+    // D120: absent in older files: no repo commands, Jira off, no auto-continue after a restart.
+    repoCommands: parseRepoCommands(raw.repoCommands),
+    jiraGuide: parseJiraGuide(raw.jiraGuide),
+    autoContinueAfterRestart: typeof raw.autoContinueAfterRestart === 'boolean' ? raw.autoContinueAfterRestart : false
   }
 }
 
@@ -381,6 +502,14 @@ function templateModelProblem(value: unknown): string | null {
   return value === undefined || value === null ? null : modelProblem(value)
 }
 
+/** D120: a template's effort; absent means the agent's default, anything unknown is refused. */
+function effortProblem(value: unknown): string | null {
+  if (value === undefined || value === null) return null
+  return parseEffort(value) === undefined
+    ? `must be one of ${OFFICE_EFFORTS.map((effort) => `"${effort}"`).join(', ')}`
+    : null
+}
+
 /**
  * The strict rule for the Developer section (Settings and Import share it): the parser normalises a good object, but
  * a value that would silently change how developers run is refused with a plain message.
@@ -413,6 +542,55 @@ export function validateWorkflowPrompt(value: unknown): string {
   return prompt
 }
 
+/** D120: one saved command, or a plain Error naming the repo and the field. */
+function requireRepoCommand(value: unknown, repoId: string, field: 'test' | 'build' | 'setup'): string {
+  if (typeof value !== 'string' || value.trim().length > REPO_COMMAND_MAX) {
+    throw new Error(`The ${field} command for repo "${repoId}" must be text of at most ${REPO_COMMAND_MAX} characters.`)
+  }
+  return value.trim()
+}
+
+/**
+ * D120: the per-repo commands as an IPC save may carry them. A command or copy path Office would have to guess is
+ * refused here (the read path drops it instead), with the field and the repo named.
+ */
+export function validateRepoCommands(raw: unknown): Readonly<Record<string, OfficeRepoCommands>> {
+  if (!isRecord(raw)) throw new Error('repoCommands must be an object keyed by repo id.')
+  const out: Record<string, OfficeRepoCommands> = {}
+  for (const [key, value] of Object.entries(raw)) {
+    const repoId = key.trim()
+    if (repoId.length === 0 || repoId.length > ID_MAX) {
+      throw new Error(`repoCommands has an invalid repo id: "${key}".`)
+    }
+    if (!isRecord(value)) throw new Error(`The commands for repo "${repoId}" must be an object.`)
+    const test = requireRepoCommand(value.test, repoId, 'test')
+    const build = requireRepoCommand(value.build, repoId, 'build')
+    const setup = requireRepoCommand(value.setup, repoId, 'setup')
+    if (!Array.isArray(value.copyFiles)) {
+      throw new Error(`copyFiles for repo "${repoId}" must be a list of relative paths.`)
+    }
+    if (value.copyFiles.length > COPY_FILES_MAX) {
+      throw new Error(`copyFiles for repo "${repoId}" must hold at most ${COPY_FILES_MAX} paths.`)
+    }
+    const copyFiles = value.copyFiles.filter(isCopyFilePath)
+    if (copyFiles.length !== value.copyFiles.length) {
+      throw new Error(
+        `Every copyFiles path for repo "${repoId}" must be a relative path of at most ${COPY_FILE_PATH_MAX} characters without a ".." segment.`
+      )
+    }
+    out[repoId] = { test, build, setup, copyFiles: [...new Set(copyFiles)] }
+  }
+  return out
+}
+
+/** D120: the Jira guide as an IPC save may carry it; a too-long paste is refused, not silently dropped. */
+export function validateJiraGuide(value: unknown): string {
+  if (typeof value !== 'string' || value.trim().length > OFFICE_JIRA_GUIDE_MAX) {
+    throw new Error(`The Jira guide must be text of at most ${OFFICE_JIRA_GUIDE_MAX} characters.`)
+  }
+  return value.trim()
+}
+
 /**
  * The IPC guard for Settings: unlike parse, a wrong value is refused with a plain message so the renderer shows why
  * nothing was saved. Exactly the known keys keeps a typo or an old shape from silently losing a field. The nested
@@ -421,7 +599,7 @@ export function validateWorkflowPrompt(value: unknown): string {
 export function validateOfficeSettings(raw: unknown): OfficeSettingsFile {
   if (!isRecord(raw)) throw new Error('Office settings must be an object.')
   const keys = Object.keys(raw)
-  const missing = SETTINGS_KEYS.filter((key) => !(key in raw))
+  const missing = REQUIRED_SETTINGS_KEYS.filter((key) => !(key in raw))
   const extra = keys.filter((key) => !(SETTINGS_KEYS as readonly string[]).includes(key))
   if (missing.length > 0) throw new Error(`Office settings are missing: ${missing.join(', ')}.`)
   if (extra.length > 0) throw new Error(`Office settings have unknown keys: ${extra.join(', ')}.`)
@@ -447,6 +625,10 @@ export function validateOfficeSettings(raw: unknown): OfficeSettingsFile {
     if (overrideModelProblem !== null) {
       throw new Error(`Invalid template model for ${role}: it ${overrideModelProblem}.`)
     }
+    const overrideEffortProblem = effortProblem(override.effort)
+    if (overrideEffortProblem !== null) {
+      throw new Error(`Invalid template effort for ${role}: it ${overrideEffortProblem}.`)
+    }
   }
   if (!Array.isArray(raw.customRoles)) throw new Error('Custom roles must be a list.')
   if (raw.customRoles.length > CUSTOM_ROLES_MAX) throw new Error(`At most ${CUSTOM_ROLES_MAX} custom roles.`)
@@ -463,8 +645,34 @@ export function validateOfficeSettings(raw: unknown): OfficeSettingsFile {
     if (roleModelProblem !== null) {
       throw new Error(`Invalid model for custom role "${parsedRole.title}": it ${roleModelProblem}.`)
     }
+    const roleEffortProblem = effortProblem(role.effort)
+    if (roleEffortProblem !== null) {
+      throw new Error(`Invalid effort for custom role "${parsedRole.title}": it ${roleEffortProblem}.`)
+    }
   }
   if (!isRecord(raw.workflow)) throw new Error('The workflow must be an object.')
+  // D120: an absent value is the default (an older renderer or file); a present wrong one would change how Office
+  // works, so it is refused with the field named.
+  if (raw.workflow.autoFlow !== undefined && raw.workflow.autoFlow !== null && typeof raw.workflow.autoFlow !== 'boolean') {
+    throw new Error('autoFlow must be true or false.')
+  }
+  if (
+    raw.workflow.landMode !== undefined &&
+    raw.workflow.landMode !== null &&
+    !(OFFICE_LAND_MODES as readonly unknown[]).includes(raw.workflow.landMode)
+  ) {
+    throw new Error(`Invalid land mode: must be one of ${OFFICE_LAND_MODES.map((mode) => `"${mode}"`).join(', ')}.`)
+  }
+  if (raw.workflow.autoLand !== undefined && raw.workflow.autoLand !== null && typeof raw.workflow.autoLand !== 'boolean') {
+    throw new Error('autoLand must be true or false.')
+  }
+  if (
+    raw.workflow.maxParallelDevelopers !== undefined &&
+    raw.workflow.maxParallelDevelopers !== null &&
+    !isMaxParallelDevelopers(raw.workflow.maxParallelDevelopers)
+  ) {
+    throw new Error('maxParallelDevelopers must be a whole number from 0 to 20.')
+  }
   if (!Array.isArray(raw.repoIds)) throw new Error('Repos must be a list of repo ids.')
   if (typeof raw.reportSound !== 'boolean') throw new Error('reportSound must be true or false.')
   // D104: a bad phone page setting would leave the port open on the wrong address, so it is refused, not clamped.
@@ -483,6 +691,16 @@ export function validateOfficeSettings(raw: unknown): OfficeSettingsFile {
   }
   if (typeof raw.cleanupDevelopers !== 'boolean') throw new Error('cleanupDevelopers must be true or false.')
   validateWorkflowPrompt(raw.workflowPrompt)
+  // D120: machine-specific settings are optional (an old renderer never sends them), but a present bad value is refused.
+  if (raw.repoCommands !== undefined && raw.repoCommands !== null) validateRepoCommands(raw.repoCommands)
+  if (raw.jiraGuide !== undefined && raw.jiraGuide !== null) validateJiraGuide(raw.jiraGuide)
+  if (
+    raw.autoContinueAfterRestart !== undefined &&
+    raw.autoContinueAfterRestart !== null &&
+    typeof raw.autoContinueAfterRestart !== 'boolean'
+  ) {
+    throw new Error('autoContinueAfterRestart must be true or false.')
+  }
 
   return parseOfficeSettings(raw, { migrate: false })
 }

@@ -583,4 +583,84 @@ describe('buildOfficeSnapshot', () => {
     expect(snapshot.templates).toEqual(templates)
     expect(buildOfficeSnapshot(input()).templates).toEqual([])
   })
+
+  it('D120: passes the Tester criteria, review, PR, attempt, queued developer and brief path through, only when present', () => {
+    const acceptance = ['Login works', 'Logout works']
+    const review = { verdict: 'approve' as const, summary: 'LGTM', at: NOW, by: 'sa' as const }
+    const pr = {
+      url: 'https://github.com/o/r/pull/12',
+      number: 12,
+      state: 'open' as const,
+      checks: 'pass' as const,
+      checkedAt: NOW
+    }
+    const queuedDeveloper = { name: 'Ada', at: NOW }
+    const snapshot = buildOfficeSnapshot(
+      input({
+        tasks: [
+          task({ id: 'rich', updatedAt: 20, acceptance, review, pr, attempt: 2, queuedDeveloper, briefPath: 'C:\\briefs\\t.md' }),
+          task({ id: 'plain', updatedAt: 10 })
+        ]
+      })
+    )
+    const byId = new Map(snapshot.tasks.map((view) => [view.id, view]))
+    expect(byId.get('rich')).toMatchObject({
+      acceptance,
+      review,
+      pr,
+      attempt: 2,
+      queuedDeveloper,
+      briefPath: 'C:\\briefs\\t.md'
+    })
+    for (const key of ['acceptance', 'review', 'pr', 'attempt', 'queuedDeveloper', 'briefPath']) {
+      expect(key in (byId.get('plain') ?? {}), key).toBe(false)
+    }
+  })
+
+  it('D120: flags the 80% budget warning, but not at or over the cap', () => {
+    const settings = { ...defaultOfficeSettingsFile(), budget: { perTaskUsd: 10, perDayUsd: 0 } }
+    const turns: Readonly<Record<string, readonly TimelineTurn[]>> = {
+      'dev-warn': [turn('dev-warn', NOW + 10, 8)],
+      'dev-ok': [turn('dev-ok', NOW + 10, 7.99)],
+      'dev-over': [turn('dev-over', NOW + 10, 10)]
+    }
+    const snapshot = buildOfficeSnapshot(
+      input({
+        settings,
+        now: NOW + 100,
+        turnsOf: (id) => turns[id] ?? [],
+        tasks: [
+          task({ id: 'warn', updatedAt: NOW + 100, status: 'in-progress', developerSession: 'dev-warn' }),
+          task({ id: 'ok', updatedAt: NOW + 100, status: 'in-progress', developerSession: 'dev-ok' }),
+          task({ id: 'over', updatedAt: NOW + 100, status: 'in-progress', developerSession: 'dev-over' })
+        ]
+      })
+    )
+    const byId = new Map(snapshot.tasks.map((view) => [view.id, view]))
+    expect(byId.get('warn')?.budgetWarn).toBe(true)
+    expect('budgetWarn' in (byId.get('ok') ?? {})).toBe(false)
+    // At the cap the budget rule pauses the task; no warning flag.
+    expect('budgetWarn' in (byId.get('over') ?? {})).toBe(false)
+  })
+
+  it('D120: shows the day cap in force and the developer slots, counting queued tasks when only running/max are passed', () => {
+    const tasks = [
+      task({ id: 'q1', updatedAt: 1, queuedDeveloper: { name: 'Ada', at: NOW } }),
+      task({ id: 'q2', updatedAt: 2, queuedDeveloper: { name: 'Grace', at: NOW } }),
+      task({ id: 'running', updatedAt: 3, developerSession: 'dev-1' })
+    ]
+    const slots = buildOfficeSnapshot(input({ tasks, developerSlots: { running: 1, max: 3 } }))
+    expect(slots.developerSlots).toEqual({ running: 1, max: 3, queued: 2 })
+    expect('todayCapUsd' in slots).toBe(false)
+
+    const explicit = buildOfficeSnapshot(
+      input({ dayCapUsd: 12.5, developerSlots: { running: 2, max: 0, queued: 0 } })
+    )
+    expect(explicit.todayCapUsd).toBe(12.5)
+    expect(explicit.developerSlots).toEqual({ running: 2, max: 0, queued: 0 })
+
+    // 0 = no cap: absent, like a missing input.
+    expect('todayCapUsd' in buildOfficeSnapshot(input({ dayCapUsd: 0 }))).toBe(false)
+    expect('developerSlots' in buildOfficeSnapshot(input())).toBe(false)
+  })
 })

@@ -16,7 +16,8 @@ import type {
   OfficeSnapshot,
   OfficeSubmitOptions,
   OfficeTaskAction,
-  OfficeTaskPriority
+  OfficeTaskPriority,
+  OfficeActivityEntry
 } from './officeTypes'
 
 export const IPC = {
@@ -60,6 +61,13 @@ export const IPC = {
   officeSetTaskPriority: 'office:setTaskPriority', // (taskId, 0..3) -> OfficeSnapshot (D105)
   officeExportConfig: 'office:exportConfig', // () -> string | null: asks where to save, writes OfficeConfigExport there, returns the path (null = cancelled) (D106)
   officeReadConfigFile: 'office:readConfigFile', // () -> OfficeConfigImportPreview | null: asks for a file, validates it and lists what would change; nothing changes yet (D106)
+  officeTaskActivity: 'office:taskActivity', // (taskId) -> OfficeActivityEntry[]: the task's activity log (tool calls, prompts, answers, the app's moves, turns with cost), oldest first (D120)
+  officeContinueAll: 'office:continueAll', // () -> OfficeSnapshot: Continue on every task paused by an app restart (D120)
+  officeLandAll: 'office:landAll', // (repoId) -> OfficeSnapshot: lands every done task of that repo that still needs a merge, one at a time, by workflow.landMode (D120)
+  officeOpenPr: 'office:openPr', // (taskId) -> OfficeSnapshot: pushes the developer's branch and opens a PR (gh), whatever the land mode (D120)
+  officeSummarizeFreshAdvisor: 'office:summarizeFreshAdvisor', // (role) -> OfficeSnapshot: the adviser writes a summary into its knowledge hub, then starts a fresh conversation (D120)
+  officeImportJira: 'office:importJira', // (ticketIds string[] 1..50, repoId | null) -> OfficeSnapshot: backlog tasks for Jira tickets (refused while the Jira guide is empty; never duplicates) (D120)
+  officeOpenTaskLink: 'office:openTaskLink', // (taskId, 'brief' | 'pr') -> void: opens the task's brief file or PR page (main resolves it, never a renderer path) (D120)
   jarvisUiReply: 'jarvis:uiReply', // (commandId, ok boolean, text <= 20000): the window's answer to an evJarvisUi (D55)
   sessionRename: 'session:rename',
   sessionSetStatus: 'session:setStatus',
@@ -269,6 +277,14 @@ export interface Api {
   /** D106 */
   officeExportConfig(): Promise<string | null>
   officeReadConfigFile(): Promise<OfficeConfigImportPreview | null>
+  /** D120 */
+  officeTaskActivity(taskId: string): Promise<readonly OfficeActivityEntry[]>
+  officeContinueAll(): Promise<OfficeSnapshot>
+  officeLandAll(repoId: string): Promise<OfficeSnapshot>
+  officeOpenPr(taskId: string): Promise<OfficeSnapshot>
+  officeSummarizeFreshAdvisor(role: OfficeAdvisorRole): Promise<OfficeSnapshot>
+  officeImportJira(ticketIds: readonly string[], repoId: string | null): Promise<OfficeSnapshot>
+  officeOpenTaskLink(taskId: string, kind: 'brief' | 'pr'): Promise<void>
   onOfficeChanged(cb: (snapshot: OfficeSnapshot) => void): () => void
   /** D52: finds text in the saved Claude conversations of SessionDeck's sessions (read-only). */
   searchConversations(query: string): Promise<ConversationSearchResult>

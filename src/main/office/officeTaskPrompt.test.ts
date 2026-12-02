@@ -4,8 +4,14 @@
 // its own flow. D106: the text is the person's template, filled with those values.
 import { describe, expect, it } from 'vitest'
 import {
+  askReportBrief,
+  assignmentBrief,
+  backToDeveloperBrief,
   buildPmTaskPrompt,
   buildTechLeadTaskPrompt,
+  jiraPostBrief,
+  reviewBrief,
+  testerBrief,
   type OfficeTaskPromptContext
 } from './officeTaskPrompt'
 
@@ -88,8 +94,9 @@ You own this task and the team. Steps:
 3. When a sub-task needs another one finished first, pass depends_on in office_create_task.
 4. If no role can answer a question, raise ALL the task's questions at once with office_raise_question (single, multi, confirm or text, with options and a recommendation). The task is then on hold: do not work on it until the office says the answers are in.
 5. When a developer reports done, call office_request_test so the Tester runs the work. Send any failure back to the developer.
-6. When you close this task, pass lessons (durable commands, conventions, gotchas) in office_set_task_status.
-7. Close this task with office_set_task_status done and a report: summary, what changed, branches/worktrees and files, tests, follow-ups.
+6. The app moves the work along: after a developer reports done it sends the task to the Tester and the reviewer, sends failures back to the developer and closes passing sub-tasks. You are asked only to write the final report. An office_ask may answer within 60 s; if the adviser is slower, carry on and the answer is typed into your session later as "[Office] Answer from <Title> ...".
+7. When you close this task, pass lessons (durable commands, conventions, gotchas) in office_set_task_status.
+8. Close this task with office_set_task_status done and a report: summary, what changed, branches/worktrees and files, tests, follow-ups.
 
 A task can be paused by the person (restart, quota, budget); stop when the office says so.`)
   })
@@ -179,7 +186,7 @@ A task can be paused by the person (restart, quota, budget); stop when the offic
     expect(prompt).toContain('Reviewer: Solution Architect.')
     expect(prompt).toContain('Gate: A passing Tester verdict is required before done.')
     expect(prompt).toContain('1. Read the task text with office_get_task')
-    expect(prompt).not.toContain('[Office]')
+    expect(prompt).not.toContain('New task from the user')
     expect(prompt).not.toContain('You own this task and the team')
   })
 
@@ -309,7 +316,7 @@ A task can be paused by the person (restart, quota, budget); stop when the offic
     expect(lessonsLine).toContain('durable commands, conventions, gotchas')
   })
 
-  it('stays under 2400 characters for a normal task with the full workflow and lessons', () => {
+  it('stays under the D119 brief-file threshold for a normal task with the full workflow and lessons', () => {
     const prompt = buildTechLeadTaskPrompt(
       TASK,
       context({
@@ -321,7 +328,162 @@ A task can be paused by the person (restart, quota, budget); stop when the offic
         lessons: ['2026-11-01 [SessionDeck] Run npx vitest run src/main/office before every commit.']
       })
     )
-    expect(prompt.length).toBeLessThan(2400)
+    expect(prompt.length).toBeLessThan(3500)
+  })
+
+  it('D120: lists the acceptance criteria and asks for them on every sub-task', () => {
+    const prompt = buildTechLeadTaskPrompt(
+      TASK,
+      context({ acceptance: ['Dark mode follows the operating system theme.', 'The choice survives a restart.'] })
+    )
+    expect(prompt).toContain('office_create_task acceptance')
+    expect(prompt).toContain('- Dark mode follows the operating system theme.')
+    expect(prompt).toContain('- The choice survives a restart.')
+  })
+
+  it('D120: adds the precomputed similar-work section', () => {
+    const prompt = buildTechLeadTaskPrompt(
+      TASK,
+      context({ similar: '- t-7 (2026-11-20): the theme switch lives in Settings.' })
+    )
+    expect(prompt).toContain('Similar work from earlier tasks:')
+    expect(prompt).toContain('- t-7 (2026-11-20): the theme switch lives in Settings.')
+  })
+
+  it('D120: says the app moves the work along, unless autoFlow is off', () => {
+    const flowing = buildTechLeadTaskPrompt(TASK, context())
+    expect(flowing).toContain('The app moves the work along: after a developer reports done')
+    expect(flowing).toContain('You are asked only to write the final report.')
+    expect(flowing).toContain('the answer is typed into your session later')
+
+    const manual = buildTechLeadTaskPrompt(TASK, context({ autoFlow: false }))
+    expect(manual).not.toContain('The app moves the work along')
+  })
+
+  it('D120: names the developer cap and its queue', () => {
+    const capped = buildTechLeadTaskPrompt(TASK, context({ maxParallelDevelopers: 3 }))
+    expect(capped).toContain('office_assign_developer queues work when all 3 slots are busy')
+    expect(buildTechLeadTaskPrompt(TASK, context())).not.toContain('queues work when all')
+  })
+})
+
+describe('D120 brief builders', () => {
+  it('testerBrief numbers the criteria, names the commands and the attempt, and keeps testRef and the folder', () => {
+    const brief = testerBrief({
+      task: {
+        id: 't-42',
+        title: 'Add dark mode',
+        description: 'Follow the operating system theme.',
+        ticketId: 'SD-9',
+        testRef: 'feature/dark',
+        acceptance: ['Follows the OS theme.', 'Survives a restart.']
+      },
+      folder: 'C:\\work\\dark',
+      testCommand: 'npm test',
+      buildCommand: 'npm run build',
+      attempt: 2
+    })
+    expect(brief).toContain('0. Follows the OS theme.')
+    expect(brief).toContain('1. Survives a restart.')
+    expect(brief).toContain('office_test_report')
+    expect(brief).toContain('criteria')
+    expect(brief).toContain('commands')
+    expect(brief).toContain('A pass needs every criterion passing')
+    expect(brief).toContain('Run: npm test')
+    expect(brief).toContain('Run: npm run build')
+    expect(brief).toContain('This is attempt 2; pass attempt 2 to office_report.')
+    expect(brief).toContain('Check out feature/dark')
+    expect(brief).toContain("developer's folder: C:\\work\\dark")
+    expect(brief).toContain('office_get_task t-42')
+  })
+
+  it('reviewBrief points the reviewer at the diff and office_review_report, and forbids edits', () => {
+    const brief = reviewBrief({
+      task: { id: 't-42', title: 'Add dark mode' },
+      acceptance: ['Follows the OS theme.'],
+      diffPath: 'C:\\office\\diffs\\t-42-2.diff',
+      testSummary: 'All tests passed.',
+      attempt: 2
+    })
+    expect(brief).toContain('Read the diff at C:\\office\\diffs\\t-42-2.diff')
+    expect(brief).toContain('office_get_task t-42')
+    expect(brief).toContain('- Follows the OS theme.')
+    expect(brief).toContain('All tests passed.')
+    expect(brief).toContain('This is attempt 2.')
+    expect(brief).toContain('office_review_report')
+    expect(brief).toContain("verdict: 'approve' or 'changes'")
+    expect(brief).toContain("verdict: 'ok' | 'change'")
+    expect(brief).toContain('Never edit code')
+  })
+
+  it('backToDeveloperBrief names the source, the reason and the same attempt', () => {
+    const brief = backToDeveloperBrief({
+      taskId: 't-42',
+      title: 'Add dark mode',
+      reason: 'The restart case fails',
+      source: 'test',
+      attempt: 3
+    })
+    expect(brief).toContain(
+      '[Office] Tester found problems on t-42 (attempt 3): The restart case fails. Fix them in your folder, then office_report done with attempt 3.'
+    )
+    expect(
+      backToDeveloperBrief({ taskId: 't-42', title: 'X', reason: 'R', source: 'review', attempt: 4 })
+    ).toContain('[Office] Reviewer found problems on t-42')
+    expect(
+      backToDeveloperBrief({ taskId: 't-42', title: 'X', reason: 'R', source: 'ci', attempt: 5 })
+    ).toContain('[Office] CI found problems on t-42')
+  })
+
+  it('askReportBrief asks the Tech Lead for the final report and lessons', () => {
+    const brief = askReportBrief({
+      task: { id: 't-42', title: 'Add dark mode' },
+      children: [
+        { id: 't-43', title: 'Theme switch', status: 'done', testVerdict: 'pass', reviewVerdict: 'approve' },
+        { id: 't-44', title: 'Persist choice', status: 'done' }
+      ]
+    })
+    expect(brief).toContain('Every sub-task of t-42: Add dark mode is finished.')
+    expect(brief).toContain('- t-43: Theme switch (done; test pass, review approve)')
+    expect(brief).toContain('- t-44: Persist choice (done)')
+    expect(brief).toContain('office_set_task_status done')
+    expect(brief).toContain('report')
+    expect(brief).toContain('lessons')
+  })
+
+  it('jiraPostBrief quotes the person guide and asks for a done report', () => {
+    const brief = jiraPostBrief({ ticketId: 'SD-9', guide: 'jira comment --issue SD-9' })
+    expect(brief).toContain('post the QA comment on SD-9')
+    expect(brief).toContain("Follow the person's Jira guide exactly:")
+    expect(brief).toContain('> jira comment --issue SD-9')
+    expect(brief).toContain('office_report done')
+  })
+
+  it('assignmentBrief carries the criteria and tells the developer to report the attempt', () => {
+    const brief = assignmentBrief({
+      task: { id: 't-42', title: 'Add dark mode', description: 'Follow the OS theme.' },
+      acceptance: ['Follows the OS theme.'],
+      attempt: 2
+    })
+    expect(brief).toContain('[Office] Task t-42: Add dark mode')
+    expect(brief).toContain('- Follows the OS theme.')
+    expect(brief).toContain('This is attempt 2; pass attempt 2 to office_report.')
+    expect(brief).toContain('office_report')
+
+    // The flat form reads the task's own acceptance/attempt, so the existing assignment call site can switch over.
+    const flat = assignmentBrief(
+      {
+        id: 't-43',
+        title: 'Persist choice',
+        description: 'Save the theme choice.',
+        acceptance: ['The choice survives a restart.'],
+        attempt: 4
+      },
+      'Use the settings store.'
+    )
+    expect(flat).toContain('- The choice survives a restart.')
+    expect(flat).toContain('This is attempt 4; pass attempt 4 to office_report.')
+    expect(flat).toContain('Use the settings store.')
   })
 })
 
@@ -345,12 +507,14 @@ describe('buildPmTaskPrompt', () => {
     expect(prompt).toContain('Do not produce multi-role tours. One task starts with one owner.')
   })
 
-  it('clips long PM descriptions to avoid delivery cutoffs and keeps task id in the contract', () => {
+  it('sends the whole PM description (D120: no clip) and keeps task id in the contract', () => {
     const prompt = buildPmTaskPrompt(
       { id: 't-9', title: 'Long task', description: 'x'.repeat(2000) },
       context()
     )
-    expect(prompt).toContain('[Description clipped for safe delivery.')
+    expect(prompt).toContain('x'.repeat(2000))
+    expect(prompt).not.toContain('[Description clipped for safe delivery.')
+    expect(prompt).not.toContain('Ask Tech Lead for full details')
     expect(prompt).toContain('task_id=t-9')
     expect(prompt).toContain('CUT_OFF task_id=t-9')
   })

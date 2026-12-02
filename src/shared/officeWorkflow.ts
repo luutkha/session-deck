@@ -31,7 +31,12 @@ export const DEFAULT_WORKFLOW: OfficeWorkflow = {
   routing: DEFAULT_ROUTING,
   reviewer: '',
   approvePlan: false,
-  reviewBeforeLand: false
+  reviewBeforeLand: false,
+  // D120: the app makes the obvious moves itself, merges locally and lands nothing by itself; no developer cap.
+  autoFlow: true,
+  landMode: 'merge',
+  autoLand: false,
+  maxParallelDevelopers: 0
 }
 
 /** The D102 default intake: a v2 file that still holds exactly this was never chosen by the person (D103 migration). */
@@ -93,7 +98,11 @@ export function defaultOfficeSettingsFile(): OfficeSettingsFile {
     remoteAnswers: { enabled: false, port: OFFICE_REMOTE_DEFAULT_PORT },
     budget: { perTaskUsd: 0, perDayUsd: 0 },
     cleanupDevelopers: true,
-    workflowPrompt: ''
+    workflowPrompt: '',
+    // D120: no repo has commands yet, Jira is off (no guide) and a restart never continues tasks by itself.
+    repoCommands: {},
+    jiraGuide: '',
+    autoContinueAfterRestart: false
   }
 }
 

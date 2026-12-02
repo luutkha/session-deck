@@ -64,6 +64,28 @@ describe('officeWorkflow', () => {
     expect(routeByWorkflow('Add an index to the users table', noDba)).toBeUndefined()
   })
 
+  it('D120: the defaults carry the flow fields and the machine-specific settings', () => {
+    expect(DEFAULT_WORKFLOW).toMatchObject({
+      autoFlow: true,
+      landMode: 'merge',
+      autoLand: false,
+      maxParallelDevelopers: 0
+    })
+    expect(defaultOfficeSettingsFile()).toMatchObject({
+      repoCommands: {},
+      jiraGuide: '',
+      autoContinueAfterRestart: false
+    })
+    // A preset keeps the D120 flow choices: it only switches advisers, the test gate and the reviewer.
+    const chosen = { ...DEFAULT_WORKFLOW, autoFlow: false, landMode: 'pr' as const, autoLand: true, maxParallelDevelopers: 3 }
+    expect(applyWorkflowPreset(chosen, 'lean')).toMatchObject({
+      autoFlow: false,
+      landMode: 'pr',
+      autoLand: true,
+      maxParallelDevelopers: 3
+    })
+  })
+
   it('resolves a custom role from its definition, and a missing one to a generic adviser', () => {
     const config = { hubRoot: '', questionHubPath: '', templates: {}, customRoles: [qa] }
     expect(resolveTemplate('custom-qa', config)).toEqual({ role: 'custom-qa', singleton: true, ...{

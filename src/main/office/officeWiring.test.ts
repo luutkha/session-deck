@@ -38,6 +38,7 @@ const DEVELOPERS_PATH = join(USER_DATA, 'office', 'developers.json')
 const TEMPLATES_PATH = join(USER_DATA, 'office', 'templates.json')
 const REPORTS_DIR = join(USER_DATA, 'office', 'reports')
 const KNOWLEDGE_PATH = join(USER_DATA, 'office', 'knowledge.json')
+const BUDGET_STATE_PATH = join(USER_DATA, 'office', 'budget-state.json')
 const HUB_ROOT = join(USER_DATA, 'office', 'hubs')
 
 function session(partial: Partial<Session> & Pick<Session, 'id' | 'name'>): Session {
@@ -96,6 +97,20 @@ interface StoredTask {
   readonly budgetUsd?: number
   readonly testStale?: boolean
   readonly issue?: { readonly number: number; readonly url: string }
+  readonly attempt?: number
+  readonly queuedDeveloper?: { readonly name: string; readonly repoId?: string; readonly agent?: string; readonly at: number }
+  readonly acceptance?: readonly string[]
+  readonly review?: { readonly verdict: string; readonly summary: string; readonly at: number; readonly by: string }
+  readonly pr?: {
+    readonly url: string
+    readonly number: number
+    readonly state: string
+    readonly checks: string
+    readonly failing?: readonly string[]
+    readonly checkedAt?: number
+  }
+  readonly budgetWarned?: boolean
+  readonly briefPath?: string
 }
 
 function readTasks(files: ReadonlyMap<string, string>): StoredTask[] {
@@ -178,6 +193,8 @@ interface SetupOptions {
   readonly failGh?: string
   /** What the fake gh prints (the issues JSON). */
   readonly ghStdout?: string
+  /** D120: a per-call gh fake, for a test that must answer `pr create` and `pr view` differently. */
+  readonly gh?: (cwd: string, args: readonly string[]) => string | Promise<string>
   /** When set, the phone page's listen throws (the port is taken). */
   readonly failRemote?: boolean
   /** When set, createSession throws (an adviser cannot start: the failure must reach the banner). */
@@ -190,6 +207,10 @@ interface SetupOptions {
   readonly openFile?: string
   /** D107: what the fake git answers (undefined/null = no git or no repo). */
   readonly git?: (cwd: string, args: readonly string[]) => string | null
+  /** Files already on disk before the wiring is built (budget-state.json is read at creation, not at start). */
+  readonly initialFiles?: readonly (readonly [string, string])[]
+  /** D120: extra io fakes (worktree setup, brief cleanup) layered over the in-memory defaults. */
+  readonly io?: Partial<OfficeWiringIo>
 }
 
 function turn(sessionId: string, startedAt: number, costUsd: number | null): TimelineTurn {
@@ -206,7 +227,7 @@ function turn(sessionId: string, startedAt: number, costUsd: number | null): Tim
 }
 
 function setup(options: SetupOptions = {}) {
-  const files = new Map<string, string>()
+  const files = new Map<string, string>(options.initialFiles ?? [])
   const dirs: string[] = []
   const folders = new Set<string>(options.folders ?? [])
   const errors: string[] = []
@@ -225,6 +246,8 @@ function setup(options: SetupOptions = {}) {
   const removedSessions: string[] = []
   const ghCalls: { readonly cwd: string; readonly args: readonly string[] }[] = []
   const gitCalls: { readonly cwd: string; readonly args: readonly string[] }[] = []
+  const openedExternal: string[] = []
+  const openedPaths: string[] = []
   const timers: { readonly callback: () => void; readonly ms: number }[] = []
   const firedTimers = new Set<number>()
   let activeMerges = 0
@@ -252,6 +275,7 @@ function setup(options: SetupOptions = {}) {
     },
     readdir: async () => [],
     exists: async (path) => folders.has(path),
+    fileExists: async (path) => files.has(path),
     mkdir: async (path) => {
       dirs.push(path)
       folders.add(path)
@@ -294,7 +318,8 @@ function setup(options: SetupOptions = {}) {
       close: async () => {
         remoteStops += 1
       }
-    })
+    }),
+    ...options.io
   }
 
   const store = {
@@ -426,6 +451,7 @@ function setup(options: SetupOptions = {}) {
     runGh: async (cwd, args) => {
       ghCalls.push({ cwd, args })
       if (options.failGh !== undefined) throw new Error(options.failGh)
+      if (options.gh !== undefined) return options.gh(cwd, args)
       return options.ghStdout ?? '[]'
     },
     turnsOf: (id) => options.turns?.[id] ?? [],
@@ -445,6 +471,16 @@ function setup(options: SetupOptions = {}) {
         return options.saveFile ?? null
       },
       chooseOpenFile: async () => options.openFile ?? null
+    },
+    // D120: the task link opens in the OS from main; the tests record what would have opened.
+    shell: {
+      openExternal: async (url) => {
+        openedExternal.push(url)
+      },
+      openPath: async (path) => {
+        openedPaths.push(path)
+        return ''
+      }
     },
     onError: (where, error) => {
       errors.push(`${where}: ${String(error)}`)
@@ -478,6 +514,8 @@ function setup(options: SetupOptions = {}) {
     removedSessions,
     ghCalls,
     gitCalls,
+    openedExternal,
+    openedPaths,
     remoteListens,
     created,
     toolCalls,
@@ -3849,6 +3887,8 @@ describe('createOfficeWiring D119 Jira go closes a test-only task', () => {
 
   it('plays one "Test passed" notice, then closes the task done after the answer', async () => {
     const harness = setup({ sessions: [tester] })
+    // D120: the Jira go question exists only once the person wrote a Jira guide.
+    harness.files.set(CONFIG_PATH, settingsText({ jiraGuide: 'Use jira-cli: jira issue comment add <ID>' }))
     writeTasks(harness.files, [
       storedTask({
         id: 't-1',
@@ -3886,9 +3926,47 @@ describe('createOfficeWiring D119 Jira go closes a test-only task', () => {
     const task = readTasks(harness.files)[0]
     expect(task?.status).toBe('done')
     expect(task?.notes).toContain('Closed after the Jira answer')
-    // The Tester heard the answer first (it may need to post the Jira comment).
+    // The Tester heard the answer first, then (D120) the person's Jira guide to post the comment with.
     const sends = harness.toolCalls.filter((call) => call.name === 'send_prompt')
-    expect(String(sends.at(-1)?.args.text)).toContain('All questions for task t-1 are answered; continue the task now.')
+    expect(sends.some((call) => String(call.args.text).includes('All questions for task t-1 are answered; continue the task now.'))).toBe(true)
+    expect(String(sends.at(-1)?.args.text)).toContain('jira issue comment add')
+  })
+
+  it('D120: without a Jira guide a test-only PASS closes done with no Jira question', async () => {
+    const harness = setup({ sessions: [tester] })
+    writeTasks(harness.files, [
+      storedTask({
+        id: 't-1',
+        title: 'QA the fix',
+        status: 'review',
+        intent: 'test',
+        ownerRole: 'tester',
+        ticketId: 'SHGHL-9',
+        testerSession: 'tester-1',
+        report: { summary: 'QA PASS', at: 1, read: false }
+      })
+    ])
+    await harness.wiring.start()
+
+    await harness.callTool('tester', 'tester-1', 'office_test_report', { task_id: 't-1', verdict: 'pass', summary: 'All green.' })
+
+    const questions = (JSON.parse(harness.files.get(QUESTIONS_PATH) ?? '{"questions":[]}') as { questions: unknown[] }).questions
+    expect(questions).toEqual([])
+    expect(readTasks(harness.files)[0]?.status).toBe('done')
+  })
+
+  it('D120: Jira import is refused without a guide, then creates backlog tasks once and never duplicates', async () => {
+    const harness = setup({ sessions: [tester] })
+    await harness.wiring.start()
+    await expect(invoke(IPC.officeImportJira, ['ABC-1'], null)).rejects.toThrow('Write a Jira guide in Office setup first.')
+
+    harness.files.set(CONFIG_PATH, settingsText({ jiraGuide: 'Read with jira-cli.' }))
+    await invoke(IPC.officeImportJira, ['ABC-1', 'ABC-2'], null)
+    await invoke(IPC.officeImportJira, ['ABC-1'], null)
+
+    const tasks = readTasks(harness.files)
+    expect(tasks.map((task) => task.ticketId).sort()).toEqual(['ABC-1', 'ABC-2'])
+    expect(tasks.every((task) => task.status === 'backlog')).toBe(true)
   })
 })
 
@@ -4161,5 +4239,773 @@ describe('createOfficeWiring D119 stuck watchdog', () => {
     await harness.fireTimers(60_000)
 
     expect(harness.errors.filter((entry) => entry.startsWith('office stuck owner:'))).toHaveLength(1)
+  })
+})
+
+
+describe('createOfficeWiring D120 flow, slots and activity', () => {
+  const techLead = session({ id: 'tl-1', name: 'Tech Lead', officeRole: 'techlead' })
+  const developer = session({
+    id: 'dev-1',
+    name: 'Ada',
+    officeRole: 'developer',
+    cwd: 'C:\wt\ada',
+    worktreeId: 'wt-1'
+  })
+  const tester = session({ id: 'tester-1', name: 'Tester · t-1', officeRole: 'tester' })
+
+  /** The default workflow with the switches a flow test needs changed. */
+  function workflow(patch: Partial<OfficeSettingsFile['workflow']> = {}): OfficeSettingsFile['workflow'] {
+    return { ...defaultOfficeSettingsFile().workflow, ...patch }
+  }
+
+  it('sends a developer done to the Tester with the acceptance criteria, attempt and the repo commands', async () => {
+    const harness = setup({ sessions: [techLead, developer] })
+    harness.files.set(
+      CONFIG_PATH,
+      settingsText({
+        workflow: workflow({ testBeforeDone: true }),
+        repoCommands: { r1: { test: 'npm test', build: 'npm run build', setup: '', copyFiles: [] } }
+      })
+    )
+    writeTasks(harness.files, [
+      storedTask({
+        id: 't-1',
+        title: 'Dark mode',
+        status: 'in-progress',
+        developerSession: 'dev-1',
+        repoId: 'r1',
+        acceptance: ['The toggle works']
+      })
+    ])
+    await harness.wiring.start()
+
+    const answer = await harness.callTool('developer', 'dev-1', 'office_report', {
+      task_id: 't-1',
+      status: 'done',
+      message: 'Built it.'
+    })
+
+    expect(answer).toContain('The app sent it to the Tester.')
+    const task = readTasks(harness.files)[0]
+    expect(task?.status).toBe('review')
+    expect(task?.attempt).toBe(1)
+    expect(task?.notes).toContain('Office sent it to the Tester')
+    expect(harness.created[0]?.name).toBe('Tester · t-1')
+    const brief = String(
+      harness.toolCalls.filter((call) => call.name === 'send_prompt' && call.args.session === 'created-1').at(-1)
+        ?.args.text
+    )
+    expect(brief).toContain('[Office] Test task t-1')
+    expect(brief).toContain('The toggle works')
+    expect(brief).toContain('Run: npm test')
+    expect(brief).toContain('Run: npm run build')
+    expect(brief).toContain('This is attempt 1')
+  })
+
+  it('sends a Tester fail straight back to the developer with a new attempt', async () => {
+    const harness = setup({ sessions: [techLead, developer, tester] })
+    writeTasks(harness.files, [
+      storedTask({
+        id: 't-1',
+        title: 'Dark mode',
+        status: 'review',
+        developerSession: 'dev-1',
+        testerSession: 'tester-1'
+      })
+    ])
+    await harness.wiring.start()
+
+    const answer = await harness.callTool('tester', 'tester-1', 'office_test_report', {
+      task_id: 't-1',
+      verdict: 'fail',
+      summary: 'Suite red.'
+    })
+
+    expect(answer).toContain('The app sent it back to the developer.')
+    const task = readTasks(harness.files)[0]
+    expect(task?.status).toBe('in-progress')
+    expect(task?.attempt).toBe(1)
+    const brief = String(
+      harness.toolCalls.filter((call) => call.name === 'send_prompt' && call.args.session === 'dev-1').at(-1)
+        ?.args.text
+    )
+    expect(brief).toContain('Tester found problems on t-1 (attempt 1)')
+    expect(brief).toContain('Suite red.')
+  })
+
+  it('closes a sub-task and asks the Tech Lead for the parent report', async () => {
+    const harness = setup({ sessions: [techLead, developer] })
+    writeTasks(harness.files, [
+      storedTask({ id: 'p-1', title: 'Big feature', status: 'in-progress', origin: 'user' }),
+      storedTask({
+        id: 't-1',
+        title: 'Part one',
+        status: 'in-progress',
+        origin: 'techlead',
+        parentId: 'p-1',
+        developerSession: 'dev-1'
+      })
+    ])
+    await harness.wiring.start()
+
+    const answer = await harness.callTool('developer', 'dev-1', 'office_report', {
+      task_id: 't-1',
+      status: 'done',
+      message: 'Part done.'
+    })
+
+    expect(answer).toContain('The app closed the task.')
+    const tasks = readTasks(harness.files)
+    expect(tasks.find((task) => task.id === 't-1')?.status).toBe('done')
+    expect(tasks.find((task) => task.id === 't-1')?.notes).toContain('Closed by Office: tested/reviewed')
+    const brief = String(
+      harness.toolCalls.filter((call) => call.name === 'send_prompt' && call.args.session === 'tl-1').at(-1)?.args
+        .text
+    )
+    expect(brief).toContain('[Office] Every sub-task of p-1')
+    expect(brief).toContain('t-1')
+
+    // D120: the app's own move is in the task's activity.
+    const entries = (await invoke(IPC.officeTaskActivity, 't-1')) as { readonly kind: string }[]
+    expect(entries.some((entry) => entry.kind === 'flow')).toBe(true)
+  })
+
+  it('asks the Tech Lead for the report of a user task that has none', async () => {
+    const harness = setup({ sessions: [techLead, developer] })
+    writeTasks(harness.files, [
+      storedTask({ id: 't-1', title: 'Dark mode', status: 'in-progress', developerSession: 'dev-1' })
+    ])
+    await harness.wiring.start()
+
+    const answer = await harness.callTool('developer', 'dev-1', 'office_report', {
+      task_id: 't-1',
+      status: 'done',
+      message: 'Built it.'
+    })
+
+    expect(answer).toContain('The app asked the Tech Lead for the report.')
+    expect(readTasks(harness.files)[0]?.status).toBe('review')
+    const brief = String(
+      harness.toolCalls.filter((call) => call.name === 'send_prompt' && call.args.session === 'tl-1').at(-1)?.args
+        .text
+    )
+    expect(brief).toContain('Write the completion report')
+  })
+
+  it('leaves the Tech Lead path alone when autoFlow is off', async () => {
+    const harness = setup({ sessions: [techLead, developer] })
+    harness.files.set(CONFIG_PATH, settingsText({ workflow: workflow({ autoFlow: false }) }))
+    writeTasks(harness.files, [
+      storedTask({ id: 't-1', title: 'Dark mode', status: 'in-progress', developerSession: 'dev-1' })
+    ])
+    await harness.wiring.start()
+
+    const answer = await harness.callTool('developer', 'dev-1', 'office_report', {
+      task_id: 't-1',
+      status: 'done',
+      message: 'Built it.'
+    })
+
+    expect(answer).not.toContain('The app')
+    expect(readTasks(harness.files)[0]?.status).toBe('review')
+    const brief = String(
+      harness.toolCalls.filter((call) => call.name === 'send_prompt' && call.args.session === 'tl-1').at(-1)?.args
+        .text
+    )
+    expect(brief).toContain('reported on t-1')
+  })
+
+  it('writes the developer branch diff and sends it to the reviewer', async () => {
+    const reviewer = session({ id: 'sa-1', name: 'Solution Architect', officeRole: 'sa' })
+    const harness = setup({
+      sessions: [techLead, developer, reviewer],
+      worktrees: [worktree('wt-1', 'r1', 'C:\\wt\\ada')],
+      git: (_cwd, args) => (args[0] === 'diff' ? 'diff --git a/a b/a\n+line\n' : null)
+    })
+    harness.files.set(CONFIG_PATH, settingsText({ workflow: workflow({ reviewer: 'sa' }) }))
+    writeTasks(harness.files, [
+      storedTask({ id: 't-1', title: 'Dark mode', status: 'in-progress', developerSession: 'dev-1' })
+    ])
+    await harness.wiring.start()
+
+    const answer = await harness.callTool('developer', 'dev-1', 'office_report', {
+      task_id: 't-1',
+      status: 'done',
+      message: 'Built it.'
+    })
+
+    expect(answer).toContain('The app sent it to Solution Architect for review.')
+    expect(harness.files.get(join(USER_DATA, 'office', 'reviews', 't-1.diff'))).toContain('diff --git')
+    expect(readTasks(harness.files)[0]?.notes).toContain('Office sent it to Solution Architect for review')
+    const brief = String(
+      harness.toolCalls.filter((call) => call.name === 'send_prompt' && call.args.session === 'sa-1').at(-1)?.args
+        .text
+    )
+    expect(brief).toContain('Read the diff at')
+    expect(brief).toContain('t-1.diff')
+  })
+
+  it('drains the developer queue when a task closes and a slot frees', async () => {
+    const harness = setup({ sessions: [techLead, developer] })
+    harness.files.set(CONFIG_PATH, settingsText({ workflow: workflow({ maxParallelDevelopers: 1 }) }))
+    writeTasks(harness.files, [
+      storedTask({ id: 't-1', title: 'First', status: 'in-progress', developerSession: 'dev-1' }),
+      storedTask({ id: 't-2', title: 'Second', status: 'planning' })
+    ])
+    await harness.wiring.start()
+
+    const queued = await harness.callTool('techlead', 'tl-1', 'office_assign_developer', {
+      task_id: 't-2',
+      name: 'Bob'
+    })
+    expect(queued).toContain('is queued')
+    expect(readTasks(harness.files).find((task) => task.id === 't-2')?.queuedDeveloper).toMatchObject({
+      name: 'Bob'
+    })
+    // D120: the screen sees the slot state and the queue.
+    expect((await harness.wiring.snapshot()).developerSlots).toEqual({ running: 1, max: 1, queued: 1 })
+
+    await harness.wiring.jarvis.taskAction('t-1', 'cancel')
+    await tick(10)
+
+    const second = readTasks(harness.files).find((task) => task.id === 't-2')
+    expect(second?.status).toBe('assigned')
+    expect(second?.developerSession).toBe('created-1')
+    expect(second?.queuedDeveloper).toBeUndefined()
+    expect(second?.attempt).toBe(1)
+    expect(harness.created[0]?.name).toBe('Bob')
+    const brief = String(
+      harness.toolCalls.filter((call) => call.name === 'send_prompt' && call.args.session === 'created-1').at(-1)?.args
+        .text
+    )
+    expect(brief).toContain('Task t-2')
+  })
+
+  it('lists a tool call in the task activity and adds its sessions turns with their cost', async () => {
+    const harness = setup({ sessions: [techLead], turns: { 'dev-1': [turn('dev-1', 500, 0.25)] } })
+    writeTasks(harness.files, [
+      storedTask({ id: 't-1', title: 'Dark mode', status: 'in-progress', developerSession: 'dev-1' })
+    ])
+    await harness.wiring.start()
+
+    await harness.callTool('techlead', 'tl-1', 'office_get_task', { task_id: 't-1' })
+    const entries = (await invoke(IPC.officeTaskActivity, 't-1')) as {
+      readonly kind: string
+      readonly actor: string
+      readonly text: string
+      readonly costUsd?: number
+    }[]
+
+    const toolEntry = entries.find((entry) => entry.kind === 'tool')
+    expect(toolEntry?.actor).toBe('Tech Lead')
+    expect(toolEntry?.text).toContain('office_get_task:')
+    expect(entries.find((entry) => entry.kind === 'turn')?.costUsd).toBe(0.25)
+    await expect(invoke(IPC.officeTaskActivity, 'missing')).rejects.toThrow(/No task with id missing/)
+  })
+})
+
+describe('createOfficeWiring D120 landing, PRs and links', () => {
+  const techLead = session({ id: 'tl-1', name: 'Tech Lead', officeRole: 'techlead' })
+  const developer = session({
+    id: 'dev-1',
+    name: 'Ada',
+    officeRole: 'developer',
+    cwd: 'C:\\wt\\ada',
+    worktreeId: 'wt-1'
+  })
+  const second = session({
+    id: 'dev-2',
+    name: 'Grace',
+    officeRole: 'developer',
+    cwd: 'C:\\wt\\grace',
+    worktreeId: 'wt-2'
+  })
+
+  function workflow(patch: Partial<OfficeSettingsFile['workflow']> = {}): OfficeSettingsFile['workflow'] {
+    return { ...defaultOfficeSettingsFile().workflow, ...patch }
+  }
+
+  function prJson(number: number, state: string, rollup: readonly unknown[] = []): string {
+    return JSON.stringify({
+      url: `https://github.com/o/r/pull/${String(number)}`,
+      number,
+      state,
+      statusCheckRollup: rollup
+    })
+  }
+
+  function ghFor(pr: (number: number, args: readonly string[]) => string): (cwd: string, args: readonly string[]) => string {
+    return (_cwd, args) => {
+      if (args[0] === 'pr' && args[1] === 'create') return 'https://github.com/o/r/pull/7'
+      if (args[0] === 'pr' && args[1] === 'view') return pr(Number(args[2]), args)
+      return '[]'
+    }
+  }
+
+  it("records the PR and its note when workflow.landMode is 'pr'", async () => {
+    const harness = setup({
+      sessions: [developer],
+      worktrees: [worktree('wt-1', 'r1', 'C:\\wt\\ada')],
+      git: (_cwd, args) => (args[0] === 'push' ? '' : null),
+      gh: ghFor((number) => prJson(number, 'OPEN'))
+    })
+    harness.files.set(CONFIG_PATH, settingsText({ workflow: workflow({ landMode: 'pr' }) }))
+    writeTasks(harness.files, [
+      storedTask({ id: 't-1', title: 'Dark mode', status: 'review', developerSession: 'dev-1', repoId: 'r1' })
+    ])
+    await harness.wiring.start()
+
+    await invoke(IPC.officeTaskAction, 't-1', 'land')
+
+    const task = readTasks(harness.files)[0]
+    expect(task?.pr).toMatchObject({ number: 7, state: 'open', checks: 'none' })
+    expect(task?.notes).toContain('Opened PR #7')
+    expect(task?.landed).toBeUndefined()
+    expect(harness.mergedWorktrees).toEqual([])
+    expect(harness.ghCalls.some((call) => call.args[0] === 'pr' && call.args[1] === 'create')).toBe(true)
+    expect(harness.gitCalls.some((call) => call.args[0] === 'push')).toBe(true)
+  })
+
+  it('polls an open PR: red checks send the developer the CI brief with a new attempt', async () => {
+    const harness = setup({
+      sessions: [developer],
+      worktrees: [worktree('wt-1', 'r1', 'C:\\wt\\ada')],
+      gh: ghFor((number) =>
+        prJson(number, 'OPEN', [{ name: 'build', status: 'COMPLETED', conclusion: 'FAILURE' }])
+      )
+    })
+    writeTasks(harness.files, [
+      storedTask({
+        id: 't-1',
+        title: 'Dark mode',
+        status: 'review',
+        developerSession: 'dev-1',
+        repoId: 'r1',
+        pr: { url: 'https://github.com/o/r/pull/3', number: 3, state: 'open', checks: 'pending', checkedAt: 900 }
+      })
+    ])
+    await harness.wiring.start()
+
+    await harness.fireTimers(120_000)
+    await tick(20)
+
+    const task = readTasks(harness.files)[0]
+    expect(task?.status).toBe('in-progress')
+    expect(task?.attempt).toBe(1)
+    expect(task?.pr).toMatchObject({ state: 'open', checks: 'fail' })
+    const brief = String(
+      harness.toolCalls.filter((call) => call.name === 'send_prompt' && call.args.session === 'dev-1').at(-1)?.args
+        .text
+    )
+    expect(brief).toContain('CI found problems on t-1 (attempt 1)')
+    expect(brief).toContain('build')
+  })
+
+  it('polls an open PR: merged marks it landed and closes the task', async () => {
+    const harness = setup({
+      sessions: [developer],
+      worktrees: [worktree('wt-1', 'r1', 'C:\\wt\\ada')],
+      gh: ghFor((number) => prJson(number, 'MERGED'))
+    })
+    writeTasks(harness.files, [
+      storedTask({
+        id: 't-1',
+        title: 'Dark mode',
+        status: 'review',
+        developerSession: 'dev-1',
+        repoId: 'r1',
+        pr: { url: 'https://github.com/o/r/pull/2', number: 2, state: 'open', checks: 'pass', checkedAt: 900 }
+      })
+    ])
+    await harness.wiring.start()
+
+    await harness.fireTimers(120_000)
+    await tick(20)
+
+    const task = readTasks(harness.files)[0]
+    expect(task?.status).toBe('done')
+    expect(task?.landed).toEqual({ at: 1_000, message: 'Merged PR #2' })
+    expect(task?.pr).toMatchObject({ state: 'merged' })
+    expect(harness.sleeping()).toContain('dev-1')
+  })
+
+  it('Land all lands every done task of the repo, oldest first, through the same serial land', async () => {
+    const harness = setup({
+      sessions: [developer, second],
+      worktrees: [worktree('wt-1', 'r1', 'C:\\wt\\ada'), worktree('wt-2', 'r1', 'C:\\wt\\grace')],
+      mergeDelayMs: 1
+    })
+    writeTasks(harness.files, [
+      storedTask({
+        id: 't-1',
+        title: 'First',
+        status: 'done',
+        developerSession: 'dev-1',
+        repoId: 'r1',
+        createdAt: 1
+      }),
+      storedTask({
+        id: 't-2',
+        title: 'Second',
+        status: 'done',
+        developerSession: 'dev-2',
+        repoId: 'r1',
+        createdAt: 2
+      })
+    ])
+    await harness.wiring.start()
+
+    await invoke(IPC.officeLandAll, 'r1')
+
+    expect(harness.mergedWorktrees).toEqual(['wt-1', 'wt-2'])
+    expect(readTasks(harness.files).every((task) => task.landed !== undefined)).toBe(true)
+    expect(harness.peakMerges()).toBe(1)
+  })
+
+  it('auto-lands a closed flow task when workflow.autoLand is on', async () => {
+    const harness = setup({ sessions: [techLead, developer], worktrees: [worktree('wt-1', 'r1', 'C:\\wt\\ada')] })
+    harness.files.set(
+      CONFIG_PATH,
+      settingsText({
+        workflow: workflow({ autoLand: true, testBeforeDone: false, reviewer: '', reviewBeforeLand: false })
+      })
+    )
+    writeTasks(harness.files, [
+      storedTask({ id: 'p-1', title: 'Big feature', status: 'in-progress', origin: 'user' }),
+      storedTask({
+        id: 't-1',
+        title: 'Part one',
+        status: 'in-progress',
+        origin: 'techlead',
+        parentId: 'p-1',
+        developerSession: 'dev-1',
+        repoId: 'r1'
+      })
+    ])
+    await harness.wiring.start()
+
+    await harness.callTool('developer', 'dev-1', 'office_report', {
+      task_id: 't-1',
+      status: 'done',
+      message: 'Part done.'
+    })
+    await tick(20)
+
+    const task = readTasks(harness.files).find((candidate) => candidate.id === 't-1')
+    expect(task?.status).toBe('done')
+    expect(task?.landed).toBeDefined()
+    expect(harness.mergedWorktrees).toEqual(['wt-1'])
+  })
+
+  it('opens a PR on demand whatever the land mode and refreshes one already open', async () => {
+    const harness = setup({
+      sessions: [developer],
+      worktrees: [worktree('wt-1', 'r1', 'C:\\wt\\ada')],
+      git: (_cwd, args) => (args[0] === 'push' ? '' : null),
+      gh: ghFor((number) => prJson(number, 'OPEN'))
+    })
+    writeTasks(harness.files, [
+      storedTask({ id: 't-1', title: 'Dark mode', status: 'review', developerSession: 'dev-1', repoId: 'r1' })
+    ])
+    await harness.wiring.start()
+
+    await invoke(IPC.officeOpenPr, 't-1')
+    expect(readTasks(harness.files)[0]?.pr).toMatchObject({ number: 7, state: 'open' })
+
+    // A second Open PR sees an open one: it refreshes (a view call, no second create).
+    await invoke(IPC.officeOpenPr, 't-1')
+    expect(harness.ghCalls.filter((call) => call.args[1] === 'create')).toHaveLength(1)
+    expect(harness.ghCalls.filter((call) => call.args[1] === 'view')).toHaveLength(2)
+  })
+
+  it("refuses a brief outside the briefs folder and opens the PR link's http URL", async () => {
+    const harness = setup({ sessions: [techLead] })
+    writeTasks(harness.files, [
+      storedTask({
+        id: 't-1',
+        title: 'Dark mode',
+        status: 'planning',
+        briefPath: 'C:\\somewhere\\else\\brief.md',
+        pr: { url: 'https://github.com/o/r/pull/9', number: 9, state: 'open', checks: 'pass', checkedAt: 900 }
+      })
+    ])
+    await harness.wiring.start()
+
+    await expect(invoke(IPC.officeOpenTaskLink, 't-1', 'brief')).rejects.toThrow(/briefs/)
+    expect(harness.openedPaths).toEqual([])
+
+    await invoke(IPC.officeOpenTaskLink, 't-1', 'pr')
+    expect(harness.openedExternal).toEqual(['https://github.com/o/r/pull/9'])
+  })
+})
+
+describe('createOfficeWiring D120 budget warnings and the day override', () => {
+  const developer = session({ id: 'dev-1', name: 'Ada', officeRole: 'developer' })
+  const working = { 'dev-1': { ...runtime('dev-1'), activity: 'working' as const } }
+  const STEP = { sessionId: 'dev-1', label: 'Assignment to Ada', prompt: 'Build it.', at: 5 }
+
+  it('warns once when a task reaches 80% of its cap', async () => {
+    const harness = setup({
+      sessions: [developer],
+      turns: { 'dev-1': [turn('dev-1', 500, 0.85)] }
+    })
+    harness.files.set(CONFIG_PATH, settingsText({ budget: { perTaskUsd: 1, perDayUsd: 0 } }))
+    writeTasks(harness.files, [
+      storedTask({ id: 't-1', title: 'Dark mode', status: 'in-progress', developerSession: 'dev-1' })
+    ])
+    await harness.wiring.start()
+
+    await harness.fireTimers(30_000)
+    await harness.fireTimers(30_000)
+
+    expect(harness.notices.filter((notice) => notice.body === 'Dark mode used 80% of its budget')).toHaveLength(1)
+    expect(readTasks(harness.files)[0]?.budgetWarned).toBe(true)
+  })
+
+  it('keeps the day cap Continue raised after a restart of the app', async () => {
+    const first = setup({
+      sessions: [developer],
+      runtimes: working,
+      turns: { 'dev-1': [turn('dev-1', 500, 0.2)] }
+    })
+    first.files.set(CONFIG_PATH, settingsText({ budget: { perTaskUsd: 0, perDayUsd: 0.1 } }))
+    writeTasks(first.files, [
+      storedTask({ id: 't-1', title: 'Dark mode', status: 'in-progress', developerSession: 'dev-1', lastStep: STEP })
+    ])
+    await first.wiring.start()
+
+    await first.fireTimers(30_000)
+    expect(readTasks(first.files)[0]?.paused).toMatchObject({ reason: 'budget' })
+
+    await invoke(IPC.officeTaskAction, 't-1', 'continue')
+    const saved = first.files.get(BUDGET_STATE_PATH) ?? ''
+    expect(JSON.parse(saved).capUsd).toBeCloseTo(0.3)
+
+    // A new wiring on the same folder reads the raise back and does not pause today again.
+    const second = setup({
+      sessions: [developer],
+      runtimes: working,
+      turns: { 'dev-1': [turn('dev-1', 500, 0.2)] },
+      initialFiles: [[BUDGET_STATE_PATH, saved]]
+    })
+    second.files.set(CONFIG_PATH, settingsText({ budget: { perTaskUsd: 0, perDayUsd: 0.1 } }))
+    writeTasks(second.files, [
+      storedTask({ id: 't-1', title: 'Dark mode', status: 'in-progress', developerSession: 'dev-1', lastStep: STEP })
+    ])
+    await second.wiring.start()
+
+    await second.fireTimers(30_000)
+
+    expect(readTasks(second.files)[0]?.paused).toBeUndefined()
+    expect((await second.wiring.snapshot()).todayCapUsd).toBeCloseTo(0.3)
+  })
+})
+
+describe('createOfficeWiring D120 submit, brief cleanup, continue and setup', () => {
+  const techLead = session({ id: 'tl-1', name: 'Tech Lead', officeRole: 'techlead' })
+  const developer = session({
+    id: 'dev-1',
+    name: 'Ada',
+    officeRole: 'developer',
+    cwd: 'C:\\wt\\ada',
+    worktreeId: 'wt-1'
+  })
+  const tester = session({ id: 'tester-1', name: 'Tester · SHGHL-9 · genera', officeRole: 'tester' })
+
+  it('stores the acceptance criteria a submit passes, trimmed and without the blanks', async () => {
+    const harness = setup({ sessions: [techLead] })
+    await harness.wiring.start()
+
+    await invoke(IPC.officeSubmitTask, 'Dark mode', 'Follow the theme.', null, {
+      acceptance: ['  The toggle works ', '', 'It survives a restart']
+    })
+
+    expect(readTasks(harness.files)[0]?.acceptance).toEqual(['The toggle works', 'It survives a restart'])
+  })
+
+  it('deletes a done task brief file and clears its briefPath', async () => {
+    const removed: string[] = []
+    const BRIEF_PATH = join(USER_DATA, 'office', 'briefs', 't-1-1000.md')
+    const harness = setup({
+      sessions: [tester],
+      io: {
+        readdir: async (path) =>
+          path === join(USER_DATA, 'office', 'briefs') ? ['t-1-1000.md', 't-2-1000.md'] : [],
+        removeFile: async (path) => {
+          removed.push(path)
+        }
+      }
+    })
+    writeTasks(harness.files, [
+      storedTask({
+        id: 't-1',
+        title: 'QA the fix',
+        status: 'review',
+        intent: 'test',
+        ownerRole: 'tester',
+        ticketId: 'SHGHL-9',
+        testerSession: 'tester-1',
+        report: { summary: 'QA PASS', at: 1, read: false },
+        briefPath: BRIEF_PATH
+      })
+    ])
+    await harness.wiring.start()
+
+    await harness.callTool('tester', 'tester-1', 'office_test_report', {
+      task_id: 't-1',
+      verdict: 'pass',
+      summary: 'All green.'
+    })
+    await tick(10)
+
+    expect(readTasks(harness.files)[0]?.status).toBe('done')
+    expect(removed).toEqual([BRIEF_PATH])
+    expect(readTasks(harness.files)[0]?.briefPath).toBeUndefined()
+  })
+
+  it('Continue all resumes the restart-paused tasks in priority order', async () => {
+    const second = session({ id: 'dev-2', name: 'Bob', officeRole: 'developer' })
+    const harness = setup({ sessions: [developer, second] })
+    writeTasks(harness.files, [
+      storedTask({
+        id: 't-1',
+        title: 'Low',
+        status: 'in-progress',
+        developerSession: 'dev-1',
+        priority: 1,
+        createdAt: 1,
+        paused: { reason: 'restart', at: 1 },
+        lastStep: { sessionId: 'dev-1', label: 'Assignment', prompt: 'Build it.', at: 1 }
+      }),
+      storedTask({
+        id: 't-2',
+        title: 'High',
+        status: 'in-progress',
+        developerSession: 'dev-2',
+        priority: 3,
+        createdAt: 2,
+        paused: { reason: 'restart', at: 1 },
+        lastStep: { sessionId: 'dev-2', label: 'Assignment', prompt: 'Build it.', at: 1 }
+      })
+    ])
+    await harness.wiring.start()
+
+    await invoke(IPC.officeContinueAll)
+
+    const sends = harness.toolCalls.filter((call) => call.name === 'send_prompt')
+    expect(sends.map((call) => call.args.session)).toEqual(['dev-2', 'dev-1'])
+    for (const task of readTasks(harness.files)) {
+      expect(task.paused).toBeUndefined()
+      expect(task.notes).toContain('Continued by the user')
+    }
+  })
+
+  it('continues a restart-paused task by itself when autoContinueAfterRestart is on', async () => {
+    const harness = setup({ sessions: [developer] })
+    harness.files.set(CONFIG_PATH, settingsText({ autoContinueAfterRestart: true }))
+    writeTasks(harness.files, [
+      storedTask({
+        id: 't-1',
+        title: 'Dark mode',
+        status: 'in-progress',
+        developerSession: 'dev-1',
+        paused: { reason: 'restart', at: 1 },
+        lastStep: { sessionId: 'dev-1', label: 'Assignment', prompt: 'Build it.', at: 1 }
+      })
+    ])
+
+    await harness.wiring.start()
+    await tick(10)
+
+    expect(readTasks(harness.files)[0]?.paused).toBeUndefined()
+    expect(harness.toolCalls.filter((call) => call.name === 'send_prompt').map((call) => call.args.session)).toEqual([
+      'dev-1'
+    ])
+  })
+
+  it('tells the person once when a stuck task is left for the person', async () => {
+    const pm = session({ id: 'pm-1', name: 'Project Manager', officeRole: 'pm' })
+    const harness = setup({ sessions: [pm] })
+    writeTasks(harness.files, [
+      storedTask({
+        id: 't-1',
+        title: 'Dark mode',
+        status: 'in-progress',
+        ownerRole: 'pm',
+        lastStep: { sessionId: 'pm-1', label: 'Hand-off', prompt: 'Do it.', at: -1_200_000 },
+        stuck: { role: 'pm', message: 'No progress; nudged PM again', at: 1, count: 2 }
+      })
+    ])
+    harness.setRuntime('pm-1', { ...runtime('pm-1'), activity: 'working' })
+    await harness.wiring.start()
+    harness.setRuntime('pm-1', undefined)
+
+    await harness.fireTimers(60_000)
+    await harness.fireTimers(60_000)
+
+    const stuck = harness.notices.filter((notice) => notice.title === 'Office: Dark mode is stuck')
+    expect(stuck).toHaveLength(1)
+    expect(stuck[0]?.body).toContain('left for the person')
+    expect(harness.sounds.filter((sound) => sound === 'office-question')).toHaveLength(1)
+    expect(readTasks(harness.files)[0]?.stuck?.message).toContain('left for the person')
+  })
+
+  it('summarizes the BA into manual/conversation-<date>.md and then starts a fresh conversation', async () => {
+    const ba = session({ id: 'ba-1', name: 'Business Analyst', officeRole: 'ba', cwd: 'C:\\office\\workspace\\ba' })
+    const harness = setup({ sessions: [ba] })
+    await harness.wiring.start()
+
+    await invoke(IPC.officeSummarizeFreshAdvisor, 'ba')
+
+    const sent = harness.toolCalls.find((call) => call.name === 'send_prompt' && call.args.session === 'ba-1')
+    const text = String(sent?.args.text)
+    expect(text).toContain('conversation-')
+    expect(text).toContain('manual/')
+    expect(harness.removedSessions).toContain('ba-1')
+    expect(harness.created.some((input) => input.officeRole === 'ba')).toBe(true)
+  })
+
+  it('refuses to summarize the Tester', async () => {
+    const harness = setup({ sessions: [tester] })
+    await harness.wiring.start()
+
+    await expect(invoke(IPC.officeSummarizeFreshAdvisor, 'tester')).rejects.toThrow(/Tester has no shared session/)
+  })
+
+  it('runs the repo setup and copies its files when a developer gets a new worktree', async () => {
+    const runs: { readonly command: string; readonly cwd: string }[] = []
+    const copied: { readonly from: string; readonly to: string }[] = []
+    const harness = setup({
+      sessions: [techLead],
+      repos: [repo('r1', 'shop', 'C:\\src\\shop')],
+      io: {
+        runCommand: async (command, cwd) => {
+          runs.push({ command, cwd })
+          return { code: 0, output: 'hi' }
+        },
+        copyFile: async (from, to) => {
+          copied.push({ from, to })
+        }
+      }
+    })
+    // A FILE in the repo (the setup io checks files; a folder of that name would not be copied).
+    harness.files.set(join('C:\\src\\shop', '.env'), 'E2E=1')
+    harness.files.set(
+      CONFIG_PATH,
+      settingsText({
+        repoIds: ['r1'],
+        repoCommands: { r1: { test: '', build: '', setup: 'echo hi', copyFiles: ['.env'] } }
+      })
+    )
+    writeTasks(harness.files, [storedTask({ id: 't-1', title: 'Dark mode', status: 'planning', repoId: 'r1' })])
+    await harness.wiring.start()
+
+    await harness.callTool('techlead', 'tl-1', 'office_assign_developer', { task_id: 't-1', name: 'Bob' })
+
+    const worktreePath = 'C:\\wt\\office-bob-t-1'
+    expect(runs).toEqual([{ command: 'echo hi', cwd: worktreePath }])
+    expect(copied).toEqual([{ from: join('C:\\src\\shop', '.env'), to: join(worktreePath, '.env') }])
+    expect(readTasks(harness.files)[0]?.notes.join('\n')).toContain('Worktree setup')
   })
 })

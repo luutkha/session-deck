@@ -277,6 +277,43 @@ describe('office launch files', () => {
     )
   })
 
+  it('D120: every guide with office_ask says a slow answer arrives later in the session', () => {
+    for (const role of [...OFFICE_ROLES, 'custom-ux'] as const) {
+      const guide = officeToolGuide(role, { title: 'UX Reviewer', summary: 'Checks flows.' })
+      expect(guide, role).toContain('slow')
+      expect(guide, role).toContain('arrives in your session later')
+    }
+  })
+
+  it('D120: the Tester guide explains criteria and commands, and advisers know office_review_report', () => {
+    const tester = officeToolGuide('tester', brief('tester'))
+    expect(tester).toContain('criteria [{ index, pass, note }]')
+    expect(tester).toContain('commands [{ command, exitCode }]')
+    expect(tester).toContain('one result per acceptance criterion (0-based)')
+    expect(tester).toContain('A pass needs every criterion passing')
+
+    for (const role of ['techlead', 'ba', 'sa', 'dba', 'tester', 'custom-ux'] as const) {
+      const guide = officeToolGuide(role, { title: 'UX Reviewer', summary: 'Checks flows.' })
+      expect(guide, role).toContain('If the app asks you to review a task, use office_review_report.')
+    }
+    expect(officeToolGuide('pm', brief('pm'))).not.toContain('office_review_report')
+    expect(officeToolGuide('developer', brief('developer'))).not.toContain('office_review_report')
+  })
+
+  it('D120: the Developer guide explains the attempt and the failures that come back to it', () => {
+    const developer = officeToolGuide('developer', brief('developer'))
+    expect(developer).toContain('pass the attempt number your assignment names')
+    expect(developer).toContain('"[Office] ... found problems on ..."')
+    expect(developer).toContain('report done again with the attempt number')
+  })
+
+  it('D120: the Tech Lead guide puts criteria on sub-tasks and waits for the app instead of polling', () => {
+    const techlead = officeToolGuide('techlead', brief('techlead'))
+    expect(techlead).toContain('acceptance criteria go on each sub-task with office_create_task acceptance')
+    expect(techlead).toContain('the app moves the work along (Tester, then reviewer)')
+    expect(techlead).toContain('wait for its report request instead of polling')
+  })
+
   it('differs per role and stays a short paragraph', () => {
     const guides = OFFICE_ROLES.map((role) => officeToolGuide(role, brief(role)))
     expect(new Set(guides).size).toBe(OFFICE_ROLES.length)
@@ -309,6 +346,17 @@ describe('office launch files', () => {
     const files = { mcpConfig: 'C:/data/office/mcp/s.json', prompt: 'C:/data/office/prompts/s.md' }
     expect(officeLaunchArgs(files, 'sonnet')).toEqual(['--mcp-config', files.mcpConfig, '--append-system-prompt-file', files.prompt, '--model', 'sonnet'])
     expect(officeLaunchArgs(files, '')).toEqual(['--mcp-config', files.mcpConfig, '--append-system-prompt-file', files.prompt])
+  })
+
+  it('D120: passes --effort only when the adviser has one', () => {
+    const files = { mcpConfig: 'm.json', prompt: 'p.md' }
+    expect(officeLaunchArgs(files, 'sonnet', [], 'high')).toEqual([
+      '--mcp-config', 'm.json',
+      '--append-system-prompt-file', 'p.md',
+      '--model', 'sonnet',
+      '--effort', 'high'
+    ])
+    expect(officeLaunchArgs(files, '', [], '')).toEqual(['--mcp-config', 'm.json', '--append-system-prompt-file', 'p.md'])
   })
 
   it('adds one --add-dir per non-empty folder, after the model', () => {

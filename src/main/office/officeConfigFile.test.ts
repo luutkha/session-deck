@@ -100,7 +100,12 @@ describe('officeConfigFile', () => {
       routing: [{ role: 'custom-qa', keywords: ['test'] }],
       reviewer: '',
       approvePlan: false,
-      reviewBeforeLand: false
+      reviewBeforeLand: false,
+      // D120: the new fields default even in a file that predates them.
+      autoFlow: true,
+      landMode: 'merge',
+      autoLand: false,
+      maxParallelDevelopers: 0
     })
   })
 
@@ -422,5 +427,156 @@ describe('officeConfigFile', () => {
     const withoutPrompt = full()
     delete withoutPrompt.workflowPrompt
     expect(() => validateOfficeSettings(withoutPrompt)).toThrow(/missing: workflowPrompt/)
+  })
+
+  it('D120: reads the flow fields, falling back to their defaults when absent or bad', () => {
+    const parsed = parseOfficeSettings({
+      version: 3,
+      workflow: { autoFlow: false, landMode: 'pr', autoLand: true, maxParallelDevelopers: 3 }
+    })
+    expect(parsed.workflow).toMatchObject({ autoFlow: false, landMode: 'pr', autoLand: true, maxParallelDevelopers: 3 })
+
+    // An old file, an IPC save or a broken value gets the D120 defaults (auto flow on, local merge, no auto-land, no cap).
+    expect(parseOfficeSettings({ version: 3 }).workflow).toMatchObject({
+      autoFlow: true,
+      landMode: 'merge',
+      autoLand: false,
+      maxParallelDevelopers: 0
+    })
+    for (const value of ['yes', 3, null]) {
+      expect(parseOfficeSettings({ workflow: { autoFlow: value } }).workflow.autoFlow).toBe(true)
+      expect(parseOfficeSettings({ workflow: { autoLand: value } }).workflow.autoLand).toBe(false)
+    }
+    expect(parseOfficeSettings({ workflow: { landMode: 'squash' } }).workflow.landMode).toBe('merge')
+    for (const value of [-1, 21, 2.5, '3', Number.NaN, null]) {
+      expect(parseOfficeSettings({ workflow: { maxParallelDevelopers: value } }).workflow.maxParallelDevelopers).toBe(0)
+    }
+  })
+
+  it('D120: reads template and custom role effort, dropping a bad value (absent = the agent default)', () => {
+    const parsed = parseOfficeSettings({
+      templates: {
+        ba: { effort: 'low' },
+        sa: { effort: '' },
+        dba: { effort: 'turbo' }
+      },
+      customRoles: [
+        { id: 'custom-qa', title: 'QA', effort: 'max' },
+        { id: 'custom-ux', title: 'UX', effort: 'turbo' }
+      ]
+    })
+    expect(parsed.templates).toEqual({ ba: { effort: 'low' }, sa: { effort: '' } })
+    expect(parsed.customRoles[0]).toMatchObject({ id: 'custom-qa', effort: 'max' })
+    expect(parsed.customRoles[1]).not.toHaveProperty('effort')
+  })
+
+  it('D120: reads repoCommands, dropping a broken entry or field and bad copy paths', () => {
+    const parsed = parseOfficeSettings({
+      repoCommands: {
+        shop: {
+          test: '  npm test  ',
+          build: 'npm run build',
+          setup: 'npm ci',
+          copyFiles: ['.env', 'config/local.json', '/abs', 'C:\\x', '../outside', 'a/../b', 3, '.env']
+        },
+        gone: 'nope',
+        '': { test: 'x' },
+        long: { test: 'x'.repeat(1001) }
+      }
+    })
+    expect(parsed.repoCommands).toEqual({
+      shop: {
+        test: 'npm test',
+        build: 'npm run build',
+        setup: 'npm ci',
+        copyFiles: ['.env', 'config/local.json']
+      },
+      // A too-long command is a bad field: '' (not a cut command).
+      long: { test: '', build: '', setup: '', copyFiles: [] }
+    })
+    expect(parseOfficeSettings({}).repoCommands).toEqual({})
+    expect(parseOfficeSettings({ repoCommands: 'on' }).repoCommands).toEqual({})
+    // At most 20 copy paths.
+    const many = Array.from({ length: 25 }, (_, index) => `file-${index}.env`)
+    const capped = parseOfficeSettings({ repoCommands: { r: { copyFiles: many } } }).repoCommands
+    expect(capped?.r?.copyFiles?.length).toBe(20)
+  })
+
+  it('D120: reads the Jira guide (trimmed, over the cap means off) and auto-continue after a restart', () => {
+    expect(parseOfficeSettings({ jiraGuide: '  Use gh to read the ticket.  ' }).jiraGuide).toBe('Use gh to read the ticket.')
+    expect(parseOfficeSettings({ jiraGuide: 'x'.repeat(4000) }).jiraGuide).toHaveLength(4000)
+    expect(parseOfficeSettings({ jiraGuide: 'x'.repeat(4001) }).jiraGuide).toBe('')
+    expect(parseOfficeSettings({ jiraGuide: 42 }).jiraGuide).toBe('')
+    expect(parseOfficeSettings({}).jiraGuide).toBe('')
+
+    expect(parseOfficeSettings({ autoContinueAfterRestart: true }).autoContinueAfterRestart).toBe(true)
+    expect(parseOfficeSettings({ autoContinueAfterRestart: 'yes' }).autoContinueAfterRestart).toBe(false)
+    expect(parseOfficeSettings({}).autoContinueAfterRestart).toBe(false)
+  })
+
+  it('D120: validate accepts the new settings and refuses broken ones, naming the field', () => {
+    const saved = validateOfficeSettings(
+      full({
+        workflow: { ...DEFAULT_WORKFLOW, autoFlow: false, landMode: 'pr', autoLand: true, maxParallelDevelopers: 4 },
+        templates: { ba: { effort: 'low' } },
+        customRoles: [{ id: 'custom-qa', title: 'QA', effort: 'max' }],
+        repoCommands: {
+          shop: { test: 'npm test', build: '', setup: '', copyFiles: ['.env'] }
+        },
+        jiraGuide: '  Use gh.  ',
+        autoContinueAfterRestart: true
+      })
+    )
+    expect(saved.workflow).toMatchObject({ autoFlow: false, landMode: 'pr', autoLand: true, maxParallelDevelopers: 4 })
+    expect(saved.templates).toEqual({ ba: { effort: 'low' } })
+    expect(saved.customRoles[0]).toMatchObject({ id: 'custom-qa', effort: 'max' })
+    expect(saved.repoCommands).toEqual({
+      shop: { test: 'npm test', build: '', setup: '', copyFiles: ['.env'] }
+    })
+    expect(saved.jiraGuide).toBe('Use gh.')
+    expect(saved.autoContinueAfterRestart).toBe(true)
+
+    // An old caller that does not send the optional keys still saves (they default).
+    const withoutOptional = full()
+    delete withoutOptional.repoCommands
+    delete withoutOptional.jiraGuide
+    delete withoutOptional.autoContinueAfterRestart
+    expect(validateOfficeSettings(withoutOptional).repoCommands).toEqual({})
+
+    expect(() => validateOfficeSettings(full({ workflow: { ...DEFAULT_WORKFLOW, autoFlow: 'yes' } }))).toThrow(
+      /autoFlow/
+    )
+    expect(() => validateOfficeSettings(full({ workflow: { ...DEFAULT_WORKFLOW, landMode: 'squash' } }))).toThrow(
+      /land mode/
+    )
+    expect(() => validateOfficeSettings(full({ workflow: { ...DEFAULT_WORKFLOW, autoLand: 1 } }))).toThrow(/autoLand/)
+    expect(() =>
+      validateOfficeSettings(full({ workflow: { ...DEFAULT_WORKFLOW, maxParallelDevelopers: 2.5 } }))
+    ).toThrow('maxParallelDevelopers must be a whole number from 0 to 20.')
+    expect(() => validateOfficeSettings(full({ templates: { ba: { effort: 'turbo' } } }))).toThrow(
+      /Invalid template effort for ba/
+    )
+    expect(() =>
+      validateOfficeSettings(full({ customRoles: [{ id: 'custom-qa', title: 'QA', effort: 'turbo' }] }))
+    ).toThrow(/Invalid effort for custom role "QA"/)
+
+    expect(() => validateOfficeSettings(full({ repoCommands: 'on' }))).toThrow(/repoCommands/)
+    expect(() => validateOfficeSettings(full({ repoCommands: { '': { test: '' } } }))).toThrow(/repo id/)
+    expect(() => validateOfficeSettings(full({ repoCommands: { shop: 'nope' } }))).toThrow(/repo "shop"/)
+    expect(() =>
+      validateOfficeSettings(full({ repoCommands: { shop: { test: 'x'.repeat(1001), build: '', setup: '', copyFiles: [] } } }))
+    ).toThrow(/test command for repo "shop"/)
+    expect(() =>
+      validateOfficeSettings(full({ repoCommands: { shop: { test: '', build: '', setup: '', copyFiles: '../x' } } }))
+    ).toThrow(/copyFiles for repo "shop"/)
+    expect(() =>
+      validateOfficeSettings(full({ repoCommands: { shop: { test: '', build: '', setup: '', copyFiles: ['C:\\x'] } } }))
+    ).toThrow(/copyFiles path for repo "shop"/)
+    expect(() =>
+      validateOfficeSettings(full({ repoCommands: { shop: { test: '', build: '', setup: '', copyFiles: Array(21).fill('a') } } }))
+    ).toThrow(/at most 20 paths/)
+    expect(() => validateOfficeSettings(full({ jiraGuide: 'x'.repeat(4001) }))).toThrow(/Jira guide/)
+    expect(() => validateOfficeSettings(full({ jiraGuide: 42 }))).toThrow(/Jira guide/)
+    expect(() => validateOfficeSettings(full({ autoContinueAfterRestart: 'yes' }))).toThrow(/autoContinueAfterRestart/)
   })
 })

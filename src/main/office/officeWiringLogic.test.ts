@@ -2,8 +2,11 @@ import { describe, expect, it, vi } from 'vitest'
 import type { OfficeQuestion } from '../../shared/officeTypes'
 import {
   appendLessons,
+  asAcceptance,
   asAnswerInputs,
   asDeveloperAgent,
+  asJiraTicketIds,
+  guessOfficeTaskIntent,
   asReleaseDays,
   asSubmitOptions,
   asTaskAction,
@@ -464,6 +467,55 @@ describe('asTaskPriority / asReleaseDays', () => {
   it('refuses fractional, out-of-range and non-number values', () => {
     for (const value of [4, -1, 1.5, '2', null]) expect(() => asTaskPriority(value)).toThrow(/0, 1, 2 or 3/)
     for (const value of [0, 366, 2.5, '7']) expect(() => asReleaseDays(value)).toThrow(/1 to 365/)
+  })
+})
+
+describe('D120 asAcceptance', () => {
+  it('trims the criteria and drops the empty ones', () => {
+    expect(asAcceptance(['  Login works  ', '', '   ', 'Errors are shown'])).toEqual(['Login works', 'Errors are shown'])
+    expect(() => asAcceptance('nothing')).toThrow(/list of text/)
+    expect(asAcceptance(null)).toBeUndefined()
+    expect(asAcceptance(undefined)).toBeUndefined()
+  })
+
+  it('reads an all-empty list as no criteria and refuses a non-text entry', () => {
+    expect(asAcceptance(['', '  '])).toBeUndefined()
+    expect(asAcceptance([])).toBeUndefined()
+    expect(() => asAcceptance(['ok', 42])).toThrow(/must be text/)
+  })
+
+  it('refuses too many criteria and one that is too long', () => {
+    expect(asAcceptance(Array.from({ length: 20 }, (_, index) => `c${index}`))).toHaveLength(20)
+    expect(() => asAcceptance(Array.from({ length: 21 }, (_, index) => `c${index}`))).toThrow(/at most 20/)
+    expect(asAcceptance(['x'.repeat(300)])).toHaveLength(1)
+    expect(() => asAcceptance(['x'.repeat(301)])).toThrow(/at most 300/)
+  })
+})
+
+describe('D120 guessOfficeTaskIntent', () => {
+  it('routes a plain description that mentions tests to build', () => {
+    expect(guessOfficeTaskIntent('Fix the login test', '')).toBe('build')
+    expect(guessOfficeTaskIntent('Add retry', 'Write tests for the parser')).toBe('build')
+  })
+
+  it('routes a clear testing phrase to test', () => {
+    expect(guessOfficeTaskIntent('Test only: login', '')).toBe('test')
+    expect(guessOfficeTaskIntent('retest SHGHL-1', '')).toBe('test')
+    expect(guessOfficeTaskIntent('Regression testing', '')).toBe('test')
+  })
+})
+
+describe('D120 asJiraTicketIds', () => {
+  it('keeps valid ticket keys, trimmed and deduplicated', () => {
+    expect(asJiraTicketIds([' SHGHL-1 ', 'ABC-42', 'SHGHL-1'])).toEqual(['SHGHL-1', 'ABC-42'])
+    expect(asJiraTicketIds(Array.from({ length: 50 }, (_, index) => `ABC-${index + 1}`))).toHaveLength(50)
+  })
+
+  it('refuses a bad id and more than 50 tickets', () => {
+    expect(() => asJiraTicketIds(['not-a-ticket'])).toThrow(/ABC-123/)
+    expect(() => asJiraTicketIds(['shghl-1'])).toThrow(/ABC-123/)
+    expect(() => asJiraTicketIds([])).toThrow(/1 to 50/)
+    expect(() => asJiraTicketIds(Array.from({ length: 51 }, (_, index) => `ABC-${index + 1}`))).toThrow(/1 to 50/)
   })
 })
 

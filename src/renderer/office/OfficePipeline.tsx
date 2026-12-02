@@ -6,7 +6,9 @@
 import type { ReactElement, ReactNode } from 'react'
 import { ArrowRight, Pin, Workflow } from 'lucide-react'
 import type { OfficeAdvisorRole, OfficeSettingsFile } from '../../shared/officeTypes'
+import { OFFICE_LAND_MODES } from '../../shared/officeTypes'
 import { activeAdvisorRoles } from '../../shared/officeWorkflow'
+import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
   Select,
@@ -19,8 +21,18 @@ import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/utils'
 import { OfficeRoutingHints } from './OfficeWorkflowEditor'
 import {
+  MAX_PARALLEL_DEVELOPERS_MAX,
+  OFFICE_LAND_MODE_LABELS,
+  autoFlowOn,
+  autoLandOn,
   effectiveTemplate,
+  landMode,
+  maxParallelDevelopers,
   setApprovePlan,
+  setAutoFlow,
+  setAutoLand,
+  setLandMode,
+  setMaxParallelDevelopers,
   setReviewBeforeLand,
   setReviewer,
   setTestBeforeDone,
@@ -237,6 +249,113 @@ export function OfficePipeline({ settings, onChange }: OfficePipelineProps): Rea
             <StepArrow />
 
             <Step title="Report to you" hint="What changed, what was tested, what is open." className="w-44" />
+          </div>
+        </div>
+
+        {/* D120: how the app drives the flow, how a task lands and how many developers may work at once. */}
+        <div
+          data-office-flow=""
+          className="flex flex-col gap-3 rounded-lg border border-border bg-background/60 p-2.5"
+        >
+          <div className="flex items-start gap-2">
+            <Switch
+              id="office-auto-flow"
+              checked={autoFlowOn(settings)}
+              aria-label="The app moves tasks along by itself"
+              data-office-auto-flow=""
+              onCheckedChange={(checked): void => onChange(setAutoFlow(settings, checked === true))}
+            />
+            <span className="flex flex-col gap-0.5">
+              <Label htmlFor="office-auto-flow" className="text-[11px] font-medium leading-snug">
+                The app moves tasks along by itself
+              </Label>
+              <span className="text-[10px] leading-snug text-muted-foreground">
+                A developer&apos;s done goes to the Tester and the reviewer; failures go back to the developer; the
+                Tech Lead only writes the final report.
+              </span>
+            </span>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="flex flex-col gap-1">
+              <Label htmlFor="office-land-mode" className="text-[11px] font-medium">
+                When a task lands
+              </Label>
+              <Select
+                value={landMode(settings)}
+                onValueChange={(value: string): void => {
+                  const picked = OFFICE_LAND_MODES.find((mode) => mode === value)
+                  if (picked !== undefined) onChange(setLandMode(settings, picked))
+                }}
+              >
+                <SelectTrigger
+                  id="office-land-mode"
+                  size="sm"
+                  aria-label="When a task lands"
+                  data-office-land-mode=""
+                  className="h-7 w-full text-[11px]"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent position="popper">
+                  {OFFICE_LAND_MODES.map((mode): ReactElement => (
+                    <SelectItem key={mode} value={mode} className="text-xs">
+                      {OFFICE_LAND_MODE_LABELS[mode]}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <Label htmlFor="office-max-parallel" className="text-[11px] font-medium">
+                Developers at once (0 = no limit)
+              </Label>
+              <Input
+                id="office-max-parallel"
+                data-office-max-parallel=""
+                type="number"
+                min={0}
+                max={MAX_PARALLEL_DEVELOPERS_MAX}
+                step={1}
+                value={maxParallelDevelopers(settings)}
+                onChange={(event): void => {
+                  const value = event.target.value === '' ? 0 : Number(event.target.value)
+                  onChange(setMaxParallelDevelopers(settings, value))
+                }}
+                aria-label="Developers at once"
+                className="h-7 text-[11px] tabular-nums"
+              />
+              <p className="text-[10px] text-muted-foreground">Extra work waits in a queue.</p>
+            </div>
+          </div>
+
+          <div className="flex items-start gap-2">
+            <Switch
+              id="office-auto-land"
+              checked={autoLandOn(settings)}
+              // D120: landing on its own would skip the person's review, so it waits until that gate is off.
+              disabled={workflow.reviewBeforeLand}
+              aria-label="Land by itself when tested and reviewed"
+              data-office-auto-land=""
+              onCheckedChange={(checked): void => onChange(setAutoLand(settings, checked === true))}
+            />
+            <span className="flex flex-col gap-0.5">
+              <Label
+                htmlFor="office-auto-land"
+                className={cn(
+                  'text-[11px] font-medium leading-snug',
+                  workflow.reviewBeforeLand && 'text-muted-foreground'
+                )}
+              >
+                Land by itself when tested and reviewed
+              </Label>
+              {workflow.reviewBeforeLand ? (
+                <span className="text-[10px] leading-snug text-muted-foreground">
+                  Turn off &apos;review before land&apos; first.
+                </span>
+              ) : null}
+            </span>
           </div>
         </div>
 

@@ -77,6 +77,17 @@ export function tasksPausedForQuota(tasks: readonly OfficeTask[]): readonly stri
   return tasks.filter((task) => task.paused?.reason === 'quota').map((task) => task.id)
 }
 
+/**
+ * D120: the tasks an app restart paused, in the order Continue all resumes them: the person's priority first (high to
+ * low), then the oldest task. The person chose Continue all, so nothing is skipped.
+ */
+export function tasksPausedForRestart(tasks: readonly OfficeTask[]): readonly string[] {
+  return tasks
+    .filter((task) => task.paused?.reason === 'restart')
+    .sort((left, right) => (right.priority ?? 0) - (left.priority ?? 0) || left.createdAt - right.createdAt)
+    .map((task) => task.id)
+}
+
 /** The task a developer session is on now (newest change wins), ignoring backlog and finished tasks. */
 export function activeTaskOfSession(tasks: readonly OfficeTask[], sessionId: string): OfficeTask | undefined {
   let found: OfficeTask | undefined

@@ -4,8 +4,9 @@
 // surface the wiring injects. Kept out of officeWiring.ts so that file stays small; tests pass a Partial<OfficeWiringIo>
 // to replace any of it.
 import { randomBytes, randomUUID } from 'node:crypto'
+import { exec } from 'node:child_process'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { mkdir, readFile, readdir, stat } from 'node:fs/promises'
+import { copyFile, mkdir, readFile, readdir, stat, unlink } from 'node:fs/promises'
 import type { IncomingHttpHeaders } from 'node:http'
 import { networkInterfaces } from 'node:os'
 import { join, resolve, sep } from 'node:path'
@@ -21,10 +22,18 @@ import type {
   OfficeSettingsFile,
   OfficeSubmitOptions,
   OfficeTaskAction,
+  OfficeTaskIntent,
   OfficeTaskPriority,
   OfficeTaskTemplate
 } from '../../shared/officeTypes'
-import { OFFICE_DEVELOPER_AGENTS, OFFICE_TASK_ACTIONS } from '../../shared/officeTypes'
+import {
+  OFFICE_ACCEPTANCE_MAX,
+  OFFICE_CRITERION_MAX,
+  OFFICE_DEVELOPER_AGENTS,
+  OFFICE_JIRA_IMPORT_MAX,
+  OFFICE_JIRA_TICKET_RE,
+  OFFICE_TASK_ACTIONS
+} from '../../shared/officeTypes'
 import { createNodeRemoteServer, type RemoteHandler, type RemoteServer } from './officeRemote'
 import { assertNonEmptyString } from '../app/ipcValidation'
 import { writeFileAtomic } from './safeFile'
@@ -51,7 +60,15 @@ export interface OfficeWiringIo {
   readdir(path: string): Promise<readonly string[]>
   /** true only when a folder exists at the path (a knowledge build scans a folder, not a file). */
   exists(path: string): Promise<boolean>
+  /** D120: true only when a FILE exists at the path (worktree setup copies files; `exists` is folders only). */
+  fileExists(path: string): Promise<boolean>
   mkdir(path: string): Promise<void>
+  /** D120: worktree setup copies the repo's untracked files into a new worktree. */
+  copyFile(from: string, to: string): Promise<void>
+  /** D120: worktree setup deletes one brief file; a missing file is not an error. */
+  removeFile(path: string): Promise<void>
+  /** D120: worktree setup runs the repo's own setup command (with a shell, as the person wrote it). */
+  runCommand(command: string, cwd: string, timeoutMs: number): Promise<{ readonly code: number; readonly output: string }>
   writeFileSync(path: string, data: string): void
   mkdirSync(path: string): void
   join(...parts: string[]): string
@@ -111,7 +128,37 @@ export function createDefaultIo(appVersion: string): OfficeWiringIo {
         return false
       }
     },
+    fileExists: async (path) => {
+      try {
+        return (await stat(path)).isFile()
+      } catch {
+        return false
+      }
+    },
     mkdir: (path) => mkdir(path, { recursive: true }).then(() => undefined),
+    copyFile: (from, to) => copyFile(from, to),
+    removeFile: async (path) => {
+      try {
+        await unlink(path)
+      } catch (error) {
+        if (isMissingFile(error)) return
+        throw error
+      }
+    },
+    // A shell command, because the person writes it as they would in a terminal (npm install, pnpm run setup, ...).
+    runCommand: (command, cwd, timeoutMs) =>
+      new Promise((done) => {
+        // exec already runs in the platform shell; a boolean `shell` is not a valid ExecOptions value.
+        exec(
+          command,
+          { cwd, timeout: timeoutMs, windowsHide: true, maxBuffer: 10 * 1024 * 1024 },
+          (error, stdout, stderr) => {
+            const rawCode = error === null ? undefined : (error as { code?: unknown }).code
+            const code = error === null ? 0 : typeof rawCode === 'number' ? rawCode : -1
+            done({ code, output: `${stdout}${stderr}` })
+          }
+        )
+      }),
     writeFileSync: (path, data) => writeFileSync(path, data, 'utf-8'),
     mkdirSync: (path) => mkdirSync(path, { recursive: true }),
     join,
@@ -624,7 +671,8 @@ export function asSubmitOptions(raw: unknown): OfficeSubmitOptions {
       key !== 'repoIds' &&
       key !== 'ticketId' &&
       key !== 'intent' &&
-      key !== 'testRef'
+      key !== 'testRef' &&
+      key !== 'acceptance'
   )
   if (unknown.length > 0) throw new Error(`Unknown task options: ${unknown.join(', ')}.`)
   if (raw.backlog !== undefined && typeof raw.backlog !== 'boolean') {
@@ -635,13 +683,15 @@ export function asSubmitOptions(raw: unknown): OfficeSubmitOptions {
   const ticketId = raw.ticketId === undefined ? undefined : asSubmitTicketId(raw.ticketId)
   const intent = raw.intent === undefined ? undefined : asSubmitIntent(raw.intent)
   const testRef = raw.testRef === undefined ? undefined : asSubmitTestRef(raw.testRef)
+  const acceptance = raw.acceptance === undefined ? undefined : asAcceptance(raw.acceptance)
   return {
     ...(typeof raw.backlog === 'boolean' ? { backlog: raw.backlog } : {}),
     ...(priority !== undefined ? { priority } : {}),
     ...(repoIds !== undefined ? { repoIds } : {}),
     ...(ticketId !== undefined ? { ticketId } : {}),
     ...(intent !== undefined ? { intent } : {}),
-    ...(testRef !== undefined ? { testRef } : {})
+    ...(testRef !== undefined ? { testRef } : {}),
+    ...(acceptance !== undefined ? { acceptance } : {})
   }
 }
 
@@ -696,6 +746,59 @@ function asSubmitTestRef(raw: unknown): string | undefined {
   }
   if (/\s/.test(ref)) throw new Error('The test ref must not contain whitespace.')
   return ref
+}
+
+/**
+ * D120: the acceptance criteria a New task form or Jarvis may pass: trimmed, empty lines dropped, at most
+ * OFFICE_ACCEPTANCE_MAX items of OFFICE_CRITERION_MAX characters. Undefined when nothing criteria-like is left.
+ */
+export function asAcceptance(raw: unknown): readonly string[] | undefined {
+  if (raw === null || raw === undefined) return undefined
+  if (!Array.isArray(raw)) throw new Error('The acceptance criteria must be a list of text.')
+  const criteria: string[] = []
+  for (const item of raw) {
+    if (typeof item !== 'string') throw new Error('Every acceptance criterion must be text.')
+    const text = item.trim()
+    if (text.length === 0) continue
+    if (text.length > OFFICE_CRITERION_MAX) {
+      throw new Error(`Every acceptance criterion must be at most ${OFFICE_CRITERION_MAX} characters.`)
+    }
+    criteria.push(text)
+  }
+  if (criteria.length > OFFICE_ACCEPTANCE_MAX) {
+    throw new Error(`The acceptance criteria must be at most ${OFFICE_ACCEPTANCE_MAX} items.`)
+  }
+  return criteria.length > 0 ? criteria : undefined
+}
+
+/**
+ * D120: a task is only routed straight to the Tester on a clear testing phrase ("test only", "retest",
+ * "verify the fix", ...). A lone "test" or "qa" is a build task, because most descriptions mention tests somewhere.
+ */
+export function guessOfficeTaskIntent(title: string, description: string): OfficeTaskIntent {
+  const text = `${title}\n${description}`
+  const clearTest =
+    /\b(?:test|testing|qa)\s+only\b|\bonly\s+(?:test|testing|qa)\b|\bjust\s+test(?:ing)?\b|\bretest\b|\bregression\s+test(?:ing)?\b|\bverify\s+(?:the\s+)?(?:ticket|fix)\b/i.test(
+      text
+    )
+  return clearTest ? 'test' : 'build'
+}
+
+/** D120: the Jira ids an import takes: 1..OFFICE_JIRA_IMPORT_MAX, each a ticket key like ABC-123, no repeats. */
+export function asJiraTicketIds(raw: unknown): readonly string[] {
+  if (!Array.isArray(raw)) throw new Error('The Jira ticket ids must be a list.')
+  if (raw.length === 0 || raw.length > OFFICE_JIRA_IMPORT_MAX) {
+    throw new Error(`Import 1 to ${OFFICE_JIRA_IMPORT_MAX} Jira tickets at a time.`)
+  }
+  const ids: string[] = []
+  for (const item of raw) {
+    const id = typeof item === 'string' ? item.trim() : ''
+    if (!OFFICE_JIRA_TICKET_RE.test(id)) {
+      throw new Error(`Invalid Jira ticket id "${id}": use a ticket key like ABC-123.`)
+    }
+    if (!ids.includes(id)) ids.push(id)
+  }
+  return ids
 }
 
 /** D105: 0 = none, 1 = low, 2 = normal, 3 = high; a fractional or larger value is a bug, not a priority. */

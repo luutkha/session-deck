@@ -3,7 +3,7 @@
 // they work in the Office folder. D102: every developer has a Settings dialog for its own model and instructions.
 
 import { useEffect, useState, type FormEvent, type ReactElement } from 'react'
-import { RotateCcw, Settings2, Trash2, UserPlus, Users } from 'lucide-react'
+import { RotateCcw, Settings2, Sparkles, Trash2, UserPlus, Users } from 'lucide-react'
 import type {
   OfficeAdvisorRole,
   OfficeDeveloperAgent,
@@ -12,6 +12,7 @@ import type {
   OfficeSessionView
 } from '../../shared/officeTypes'
 import { OFFICE_DEVELOPER_AGENTS } from '../../shared/officeTypes'
+import { errorMessage } from '../../shared/guards'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -83,9 +84,15 @@ const CLEANUP_DEVELOPER_CONFIRM =
 const RESET_ADVISORS_CONFIRM =
   'Destroys every adviser session. Developers and tasks stay. Knowledge hubs are kept.'
 
+/** D120: what "Summarize and start fresh" promises. */
+function summarizeConfirmText(title: string): string {
+  return `${title} will write a summary of this conversation into its knowledge hub, then start fresh.`
+}
+
 /** The confirmation one adviser or developer card asks for before it changes the session. */
 type CardConfirm =
   | { readonly kind: 'fresh'; readonly role: OfficeAdvisorRole; readonly title: string }
+  | { readonly kind: 'summarize'; readonly role: OfficeAdvisorRole; readonly title: string }
   | { readonly kind: 'cleanup'; readonly sessionId: string; readonly title: string }
   | { readonly kind: 'reset-advisors' }
 
@@ -162,6 +169,8 @@ export function OfficeAdvisors(props: OfficeAdvisorsProps): ReactElement {
   // Developer count when the form was submitted: the list growing past it means the Add worked, so the name clears.
   // A failed add leaves the text where it was instead of making the user retype it.
   const [submittedAt, setSubmittedAt] = useState<number | null>(null)
+  // D120: a summarize failure stays in the Advisers section; it must not look like the whole team failed.
+  const [advisorError, setAdvisorError] = useState<string | null>(null)
 
   // Follow a changed repo list without resetting the choice on every snapshot push (a new array each time).
   const repoSig = repos.map((repo) => repo.id).join('|')
@@ -200,10 +209,21 @@ export function OfficeAdvisors(props: OfficeAdvisorsProps): ReactElement {
     setSubmittedAt(countBefore)
   }
 
+  async function summarizeFresh(role: OfficeAdvisorRole): Promise<void> {
+    setAdvisorError(null)
+    try {
+      await window.api.officeSummarizeFreshAdvisor(role)
+    } catch (err: unknown) {
+      setAdvisorError(errorMessage(err))
+    }
+  }
+
   function runConfirm(): void {
     if (confirm === null) return
     if (confirm.kind === 'fresh') {
       void onFreshAdvisor(confirm.role)
+    } else if (confirm.kind === 'summarize') {
+      void summarizeFresh(confirm.role)
     } else if (confirm.kind === 'cleanup') {
       void onCleanupDeveloper(confirm.sessionId)
     } else {
@@ -248,6 +268,11 @@ export function OfficeAdvisors(props: OfficeAdvisorsProps): ReactElement {
             Destroy advisers
           </Button>
         </div>
+        {advisorError !== null ? (
+          <p role="alert" data-office-advisor-error="" className="px-3 pt-2 text-[11px] text-destructive">
+            {advisorError}
+          </p>
+        ) : null}
         <ul className="grid gap-2 p-3 sm:grid-cols-2 xl:grid-cols-4">
           {advisors.map((advisor) => {
             const session = advisor.session
@@ -291,6 +316,23 @@ export function OfficeAdvisors(props: OfficeAdvisorsProps): ReactElement {
                           <RotateCcw className="size-3" aria-hidden="true" />
                         </Button>
                       ) : null}
+                      {advisor.role !== 'tester' && session !== undefined ? (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-xs"
+                          data-office-advisor-summarize={advisor.role}
+                          className="shrink-0 text-muted-foreground hover:text-foreground"
+                          aria-label={`Summarize and start fresh with ${advisor.title}`}
+                          title="Summarize and start fresh"
+                          disabled={busy}
+                          onClick={(): void =>
+                            setConfirm({ kind: 'summarize', role: advisor.role, title: advisor.title })
+                          }
+                        >
+                          <Sparkles className="size-3" aria-hidden="true" />
+                        </Button>
+                      ) : null}
                     </div>
                     {session !== undefined ? (
                       <div className="flex min-w-0 items-center gap-2 text-[11px] text-muted-foreground">
@@ -322,10 +364,10 @@ export function OfficeAdvisors(props: OfficeAdvisorsProps): ReactElement {
                         size="xs"
                         data-office-advisor-turns={advisor.role}
                         className="h-auto justify-start whitespace-normal px-0 text-left text-[10px] font-normal text-muted-foreground hover:bg-transparent hover:text-foreground"
-                        title="Start a fresh conversation"
+                        title="Summarize and start fresh"
                         disabled={busy}
                         onClick={(): void =>
-                          setConfirm({ kind: 'fresh', role: advisor.role, title: advisor.title })
+                          setConfirm({ kind: 'summarize', role: advisor.role, title: advisor.title })
                         }
                       >
                         {turnsHint}
@@ -335,16 +377,34 @@ export function OfficeAdvisors(props: OfficeAdvisorsProps): ReactElement {
                 </ContextMenuTrigger>
                 <ContextMenuContent>
                   {advisor.role !== 'tester' ? (
-                    <ContextMenuItem
-                      data-office-advisor-menu="fresh"
-                      disabled={busy}
-                      onSelect={(): void =>
-                        setConfirm({ kind: 'fresh', role: advisor.role, title: advisor.title })
-                      }
-                    >
-                      <RotateCcw aria-hidden="true" />
-                      Start a fresh conversation
-                    </ContextMenuItem>
+                    <>
+                      <ContextMenuItem
+                        data-office-advisor-menu="fresh"
+                        disabled={busy}
+                        onSelect={(): void =>
+                          setConfirm({ kind: 'fresh', role: advisor.role, title: advisor.title })
+                        }
+                      >
+                        <RotateCcw aria-hidden="true" />
+                        Start a fresh conversation
+                      </ContextMenuItem>
+                      {session !== undefined ? (
+                        <ContextMenuItem
+                          data-office-advisor-menu="summarize"
+                          disabled={busy}
+                          onSelect={(): void =>
+                            setConfirm({
+                              kind: 'summarize',
+                              role: advisor.role,
+                              title: advisor.title
+                            })
+                          }
+                        >
+                          <Sparkles aria-hidden="true" />
+                          Summarize and start fresh
+                        </ContextMenuItem>
+                      ) : null}
+                    </>
                   ) : (
                     <ContextMenuItem data-office-advisor-menu="fresh" disabled>
                       Ticket Testers only (no shared session)
@@ -633,18 +693,22 @@ export function OfficeAdvisors(props: OfficeAdvisorsProps): ReactElement {
                 ? ''
                 : confirm.kind === 'fresh'
                   ? `Start a fresh conversation with ${confirm.title}?`
-                  : confirm.kind === 'cleanup'
-                    ? `Clean up ${confirm.title}?`
-                    : 'Destroy all adviser sessions?'}
+                  : confirm.kind === 'summarize'
+                    ? `Summarize ${confirm.title} and start fresh?`
+                    : confirm.kind === 'cleanup'
+                      ? `Clean up ${confirm.title}?`
+                      : 'Destroy all adviser sessions?'}
             </DialogTitle>
             <DialogDescription>
               {confirm === null
                 ? ''
                 : confirm.kind === 'fresh'
                   ? FRESH_ADVISOR_CONFIRM
-                  : confirm.kind === 'cleanup'
-                    ? CLEANUP_DEVELOPER_CONFIRM
-                    : RESET_ADVISORS_CONFIRM}
+                  : confirm.kind === 'summarize'
+                    ? summarizeConfirmText(confirm.title)
+                    : confirm.kind === 'cleanup'
+                      ? CLEANUP_DEVELOPER_CONFIRM
+                      : RESET_ADVISORS_CONFIRM}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
@@ -654,9 +718,11 @@ export function OfficeAdvisors(props: OfficeAdvisorsProps): ReactElement {
             <Button type="button" size="sm" onClick={runConfirm}>
               {confirm?.kind === 'fresh'
                 ? 'Start fresh'
-                : confirm?.kind === 'cleanup'
-                  ? 'Clean up'
-                  : 'Destroy advisers'}
+                : confirm?.kind === 'summarize'
+                  ? 'Summarize and start fresh'
+                  : confirm?.kind === 'cleanup'
+                    ? 'Clean up'
+                    : 'Destroy advisers'}
             </Button>
           </DialogFooter>
         </DialogContent>

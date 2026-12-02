@@ -12,6 +12,7 @@ import type {
   OfficeTaskPriority,
   OfficeTaskTemplate
 } from '../../shared/officeTypes'
+import { OFFICE_ACCEPTANCE_MAX, OFFICE_CRITERION_MAX } from '../../shared/officeTypes'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -30,12 +31,15 @@ import {
   TEST_REF_MAX,
   applyTemplate,
   defaultRepoSelection,
+  parseAcceptance,
   taskRepoArgs,
   toPriority,
   toggleRepoSelection,
+  validateAcceptance,
   validateTaskForm,
   validateTestRef
 } from './officeLogic'
+import { OfficeJiraImport } from './OfficeJiraImport'
 
 /** Main caps the IPC payload at the same limits, so these fields never send a text main would reject after the wait. */
 const TITLE_MAX = 120
@@ -49,6 +53,8 @@ export interface OfficeNewTaskProps {
   readonly repos: readonly OfficeRepoView[]
   /** D105: saved templates; the picker is hidden while there are none. */
   readonly templates: readonly OfficeTaskTemplate[]
+  /** D120: the person's Jira guide; empty hides the Jira import (Jira is off). */
+  readonly jiraGuide: string
   readonly busy: boolean
   readonly onSubmit: (
     title: string,
@@ -62,12 +68,15 @@ export interface OfficeNewTaskProps {
 export function OfficeNewTask({
   repos,
   templates,
+  jiraGuide,
   busy,
   onSubmit,
   onDeleteTemplate
 }: OfficeNewTaskProps): ReactElement {
   const [title, setTitle] = useState<string>('')
   const [description, setDescription] = useState<string>('')
+  // D120: one acceptance criterion per line; the Tester checks each one.
+  const [acceptance, setAcceptance] = useState<string>('')
   const [ticketId, setTicketId] = useState<string>('')
   const [intent, setIntent] = useState<'build' | 'test'>('build')
   // D119: the branch, tag or commit a test-only task tests ('' = the repo's current branch).
@@ -89,11 +98,18 @@ export function OfficeNewTask({
   }, [repoSig])
 
   const validation = validateTaskForm(title, description)
+  // D120: acceptance criteria are optional, but a too long list must be fixed before sending.
+  const acceptanceError = validateAcceptance(acceptance)
+  const acceptanceCount = parseAcceptance(acceptance).length
   // D119: only a test-only task names a ref; the input is hidden (and ignored) for build tasks.
   const testRefError = intent === 'test' ? validateTestRef(testRef) : null
-  const canSend = validation === null && testRefError === null && !busy
+  const canSend = validation === null && acceptanceError === null && testRefError === null && !busy
   // An untouched form is not an error: only nag once the user has typed something.
-  const touched = title.trim().length > 0 || description.trim().length > 0 || testRef.trim().length > 0
+  const touched =
+    title.trim().length > 0 ||
+    description.trim().length > 0 ||
+    acceptance.trim().length > 0 ||
+    testRef.trim().length > 0
   // A template deleted while it is picked must not leave a value the select cannot show.
   const templateValue =
     templateChoice !== NO_TEMPLATE && templates.some((template) => template.id === templateChoice)
@@ -123,6 +139,8 @@ export function OfficeNewTask({
         ...(ticketId.trim().length > 0 ? { ticketId: ticketId.trim() } : {}),
         // D119: a test-only task may name the ref; a blank one means the repo's current branch (absent).
         ...(intent === 'test' && testRef.trim().length > 0 ? { testRef: testRef.trim() } : {}),
+        // D120: empty criteria are not sent, so an older flow sees exactly the form it knew.
+        ...(acceptanceCount > 0 ? { acceptance: parseAcceptance(acceptance) } : {}),
         // D106: the primary is already repoId; repoIds only matters when the task spans several repos.
         ...(repoIds.length > 1 ? { repoIds } : {})
       })
@@ -132,6 +150,7 @@ export function OfficeNewTask({
     }
     setTitle('')
     setDescription('')
+    setAcceptance('')
     setTicketId('')
     setTestRef('')
     setIntent('build')
@@ -158,6 +177,15 @@ export function OfficeNewTask({
         }}
         className="flex flex-col gap-3 p-3"
       >
+        {jiraGuide.trim().length > 0 ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <OfficeJiraImport repos={repos} busy={busy} />
+            <span className="text-[11px] text-muted-foreground">
+              The team reads and comments on Jira as your guide says.
+            </span>
+          </div>
+        ) : null}
+
         {templates.length > 0 ? (
           <div className="flex flex-col gap-1">
             <Label
@@ -337,6 +365,34 @@ export function OfficeNewTask({
           />
         </div>
 
+        <div className="flex flex-col gap-1">
+          <Label
+            htmlFor="office-task-acceptance"
+            className="text-[13px] font-medium text-foreground"
+          >
+            Acceptance criteria (optional)
+          </Label>
+          <Textarea
+            id="office-task-acceptance"
+            data-office-task-acceptance=""
+            value={acceptance}
+            onChange={(event): void => setAcceptance(event.target.value)}
+            placeholder={'One per line, e.g.\nLogin works with Google\nErrors show in red'}
+            aria-label="Acceptance criteria, one per line"
+            aria-invalid={acceptanceError !== null}
+            className="min-h-16 text-xs"
+          />
+          <p className="text-[11px] text-muted-foreground">
+            {acceptanceCount} / {OFFICE_ACCEPTANCE_MAX} criteria, {OFFICE_CRITERION_MAX} characters each
+            at most. The Tester checks each one.
+          </p>
+          {acceptanceError !== null && acceptance.trim().length > 0 ? (
+            <p role="alert" data-office-task-acceptance-error="" className="text-[11px] text-destructive">
+              {acceptanceError}
+            </p>
+          ) : null}
+        </div>
+
         {intent === 'test' ? (
           <div className="flex flex-col gap-1">
             <Label htmlFor="office-task-test-ref" className="text-[13px] font-medium text-foreground">
@@ -455,9 +511,9 @@ export function OfficeNewTask({
           <span className="text-[10px] tabular-nums text-muted-foreground/60">
             {description.length} / {DESCRIPTION_MAX}
           </span>
-          {(validation ?? testRefError) !== null && touched ? (
-            <p role="alert" className="text-[11px] text-destructive">
-              {validation ?? testRefError}
+          {(validation ?? acceptanceError ?? testRefError) !== null && touched ? (
+            <p role="alert" data-office-task-form-error="" className="text-[11px] text-destructive">
+              {validation ?? acceptanceError ?? testRefError}
             </p>
           ) : null}
         </div>

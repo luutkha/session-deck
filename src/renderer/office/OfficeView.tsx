@@ -104,6 +104,11 @@ export function OfficeView({ onOpenSession, worktrees }: OfficeViewProps): React
   /** A link in the release notes needs some session context; any office session resolves an absolute URL. */
   const anyOfficeSessionId =
     techLeadSessionId ?? snapshot?.advisors.find((advisor) => advisor.session !== undefined)?.session?.sessionId
+  // D120: role -> title, so the board and the drawer name an adviser ("Business Analyst"), never its id.
+  const advisorTitles: Record<string, string> = {}
+  if (snapshot !== null) {
+    for (const advisor of snapshot.advisors) advisorTitles[advisor.role] = advisor.title
+  }
   const hasReports = snapshot !== null && reportsList(snapshot.tasks).length > 0
   const reportTask =
     snapshot !== null && reportTaskId !== null
@@ -221,6 +226,7 @@ export function OfficeView({ onOpenSession, worktrees }: OfficeViewProps): React
               <OfficeNewTask
                 repos={snapshot.repos}
                 templates={snapshot.templates}
+                jiraGuide={snapshot.settings.jiraGuide ?? ''}
                 busy={busy}
                 onSubmit={submitTask}
                 onDeleteTemplate={deleteTemplate}
@@ -254,9 +260,13 @@ export function OfficeView({ onOpenSession, worktrees }: OfficeViewProps): React
                   snapshot.settings.workflow.testBeforeDone &&
                   !snapshot.settings.workflow.disabledRoles.includes('tester')
                 }
+                advisorTitles={advisorTitles}
                 reviewBeforeLand={snapshot.settings.workflow.reviewBeforeLand}
                 todayCostUsd={snapshot.todayCostUsd}
                 budgetPerDayUsd={snapshot.settings.budget.perDayUsd}
+                todayCapUsd={snapshot.todayCapUsd}
+                landMode={snapshot.settings.workflow.landMode}
+                developerSlots={snapshot.developerSlots}
                 busy={busy}
                 onTaskAction={taskAction}
                 onSetPriority={setTaskPriority}

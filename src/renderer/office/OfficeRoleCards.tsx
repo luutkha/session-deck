@@ -3,7 +3,7 @@
 // in the same dialog style. Every handler edits the DRAFT that OfficeSetup saves in one go; nothing is saved here.
 
 import { useEffect, useState, type FormEvent, type ReactElement } from 'react'
-import { Pencil, Plus, Sparkles, UserPlus, Users } from 'lucide-react'
+import { Pencil, PiggyBank, Plus, Sparkles, UserPlus, Users } from 'lucide-react'
 import type { OfficeDeveloperAgent, OfficeRole, OfficeSettingsFile } from '../../shared/officeTypes'
 import { CUSTOM_ROLES_MAX, OFFICE_DEVELOPER_AGENTS, isCustomRole } from '../../shared/officeTypes'
 import { Badge } from '@/components/ui/badge'
@@ -42,6 +42,7 @@ import {
   ROLE_PRESETS,
   addCustomRole,
   addRolePreset,
+  applyEconomyPreset,
   customRoleId,
   developerAgent,
   developerModelHint,
@@ -88,6 +89,8 @@ export function OfficeRoleCards({ settings, onChange }: OfficeRoleCardsProps): R
   // "Blank adviser" asks for a title before the role exists (an id needs a title).
   const [blankOpen, setBlankOpen] = useState<boolean>(false)
   const [blankTitle, setBlankTitle] = useState<string>('')
+  // D120: Economy changes several templates at once, so it asks first.
+  const [economyOpen, setEconomyOpen] = useState<boolean>(false)
 
   // A role removed from another window (a push) leaves its id selected for one render; close instead of showing a ghost.
   const editingExists = editing === null || !isCustomRole(editing) || customIds.includes(editing)
@@ -142,6 +145,18 @@ export function OfficeRoleCards({ settings, onChange }: OfficeRoleCardsProps): R
         <span className="text-[11px] text-muted-foreground">
           Built-in advisers can be switched off; edit any template or add your own adviser.
         </span>
+        <Button
+          type="button"
+          variant="outline"
+          size="xs"
+          className="ml-auto shrink-0"
+          data-office-economy=""
+          title="Put PM on haiku and BA, SA and DBA on sonnet, all with low effort"
+          onClick={(): void => setEconomyOpen(true)}
+        >
+          <PiggyBank aria-hidden="true" />
+          Economy
+        </Button>
       </div>
 
       <ul className="grid gap-2 p-3 sm:grid-cols-2 xl:grid-cols-3">
@@ -410,6 +425,34 @@ export function OfficeRoleCards({ settings, onChange }: OfficeRoleCardsProps): R
               </Button>
             </DialogFooter>
           </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={economyOpen} onOpenChange={setEconomyOpen}>
+        <DialogContent data-office-economy-dialog="" className="sm:max-w-md">
+          <DialogHeader className="pr-8">
+            <DialogTitle>Use the cheaper models?</DialogTitle>
+            <DialogDescription>
+              PM moves to haiku and BA, SA and DBA to sonnet, all with low effort. Advisers on another agent are left
+              as they are. Nothing is saved until you press Save changes.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button type="button" variant="outline" size="sm" onClick={(): void => setEconomyOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              data-office-economy-apply=""
+              onClick={(): void => {
+                onChange(applyEconomyPreset(settings))
+                setEconomyOpen(false)
+              }}
+            >
+              Use Economy
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
 

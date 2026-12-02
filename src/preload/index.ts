@@ -12,7 +12,8 @@ import type {
   OfficeSnapshot,
   OfficeSubmitOptions,
   OfficeTaskAction,
-  OfficeTaskPriority
+  OfficeTaskPriority,
+  OfficeActivityEntry
 } from '../shared/officeTypes'
 import type {
   BranchStatus,
@@ -339,6 +340,27 @@ const api: Api = {
 
   officeReadConfigFile(): Promise<OfficeConfigImportPreview | null> {
     return ipcRenderer.invoke(IPC.officeReadConfigFile)
+  },
+  officeTaskActivity(taskId: string): Promise<readonly OfficeActivityEntry[]> {
+    return ipcRenderer.invoke(IPC.officeTaskActivity, taskId)
+  },
+  officeContinueAll(): Promise<OfficeSnapshot> {
+    return ipcRenderer.invoke(IPC.officeContinueAll)
+  },
+  officeLandAll(repoId: string): Promise<OfficeSnapshot> {
+    return ipcRenderer.invoke(IPC.officeLandAll, repoId)
+  },
+  officeOpenPr(taskId: string): Promise<OfficeSnapshot> {
+    return ipcRenderer.invoke(IPC.officeOpenPr, taskId)
+  },
+  officeSummarizeFreshAdvisor(role: OfficeAdvisorRole): Promise<OfficeSnapshot> {
+    return ipcRenderer.invoke(IPC.officeSummarizeFreshAdvisor, role)
+  },
+  officeImportJira(ticketIds: readonly string[], repoId: string | null): Promise<OfficeSnapshot> {
+    return ipcRenderer.invoke(IPC.officeImportJira, ticketIds, repoId)
+  },
+  officeOpenTaskLink(taskId: string, kind: 'brief' | 'pr'): Promise<void> {
+    return ipcRenderer.invoke(IPC.officeOpenTaskLink, taskId, kind)
   },
 
   onOfficeChanged(cb: (snapshot: OfficeSnapshot) => void): () => void {

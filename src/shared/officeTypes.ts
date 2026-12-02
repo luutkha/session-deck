@@ -62,6 +62,8 @@ export interface OfficeRoleTemplate {
   readonly agent: OfficeDeveloperAgent
   /** D108: the adviser's model ('' = the Office model on Claude, the agent's own default otherwise). */
   readonly model: string
+  /** D120: the adviser's effort ('' = default). Only Claude takes it (--effort). Absent = ''. */
+  readonly effort?: OfficeEffort
 }
 
 /** A partial change to a built-in role's template ('' or absent = keep the default). */
@@ -75,6 +77,8 @@ export interface OfficeTemplateOverride {
   readonly agent?: OfficeDeveloperAgent
   /** D108 */
   readonly model?: string
+  /** D120 */
+  readonly effort?: OfficeEffort
 }
 
 /** D102: a role the user added. An adviser: one main session, answers questions, never does tasks. */
@@ -89,6 +93,8 @@ export interface OfficeCustomRole {
   readonly agent?: OfficeDeveloperAgent
   /** D108: absent or '' = the default model of its agent. */
   readonly model?: string
+  /** D120 */
+  readonly effort?: OfficeEffort
 }
 
 /** D102: one routing rule: a question mentioning any keyword goes to that adviser. */
@@ -119,6 +125,36 @@ export interface OfficeWorkflow {
   readonly approvePlan: boolean
   /** D105: Merge into base needs the person to mark the changes reviewed first. Default off. */
   readonly reviewBeforeLand: boolean
+  /**
+   * D120: the app makes the obvious moves itself (developer done -> Tester -> reviewer; fail/changes -> developer; a
+   * passing sub-task closes). Absent in older files = on.
+   */
+  readonly autoFlow?: boolean
+  /** D120: what Land, Land all and auto-land do: a local merge, or push the branch and open a PR. Absent = 'merge'. */
+  readonly landMode?: OfficeLandMode
+  /** D120: land a task by itself once its test passed and its review approved (needs reviewBeforeLand off). Absent = off. */
+  readonly autoLand?: boolean
+  /** D120: most developers working at once (0 or absent = no cap); more work waits in a queue. */
+  readonly maxParallelDevelopers?: number
+}
+
+/** D120 */
+export type OfficeLandMode = 'merge' | 'pr'
+export const OFFICE_LAND_MODES: readonly OfficeLandMode[] = ['merge', 'pr']
+
+/** D120: Claude Code's --effort levels; '' = the agent's default (not passed). */
+export type OfficeEffort = '' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+export const OFFICE_EFFORTS: readonly OfficeEffort[] = ['', 'low', 'medium', 'high', 'xhigh', 'max']
+
+/**
+ * D120: how a repo builds and tests, set per office repo in Office setup. '' / [] = not set. setup runs once in a new
+ * worktree (developer or Tester) after copyFiles (paths relative to the repo root, e.g. ".env") are copied in.
+ */
+export interface OfficeRepoCommands {
+  readonly test: string
+  readonly build: string
+  readonly setup: string
+  readonly copyFiles: readonly string[]
 }
 
 /** D106: the agents a developer can run on. D107: Cursor too. */
@@ -278,6 +314,62 @@ export type OfficeTaskPauseReason = 'restart' | 'quota' | 'budget'
 export interface OfficeTaskPaused {
   readonly reason: OfficeTaskPauseReason
   readonly at: number
+  /** D120: a budget pause from the task's own cap or the day's cap (kept in tasks.json, so a restart keeps it). */
+  readonly scope?: 'task' | 'day'
+}
+
+/** D120: one acceptance criterion the Tester checked (index into the task's `acceptance`). */
+export interface OfficeCriterionResult {
+  readonly index: number
+  readonly pass: boolean
+  readonly note: string
+}
+
+/** D120: a command the Tester ran and its exit code. */
+export interface OfficeCommandRun {
+  readonly command: string
+  readonly exitCode: number
+}
+
+/** D120: the reviewer's verdict on the developer's diff (office_review_report). */
+export interface OfficeReviewResult {
+  readonly verdict: 'approve' | 'changes'
+  readonly summary: string
+  readonly at: number
+  readonly by: OfficeAdvisorRole
+  readonly files?: readonly { readonly path: string; readonly verdict: 'ok' | 'change'; readonly note: string }[]
+}
+
+/** D120: the pull request Office opened for a task (landMode 'pr'), polled with gh. */
+export interface OfficeTaskPr {
+  readonly url: string
+  readonly number: number
+  readonly state: 'open' | 'merged' | 'closed'
+  /** Rolled-up CI checks: 'none' = the repo has no checks. */
+  readonly checks: 'pending' | 'pass' | 'fail' | 'none'
+  /** Names of the failing checks (checks 'fail'). */
+  readonly failing?: readonly string[]
+  readonly checkedAt: number
+}
+
+/** D120: a developer Office will create when a slot frees up (workflow.maxParallelDevelopers). */
+export interface OfficeQueuedDeveloper {
+  readonly name: string
+  readonly repoId?: string
+  readonly agent?: OfficeDeveloperAgent
+  readonly at: number
+}
+
+/** D120: one line of a task's activity log (tool calls, prompts, answers, the app's own moves, turns with cost). */
+export interface OfficeActivityEntry {
+  readonly at: number
+  readonly taskId: string
+  /** Who acted: a role title, a developer name, or "Office" for the app's own moves. */
+  readonly actor: string
+  readonly kind: 'tool' | 'prompt' | 'answer' | 'flow' | 'turn'
+  readonly text: string
+  /** kind 'turn': what that turn cost, USD. */
+  readonly costUsd?: number
 }
 
 /** A task handoff to an adviser timed out or failed and needs reroute/escalation. */
@@ -322,7 +414,13 @@ export interface OfficeSubmitOptions {
   readonly ticketId?: string
   /** D119: for a test-only task, the branch, tag or commit to test (absent = the repo's current branch). */
   readonly testRef?: string
+  /** D120: acceptance criteria, one per line item (max OFFICE_ACCEPTANCE_MAX of OFFICE_CRITERION_MAX characters). */
+  readonly acceptance?: readonly string[]
 }
+
+/** D120 */
+export const OFFICE_ACCEPTANCE_MAX = 20
+export const OFFICE_CRITERION_MAX = 300
 
 /** D105: release notes built from the completion reports. */
 export interface OfficeReleaseNotes {
@@ -362,6 +460,10 @@ export interface OfficeTestResult {
   readonly verdict: 'pass' | 'fail'
   readonly summary: string
   readonly at: number
+  /** D120: one result per acceptance criterion (a pass needs every criterion passing). */
+  readonly criteria?: readonly OfficeCriterionResult[]
+  /** D120: the commands run and their exit codes. */
+  readonly commands?: readonly OfficeCommandRun[]
 }
 
 /** D103: Jarvis building the knowledge hubs from one folder. */
@@ -443,6 +545,20 @@ export interface OfficeTaskView {
   readonly stuck?: OfficeTaskStuck
   /** D106: every repo of a task that spans several (repoId is the first). Absent = only repoId (or none). */
   readonly repoIds?: readonly string[]
+  /** D120 */
+  readonly acceptance?: readonly string[]
+  /** D120 */
+  readonly review?: OfficeReviewResult
+  /** D120 */
+  readonly pr?: OfficeTaskPr
+  /** D120: how many times work was dispatched to a developer/Tester (a report naming an older attempt is refused). */
+  readonly attempt?: number
+  /** D120: waiting for a free developer slot. */
+  readonly queuedDeveloper?: OfficeQueuedDeveloper
+  /** D120: the newest brief file written for it (long briefs), for the drawer's "Open brief". */
+  readonly briefPath?: string
+  /** D120: spend reached 80% of its cap. */
+  readonly budgetWarn?: boolean
 }
 
 export interface OfficeSessionView {
@@ -488,7 +604,24 @@ export interface OfficeSettingsFile {
   readonly cleanupDevelopers: boolean
   /** D106: the Tech Lead's workflow prompt with {{PLACEHOLDERS}} ('' = the built-in one, DEFAULT_WORKFLOW_PROMPT). */
   readonly workflowPrompt: string
+  /** D120: build/test/setup per office repo id (absent repo = nothing set). Absent in older files = {}. */
+  readonly repoCommands?: Readonly<Record<string, OfficeRepoCommands>>
+  /**
+   * D120: the person's Jira guide (how to read and comment tickets: their CLI, MCP or steps), max OFFICE_JIRA_GUIDE_MAX.
+   * '' or absent = Jira is off: no Jira import, no "post the Jira QA comment?" question.
+   */
+  readonly jiraGuide?: string
+  /** D120: tasks paused by an app restart continue by themselves once Office is up. Absent = off. */
+  readonly autoContinueAfterRestart?: boolean
 }
+
+/** D120 */
+export const OFFICE_JIRA_GUIDE_MAX = 4000
+/** D120: one Jira import, ticket ids like ABC-123. */
+export const OFFICE_JIRA_IMPORT_MAX = 50
+export const OFFICE_JIRA_TICKET_RE = /^[A-Z][A-Z0-9]{0,19}-[1-9][0-9]{0,8}$/
+/** D120: the share of a budget cap at which the person is warned. */
+export const OFFICE_BUDGET_WARN_RATIO = 0.8
 
 /** D106: the file Export writes and Import reads: the adviser templates and the flow, never paths, repos or budgets. */
 export interface OfficeConfigExport {
@@ -584,4 +717,8 @@ export interface OfficeSnapshot {
   readonly templates: readonly OfficeTaskTemplate[]
   /** D105: developer spend today (local day), USD. */
   readonly todayCostUsd: number
+  /** D120: the day cap in force today (settings or the raised override; absent = no cap). */
+  readonly todayCapUsd?: number
+  /** D120: developers working now / the cap (0 = no cap), and tasks waiting for a slot. */
+  readonly developerSlots?: { readonly running: number; readonly max: number; readonly queued: number }
 }

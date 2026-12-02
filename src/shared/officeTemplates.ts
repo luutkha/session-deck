@@ -7,10 +7,11 @@ import type {
   CustomOfficeRole,
   OfficeConfig,
   OfficeDeveloperAgent,
+  OfficeEffort,
   OfficeRole,
   OfficeRoleTemplate
 } from './officeTypes'
-import { OFFICE_DEVELOPER_AGENTS, isCustomRole, isOfficeRole } from './officeTypes'
+import { OFFICE_DEVELOPER_AGENTS, OFFICE_EFFORTS, isCustomRole, isOfficeRole } from './officeTypes'
 
 /** The literal placeholder renderPrompt replaces with the role's hub path. */
 export const HUB_PLACEHOLDER = '{{HUB}}'
@@ -144,7 +145,7 @@ You own quality: you decide whether a change is ready, and you back that decisio
 From the requirements and acceptance criteria, write test scenarios: the happy path, boundaries, invalid input, error handling, concurrency, permissions, data migration and regression risks.
 Prefer automated tests; say which level each scenario belongs to (unit, integration, end-to-end) and which ones are worth automating.
 When you are handed a test-only task (or the Tech Lead asks you to test), go to the work folder you are given, read the task with office_get_task, find how the project runs its tests, run the relevant ones and, when needed, the full suite and the build; read the output carefully.
-Check every acceptance criterion against what you actually observed, not against what the developer says. Try the edge cases a user would hit.
+Check every acceptance criterion one by one against what you actually observed, not against what the developer says, and report each in office_test_report (criteria: one result per criterion, 0-based). Try the edge cases a user would hit.
 Report progress with office_report. Report a clear verdict with office_test_report, pass or fail, with the exact commands you ran, the failures (test name, message, steps to reproduce) and what is not covered by any test.
 On a test-only task you own, office_test_report writes the Reports inbox and, on PASS with a ticket id, auto-raises a Question-hub confirm for posting the Jira QA comment — do not invent "needs explicit go" in chat.
 When the hub answers yes to posting a Jira QA comment, post it with your QA Jira recipes; when no, leave it unposted and wait for the task to be closed.
@@ -173,6 +174,7 @@ Read the task, its acceptance criteria and your knowledge hub before you change 
 Make the smallest correct change and follow the project's existing style and patterns.
 Run the tests that cover your change and make them pass before you report back.
 Report status to the Tech Lead: what you changed, what you tested, what still fails and what you need.
+If the Tester, reviewer or CI found problems, the fix arrives as "[Office] ... found problems on ..."; fix it in your folder and report done again with the attempt number it names.
 Ask the Tech Lead when you are blocked; never ask the user directly.
 Do not take on other tasks, refactor unrelated code or change the plan on your own.
 ${hubParagraph}`
@@ -194,6 +196,11 @@ function modelOverride(value: unknown): string {
   return typeof value === 'string' ? value.trim() : ''
 }
 
+/** D120: an effort override accepted only when Claude Code knows the level; '' (absent or unknown) = the default. */
+function effortOverride(value: unknown): OfficeEffort {
+  return (OFFICE_EFFORTS as readonly unknown[]).includes(value) ? (value as OfficeEffort) : ''
+}
+
 /**
  * An override is accepted only when every entry is a known role: a typo must not silently remove the role's voice.
  * Duplicates are collapsed so the ask ladder cannot contain the same role twice.
@@ -211,6 +218,7 @@ function customTemplate(role: CustomOfficeRole, config: OfficeConfig): OfficeRol
   )
   const fallbackTitle = role.slice('custom-'.length).replace(/-/g, ' ')
   const title = textOverride(def?.title, fallbackTitle)
+  const effort = effortOverride(def?.effort)
   return {
     role,
     singleton: true,
@@ -223,7 +231,9 @@ function customTemplate(role: CustomOfficeRole, config: OfficeConfig): OfficeRol
     hubFolder: hubFolderName(textOverride(def?.hubFolder, role)),
     mayAsk: rolesOverride(def?.mayAsk, ['techlead']),
     agent: agentOverride(def?.agent, 'claude'),
-    model: modelOverride(def?.model)
+    model: modelOverride(def?.model),
+    // D120: '' (no effort) stays absent, like the defaults; a real level travels with the template.
+    ...(effort.length > 0 ? { effort } : {})
   }
 }
 
@@ -237,6 +247,7 @@ export function resolveTemplate(role: OfficeRole, config: OfficeConfig): OfficeR
   if (!override) return base
 
   const hubFolder = textOverride(override.hubFolder, base.hubFolder)
+  const effort = effortOverride(override.effort) || base.effort || ''
   return {
     role,
     singleton: base.singleton,
@@ -248,7 +259,9 @@ export function resolveTemplate(role: OfficeRole, config: OfficeConfig): OfficeR
     mayAsk: rolesOverride(override.mayAsk, base.mayAsk),
     agent: agentOverride(override.agent, base.agent),
     // An absent or empty model keeps the default, which is '' (the agent's own default).
-    model: modelOverride(override.model) || base.model
+    model: modelOverride(override.model) || base.model,
+    // D120: an absent or unknown effort stays absent ('' = the agent's default), like the default templates.
+    ...(effort.length > 0 ? { effort } : {})
   }
 }
 

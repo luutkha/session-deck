@@ -17,12 +17,24 @@ import type {
 } from '../../shared/officeTypes'
 import type { RuntimeState, Session, TimelineTurn } from '../../shared/types'
 import type { OfficeTask, OfficeTaskStatus } from './officeContract'
-import { daySpend, localDayStart, taskSpend } from './officeBudget'
+import { budgetWarn, daySpend, localDayStart, taskSpend } from './officeBudget'
 import { blockedBy } from './officeTasksRules'
 import { openQuestionsForTask } from './officeWiringLogic'
 
 /** A task this status no longer needs a developer (nothing to show next to its session). */
 const INACTIVE_TASK_STATUSES: readonly OfficeTaskStatus[] = ['done', 'cancelled']
+
+/**
+ * D120: what the Office screen shows next to the developer list. `max` 0 means no cap. `queued` is optional so a caller
+ * that only knows running/max lets the snapshot count the tasks waiting on `queuedDeveloper`.
+ */
+export interface OfficeDeveloperSlotsInput {
+  readonly running: number
+  /** 0 = no cap (workflow.maxParallelDevelopers 0). */
+  readonly max: number
+  /** Absent = count the tasks with queuedDeveloper. */
+  readonly queued?: number
+}
 
 export interface OfficeSnapshotInput {
   readonly sessions: readonly Session[]
@@ -61,6 +73,13 @@ export interface OfficeSnapshotInput {
   readonly turnsOf: (sessionId: string) => readonly TimelineTurn[]
   /** D104: "now" ends the lifetime of a task that is still active. */
   readonly now: number
+  /**
+   * D120: the day cap in force today (settings or the person's raised override). 0 or absent = no cap, and the snapshot
+   * then leaves `todayCapUsd` out.
+   */
+  readonly dayCapUsd?: number
+  /** D120: the developer slots in force; absent omits `developerSlots` from the snapshot. */
+  readonly developerSlots?: OfficeDeveloperSlotsInput
 }
 
 /**
@@ -184,7 +203,17 @@ function taskView(task: OfficeTask, ctx: TaskViewContext): OfficeTaskView {
     ...(task.reviewed !== undefined ? { reviewed: task.reviewed } : {}),
     ...(task.budgetUsd !== undefined ? { budgetUsd: task.budgetUsd } : {}),
     ...(capUsd !== undefined ? { budgetCapUsd: capUsd } : {}),
-    ...(task.testStale === true ? { testStale: true } : {})
+    ...(task.testStale === true ? { testStale: true } : {}),
+    // D120: the Tester's criteria, the reviewer's verdict, the PR, the dispatch counter, a queued developer and the
+    // brief file, each only when the task has it.
+    ...(task.acceptance !== undefined && task.acceptance.length > 0 ? { acceptance: task.acceptance } : {}),
+    ...(task.review !== undefined ? { review: task.review } : {}),
+    ...(task.pr !== undefined ? { pr: task.pr } : {}),
+    ...(task.attempt !== undefined ? { attempt: task.attempt } : {}),
+    ...(task.queuedDeveloper !== undefined ? { queuedDeveloper: task.queuedDeveloper } : {}),
+    ...(task.briefPath !== undefined ? { briefPath: task.briefPath } : {}),
+    // D120: the 80% warning; a task already over its cap is a budget breach, not a warning (budgetWarn says so).
+    ...(budgetWarn(costUsd ?? 0, capUsd) ? { budgetWarn: true } : {})
   }
 }
 
@@ -262,6 +291,20 @@ export function buildOfficeSnapshot(input: OfficeSnapshotInput): OfficeSnapshot 
     lessonsCount: input.lessonsCount,
     templates: input.templates ?? [],
     // D105: what the developers spent today (the local day), the same rule the budget check uses.
-    todayCostUsd: daySpend(input.tasks, input.turnsOf, localDayStart(input.now), input.now)
+    todayCostUsd: daySpend(input.tasks, input.turnsOf, localDayStart(input.now), input.now),
+    // D120: the day cap in force (0/absent = no cap) and the developer slots, only when the caller knows them.
+    ...(input.dayCapUsd !== undefined && input.dayCapUsd > 0 ? { todayCapUsd: input.dayCapUsd } : {}),
+    ...(input.developerSlots !== undefined
+      ? {
+          developerSlots: {
+            running: input.developerSlots.running,
+            max: input.developerSlots.max,
+            // D120: a caller that knows only running/max gets the count from the tasks waiting for a slot.
+            queued:
+              input.developerSlots.queued ??
+              input.tasks.filter((task) => task.queuedDeveloper !== undefined).length
+          }
+        }
+      : {})
   }
 }

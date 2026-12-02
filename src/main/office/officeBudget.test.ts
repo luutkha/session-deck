@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { OfficeBudgetSettings } from '../../shared/officeTypes'
 import type { TimelineTurn } from '../../shared/types'
 import type { OfficeTask } from './officeContract'
-import { budgetBreaches, daySpend, localDayStart, taskSpend, type TurnsOf } from './officeBudget'
+import { budgetBreaches, budgetWarn, daySpend, localDayStart, taskSpend, type TurnsOf } from './officeBudget'
 
 function task(extra: Partial<OfficeTask> = {}): OfficeTask {
   return {
@@ -86,6 +86,41 @@ describe('taskSpend', () => {
     const unknown = task({ developerSession: 'dev-a' })
     expect(taskSpend(unknown, [unknown], turnsOf([turn('dev-a', 150, null)]), 300)).toBeUndefined()
   })
+
+  it('D120: adds an adviser’s turns inside its window for the task, and nothing outside it', () => {
+    const advised = task({ developerSession: 'dev-a' })
+    const turns = [
+      turn('dev-a', 150, 1),
+      turn('ba-1', 99, 5),
+      turn('ba-1', 110, 0.25),
+      turn('ba-1', 120, 0.5),
+      turn('ba-1', 200, 9)
+    ]
+    expect(
+      taskSpend(advised, [advised], turnsOf(turns), 300, [{ sessionId: 'ba-1', from: 100, to: 150 }])
+    ).toBeCloseTo(1.75)
+    // Ends are included.
+    expect(taskSpend(advised, [advised], turnsOf(turns), 300, [{ sessionId: 'ba-1', from: 120, to: 120 }])).toBeCloseTo(1.5)
+  })
+
+  it('D120: never double-counts a turn already counted as developer/Tester, or across two windows', () => {
+    const tested = task({ developerSession: 'dev-a', testerSession: 'qa-a' })
+    const turns = [turn('dev-a', 150, 1), turn('qa-a', 150, 2), turn('ba-1', 150, 4), turn('sa-1', 150, 8)]
+    expect(
+      taskSpend(tested, [tested], turnsOf(turns), 300, [
+        // A developer/Tester session's window adds nothing: those turns are already counted.
+        { sessionId: 'dev-a', from: 100, to: 200 },
+        { sessionId: 'qa-a', from: 100, to: 200 },
+        { sessionId: 'ba-1', from: 100, to: 160 },
+        { sessionId: 'ba-1', from: 140, to: 170 }
+      ])
+    ).toBe(7)
+    // An adviser window with no cost known leaves the total undefined when nothing else is known.
+    const nobody = task()
+    expect(
+      taskSpend(nobody, [nobody], turnsOf([turn('ba-1', 150, null)]), 300, [{ sessionId: 'ba-1', from: 100, to: 200 }])
+    ).toBeUndefined()
+  })
 })
 
 describe('daySpend', () => {
@@ -113,6 +148,19 @@ describe('daySpend', () => {
     ]
     const turns = [turn('dev-a', 100, 1), turn('qa-a', 110, 2), turn('qa-b', 120, 4), turn('qa-b', 300, 8)]
     expect(daySpend(tasks, turnsOf(turns), 100, 200)).toBe(7)
+  })
+
+  it('D120: adds the adviser sessions of the day, once each', () => {
+    const tasks = [task({ id: 't1', developerSession: 'dev-a' }), task({ id: 't2', status: 'done' })]
+    const turns = [
+      turn('dev-a', 100, 1),
+      turn('ba-1', 110, 2),
+      turn('ba-1', 300, 8),
+      turn('sa-1', 120, 4),
+      // A developer session named as an adviser must not count twice.
+      turn('dev-a', 130, 3)
+    ]
+    expect(daySpend(tasks, turnsOf(turns), 100, 200, ['ba-1', 'sa-1', 'dev-a'])).toBe(10)
   })
 })
 
@@ -254,5 +302,23 @@ describe('localDayStart', () => {
     expect(new Date(start).getDate()).toBe(29)
     expect(start).toBeLessThan(new Date(2026, 10, 29, 15, 4).getTime())
     expect(start).toBeGreaterThan(new Date(2026, 10, 28, 23, 59).getTime())
+  })
+})
+
+describe('budgetWarn', () => {
+  it('D120: warns from 80% of a positive cap, and not at or over the cap', () => {
+    expect(budgetWarn(0, 10)).toBe(false)
+    expect(budgetWarn(7.99, 10)).toBe(false)
+    expect(budgetWarn(8, 10)).toBe(true)
+    expect(budgetWarn(9.99, 10)).toBe(true)
+    // At the cap the budget rule pauses the task instead: that is a breach, not a warning.
+    expect(budgetWarn(10, 10)).toBe(false)
+    expect(budgetWarn(12, 10)).toBe(false)
+  })
+
+  it('never warns without a cap (absent or 0)', () => {
+    expect(budgetWarn(5, undefined)).toBe(false)
+    expect(budgetWarn(5, 0)).toBe(false)
+    expect(budgetWarn(100, 0)).toBe(false)
   })
 })

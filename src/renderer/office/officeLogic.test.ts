@@ -23,19 +23,29 @@ import {
   consultedLabel,
   continueConfirmText,
   costText,
+  dayCapWarningText,
   detectTaskIntent,
   defaultRepoChoice,
   defaultRepoSelection,
   developerAgentBadgeLabel,
+  developerSlotsText,
   formatAgo,
   formatCost,
   formatTime,
   groupTasks,
+  jiraImportTooLarge,
   knowledgeFor,
+  landAllConfirmText,
+  landAllGroups,
   landConfirmText,
   openQuestionCount,
+  parseAcceptance,
+  parseJiraTicketIds,
   pausedLabel,
+  prBadge,
+  prChecksLabel,
   priorityLabel,
+  restartPausedCount,
   reportsList,
   splitQuestions,
   stateTone,
@@ -52,6 +62,7 @@ import {
   toggleRepoSelection,
   topLevelTasks,
   unreadReports,
+  validateAcceptance,
   validateDeveloperName,
   validatePlanFeedback,
   validateSettingsForm,
@@ -499,6 +510,67 @@ describe('detectTaskIntent', () => {
     expect(detected.intent).toBe('build')
     expect(detected.confidence).toBe('low')
   })
+
+  it('D120: a lone test, qa or verify word is only a low-confidence hint', () => {
+    for (const text of ['Add a test for the form', 'Check qa notes', 'Verify the layout']) {
+      const detected = detectTaskIntent(text, '')
+      expect(detected.intent).toBe('test')
+      expect(detected.confidence).toBe('low')
+    }
+  })
+
+  it('D120: a testing phrase is high confidence', () => {
+    for (const text of [
+      'Test only the login page',
+      'Testing only: signup',
+      'QA only for this ticket',
+      'Only test the checkout',
+      'Just test the export',
+      'Retest signup',
+      'Run a regression test',
+      'Verify ticket ABC-123',
+      'Verify the fix'
+    ]) {
+      expect(detectTaskIntent(text, '').confidence).toBe('high')
+    }
+  })
+})
+
+describe('D120: acceptance criteria parsing', () => {
+  it('trims, drops blank lines and keeps the order', () => {
+    expect(parseAcceptance('  Login works  \n\n Errors show in red \r\n')).toEqual([
+      'Login works',
+      'Errors show in red'
+    ])
+  })
+
+  it('accepts at most 20 criteria of 300 characters', () => {
+    expect(validateAcceptance('')).toBeNull()
+    expect(validateAcceptance(Array.from({ length: 20 }, (_, i) => `criterion ${String(i)}`).join('\n'))).toBeNull()
+    expect(validateAcceptance(Array.from({ length: 21 }, (_, i) => `criterion ${String(i)}`).join('\n'))).toContain(
+      '20 acceptance criteria'
+    )
+    expect(validateAcceptance('x'.repeat(301))).toContain('300 characters')
+  })
+})
+
+describe('D120: Jira ticket parsing', () => {
+  it('splits on commas, spaces and newlines and keeps valid unique ids', () => {
+    const parsed = parseJiraTicketIds('ABC-1, ABC-2\nABC-1  XYZ-9')
+    expect(parsed.ids).toEqual(['ABC-1', 'ABC-2', 'XYZ-9'])
+    expect(parsed.invalid).toEqual([])
+  })
+
+  it('reports the bad tokens', () => {
+    const parsed = parseJiraTicketIds('ABC-1 nope abc-2 ABC-0')
+    expect(parsed.ids).toEqual(['ABC-1'])
+    expect(parsed.invalid).toEqual(['nope', 'abc-2', 'ABC-0'])
+  })
+
+  it('flags more than 50 tickets', () => {
+    expect(jiraImportTooLarge(50)).toBe(false)
+    expect(jiraImportTooLarge(51)).toBe(true)
+  })
 })
 
 describe('formatAgo', () => {
@@ -546,7 +618,9 @@ describe('taskMenuState', () => {
       canReleaseHold: false,
       canContinue: false,
       canStart: false,
-      canMarkReviewed: false
+      canMarkReviewed: false,
+      canOpenPr: false,
+      canViewPr: false
     })
   })
 
@@ -570,7 +644,9 @@ describe('taskMenuState', () => {
       canReleaseHold: true,
       canContinue: false,
       canStart: false,
-      canMarkReviewed: false
+      canMarkReviewed: false,
+      canOpenPr: false,
+      canViewPr: false
     })
   })
 
@@ -591,7 +667,9 @@ describe('taskMenuState', () => {
         canReleaseHold: false,
         canContinue: false,
         canStart: false,
-        canMarkReviewed: false
+        canMarkReviewed: false,
+        canOpenPr: false,
+        canViewPr: false
       })
     }
   })
@@ -1267,5 +1345,144 @@ describe('repo multi-select (D106)', () => {
   it('shows no repo line for a task without repoIds, and an id when the name is unknown', () => {
     expect(taskReposLabel(makeTask(), {})).toBeNull()
     expect(taskReposLabel(makeTask({ repoIds: ['gone'] }), {})).toBe('Repos: gone')
+  })
+})
+
+describe('D120: taskBadges for PR, queue, budget, review and acceptance', () => {
+  it('shows the PR number, state and checks; failing checks are red and a merge is green', () => {
+    const failing = prBadge({
+      url: 'https://github.com/acme/app/pull/7',
+      number: 7,
+      state: 'open',
+      checks: 'fail',
+      failing: ['build', 'lint'],
+      checkedAt: 1
+    })
+    expect(failing.label).toBe('PR #7 · open · checks failing')
+    expect(failing.tone).toBe('danger')
+    expect(failing.title).toContain('build, lint')
+
+    expect(
+      prBadge({ url: 'u', number: 8, state: 'merged', checks: 'pass', checkedAt: 1 }).tone
+    ).toBe('done')
+    expect(prChecksLabel('pending')).toBe('checks pending')
+    expect(prChecksLabel('pass')).toBe('checks passing')
+    expect(prChecksLabel('none')).toBeNull()
+  })
+
+  it('shows Queued, the 80% warning, a review verdict and the acceptance progress', () => {
+    const task = makeTask({
+      queuedDeveloper: { name: 'Ada', at: 1 },
+      budgetWarn: true,
+      review: { verdict: 'changes', summary: 'Needs work', at: 1, by: 'techlead' },
+      test: {
+        verdict: 'fail',
+        summary: 'One failed',
+        at: 1,
+        criteria: [
+          { index: 0, pass: true, note: '' },
+          { index: 1, pass: false, note: 'Missing' },
+          { index: 2, pass: true, note: '' },
+          { index: 3, pass: false, note: 'Broken' }
+        ]
+      }
+    })
+    const badges = taskBadges(task)
+    expect(badges.find((badge) => badge.id === 'queued')?.label).toBe('Queued')
+    expect(badges.find((badge) => badge.id === 'budget-warn')).toMatchObject({
+      label: '80% of budget',
+      tone: 'amber'
+    })
+    expect(badges.find((badge) => badge.id === 'review-verdict')).toMatchObject({
+      label: 'Changes requested',
+      tone: 'amber'
+    })
+    expect(badges.find((badge) => badge.id === 'acceptance')?.label).toBe('2/4 criteria')
+  })
+
+  it('says Reviewed for an approving review', () => {
+    const badge = taskBadges(
+      makeTask({ review: { verdict: 'approve', summary: 'Looks good', at: 1, by: 'techlead' } })
+    ).find((candidate) => candidate.id === 'review-verdict')
+    expect(badge).toMatchObject({ label: 'Reviewed', tone: 'done' })
+  })
+})
+
+describe('D120: task menu PR actions', () => {
+  it('offers Open PR on a finished branch with no PR and no landing', () => {
+    const task = makeTask({ status: 'done', worktreeId: 'wt-1' })
+    expect(taskMenuItems(task, 'lead').find((item) => item.id === 'open-pr')).toMatchObject({
+      label: 'Open PR',
+      enabled: true
+    })
+  })
+
+  it('offers View PR when a PR exists, and no Open PR then', () => {
+    const task = makeTask({
+      status: 'done',
+      worktreeId: 'wt-1',
+      pr: { url: 'u', number: 3, state: 'open', checks: 'none', checkedAt: 1 }
+    })
+    const items = taskMenuItems(task, 'lead')
+    expect(items.find((item) => item.id === 'view-pr')?.enabled).toBe(true)
+    expect(items.some((item) => item.id === 'open-pr')).toBe(false)
+  })
+
+  it('offers neither on an unfinished task or a landed one', () => {
+    expect(taskMenuItems(makeTask({ status: 'in-progress', worktreeId: 'wt-1' }), 'lead').some((item) => item.id === 'open-pr')).toBe(false)
+    expect(
+      taskMenuItems(
+        makeTask({ status: 'done', worktreeId: 'wt-1', landed: { at: 1, message: 'Merged.' } }),
+        'lead'
+      ).some((item) => item.id === 'open-pr')
+    ).toBe(false)
+  })
+})
+
+describe('D120: board header counts', () => {
+  it('counts only live tasks paused by an app restart', () => {
+    expect(
+      restartPausedCount([
+        makeTask({ status: 'in-progress', paused: { reason: 'restart', at: 1 } }),
+        makeTask({ status: 'done', paused: { reason: 'restart', at: 1 } }),
+        makeTask({ status: 'planning', paused: { reason: 'budget', at: 1 } }),
+        makeTask({ status: 'assigned' })
+      ])
+    ).toBe(1)
+  })
+
+  it('groups needs-merge tasks by repo, named and alphabetically', () => {
+    const groups = landAllGroups(
+      [
+        makeTask({ status: 'done', needsMerge: true, repoId: 'site' }),
+        makeTask({ status: 'done', needsMerge: true, repoId: 'app' }),
+        makeTask({ status: 'done', needsMerge: true, repoId: 'app' }),
+        makeTask({ status: 'done', repoId: 'app' })
+      ],
+      { app: 'App', site: 'Site' }
+    )
+    expect(groups).toEqual([
+      { repoId: 'app', name: 'App', count: 2 },
+      { repoId: 'site', name: 'Site', count: 1 }
+    ])
+  })
+
+  it('names the count and the land mode in the confirm', () => {
+    expect(landAllConfirmText(2, 'merge')).toContain('2 tasks')
+    expect(landAllConfirmText(2, 'merge')).toContain('merged into the base branch locally')
+    expect(landAllConfirmText(1, 'pr')).toContain('1 task')
+    expect(landAllConfirmText(1, 'pr')).toContain('pull requests')
+  })
+
+  it('shows developer slots only with a cap', () => {
+    expect(developerSlotsText(undefined)).toBeNull()
+    expect(developerSlotsText({ running: 1, max: 0, queued: 0 })).toBeNull()
+    expect(developerSlotsText({ running: 2, max: 4, queued: 1 })).toBe('Developers 2/4 · 1 queued')
+  })
+
+  it('warns at 80% of the day cap and only with a cap', () => {
+    expect(dayCapWarningText(9, undefined)).toBeNull()
+    expect(dayCapWarningText(7.9, 10)).toBeNull()
+    expect(dayCapWarningText(8, 10)).toContain('80% of today')
   })
 })

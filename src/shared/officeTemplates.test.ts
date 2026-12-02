@@ -6,7 +6,7 @@ import {
   renderPrompt,
   resolveTemplate
 } from './officeTemplates'
-import { OFFICE_ROLES, type OfficeConfig, type OfficeCustomRole, type OfficeDeveloperAgent, type OfficeRoleTemplate } from './officeTypes'
+import { OFFICE_ROLES, type OfficeConfig, type OfficeCustomRole, type OfficeDeveloperAgent, type OfficeEffort, type OfficeRoleTemplate } from './officeTypes'
 
 function configWith(templates: OfficeConfig['templates'], customRoles?: readonly OfficeCustomRole[]): OfficeConfig {
   return { hubRoot: '', questionHubPath: '', templates, ...(customRoles !== undefined ? { customRoles } : {}) }
@@ -84,6 +84,17 @@ describe('default office templates', () => {
     }
   })
 
+  it('D120: the Tester checks criteria one by one and the Developer fixes Tester/reviewer/CI findings', () => {
+    const tester = DEFAULT_OFFICE_TEMPLATES.tester.systemPrompt
+    expect(tester).toContain('Check every acceptance criterion one by one')
+    expect(tester).toContain('report each in office_test_report')
+    expect(tester).toContain('0-based')
+
+    const developer = DEFAULT_OFFICE_TEMPLATES.developer.systemPrompt
+    expect(developer).toContain('"[Office] ... found problems on ..."')
+    expect(developer).toContain('report done again with the attempt number')
+  })
+
   it('writes a real job description whose last paragraph is the knowledge hub', () => {
     for (const role of OFFICE_ROLES) {
       const prompt = DEFAULT_OFFICE_TEMPLATES[role].systemPrompt
@@ -148,6 +159,19 @@ describe('resolveTemplate', () => {
     const template = resolveTemplate('dba', config)
     expect(template.agent).toBe('claude')
     expect(template.model).toBe('')
+  })
+
+  it('D120: carries a valid effort from a built-in override and a custom role, and omits it otherwise', () => {
+    expect(resolveTemplate('ba', configWith({ ba: { effort: 'low' } })).effort).toBe('low')
+    expect(
+      resolveTemplate('custom-qa', configWith({}, [customRole({ effort: 'max' })])).effort
+    ).toBe('max')
+
+    // An unknown level is ignored, and no effort stays absent ('' = the agent's default).
+    expect(resolveTemplate('ba', configWith({ ba: { effort: 'huge' as unknown as OfficeEffort } })).effort).toBeUndefined()
+    expect(resolveTemplate('ba', configWith({ ba: { effort: '' } })).effort).toBeUndefined()
+    expect(resolveTemplate('custom-qa', configWith({}, [customRole()])).effort).toBeUndefined()
+    expect(DEFAULT_OFFICE_TEMPLATES.ba.effort).toBeUndefined()
   })
 
   it('ignores empty strings and falls back to the default text', () => {

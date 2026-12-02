@@ -43,6 +43,14 @@ export interface OfficeTaskPromptContext {
   readonly approvePlan: boolean
   /** D106: the person's workflow prompt ('' = the built-in one); the values below fill its {{PLACEHOLDERS}}. */
   readonly workflowPrompt: string
+  /** D120: the task's acceptance criteria; the Tech Lead passes them on to the sub-tasks. */
+  readonly acceptance?: readonly string[]
+  /** D120: a ready-made "similar earlier work" section (the wiring builds it from the project memory). */
+  readonly similar?: string
+  /** D120: workflow.autoFlow: the app makes the obvious moves after a report (absent = on). */
+  readonly autoFlow?: boolean
+  /** D120: workflow.maxParallelDevelopers; 0 or absent = no cap. */
+  readonly maxParallelDevelopers?: number
 }
 
 /** One-line context PM needs before picking the first handoff. */
@@ -61,7 +69,9 @@ export function buildPmTaskPrompt(
   task: { id: string; title: string; description: string; ticketId?: string },
   ctx: OfficeTaskPromptContext
 ): string {
-  const description = clippedPmDescription(task.description)
+  // D120: the whole description is sent. D119 writes a long brief to a file, so clipping loses the person's words
+  // for no gain and the "ask the Tech Lead" fallback only made the PM look like it had the full text when it did not.
+  const description = task.description.trim()
   const lines = [
     `[Office] New task from the user (id ${task.id}): ${task.title}`,
     '',
@@ -90,15 +100,6 @@ export function buildPmTaskPrompt(
     `Delivery guard: if any part looked cut off, ask for a resend and include "CUT_OFF task_id=${task.id}" in your reply.`
   ]
   return lines.join('\n').trim()
-}
-
-const PM_DESCRIPTION_MAX = 1400
-
-/** Keeps PM briefs compact so terminal delivery is reliable even for long user descriptions. */
-function clippedPmDescription(description: string): string {
-  const text = description.trim()
-  if (text.length <= PM_DESCRIPTION_MAX) return text
-  return `${text.slice(0, PM_DESCRIPTION_MAX)}\n\n[Description clipped for safe delivery. Ask Tech Lead for full details if needed.]`
 }
 
 /** One adviser line: who it is, what it decides, and the topics that point at it. */
@@ -149,16 +150,35 @@ function testGateText(ctx: OfficeTaskPromptContext): string {
   return ctx.testerActive && ctx.testBeforeDone ? 'A passing Tester verdict is required before done.' : ''
 }
 
+/** D120: the acceptance criteria as bullets, or '' when the task has none. */
+function acceptanceBullets(acceptance: readonly string[] | undefined): string {
+  const criteria = (acceptance ?? []).map((line) => line.trim()).filter((line) => line.length > 0)
+  return criteria.map((line) => `- ${line}`).join('\n')
+}
+
+/** D120: what the app does by itself after a report (workflow.autoFlow, on unless the person switched it off). */
+function autoFlowText(): string {
+  return 'The app moves the work along: after a developer reports done it sends the task to the Tester and the reviewer, sends failures back to the developer and closes passing sub-tasks. You are asked only to write the final report. An office_ask may answer within 60 s; if the adviser is slower, carry on and the answer is typed into your session later as "[Office] Answer from <Title> ...".'
+}
+
 /** The numbered steps, exactly in the order the workflow applies them. */
 function workflowSteps(task: { id: string }, ctx: OfficeTaskPromptContext): readonly string[] {
+  const cap = ctx.maxParallelDevelopers ?? 0
   if (ctx.intent === 'test') {
-    return [
+    const lines: string[] = [
       '1. Keep this in a testing-only path: do not ask BA/SA/DBA unless a blocker explicitly requires one.',
       `2. Ensure exactly one developer owns task ${task.id} (create/assign if none exists), and ask that developer for the latest test-ready branch/worktree state.`,
       '3. Call office_request_test immediately so Tester validates the work first; include developer context so Tester can run the right checks.',
       "4. If Tester fails, send one concise fix loop back to that same developer, then request test again (office_request_test).",
       "5. If Tester passes, close with office_set_task_status done and a report (what was verified, test evidence, and any follow-ups)."
     ]
+    if (cap > 0) {
+      lines.push(
+        `${lines.length + 1}. office_assign_developer queues work when all ${cap} slots are busy; queued work starts by itself when one frees up.`
+      )
+    }
+    if (ctx.autoFlow !== false) lines.push(`${lines.length + 1}. ${autoFlowText()}`)
+    return lines
   }
   const lines: string[] = []
   let step = 1
@@ -185,7 +205,25 @@ function workflowSteps(task: { id: string }, ctx: OfficeTaskPromptContext): read
   }
 
   lines.push(
-    `${step++}. Write the solution, then split it into small developer tasks with office_create_task, parent_id ${task.id}; staff each sub-task with office_assign_developer (create + assign in one call).`,
+    `${step++}. Write the solution, then split it into small developer tasks with office_create_task, parent_id ${task.id}; staff each sub-task with office_assign_developer (create + assign in one call).`
+  )
+  // D120: criteria are what the Tester checks, so every sub-task must carry the ones it covers.
+  const criteria = acceptanceBullets(ctx.acceptance)
+  if (criteria.length > 0) {
+    const bullets = criteria
+      .split('\n')
+      .map((line) => `   ${line}`)
+      .join('\n')
+    lines.push(
+      `${step++}. The task's acceptance criteria (pass each one on with office_create_task acceptance on the sub-task it belongs to):\n${bullets}`
+    )
+  }
+  if (cap > 0) {
+    lines.push(
+      `${step++}. office_assign_developer queues work when all ${cap} slots are busy; queued work starts by itself when one frees up.`
+    )
+  }
+  lines.push(
     `${step++}. When a sub-task needs another one finished first, pass depends_on in office_create_task.`,
     `${step++}. If no role can answer a question, raise ALL the task's questions at once with office_raise_question (single, multi, confirm or text, with options and a recommendation). The task is then on hold: do not work on it until the office says the answers are in.`
   )
@@ -202,6 +240,11 @@ function workflowSteps(task: { id: string }, ctx: OfficeTaskPromptContext): read
     lines.push(
       `${step++}. Before done, ask the ${ctx.reviewer.title} with office_ask to review the result and record it in a note "Reviewed by ${ctx.reviewer.role}: ...".`
     )
+  }
+
+  // D120: say who moves the work, so the Tech Lead does not poll for every status change.
+  if (ctx.autoFlow !== false) {
+    lines.push(`${step++}. ${autoFlowText()}`)
   }
 
   lines.push(
@@ -232,9 +275,279 @@ export function buildTechLeadTaskPrompt(
     ADVISERS: advisersText(ctx),
     ALWAYS_CONSULT: consultNames(ctx.alwaysConsult).join(', '),
     REVIEWER: ctx.reviewer === undefined ? '' : ctx.reviewer.title,
-    TEST_GATE: testGateText(ctx)
+    TEST_GATE: testGateText(ctx),
+    // D120: extra values so a person's own template can place the criteria and the similar-work hint itself.
+    ACCEPTANCE: acceptanceBullets(ctx.acceptance),
+    SIMILAR: ctx.similar?.trim() ?? ''
   }
   const prompt = renderWorkflowPrompt(effectiveWorkflowPrompt(ctx.workflowPrompt), values)
   // The Tech Lead passes the id to every Office tool: a template that dropped {{TASK_ID}} still gets it.
-  return prompt.includes(task.id) ? prompt : `${prompt}\n\n(Task id: ${task.id})`
+  const withId = prompt.includes(task.id) ? prompt : `${prompt}\n\n(Task id: ${task.id})`
+  // D120: the built-in flow lists the criteria in its steps; a template that drops STEPS still gets them, and the
+  // precomputed similar-work section is added when the template does not place it itself.
+  const extras: string[] = []
+  const criteria = acceptanceBullets(ctx.acceptance)
+  if (criteria.length > 0 && !withId.includes(criteria)) extras.push(`Acceptance criteria:\n${criteria}`)
+  const similar = ctx.similar?.trim() ?? ''
+  if (similar.length > 0 && !withId.includes(similar)) extras.push(`Similar work from earlier tasks:\n${similar}`)
+  return extras.length === 0 ? withId : `${withId}\n\n${extras.join('\n\n')}`
+}
+
+/** The task fields a Tester brief needs (the whole OfficeTask is not required, so the text stays easy to test). */
+export interface OfficeTesterBriefTask {
+  readonly id: string
+  readonly title: string
+  readonly description?: string
+  readonly ticketId?: string
+  /** D119: the branch, tag or commit the Tester checks out before testing. */
+  readonly testRef?: string
+  /** D120: the acceptance criteria, checked one by one. */
+  readonly acceptance?: readonly string[]
+}
+
+/** D120: what a Tester is told when work is dispatched to it. */
+export interface TesterBriefInput {
+  readonly task: OfficeTesterBriefTask
+  /** D119: the developer's folder the Tester runs in. */
+  readonly folder?: string
+  /** D120: the repo's own test command from Office setup. */
+  readonly testCommand?: string
+  /** D120: the repo's own build command from Office setup. */
+  readonly buildCommand?: string
+  /** D120: the dispatch number; office_report and office_test_report must name it. */
+  readonly attempt?: number
+  readonly instructions?: string
+}
+
+/** D120: the checkout line of a Tester brief; absent when the task names no ref. */
+function testRefLine(testRef: string | undefined): string {
+  const ref = testRef?.trim() ?? ''
+  return ref.length === 0 ? '' : `Check out ${ref} in your folder before testing (git fetch && git checkout ${ref}).`
+}
+
+/** D120: a non-empty "Run:" line for the Tester, or '' when the repo has none set. */
+function runLine(command: string | undefined): string {
+  const text = command?.trim() ?? ''
+  return text.length === 0 ? '' : `Run: ${text}`
+}
+
+/**
+ * D120: the message typed into the Tester's session. The criteria are numbered from 0 because office_test_report's
+ * `criteria` entries carry that index; the commands are named so the report can record their exit codes.
+ */
+export function testerBrief(input: TesterBriefInput): string {
+  const { task } = input
+  const lines: string[] = [`[Office] Test task ${task.id}: ${task.title}`, '']
+  const description = task.description?.trim() ?? ''
+  if (description.length > 0) lines.push(description, '')
+  const ticket = task.ticketId?.trim() ?? ''
+  if (ticket.length > 0) lines.push(`Ticket: ${ticket}`)
+  const ref = testRefLine(task.testRef)
+  if (ref.length > 0) lines.push(ref)
+  const folder = input.folder?.trim() ?? ''
+  lines.push(
+    folder.length > 0
+      ? `Test the work in the developer's folder: ${folder}`
+      : "Test the work in the folder the assignment names (office_get_task shows the task)."
+  )
+  const criteria = (task.acceptance ?? []).map((criterion) => criterion.trim()).filter((criterion) => criterion.length > 0)
+  if (criteria.length > 0) {
+    lines.push('', 'Acceptance criteria (check every one, in order; the index is 0-based):')
+    criteria.forEach((criterion, index) => lines.push(`${index}. ${criterion}`))
+  } else {
+    lines.push('', `Check every acceptance criterion in the task (read it with office_get_task ${task.id}).`)
+  }
+  for (const line of [runLine(input.testCommand), runLine(input.buildCommand)]) {
+    if (line.length > 0) lines.push(line)
+  }
+  const attempt = input.attempt ?? 0
+  if (attempt > 0) lines.push(`This is attempt ${attempt}; pass attempt ${attempt} to office_report.`)
+  lines.push(
+    '',
+    'Report progress with office_report and finish with office_test_report (pass/fail):',
+    '- criteria: one { index, pass, note } per acceptance criterion (0-based).',
+    '- commands: every command you ran with its exit code, [{ command, exitCode }].',
+    '- A pass needs every criterion passing; a failing criterion is a fail, with the failure and how to reproduce it.',
+    `Read the whole task with office_get_task ${task.id} when the brief is not enough. Never edit code or commit; the developer makes every change.`
+  )
+  const instructions = input.instructions?.trim() ?? ''
+  if (instructions.length > 0) lines.push('', 'Instructions:', instructions)
+  return lines.join('\n')
+}
+
+/** D120: what a reviewer reads before it judges a developer's diff. */
+export interface ReviewBriefInput {
+  readonly task: { readonly id: string; readonly title: string }
+  /** D120: the criteria the diff must satisfy; defaults to none. */
+  readonly acceptance?: readonly string[]
+  /** D120: the diff file the app wrote for this attempt. */
+  readonly diffPath: string
+  /** D120: the Tester's summary, so the reviewer does not repeat the test run. */
+  readonly testSummary?: string
+  readonly attempt?: number
+}
+
+/** D120: the message typed into the reviewer's session when the app asks it to review a diff. */
+export function reviewBrief(input: ReviewBriefInput): string {
+  const lines: string[] = [
+    `[Office] Review task ${input.task.id}: ${input.task.title}`,
+    '',
+    `Read the diff at ${input.diffPath.trim()} and the worktree around it.`,
+    `Read the task and its notes with office_get_task ${input.task.id}.`
+  ]
+  const criteria = acceptanceBullets(input.acceptance)
+  if (criteria.length > 0) lines.push('', 'Acceptance criteria to check:', criteria)
+  const summary = input.testSummary?.trim() ?? ''
+  if (summary.length > 0) lines.push('', 'Tester summary:', summary)
+  const attempt = input.attempt ?? 0
+  if (attempt > 0) lines.push('', `This is attempt ${attempt}.`)
+  lines.push(
+    '',
+    'Check the diff against the task and its criteria, then call office_review_report:',
+    `- task_id: ${input.task.id}`,
+    "- verdict: 'approve' or 'changes'",
+    '- summary: what you checked and what you found',
+    "- files: [{ path, verdict: 'ok' | 'change', note }] for the files you examined",
+    'Never edit code; the developer makes every change.'
+  )
+  return lines.join('\n')
+}
+
+/** D120: which role found the problem that goes back to the developer. */
+export type BackToDeveloperSource = 'test' | 'review' | 'ci'
+
+export interface BackToDeveloperInput {
+  readonly taskId: string
+  readonly title: string
+  readonly reason: string
+  readonly source: BackToDeveloperSource
+  /** D120: the dispatch number the developer must name in office_report. */
+  readonly attempt: number
+}
+
+const BACK_SOURCE_LABEL: Readonly<Record<BackToDeveloperSource, string>> = {
+  test: 'Tester',
+  review: 'Reviewer',
+  ci: 'CI'
+}
+
+/** D120: the failure the app types into the developer's session (test, review or CI), with the same attempt. */
+export function backToDeveloperBrief(input: BackToDeveloperInput): string {
+  const attempt = input.attempt
+  return [
+    `[Office] ${BACK_SOURCE_LABEL[input.source]} found problems on ${input.taskId} (attempt ${attempt}): ${input.reason.trim()}. Fix them in your folder, then office_report done with attempt ${attempt}.`,
+    `Task: ${input.title.trim()}`
+  ].join('\n')
+}
+
+/** D120: one finished sub-task on the report request. */
+export interface AskReportChild {
+  readonly id: string
+  readonly title: string
+  readonly status: string
+  readonly testVerdict?: string
+  readonly reviewVerdict?: string
+}
+
+export interface AskReportInput {
+  readonly task: { readonly id: string; readonly title: string }
+  readonly children: readonly AskReportChild[]
+}
+
+/** D120: the Tech Lead is woken for the last step only: every sub-task is finished, write the report and close. */
+export function askReportBrief(input: AskReportInput): string {
+  const lines: string[] = [`[Office] Every sub-task of ${input.task.id}: ${input.task.title} is finished.`]
+  if (input.children.length > 0) {
+    lines.push('', 'Sub-tasks:')
+    for (const child of input.children) {
+      const verdicts = [
+        child.testVerdict === undefined ? '' : `test ${child.testVerdict}`,
+        child.reviewVerdict === undefined ? '' : `review ${child.reviewVerdict}`
+      ].filter((part) => part.length > 0)
+      const suffix = verdicts.length > 0 ? `; ${verdicts.join(', ')}` : ''
+      lines.push(`- ${child.id}: ${child.title} (${child.status}${suffix})`)
+    }
+  }
+  lines.push(
+    '',
+    'Write the completion report and close the task with office_set_task_status done: the report (summary, what changed, branches/worktrees and files, tests, follow-ups) and the lessons from the work.'
+  )
+  return lines.join('\n')
+}
+
+export interface JiraPostInput {
+  readonly ticketId: string
+  /** D120: the person's Jira guide, quoted so the Tester follows their exact steps. */
+  readonly guide: string
+}
+
+/** D120: after the person said yes, the Tester posts the QA comment following their own Jira guide. */
+export function jiraPostBrief(input: JiraPostInput): string {
+  const guide = input.guide
+    .trim()
+    .split(/\r?\n/)
+    .map((line) => `> ${line}`)
+    .join('\n')
+  return [
+    `[Office] The person said yes: post the QA comment on ${input.ticketId.trim()}.`,
+    '',
+    "Follow the person's Jira guide exactly:",
+    guide.length > 0 ? guide : '> (no guide was written)',
+    '',
+    'Then call office_report done with the comment you posted (or why it could not be posted).'
+  ].join('\n')
+}
+
+export interface AssignmentBriefTask {
+  readonly id: string
+  readonly title: string
+  readonly description: string
+  /** D120: the criteria this sub-task covers (an OfficeTask already carries it). */
+  readonly acceptance?: readonly string[]
+  /** D120: the dispatch number (an OfficeTask already carries it). */
+  readonly attempt?: number
+}
+
+export interface AssignmentBriefInput {
+  readonly task: AssignmentBriefTask
+  readonly instructions?: string
+  /** D120: overrides the task's criteria when the caller splits them per sub-task. */
+  readonly acceptance?: readonly string[]
+  /** D120: overrides the task's attempt when the caller dispatches again. */
+  readonly attempt?: number
+}
+
+/** D120: the object form of assignmentBrief, told apart from a plain task by its `task` field. */
+function isNestedAssignment(value: AssignmentBriefInput | AssignmentBriefTask): value is AssignmentBriefInput {
+  return 'task' in value
+}
+
+/**
+ * D120: the developer's assignment, with the criteria it must meet and the attempt its reports must name.
+ *
+ * Two call shapes so the existing `assignmentPrompt(task, instructions)` call site can switch over unchanged:
+ * `assignmentBrief(task, instructions)` reads the task's own acceptance/attempt, and the object form lets a caller
+ * override them when work is split or dispatched again.
+ */
+export function assignmentBrief(input: AssignmentBriefInput): string
+export function assignmentBrief(task: AssignmentBriefTask, instructions?: string): string
+export function assignmentBrief(input: AssignmentBriefInput | AssignmentBriefTask, instructions?: string): string {
+  const task = isNestedAssignment(input) ? input.task : input
+  const acceptance = isNestedAssignment(input) ? input.acceptance ?? input.task.acceptance : input.acceptance
+  const attempt = isNestedAssignment(input) ? input.attempt ?? input.task.attempt : input.attempt
+  const text = isNestedAssignment(input) ? input.instructions : instructions
+  const lines: string[] = [`[Office] Task ${task.id}: ${task.title}`, '', task.description.trim()]
+  const criteria = acceptanceBullets(acceptance)
+  if (criteria.length > 0) lines.push('', 'Acceptance criteria:', criteria)
+  const extra = text?.trim() ?? ''
+  if (extra.length > 0) lines.push('', 'Instructions:', extra)
+  const number = attempt ?? 0
+  if (number > 0) lines.push('', `This is attempt ${number}; pass attempt ${number} to office_report.`)
+  lines.push(
+    '',
+    'Report progress and the result with office_report; ask the Tech Lead with office_ask when blocked, never the user.',
+    // D105: a pause is the person's call, so the developer must not spend more without it.
+    'If the office pauses this task (budget, usage limit or an app restart), stop and wait for the person.'
+  )
+  return lines.join('\n')
 }

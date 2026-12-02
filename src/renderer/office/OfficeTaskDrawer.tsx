@@ -2,13 +2,14 @@
 // task (dependencies, advice, tests, plan, landing, cost, report, questions and the timeline) without leaving the board.
 // D105: the pause and its Continue button, the budget cap, the review, the priority and the imported issue.
 
-import type { ReactElement } from 'react'
-import { FileText, Play } from 'lucide-react'
+import { useEffect, useState, type ReactElement } from 'react'
+import { ExternalLink, FileText, Play } from 'lucide-react'
 import type {
   OfficeQuestion,
   OfficeTaskStatus,
   OfficeTaskView
 } from '../../shared/officeTypes'
+import { errorMessage } from '../../shared/guards'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -19,12 +20,14 @@ import {
   DialogTitle
 } from '@/components/ui/dialog'
 import { cn } from '@/lib/utils'
+import { OfficeActivity } from './OfficeActivity'
 import { OfficePlanBlock } from './OfficePlanBlock'
 import {
   consultedLabel,
   formatCost,
   formatTime,
   pausedLabel,
+  prChecksLabel,
   priorityLabel,
   taskTimeline
 } from './officeLogic'
@@ -94,6 +97,17 @@ export function OfficeTaskDrawer(props: OfficeTaskDrawerProps): ReactElement {
     onTaskAction,
     onPlanFeedback
   } = props
+  // D120: opening a brief or PR is a main-resolved link; its failure stays in the drawer.
+  const [linkError, setLinkError] = useState<string | null>(null)
+  const taskId = task?.id
+  useEffect((): void => setLinkError(null), [taskId])
+
+  function openTaskLink(taskId: string, kind: 'brief' | 'pr'): void {
+    setLinkError(null)
+    void window.api.officeOpenTaskLink(taskId, kind).catch((err: unknown): void => {
+      setLinkError(errorMessage(err))
+    })
+  }
 
   const dependencyTitles =
     task?.dependsOn?.map((id) => tasks.find((candidate) => candidate.id === id)?.title ?? id) ?? []
@@ -113,6 +127,12 @@ export function OfficeTaskDrawer(props: OfficeTaskDrawerProps): ReactElement {
   // D119: the branch, tag or commit a test-only task tests.
   const testRef =
     task?.testRef !== undefined && task.testRef.trim().length > 0 ? task.testRef.trim() : null
+  // D120: the criteria the Tester checked, by index; the drawer pairs each with its line.
+  const acceptance = task?.acceptance ?? []
+  const criteria = task?.test?.criteria ?? []
+  const commands = task?.test?.commands ?? []
+  const briefPath =
+    task?.briefPath !== undefined && task.briefPath.trim().length > 0 ? task.briefPath.trim() : null
 
   return (
     <Dialog open={task !== null} onOpenChange={onOpenChange}>
@@ -190,10 +210,35 @@ export function OfficeTaskDrawer(props: OfficeTaskDrawerProps): ReactElement {
         <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pr-1 scrollbar-sleek">
           {task !== null ? (
             <>
+              {linkError !== null ? (
+                <p role="alert" data-office-drawer-link-error="" className="text-[11px] text-destructive">
+                  {linkError}
+                </p>
+              ) : null}
+
               <Section title="Description">
                 <p className="whitespace-pre-wrap break-words text-[11px] leading-snug text-foreground">
                   {task.description.trim().length > 0 ? task.description : 'No description.'}
                 </p>
+              </Section>
+
+              <Section title="Brief">
+                {briefPath !== null ? (
+                  <div className="flex min-w-0 flex-col gap-1">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="xs"
+                      data-office-drawer-brief=""
+                      className="w-fit"
+                      onClick={(): void => openTaskLink(task.id, 'brief')}
+                    >
+                      <FileText aria-hidden="true" />
+                      Open brief
+                    </Button>
+                    <span className="break-all text-[10px] text-muted-foreground/70">{briefPath}</span>
+                  </div>
+                ) : null}
               </Section>
 
               <Section title="Paused">
@@ -259,6 +304,47 @@ export function OfficeTaskDrawer(props: OfficeTaskDrawerProps): ReactElement {
                 ) : null}
               </Section>
 
+              <Section title="Acceptance criteria">
+                {acceptance.length > 0 ? (
+                  <ul data-office-drawer-acceptance="" className="flex flex-col gap-1">
+                    {acceptance.map((criterion, index): ReactElement => {
+                      const result = criteria.find((candidate) => candidate.index === index)
+                      return (
+                        <li key={`${String(index)}-${criterion}`} className="flex items-start gap-1.5 text-[11px] leading-snug">
+                          <span
+                            aria-label={
+                              result === undefined
+                                ? 'Not checked'
+                                : result.pass
+                                  ? 'Passed'
+                                  : 'Failed'
+                            }
+                            className={cn(
+                              'shrink-0 font-semibold',
+                              result === undefined
+                                ? 'text-muted-foreground/50'
+                                : result.pass
+                                  ? 'text-[var(--attn-done)]'
+                                  : 'text-destructive'
+                            )}
+                          >
+                            {result === undefined ? '·' : result.pass ? '✓' : '✗'}
+                          </span>
+                          <span className="min-w-0 flex-1 break-words">
+                            {criterion}
+                            {result !== undefined && result.note.trim().length > 0 ? (
+                              <span className="mt-0.5 block text-[10px] text-muted-foreground">
+                                {result.note}
+                              </span>
+                            ) : null}
+                          </span>
+                        </li>
+                      )
+                    })}
+                  </ul>
+                ) : null}
+              </Section>
+
               <Section title="Tests">
                 {task.test !== undefined || staleTest || testRef !== null ? (
                   <div
@@ -299,6 +385,29 @@ export function OfficeTaskDrawer(props: OfficeTaskDrawerProps): ReactElement {
                         Test again
                       </Badge>
                     ) : null}
+                    {commands.length > 0 ? (
+                      <ul data-office-drawer-commands="" className="mt-1 flex flex-col gap-0.5">
+                        {commands.map((run, index): ReactElement => (
+                          <li
+                            key={`${String(index)}-${run.command}`}
+                            className="flex items-start gap-1.5 text-[11px] leading-snug"
+                          >
+                            <span className="min-w-0 flex-1 break-all font-mono text-[10px]">
+                              {run.command}
+                            </span>
+                            <span
+                              className={cn(
+                                'shrink-0 tabular-nums',
+                                run.exitCode === 0 ? 'text-[var(--attn-done)]' : 'text-destructive'
+                              )}
+                              title="Exit code"
+                            >
+                              exit {run.exitCode}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : null}
                   </div>
                 ) : null}
               </Section>
@@ -311,6 +420,99 @@ export function OfficeTaskDrawer(props: OfficeTaskDrawerProps): ReactElement {
                     onApprove={(): void => onTaskAction(task.id, 'approve-plan')}
                     onFeedback={(text): Promise<void> => onPlanFeedback(task.id, text)}
                   />
+                ) : null}
+              </Section>
+
+              <Section title="Review">
+                {task.review !== undefined ? (
+                  <div data-office-drawer-review={task.review.verdict} className="flex flex-col gap-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Badge
+                        variant="outline"
+                        className={cn(
+                          'h-4 px-1 text-[9px] font-medium leading-none',
+                          task.review.verdict === 'approve'
+                            ? 'border-[var(--attn-done)]/50 text-[var(--attn-done)]'
+                            : 'border-[var(--attn-permission)]/50 text-[var(--attn-permission)]'
+                        )}
+                      >
+                        {task.review.verdict === 'approve' ? 'Approved' : 'Changes requested'}
+                      </Badge>
+                      <span className="text-[10px] text-muted-foreground">
+                        {advisorTitles?.[task.review.by] ?? task.review.by} · {formatTime(task.review.at)}
+                      </span>
+                    </div>
+                    <p className="whitespace-pre-wrap break-words text-[11px] leading-snug text-muted-foreground">
+                      {task.review.summary}
+                    </p>
+                    {task.review.files !== undefined && task.review.files.length > 0 ? (
+                      <ul className="flex flex-col gap-0.5">
+                        {task.review.files.map((file, index): ReactElement => (
+                          <li
+                            key={`${String(index)}-${file.path}`}
+                            data-office-drawer-review-file={file.verdict}
+                            className="flex items-start gap-1.5 text-[11px] leading-snug"
+                          >
+                            <span
+                              className={cn(
+                                'shrink-0 font-semibold',
+                                file.verdict === 'ok' ? 'text-[var(--attn-done)]' : 'text-destructive'
+                              )}
+                            >
+                              {file.verdict === 'ok' ? '✓' : '✗'}
+                            </span>
+                            <span className="min-w-0 flex-1 break-all font-mono text-[10px]">
+                              {file.path}
+                              {file.note.trim().length > 0 ? (
+                                <span className="ml-1 font-sans text-muted-foreground">{file.note}</span>
+                              ) : null}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : null}
+                  </div>
+                ) : null}
+              </Section>
+
+              <Section title="Pull request">
+                {task.pr !== undefined ? (
+                  <div data-office-drawer-pr="" className="flex flex-col gap-0.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="xs"
+                        className="w-fit"
+                        onClick={(): void => openTaskLink(task.id, 'pr')}
+                      >
+                        <ExternalLink aria-hidden="true" />
+                        PR #{task.pr.number}
+                      </Button>
+                      <Badge
+                        variant="outline"
+                        className={cn(
+                          'h-4 px-1 text-[9px] font-medium leading-none',
+                          task.pr.state === 'merged'
+                            ? 'border-[var(--attn-done)]/50 text-[var(--attn-done)]'
+                            : task.pr.checks === 'fail'
+                              ? 'border-destructive/50 text-destructive'
+                              : 'border-border text-muted-foreground'
+                        )}
+                      >
+                        {task.pr.state}
+                        {prChecksLabel(task.pr.checks) !== null
+                          ? ` · ${prChecksLabel(task.pr.checks) ?? ''}`
+                          : ''}
+                      </Badge>
+                    </div>
+                    <span className="break-all text-[10px] text-muted-foreground/70">{task.pr.url}</span>
+                    {task.pr.failing !== undefined && task.pr.failing.length > 0 ? (
+                      <p className="text-[10px] text-destructive">
+                        Failing: {task.pr.failing.join(', ')}
+                      </p>
+                    ) : null}
+                  </div>
                 ) : null}
               </Section>
 
@@ -396,6 +598,8 @@ export function OfficeTaskDrawer(props: OfficeTaskDrawerProps): ReactElement {
                   </ul>
                 ) : null}
               </Section>
+
+              <OfficeActivity taskId={task.id} updatedAt={task.updatedAt} />
 
               <Section title="Timeline">
                 {timeline.length > 0 ? (

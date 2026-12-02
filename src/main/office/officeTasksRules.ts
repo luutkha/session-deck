@@ -13,6 +13,10 @@ import type {
 } from './officeContract'
 import type {
   OfficeAdvisorRole,
+  OfficeCommandRun,
+  OfficeCriterionResult,
+  OfficeQueuedDeveloper,
+  OfficeReviewResult,
   OfficeTaskEvent,
   OfficeTaskIssue,
   OfficeTaskIntent,
@@ -20,6 +24,7 @@ import type {
   OfficeTaskOrigin,
   OfficeTaskPaused,
   OfficeTaskPlan,
+  OfficeTaskPr,
   OfficeTaskPriority,
   OfficeTaskReport,
   OfficeTaskStep,
@@ -27,7 +32,12 @@ import type {
   OfficeTaskStuck,
   OfficeTestResult
 } from '../../shared/officeTypes'
-import { isAdvisorRole } from '../../shared/officeTypes'
+import {
+  isAdvisorRole,
+  OFFICE_ACCEPTANCE_MAX,
+  OFFICE_CRITERION_MAX,
+  OFFICE_DEVELOPER_AGENTS
+} from '../../shared/officeTypes'
 
 export const TASK_TITLE_MAX = 120
 export const TASK_DESCRIPTION_MAX = 8000
@@ -47,6 +57,20 @@ export const TASK_REPORT_SUMMARY_MAX = 500
 export const TASK_CONSULTED_MAX = 20
 /** D103: the Tester's verdict is evidence, not a report: a short paragraph is enough. */
 export const TASK_TEST_SUMMARY_MAX = 2000
+/** D120: a review summary may be a few paragraphs; each file note is one line. */
+export const TASK_REVIEW_SUMMARY_MAX = 4000
+export const TASK_REVIEW_FILE_PATH_MAX = 260
+export const TASK_REVIEW_FILE_NOTE_MAX = 300
+export const TASK_REVIEW_FILES_MAX = 50
+/** D120: one acceptance result or command run per criterion/command, with short evidence. */
+export const TASK_CRITERION_NOTE_MAX = 300
+export const TASK_COMMAND_MAX = 500
+export const TASK_TEST_EVIDENCE_MAX = 20
+/** D120: a PR link is a URL and its failing check names are short. */
+export const TASK_PR_URL_MAX = 500
+export const TASK_PR_FAILING_MAX = 20
+/** D120: the newest brief file path; a path, not a document. */
+export const TASK_BRIEF_PATH_MAX = 1000
 /** D104: the timeline is for the person, not an audit trail, so the newest lines survive. */
 export const TASK_EVENTS_MAX = 100
 export const TASK_EVENT_TEXT_MAX = 300
@@ -168,6 +192,38 @@ function parseConsulted(value: unknown): readonly OfficeAdvisorRole[] | undefine
   return roles.length > 0 ? roles : undefined
 }
 
+/** D120: the Tester's per-criterion results, oldest order kept, broken entries dropped one by one. */
+function parseCriterionResults(value: unknown): readonly OfficeCriterionResult[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const results: OfficeCriterionResult[] = []
+  for (const entry of value) {
+    if (!isRecord(entry)) continue
+    if (typeof entry.index !== 'number' || !Number.isInteger(entry.index) || entry.index < 0) continue
+    if (typeof entry.pass !== 'boolean') continue
+    if (typeof entry.note !== 'string') continue
+    const note = entry.note.trim().slice(0, TASK_CRITERION_NOTE_MAX)
+    results.push({ index: entry.index, pass: entry.pass, note })
+    if (results.length >= TASK_TEST_EVIDENCE_MAX) break
+  }
+  return results.length > 0 ? results : undefined
+}
+
+/** D120: the commands the Tester ran, with their exit codes; broken entries are dropped one by one. */
+function parseCommandRuns(value: unknown): readonly OfficeCommandRun[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const commands: OfficeCommandRun[] = []
+  for (const entry of value) {
+    if (!isRecord(entry)) continue
+    if (typeof entry.command !== 'string') continue
+    const command = entry.command.trim().slice(0, TASK_COMMAND_MAX)
+    if (command.length === 0) continue
+    if (typeof entry.exitCode !== 'number' || !Number.isInteger(entry.exitCode)) continue
+    commands.push({ command, exitCode: entry.exitCode })
+    if (commands.length >= TASK_TEST_EVIDENCE_MAX) break
+  }
+  return commands.length > 0 ? commands : undefined
+}
+
 /** D103: the Tester's stored verdict, or undefined when any part is broken (the task itself stays). */
 function parseTest(value: unknown): OfficeTestResult | undefined {
   if (!isRecord(value)) return undefined
@@ -176,7 +232,136 @@ function parseTest(value: unknown): OfficeTestResult | undefined {
   if (typeof value.at !== 'number' || !Number.isFinite(value.at)) return undefined
   const summary = value.summary.trim().slice(0, TASK_TEST_SUMMARY_MAX)
   if (summary.length === 0) return undefined
-  return { verdict: value.verdict, summary, at: value.at }
+  const criteria = parseCriterionResults(value.criteria)
+  const commands = parseCommandRuns(value.commands)
+  return {
+    verdict: value.verdict,
+    summary,
+    at: value.at,
+    ...(criteria !== undefined ? { criteria } : {}),
+    ...(commands !== undefined ? { commands } : {})
+  }
+}
+
+/** D120: acceptance criteria, trimmed and capped; empties are dropped. */
+function parseAcceptance(value: unknown): readonly string[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const criteria: string[] = []
+  for (const entry of value) {
+    if (typeof entry !== 'string') continue
+    const criterion = entry.trim().slice(0, OFFICE_CRITERION_MAX)
+    if (criterion.length === 0) continue
+    criteria.push(criterion)
+    if (criteria.length >= OFFICE_ACCEPTANCE_MAX) break
+  }
+  return criteria.length > 0 ? criteria : undefined
+}
+
+/** D120: the reviewer's per-file notes; broken entries are dropped one by one. */
+function parseReviewFiles(
+  value: unknown
+): readonly { readonly path: string; readonly verdict: 'ok' | 'change'; readonly note: string }[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const files: { path: string; verdict: 'ok' | 'change'; note: string }[] = []
+  for (const entry of value) {
+    if (!isRecord(entry)) continue
+    if (typeof entry.path !== 'string') continue
+    const path = entry.path.trim().slice(0, TASK_REVIEW_FILE_PATH_MAX)
+    if (path.length === 0) continue
+    if (entry.verdict !== 'ok' && entry.verdict !== 'change') continue
+    if (typeof entry.note !== 'string') continue
+    const note = entry.note.trim().slice(0, TASK_REVIEW_FILE_NOTE_MAX)
+    files.push({ path, verdict: entry.verdict, note })
+    if (files.length >= TASK_REVIEW_FILES_MAX) break
+  }
+  return files.length > 0 ? files : undefined
+}
+
+/** D120: the reviewer's stored verdict, or undefined when any part is broken (the task itself stays). */
+function parseReview(value: unknown): OfficeReviewResult | undefined {
+  if (!isRecord(value)) return undefined
+  if (value.verdict !== 'approve' && value.verdict !== 'changes') return undefined
+  if (typeof value.summary !== 'string') return undefined
+  const summary = value.summary.trim().slice(0, TASK_REVIEW_SUMMARY_MAX)
+  if (summary.length === 0) return undefined
+  if (typeof value.at !== 'number' || !Number.isFinite(value.at)) return undefined
+  if (!isAdvisorRole(value.by)) return undefined
+  const files = parseReviewFiles(value.files)
+  return {
+    verdict: value.verdict,
+    summary,
+    at: value.at,
+    by: value.by,
+    ...(files !== undefined ? { files } : {})
+  }
+}
+
+/** D120: the pull request Office opened, or undefined when any part is broken (the task itself stays). */
+function parsePr(value: unknown): OfficeTaskPr | undefined {
+  if (!isRecord(value)) return undefined
+  if (typeof value.url !== 'string') return undefined
+  const url = value.url.trim().slice(0, TASK_PR_URL_MAX)
+  if (url.length === 0) return undefined
+  const number = value.number
+  if (typeof number !== 'number' || !Number.isInteger(number) || number <= 0) return undefined
+  if (value.state !== 'open' && value.state !== 'merged' && value.state !== 'closed') return undefined
+  if (value.checks !== 'pending' && value.checks !== 'pass' && value.checks !== 'fail' && value.checks !== 'none') {
+    return undefined
+  }
+  if (typeof value.checkedAt !== 'number' || !Number.isFinite(value.checkedAt)) return undefined
+  let failing: string[] | undefined
+  if (Array.isArray(value.failing)) {
+    failing = []
+    for (const entry of value.failing) {
+      if (typeof entry !== 'string') continue
+      const name = entry.trim()
+      if (name.length === 0) continue
+      failing.push(name.slice(0, TASK_REVIEW_FILE_PATH_MAX))
+      if (failing.length >= TASK_PR_FAILING_MAX) break
+    }
+    if (failing.length === 0) failing = undefined
+  }
+  return {
+    url,
+    number,
+    state: value.state,
+    checks: value.checks,
+    ...(failing !== undefined ? { failing } : {}),
+    checkedAt: value.checkedAt
+  }
+}
+
+/** D120: a developer queued for a free slot, or undefined when broken. */
+function parseQueuedDeveloper(value: unknown): OfficeQueuedDeveloper | undefined {
+  if (!isRecord(value)) return undefined
+  if (typeof value.name !== 'string') return undefined
+  const name = value.name.trim().slice(0, TASK_TITLE_MAX)
+  if (name.length === 0) return undefined
+  if (typeof value.at !== 'number' || !Number.isFinite(value.at)) return undefined
+  const repoId = value.repoId === undefined ? undefined : parseId(value.repoId)
+  const agent =
+    typeof value.agent === 'string' && (OFFICE_DEVELOPER_AGENTS as readonly string[]).includes(value.agent)
+      ? (value.agent as (typeof OFFICE_DEVELOPER_AGENTS)[number])
+      : undefined
+  return {
+    name,
+    at: value.at,
+    ...(repoId !== undefined ? { repoId } : {}),
+    ...(agent !== undefined ? { agent } : {})
+  }
+}
+
+/** D120: a dispatch counter; a whole number of 1 or more. */
+function parseAttempt(value: unknown): number | undefined {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1) return undefined
+  return value
+}
+
+/** D120: the newest brief file path, or undefined when empty. */
+function parseBriefPath(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const path = value.trim().slice(0, TASK_BRIEF_PATH_MAX)
+  return path.length > 0 ? path : undefined
 }
 
 /** D104: the stored timeline, oldest first, newest TASK_EVENTS_MAX kept; broken lines are dropped one by one. */
@@ -354,6 +539,14 @@ function parseTask(raw: unknown): OfficeTask | null {
   const budgetUsd = parseBudgetUsd(raw.budgetUsd)
   const testStale = raw.testStale === true
   const stuck = parseStuck(raw.stuck)
+  // D120: the quality, review, PR and dispatch fields are optional too.
+  const acceptance = parseAcceptance(raw.acceptance)
+  const review = parseReview(raw.review)
+  const pr = parsePr(raw.pr)
+  const attempt = parseAttempt(raw.attempt)
+  const queuedDeveloper = parseQueuedDeveloper(raw.queuedDeveloper)
+  const briefPath = parseBriefPath(raw.briefPath)
+  const budgetWarned = raw.budgetWarned === true
 
   return {
     id: taskId,
@@ -388,7 +581,14 @@ function parseTask(raw: unknown): OfficeTask | null {
     ...(reviewed !== undefined ? { reviewed } : {}),
     ...(budgetUsd !== undefined ? { budgetUsd } : {}),
     ...(testStale ? { testStale } : {}),
-    ...(stuck !== undefined ? { stuck } : {})
+    ...(stuck !== undefined ? { stuck } : {}),
+    ...(acceptance !== undefined ? { acceptance } : {}),
+    ...(review !== undefined ? { review } : {}),
+    ...(pr !== undefined ? { pr } : {}),
+    ...(attempt !== undefined ? { attempt } : {}),
+    ...(queuedDeveloper !== undefined ? { queuedDeveloper } : {}),
+    ...(briefPath !== undefined ? { briefPath } : {}),
+    ...(budgetWarned ? { budgetWarned } : {})
   }
 }
 
@@ -448,6 +648,7 @@ export function addTask(
   const ticketId = parseTicketId(input.ticketId)
   const testRef = parseTestRef(input.testRef)
   const intent = parseIntent(input.intent)
+  const acceptance = parseAcceptance(input.acceptance)
   // The tool path makes sub-tasks; the person's New task form passes 'user'.
   const origin: OfficeTaskOrigin = input.origin === 'user' ? 'user' : 'techlead'
   // D105: a saved-for-later task waits in the backlog, where nobody works on it until the person starts it.
@@ -485,7 +686,8 @@ export function addTask(
     ...(issue !== undefined ? { issue } : {}),
     ...(ticketId !== undefined ? { ticketId } : {}),
     ...(testRef !== undefined ? { testRef } : {}),
-    ...(intent !== undefined ? { intent } : {})
+    ...(intent !== undefined ? { intent } : {}),
+    ...(acceptance !== undefined ? { acceptance } : {})
   }
 
   const next = [...list, task]
@@ -700,6 +902,53 @@ export function patchTask(
     if (budgetUsd === undefined) throw new Error('A task budget must be a number of USD, 0 or more.')
   }
 
+  // D120: acceptance criteria, the review, the PR, the dispatch counter and the queue are patched by the tools.
+  let acceptance = current.acceptance
+  if (patch.acceptance !== undefined) acceptance = parseAcceptance(patch.acceptance)
+
+  let review = current.review
+  if (patch.review !== undefined) {
+    review = parseReview(patch.review)
+    if (review === undefined) {
+      throw new Error('A review needs a verdict (approve or changes), a summary, a time and an adviser role.')
+    }
+  }
+
+  let pr = current.pr
+  if (patch.pr !== undefined) {
+    if (patch.pr === null) {
+      pr = undefined
+    } else {
+      pr = parsePr(patch.pr)
+      if (pr === undefined) throw new Error('A PR needs a url, a number, a state, its checks and a checked time.')
+    }
+  }
+
+  let attempt = current.attempt
+  if (patch.attempt !== undefined) {
+    attempt = parseAttempt(patch.attempt)
+    if (attempt === undefined) throw new Error('A task attempt must be a whole number of 1 or more.')
+  }
+
+  let queuedDeveloper = current.queuedDeveloper
+  if (patch.queuedDeveloper !== undefined) {
+    if (patch.queuedDeveloper === null) {
+      queuedDeveloper = undefined
+    } else {
+      queuedDeveloper = parseQueuedDeveloper(patch.queuedDeveloper)
+      if (queuedDeveloper === undefined) throw new Error('A queued developer needs a name and a time.')
+    }
+  }
+
+  let briefPath = current.briefPath
+  if (patch.briefPath !== undefined) {
+    briefPath = patch.briefPath === null ? undefined : parseBriefPath(patch.briefPath)
+  }
+
+  let budgetWarned = current.budgetWarned
+  if (patch.budgetWarned !== undefined) budgetWarned = patch.budgetWarned === true ? true : undefined
+  if (status === 'done' || status === 'cancelled') queuedDeveloper = undefined
+
   // D104: the timeline records every status change and every note, so the drawer can tell the task's story.
   const timeline = [...(current.events ?? [])]
   if (status !== current.status) {
@@ -746,7 +995,14 @@ export function patchTask(
     ...(current.issue !== undefined ? { issue: current.issue } : {}),
     ...(reviewed !== undefined ? { reviewed } : {}),
     ...(budgetUsd !== undefined ? { budgetUsd } : {}),
-    ...(testStale ? { testStale } : {})
+    ...(testStale ? { testStale } : {}),
+    ...(acceptance !== undefined ? { acceptance } : {}),
+    ...(review !== undefined ? { review } : {}),
+    ...(pr !== undefined ? { pr } : {}),
+    ...(attempt !== undefined ? { attempt } : {}),
+    ...(queuedDeveloper !== undefined ? { queuedDeveloper } : {}),
+    ...(briefPath !== undefined ? { briefPath } : {}),
+    ...(budgetWarned ? { budgetWarned } : {})
   }
   return { list: list.map((item) => (item.id === current.id ? task : item)), task }
 }

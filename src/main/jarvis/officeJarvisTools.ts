@@ -7,6 +7,8 @@
 import type { OfficeDeveloperAgent, OfficeTaskAction, OfficeTaskPriority } from '../../shared/officeTypes'
 import { OFFICE_DEVELOPER_AGENTS, OFFICE_TASK_ACTIONS } from '../../shared/officeTypes'
 import type { OfficeJarvisDeps } from '../office/officeContract'
+// D120: the same acceptance rule as the New task form (trimmed, capped, a bad one is a plain error).
+import { asAcceptance } from '../office/officeWiringLogic'
 import type { ConfirmRequest } from './jarvisTools'
 import type { McpTool } from './mcpProtocol'
 import { optionalBool, optionalInt, optionalText, schema, text } from './toolArgs'
@@ -175,7 +177,7 @@ export function createOfficeJarvisTools(
     {
       name: 'office_submit_task',
       description:
-        'Gives the Office team a task: it is saved and sent to PM, who routes it to one first owner (Tech Lead for build work, tester path for testing-only). Use it when the user asks you to give the team a job. Write a real description: the goal, the acceptance criteria and the area it touches. repo picks an office repo by id or name (optional; developers then work in a worktree of it). intent is build or test (optional; test skips adviser tours). ticket_id binds Dev/Tester sessions to that ticket (optional). backlog true saves it for later instead of starting it now. A chore that repeats (a daily check, a weekly cleanup) fits a Jarvis schedule: schedule_add repeats this same instruction on the user\'s plan.',
+        'Gives the Office team a task: it is saved and sent to PM, who routes it to one first owner (Tech Lead for build work, tester path for testing-only). Use it when the user asks you to give the team a job. Write a real description: the goal, the acceptance criteria and the area it touches. repo picks an office repo by id or name (optional; developers then work in a worktree of it). intent is build or test (optional; test skips adviser tours). ticket_id binds Dev/Tester sessions to that ticket (optional). acceptance lists the criteria the Tester must check (optional). backlog true saves it for later instead of starting it now. A chore that repeats (a daily check, a weekly cleanup) fits a Jarvis schedule: schedule_add repeats this same instruction on the user\'s plan.',
       inputSchema: schema(
         {
           title: { type: 'string', description: 'Short task title.' },
@@ -190,6 +192,11 @@ export function createOfficeJarvisTools(
           ticket_id: {
             type: 'string',
             description: 'External ticket id to bind Dev/Tester sessions (optional, e.g. SHGHL-1234).'
+          },
+          acceptance: {
+            type: 'array',
+            description: 'Acceptance criteria the Tester checks, one per item (optional).',
+            items: { type: 'string' }
           }
         },
         ['title', 'description']
@@ -200,16 +207,19 @@ export function createOfficeJarvisTools(
         const repo = optionalText(args, 'repo')?.trim()
         const backlog = optionalBool(args, 'backlog')
         const intentRaw = optionalText(args, 'intent')?.trim()
-        const intent = intentRaw === 'build' || intentRaw === 'test' ? intentRaw : undefined
+        const intent: 'build' | 'test' | undefined = intentRaw === 'build' || intentRaw === 'test' ? intentRaw : undefined
         const ticketId = optionalText(args, 'ticket_id')?.trim()
-        return api().submitTask({
+        const acceptance = asAcceptance(args.acceptance)
+        const input = {
           title,
           description,
           ...(repo !== undefined ? { repo } : {}),
           ...(backlog !== undefined ? { backlog } : {}),
           ...(intent !== undefined ? { intent } : {}),
-          ...(ticketId !== undefined ? { ticketId } : {})
-        })
+          ...(ticketId !== undefined ? { ticketId } : {}),
+          ...(acceptance !== undefined ? { acceptance } : {})
+        }
+        return api().submitTask(input)
       }
     },
     {

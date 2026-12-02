@@ -4,7 +4,7 @@
 
 import { useEffect, useState, type ReactElement } from 'react'
 import type { CustomOfficeRole, OfficeRole, OfficeSettingsFile, OfficeTemplateOverride } from '../../shared/officeTypes'
-import { OFFICE_DEVELOPER_AGENTS, isCustomRole } from '../../shared/officeTypes'
+import { OFFICE_DEVELOPER_AGENTS, OFFICE_EFFORTS, isCustomRole } from '../../shared/officeTypes'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -22,10 +22,12 @@ import {
   DEFAULT_ADVISOR_AGENT,
   EDITOR_ROLE_ORDER,
   OFFICE_AGENT_LABELS,
+  OFFICE_EFFORT_LABELS,
   TEMPLATE_PROMPT_MAX,
   TEMPLATE_SUMMARY_MAX,
   TEMPLATE_TITLE_MAX,
   advisorAgent,
+  advisorEffort,
   advisorModel,
   advisorModelProblem,
   developerModelHint,
@@ -33,6 +35,7 @@ import {
   effectiveTemplate,
   resetTemplate,
   setAdvisorAgent,
+  setAdvisorEffort,
   setAdvisorModel,
   setTemplateOverride,
   updateCustomRole
@@ -45,6 +48,9 @@ export interface OfficeTemplateEditorProps {
   /** Called after "Remove role" was confirmed for a custom adviser; the parent closes the dialog. */
   readonly onRemove: (role: CustomOfficeRole) => void
 }
+
+/** D120: the effort select needs a value for "default": Radix cannot hold '' as an item value. */
+const EFFORT_DEFAULT = '__default-effort__'
 
 export function OfficeTemplateEditor({ settings, role, onChange, onRemove }: OfficeTemplateEditorProps): ReactElement {
   const [confirmRemove, setConfirmRemove] = useState<boolean>(false)
@@ -69,6 +75,8 @@ export function OfficeTemplateEditor({ settings, role, onChange, onRemove }: Off
   const agentValue = adviser === null ? DEFAULT_ADVISOR_AGENT : advisorAgent(settings, adviser)
   const modelValue = adviser === null ? '' : advisorModel(settings, adviser)
   const modelProblem = adviser === null ? null : advisorModelProblem(modelValue, agentValue)
+  // D120: the effort next to the agent and the model; '' = the agent's default.
+  const effortValue = adviser === null ? '' : advisorEffort(settings, adviser)
 
   function patchTemplate(patch: OfficeTemplateOverride): void {
     if (isCustomRole(role)) {
@@ -169,7 +177,7 @@ export function OfficeTemplateEditor({ settings, role, onChange, onRemove }: Off
       </div>
 
       {adviser !== null ? (
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid gap-3 sm:grid-cols-3">
           <div className="flex flex-col gap-1">
             <Label htmlFor="office-role-agent" className="text-[12px] font-medium">
               Agent
@@ -186,7 +194,7 @@ export function OfficeTemplateEditor({ settings, role, onChange, onRemove }: Off
                 size="sm"
                 data-office-role-agent=""
                 aria-label="Adviser agent"
-                className="h-8 w-44 text-xs"
+                className="h-8 w-full text-xs"
               >
                 <SelectValue />
               </SelectTrigger>
@@ -224,6 +232,39 @@ export function OfficeTemplateEditor({ settings, role, onChange, onRemove }: Off
                 {modelProblem}
               </p>
             ) : null}
+          </div>
+          <div className="flex flex-col gap-1">
+            <Label htmlFor="office-role-effort" className="text-[12px] font-medium">
+              Effort
+            </Label>
+            <Select
+              value={effortValue === '' ? EFFORT_DEFAULT : effortValue}
+              onValueChange={(value: string): void => {
+                const picked = value === EFFORT_DEFAULT ? '' : OFFICE_EFFORTS.find((effort) => effort === value)
+                if (adviser !== null && picked !== undefined) onChange(setAdvisorEffort(settings, adviser, picked))
+              }}
+            >
+              <SelectTrigger
+                id="office-role-effort"
+                size="sm"
+                data-office-role-effort=""
+                aria-label="Adviser effort"
+                className="h-8 w-full text-xs"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent position="popper">
+                {OFFICE_EFFORTS.map((effort): ReactElement => {
+                  const value = effort === '' ? EFFORT_DEFAULT : effort
+                  return (
+                    <SelectItem key={value} value={value} className="text-xs">
+                      {OFFICE_EFFORT_LABELS[effort]}
+                    </SelectItem>
+                  )
+                })}
+              </SelectContent>
+            </Select>
+            <p className="text-[10px] text-muted-foreground">Claude only.</p>
           </div>
         </div>
       ) : null}

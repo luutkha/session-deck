@@ -13,6 +13,7 @@ import {
   FileText,
   GitCompare,
   GitMerge,
+  GitPullRequest,
   Info,
   ListChecks,
   Play,
@@ -25,6 +26,7 @@ import {
   type LucideIcon
 } from 'lucide-react'
 import type {
+  OfficeLandMode,
   OfficeQuestion,
   OfficeRepoView,
   OfficeSessionView,
@@ -33,6 +35,7 @@ import type {
   OfficeTaskStatus,
   OfficeTaskView
 } from '../../shared/officeTypes'
+import { errorMessage } from '../../shared/guards'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -69,9 +72,14 @@ import {
   badgeAction,
   consultedLabel,
   continueConfirmText,
+  dayCapWarningText,
+  developerSlotsText,
   formatAgo,
   groupTasks,
+  landAllConfirmText,
+  landAllGroups,
   landConfirmText,
+  restartPausedCount,
   taskBadges,
   taskCounts,
   taskMenuItems,
@@ -79,6 +87,7 @@ import {
   taskReposLabel,
   toPriority,
   todayCostText,
+  type OfficeLandAllGroup,
   type OfficeTaskBadgeTone,
   type OfficeTaskMenuItemId
 } from './officeLogic'
@@ -106,7 +115,8 @@ const STATUS_LABELS: Readonly<Record<OfficeTaskStatus, string>> = {
 const BADGE_TONES: Readonly<Record<OfficeTaskBadgeTone, string>> = {
   muted: 'border-border/60 text-muted-foreground/80',
   amber: 'border-[var(--attn-permission)]/50 text-[var(--attn-permission)]',
-  done: 'border-[var(--attn-done)]/50 text-[var(--attn-done)]'
+  done: 'border-[var(--attn-done)]/50 text-[var(--attn-done)]',
+  danger: 'border-destructive/50 text-destructive'
 }
 
 /** What a badge's click runs: releasing a hold or merging a done branch always asks first. */
@@ -123,6 +133,8 @@ const MENU_ICONS: Readonly<Record<OfficeTaskMenuItemId, LucideIcon>> = {
   start: PlayCircle,
   changes: GitCompare,
   land: GitMerge,
+  'open-pr': GitPullRequest,
+  'view-pr': ExternalLink,
   reviewed: CheckCheck,
   template: Save,
   reopen: Undo2,
@@ -131,7 +143,7 @@ const MENU_ICONS: Readonly<Record<OfficeTaskMenuItemId, LucideIcon>> = {
 }
 
 /** The confirmation the board shows before it changes a branch, ends a hold or spends more budget. */
-type ConfirmAction = 'cancel' | 'land' | 'release' | 'continue'
+type ConfirmAction = 'cancel' | 'land' | 'release' | 'continue' | 'open-pr'
 
 interface TaskConfirm {
   readonly task: OfficeTaskView
@@ -142,22 +154,28 @@ const CONFIRM_TITLES: Readonly<Record<ConfirmAction, string>> = {
   cancel: 'Cancel this task?',
   land: 'Merge into base?',
   release: 'Release the hold?',
-  continue: 'Continue this task?'
+  continue: 'Continue this task?',
+  'open-pr': 'Open a pull request?'
 }
 
 const CONFIRM_LABELS: Readonly<Record<ConfirmAction, string>> = {
   cancel: 'Cancel task',
   land: 'Merge into base',
   release: 'Release hold',
-  continue: 'Continue'
+  continue: 'Continue',
+  'open-pr': 'Open PR'
 }
 
 const KEEP_LABELS: Readonly<Record<ConfirmAction, string>> = {
   cancel: 'Keep task',
   land: 'Keep the branch',
   release: 'Keep the hold',
-  continue: 'Keep it paused'
+  continue: 'Keep it paused',
+  'open-pr': 'Keep the branch'
 }
+
+/** D120: what "Open PR" asks before it pushes the developer's branch. */
+const OPEN_PR_CONFIRM = 'Push the branch and open a pull request?'
 
 function clipNote(note: string): string {
   if (note.length <= NOTE_CLIP) return note
@@ -186,6 +204,8 @@ interface TaskCardProps {
   readonly onOpenDetails: (taskId: string) => void
   readonly onPlanFeedback: (taskId: string, text: string) => Promise<void>
   readonly onAskConfirm: (task: OfficeTaskView, action: ConfirmAction) => void
+  /** D120: opens a task file main resolves (the PR page or the brief); never a renderer path. */
+  readonly onOpenTaskLink: (taskId: string, kind: 'brief' | 'pr') => void
 }
 
 function TaskCard(props: TaskCardProps): ReactElement {
@@ -207,7 +227,8 @@ function TaskCard(props: TaskCardProps): ReactElement {
     onViewChanges,
     onOpenDetails,
     onPlanFeedback,
-    onAskConfirm
+    onAskConfirm,
+    onOpenTaskLink
   } = props
   const note = task.notes.at(-1)?.trim() ?? ''
   const menuItems = taskMenuItems(task, ownerSessionId, { reviewBeforeLand })
@@ -250,6 +271,12 @@ function TaskCard(props: TaskCardProps): ReactElement {
         return
       case 'land':
         onAskConfirm(task, 'land')
+        return
+      case 'open-pr':
+        onAskConfirm(task, 'open-pr')
+        return
+      case 'view-pr':
+        onOpenTaskLink(task.id, 'pr')
         return
       case 'reviewed':
         onTaskAction(task.id, 'mark-reviewed')
@@ -589,6 +616,12 @@ export interface OfficeTasksProps {
   readonly todayCostUsd: number
   /** D105: the day cap, 0 = none (the header then shows the spend alone). */
   readonly budgetPerDayUsd: number
+  /** D120: today's cap in force (absent = no cap; the amber warning waits for it). */
+  readonly todayCapUsd?: number
+  /** D120: what Land all does (absent = merge locally). */
+  readonly landMode?: OfficeLandMode
+  /** D120: developers working now / the cap and how many tasks wait for a slot. */
+  readonly developerSlots?: { readonly running: number; readonly max: number; readonly queued: number }
 }
 
 export function OfficeTasks(props: OfficeTasksProps): ReactElement {
@@ -610,11 +643,17 @@ export function OfficeTasks(props: OfficeTasksProps): ReactElement {
     testGateOn,
     reviewBeforeLand,
     todayCostUsd,
-    budgetPerDayUsd
+    budgetPerDayUsd,
+    todayCapUsd,
+    landMode,
+    developerSlots
   } = props
   const [showCancelled, setShowCancelled] = useState<boolean>(false)
   const [confirm, setConfirm] = useState<TaskConfirm | null>(null)
+  const [landAllConfirm, setLandAllConfirm] = useState<OfficeLandAllGroup | null>(null)
   const [detailsTaskId, setDetailsTaskId] = useState<string | null>(null)
+  // D120: the board's own actions report here; OfficeView's banner only sees the hook's own calls.
+  const [actionError, setActionError] = useState<string | null>(null)
   const now = useSharedNow(NOW_REFRESH_MS)
   const columns = useMemo(() => groupTasks(tasks, showCancelled), [tasks, showCancelled])
   const counts = useMemo(() => taskCounts(tasks), [tasks])
@@ -636,9 +675,39 @@ export function OfficeTasks(props: OfficeTasksProps): ReactElement {
   }, [repos])
   const detailsTask =
     detailsTaskId !== null ? (tasks.find((task) => task.id === detailsTaskId) ?? null) : null
+  // D120 header: the restart pauses, the repos with a merge pending, the developer slots and the day warning.
+  const restartCount = useMemo(() => restartPausedCount(tasks), [tasks])
+  const landGroups = useMemo(() => landAllGroups(tasks, repoNames), [tasks, repoNames])
+  const slotsText = developerSlotsText(developerSlots)
+  const dayWarning = dayCapWarningText(todayCostUsd, todayCapUsd)
 
   function askConfirm(task: OfficeTaskView, action: ConfirmAction): void {
     setConfirm({ task, action })
+  }
+
+  async function continueAll(): Promise<void> {
+    setActionError(null)
+    try {
+      await window.api.officeContinueAll()
+    } catch (err: unknown) {
+      setActionError(errorMessage(err))
+    }
+  }
+
+  async function landAll(group: OfficeLandAllGroup): Promise<void> {
+    setActionError(null)
+    try {
+      await window.api.officeLandAll(group.repoId)
+    } catch (err: unknown) {
+      setActionError(errorMessage(err))
+    }
+  }
+
+  function openTaskLink(taskId: string, kind: 'brief' | 'pr'): void {
+    setActionError(null)
+    void window.api.officeOpenTaskLink(taskId, kind).catch((err: unknown): void => {
+      setActionError(errorMessage(err))
+    })
   }
 
   const confirmDescription =
@@ -650,7 +719,9 @@ export function OfficeTasks(props: OfficeTasksProps): ReactElement {
           ? landConfirmText(confirm.task, testGateOn)
           : confirm.action === 'continue'
             ? continueConfirmText(confirm.task)
-            : RELEASE_HOLD_CONFIRM
+            : confirm.action === 'open-pr'
+              ? OPEN_PR_CONFIRM
+              : RELEASE_HOLD_CONFIRM
 
   return (
     <section aria-labelledby="office-tasks-title" className="rounded-xl border border-border bg-card/20">
@@ -669,6 +740,54 @@ export function OfficeTasks(props: OfficeTasksProps): ReactElement {
         >
           {todayCostText(todayCostUsd, budgetPerDayUsd)}
         </span>
+        {dayWarning !== null ? (
+          <span
+            data-office-day-warning=""
+            role="status"
+            className="text-[11px] font-medium text-[var(--attn-permission)]"
+          >
+            {dayWarning}
+          </span>
+        ) : null}
+        {slotsText !== null ? (
+          <span
+            data-office-developer-slots=""
+            className="text-[11px] tabular-nums text-muted-foreground"
+          >
+            {slotsText}
+          </span>
+        ) : null}
+        {restartCount > 0 ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            data-office-continue-all=""
+            disabled={busy}
+            title="Continue every task an app restart paused"
+            onClick={(): void => {
+              void continueAll()
+            }}
+          >
+            <Play aria-hidden="true" />
+            Continue all ({restartCount})
+          </Button>
+        ) : null}
+        {landGroups.map((group) => (
+          <Button
+            key={group.repoId}
+            type="button"
+            variant="outline"
+            size="xs"
+            data-office-land-all={group.repoId}
+            disabled={busy}
+            title={landAllConfirmText(group.count, landMode)}
+            onClick={(): void => setLandAllConfirm(group)}
+          >
+            <GitMerge aria-hidden="true" />
+            Land all · {group.name} ({group.count})
+          </Button>
+        ))}
         <div className="ml-auto flex shrink-0 items-center gap-1.5">
           <Switch
             id="office-show-cancelled"
@@ -681,6 +800,16 @@ export function OfficeTasks(props: OfficeTasksProps): ReactElement {
           </Label>
         </div>
       </div>
+
+      {actionError !== null ? (
+        <p
+          role="alert"
+          data-office-board-error=""
+          className="border-b border-border/60 bg-destructive/10 px-3 py-1.5 text-[11px] text-destructive"
+        >
+          {actionError}
+        </p>
+      ) : null}
 
       <div className="flex gap-2 overflow-x-auto p-3 scrollbar-sleek">
         {columns.map((column) => (
@@ -729,6 +858,7 @@ export function OfficeTasks(props: OfficeTasksProps): ReactElement {
                   onOpenDetails={setDetailsTaskId}
                   onPlanFeedback={onPlanFeedback}
                   onAskConfirm={askConfirm}
+                  onOpenTaskLink={openTaskLink}
                 />
               ))}
               {column.tasks.length === 0 ? (
@@ -768,11 +898,54 @@ export function OfficeTasks(props: OfficeTasksProps): ReactElement {
               size="sm"
               onClick={(): void => {
                 if (confirm === null) return
-                onTaskAction(confirm.task.id, confirm.action)
+                if (confirm.action === 'open-pr') {
+                  setActionError(null)
+                  void window.api.officeOpenPr(confirm.task.id).catch((err: unknown): void => {
+                    setActionError(errorMessage(err))
+                  })
+                } else {
+                  onTaskAction(confirm.task.id, confirm.action)
+                }
                 setConfirm(null)
               }}
             >
               {confirm !== null ? CONFIRM_LABELS[confirm.action] : ''}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* D120: Land all changes one repo's branches one after the other, so it names the count and the mode first. */}
+      <Dialog
+        open={landAllConfirm !== null}
+        onOpenChange={(open): void => {
+          if (!open) setLandAllConfirm(null)
+        }}
+      >
+        <DialogContent data-office-land-all-dialog="" className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>
+              {landAllConfirm !== null ? `Land all in ${landAllConfirm.name}?` : ''}
+            </DialogTitle>
+            <DialogDescription>
+              {landAllConfirm !== null ? landAllConfirmText(landAllConfirm.count, landMode) : ''}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button type="button" variant="outline" size="sm" onClick={(): void => setLandAllConfirm(null)}>
+              Keep them
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              data-office-land-all-run=""
+              disabled={busy}
+              onClick={(): void => {
+                if (landAllConfirm !== null) void landAll(landAllConfirm)
+                setLandAllConfirm(null)
+              }}
+            >
+              Land all
             </Button>
           </DialogFooter>
         </DialogContent>

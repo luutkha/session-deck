@@ -5,15 +5,24 @@ import type {
   OfficeAdvisorRole,
   OfficeDeveloperAgent,
   OfficeKnowledgeEntry,
+  OfficeLandMode,
   OfficeQuestion,
   OfficeRepoView,
   OfficeSettingsFile,
   OfficeTaskPauseReason,
   OfficeTaskPaused,
+  OfficeTaskPr,
   OfficeTaskPriority,
   OfficeTaskStatus,
   OfficeTaskTemplate,
   OfficeTaskView
+} from '../../shared/officeTypes'
+import {
+  OFFICE_ACCEPTANCE_MAX,
+  OFFICE_BUDGET_WARN_RATIO,
+  OFFICE_CRITERION_MAX,
+  OFFICE_JIRA_IMPORT_MAX,
+  OFFICE_JIRA_TICKET_RE
 } from '../../shared/officeTypes'
 import { OFFICE_AGENT_LABELS } from './officeEditorLogic'
 
@@ -281,7 +290,13 @@ export function advisorTurnsHint(turns: number | undefined): string | null {
   return `Long conversation (${String(Math.floor(turns))} turns): start fresh to save tokens`
 }
 
-const TEST_INTENT_PATTERN = /\b(test|testing|qa|regression|verify|retest|uat)\b/i
+/**
+ * D120: only a phrase makes a test-only guess high confidence. A lone "test", "qa" or "verify" also appears in build
+ * requests ("add a test", "verify the layout"), so it stays a low-confidence guess.
+ */
+const TEST_PHRASE_PATTERN =
+  /\b(?:(?:test|testing|qa)\s+only|only\s+(?:test|testing|qa)|just\s+(?:test|testing|qa)|retest|regression\s+tests?|verify\s+(?:the\s+)?(?:ticket|fix))\b/i
+const TEST_WORD_PATTERN = /\b(test|testing|qa|verify)\b/i
 
 export interface OfficeIntentDetection {
   readonly intent: 'build' | 'test'
@@ -291,14 +306,22 @@ export interface OfficeIntentDetection {
 
 /**
  * Infers a likely task intent from title/description keywords so the New task form can suggest a fast path.
+ * D120: a testing phrase ("test only", "retest", ...) is high confidence; a lone keyword is only a weak hint.
  */
 export function detectTaskIntent(title: string, description: string): OfficeIntentDetection {
   const text = `${title}\n${description}`
-  if (TEST_INTENT_PATTERN.test(text)) {
+  if (TEST_PHRASE_PATTERN.test(text)) {
     return {
       intent: 'test',
       confidence: 'high',
-      reason: 'Test-oriented keywords detected (test/qa/regression/verify/retest/uat).'
+      reason: 'A testing phrase was detected (e.g. "test only", "retest", "verify the fix").'
+    }
+  }
+  if (TEST_WORD_PATTERN.test(text)) {
+    return {
+      intent: 'test',
+      confidence: 'low',
+      reason: 'A testing word was detected, but no phrase that clearly makes this test-only work.'
     }
   }
   return {
@@ -306,6 +329,57 @@ export function detectTaskIntent(title: string, description: string): OfficeInte
     confidence: 'low',
     reason: 'No explicit testing keywords detected.'
   }
+}
+
+/**
+ * D120: the acceptance criteria of the New task form, one per line. Blank lines are dropped and every line is trimmed;
+ * the order is kept (the Tester reports results by index).
+ */
+export function parseAcceptance(text: string): readonly string[] {
+  return text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0)
+}
+
+/** D120: null when the acceptance criteria may be sent (max 20 lines of 300 characters each). */
+export function validateAcceptance(text: string): string | null {
+  const criteria = parseAcceptance(text)
+  if (criteria.length > OFFICE_ACCEPTANCE_MAX) {
+    return `Use ${String(OFFICE_ACCEPTANCE_MAX)} acceptance criteria or fewer.`
+  }
+  if (criteria.some((criterion) => criterion.length > OFFICE_CRITERION_MAX)) {
+    return `Keep each criterion to ${String(OFFICE_CRITERION_MAX)} characters or fewer.`
+  }
+  return null
+}
+
+/** D120: the ticket ids of a Jira import, and the tokens that are not ids. */
+export interface OfficeJiraParse {
+  readonly ids: readonly string[]
+  /** Tokens that look like input but are not a ticket id; shown so a typo is easy to fix. */
+  readonly invalid: readonly string[]
+}
+
+/** D120: split the comma/space/newline separated ticket ids, keep valid unique ids and report the bad ones. */
+export function parseJiraTicketIds(raw: string): OfficeJiraParse {
+  const ids: string[] = []
+  const invalid: string[] = []
+  for (const token of raw.split(/[\s,]+/)) {
+    const value = token.trim()
+    if (value.length === 0) continue
+    if (!OFFICE_JIRA_TICKET_RE.test(value)) {
+      if (!invalid.includes(value)) invalid.push(value)
+      continue
+    }
+    if (!ids.includes(value)) ids.push(value)
+  }
+  return { ids, invalid }
+}
+
+/** D120: true when an import holds more tickets than one call accepts. */
+export function jiraImportTooLarge(count: number): boolean {
+  return count > OFFICE_JIRA_IMPORT_MAX
 }
 
 const MINUTE_MS = 60_000
@@ -345,6 +419,10 @@ export interface OfficeTaskMenuState {
   readonly canStart: boolean
   /** D105: the changes can be marked reviewed once there is a worktree and no review yet. */
   readonly canMarkReviewed: boolean
+  /** D120: a finished task with a developer worktree, no PR yet and not landed can open one. */
+  readonly canOpenPr: boolean
+  /** D120: the task already has a PR to open. */
+  readonly canViewPr: boolean
 }
 
 /** The workflow switches that decide what the menu may do. */
@@ -384,7 +462,13 @@ export function taskMenuState(
     canReleaseHold: onHold,
     canContinue: task.paused !== undefined && !finished,
     canStart: task.status === 'backlog',
-    canMarkReviewed: task.worktreeId !== undefined && task.reviewed === undefined
+    canMarkReviewed: task.worktreeId !== undefined && task.reviewed === undefined,
+    canOpenPr:
+      task.worktreeId !== undefined &&
+      (task.status === 'review' || task.status === 'done') &&
+      task.pr === undefined &&
+      !landed,
+    canViewPr: task.pr !== undefined
   }
 }
 
@@ -400,6 +484,8 @@ export type OfficeTaskMenuItemId =
   | 'report'
   | 'changes'
   | 'land'
+  | 'open-pr'
+  | 'view-pr'
   | 'reviewed'
   | 'template'
   | 'reopen'
@@ -470,6 +556,13 @@ export function taskMenuItems(
       destructive: false
     }
   )
+  // D120: a finished branch can become a PR without landing; an existing PR opens even after a merge.
+  if (state.canOpenPr) {
+    items.push({ id: 'open-pr', label: 'Open PR', enabled: true, destructive: false })
+  }
+  if (state.canViewPr) {
+    items.push({ id: 'view-pr', label: 'View PR', enabled: true, destructive: false })
+  }
   items.push({ id: 'template', label: 'Save as template', enabled: true, destructive: false })
   if (state.canReopen) items.push({ id: 'reopen', label: 'Reopen', enabled: true, destructive: false })
   if (state.canReleaseHold) {
@@ -570,7 +663,7 @@ export function validatePlanFeedback(text: string): string | null {
 }
 
 /** The tone a task badge paints with (the classes live in the component, not here). */
-export type OfficeTaskBadgeTone = 'muted' | 'amber' | 'done'
+export type OfficeTaskBadgeTone = 'muted' | 'amber' | 'done' | 'danger'
 
 export type OfficeTaskBadgeId =
   | 'paused'
@@ -588,6 +681,11 @@ export type OfficeTaskBadgeId =
   | 'landed'
   | 'issue'
   | 'cost'
+  | 'queued'
+  | 'budget-warn'
+  | 'review-verdict'
+  | 'acceptance'
+  | 'pr'
 
 export interface OfficeTaskBadge {
   readonly id: OfficeTaskBadgeId
@@ -622,6 +720,28 @@ export function todayCostText(todayUsd: number, perDayUsd: number): string {
   return perDayUsd > 0 ? `${base} / ${formatCost(perDayUsd)}` : base
 }
 
+/** D120: the CI checks word a PR badge shows ('none' adds nothing: the repo has no checks). */
+export function prChecksLabel(checks: OfficeTaskPr['checks']): string | null {
+  if (checks === 'pending') return 'checks pending'
+  if (checks === 'pass') return 'checks passing'
+  if (checks === 'fail') return 'checks failing'
+  return null
+}
+
+/** D120: the card's PR badge: number, state and checks; failing checks paint it red, a merge paints it green. */
+export function prBadge(pr: OfficeTaskPr): OfficeTaskBadge {
+  const checks = prChecksLabel(pr.checks)
+  const parts = [`PR #${String(pr.number)}`, pr.state]
+  if (checks !== null && pr.state === 'open') parts.push(checks)
+  const failing = pr.failing?.filter((name) => name.trim().length > 0) ?? []
+  return {
+    id: 'pr',
+    label: parts.join(' · '),
+    tone: pr.state === 'merged' ? 'done' : pr.checks === 'fail' ? 'danger' : 'muted',
+    title: failing.length > 0 ? `${pr.url} (failing: ${failing.join(', ')})` : pr.url
+  }
+}
+
 /**
  * D104/D105: the extra badge lines a card shows, in reading order: a pause, blocked work, a hold without questions
  * (clickable), a waiting plan, a stale test, the tested ref, the person's review, the priority, a done branch that still
@@ -632,6 +752,14 @@ export function taskBadges(task: OfficeTaskView): readonly OfficeTaskBadge[] {
   const badges: OfficeTaskBadge[] = []
   if (task.paused !== undefined) {
     badges.push({ id: 'paused', label: pausedLabel(task.paused), tone: 'amber' })
+  }
+  if (task.queuedDeveloper !== undefined) {
+    badges.push({
+      id: 'queued',
+      label: 'Queued',
+      tone: 'muted',
+      title: `Waiting for a free developer slot (${task.queuedDeveloper.name})`
+    })
   }
   if (task.stuck !== undefined) {
     badges.push({
@@ -689,8 +817,26 @@ export function taskBadges(task: OfficeTaskView): readonly OfficeTaskBadge[] {
       title: 'Branch, tag or commit this task tests'
     })
   }
+  const acceptanceCriteria = task.test?.criteria
+  if (acceptanceCriteria !== undefined && acceptanceCriteria.length > 0) {
+    const passed = acceptanceCriteria.filter((criterion) => criterion.pass).length
+    badges.push({
+      id: 'acceptance',
+      label: `${String(passed)}/${String(acceptanceCriteria.length)} criteria`,
+      tone: passed === acceptanceCriteria.length ? 'done' : 'muted',
+      title: 'Acceptance criteria the Tester passed'
+    })
+  }
   if (task.reviewed !== undefined) {
     badges.push({ id: 'reviewed', label: 'Reviewed', tone: 'done' })
+  }
+  if (task.review !== undefined) {
+    badges.push({
+      id: 'review-verdict',
+      label: task.review.verdict === 'changes' ? 'Changes requested' : 'Reviewed',
+      tone: task.review.verdict === 'changes' ? 'amber' : 'done',
+      title: task.review.summary
+    })
   }
   const priority = priorityLabel(task.priority)
   if (priority !== null) {
@@ -707,6 +853,17 @@ export function taskBadges(task: OfficeTaskView): readonly OfficeTaskBadge[] {
   }
   if (task.landed !== undefined) {
     badges.push({ id: 'landed', label: 'Landed', tone: 'done' })
+  }
+  if (task.pr !== undefined) {
+    badges.push(prBadge(task.pr))
+  }
+  if (task.budgetWarn === true) {
+    badges.push({
+      id: 'budget-warn',
+      label: '80% of budget',
+      tone: 'amber',
+      title: 'This task reached 80% of its budget cap'
+    })
   }
   if (task.issue !== undefined) {
     badges.push({
@@ -908,4 +1065,77 @@ export function consultedLabel(
     return title !== undefined && title.length > 0 ? title : role.toUpperCase()
   })
   return `Asked: ${labels.join(', ')}`
+}
+
+/** D120: the live tasks an app restart paused; the header's "Continue all (N)" count. */
+export function restartPausedCount(tasks: readonly OfficeTaskView[]): number {
+  return tasks.filter(
+    (task) =>
+      task.status !== 'done' &&
+      task.status !== 'cancelled' &&
+      task.paused?.reason === 'restart'
+  ).length
+}
+
+/** D120: one repo the header can land at once, with how many of its tasks still need a merge. */
+export interface OfficeLandAllGroup {
+  readonly repoId: string
+  readonly name: string
+  readonly count: number
+}
+
+/**
+ * D120: groups the tasks that still need a merge by repo (the task's primary repo), named for the button. Repos with
+ * nothing to land produce no group; an unknown repo id shows as the id itself.
+ */
+export function landAllGroups(
+  tasks: readonly OfficeTaskView[],
+  repoNames: Readonly<Record<string, string>>
+): readonly OfficeLandAllGroup[] {
+  const counts = new Map<string, number>()
+  for (const task of tasks) {
+    if (task.needsMerge !== true || task.repoId === undefined) continue
+    counts.set(task.repoId, (counts.get(task.repoId) ?? 0) + 1)
+  }
+  return [...counts.entries()]
+    .map(([repoId, count]): OfficeLandAllGroup => {
+      const name = repoNames[repoId]?.trim()
+      return { repoId, name: name !== undefined && name.length > 0 ? name : repoId, count }
+    })
+    .sort((a, b) => a.name.localeCompare(b.name) || a.repoId.localeCompare(b.repoId))
+}
+
+/** D120: what "Land all" asks before it touches one repo's branches. */
+export function landAllConfirmText(count: number, landMode: OfficeLandMode | undefined): string {
+  const tasks = `${String(count)} task${count === 1 ? '' : 's'}`
+  if (landMode === 'pr') {
+    return `${tasks} of this repository will be pushed and opened as pull requests, one at a time.`
+  }
+  return `${tasks} of this repository will be merged into the base branch locally, one at a time.`
+}
+
+/** D120: "Developers 2/4 · 1 queued"; null when the office has no developer cap to show. */
+export function developerSlotsText(
+  slots: { readonly running: number; readonly max: number; readonly queued: number } | undefined
+): string | null {
+  if (slots === undefined || !Number.isFinite(slots.max) || slots.max <= 0) return null
+  const base = `Developers ${String(slots.running)}/${String(slots.max)}`
+  return slots.queued > 0 ? `${base} · ${String(slots.queued)} queued` : base
+}
+
+/** D120: the amber warning once today's developer spend reaches the warn share of the day cap. */
+export function dayCapWarningText(
+  todayUsd: number,
+  todayCapUsd: number | undefined
+): string | null {
+  if (
+    todayCapUsd === undefined ||
+    !Number.isFinite(todayCapUsd) ||
+    todayCapUsd <= 0 ||
+    !Number.isFinite(todayUsd) ||
+    todayUsd < todayCapUsd * OFFICE_BUDGET_WARN_RATIO
+  ) {
+    return null
+  }
+  return `${String(Math.round(OFFICE_BUDGET_WARN_RATIO * 100))}% of today's ${formatCost(todayCapUsd)} cap spent (${formatCost(todayUsd)})`
 }

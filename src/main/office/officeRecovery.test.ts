@@ -4,6 +4,7 @@ import {
   activeTaskOfSession,
   cleanableDevelopers,
   tasksPausedForQuota,
+  tasksPausedForRestart,
   tasksToPauseOnStart,
   testsStaleAfterLanding,
   type SessionActivity
@@ -112,6 +113,29 @@ describe('tasksPausedForQuota', () => {
       task({ id: 'none' })
     ]
     expect(tasksPausedForQuota(tasks)).toEqual(['q1', 'q2'])
+  })
+})
+
+describe('tasksPausedForRestart (D120)', () => {
+  it('returns only restart pauses, priority high to low then oldest first', () => {
+    const tasks = [
+      task({ id: 'quota', paused: { reason: 'quota', at: 1 } }),
+      task({ id: 'low-old', paused: { reason: 'restart', at: 1 }, priority: 1, createdAt: 1 }),
+      task({ id: 'high-new', paused: { reason: 'restart', at: 1 }, priority: 3, createdAt: 9 }),
+      task({ id: 'high-old', paused: { reason: 'restart', at: 1 }, priority: 3, createdAt: 5 }),
+      task({ id: 'none', priority: 3 }),
+      task({ id: 'normal', paused: { reason: 'restart', at: 1 }, priority: 2, createdAt: 1 })
+    ]
+    expect(tasksPausedForRestart(tasks)).toEqual(['high-old', 'high-new', 'normal', 'low-old'])
+  })
+
+  it('treats a missing priority as none and an empty list as nothing', () => {
+    const tasks = [
+      task({ id: 'plain', paused: { reason: 'restart', at: 1 }, createdAt: 2 }),
+      task({ id: 'low', paused: { reason: 'restart', at: 1 }, priority: 1, createdAt: 3 })
+    ]
+    expect(tasksPausedForRestart(tasks)).toEqual(['low', 'plain'])
+    expect(tasksPausedForRestart([])).toEqual([])
   })
 })
 

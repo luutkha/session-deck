@@ -85,6 +85,63 @@ describe('buildConfigExport / parseConfigImport', () => {
     expect(parsed.workflow.reviewer).toBe('')
     expect(parsed.workflow.routing).toEqual([])
   })
+
+  it('D120: carries the new flow fields and effort, never the machine-specific settings', () => {
+    const workflow = {
+      ...DEFAULT_WORKFLOW,
+      autoFlow: false,
+      landMode: 'pr' as const,
+      autoLand: true,
+      maxParallelDevelopers: 3
+    }
+    const settings: OfficeSettingsFile = {
+      ...base,
+      templates: { ba: { effort: 'low' } },
+      customRoles: [
+        {
+          id: 'custom-qa',
+          title: 'QA Engineer',
+          summary: '',
+          systemPrompt: '',
+          hubFolder: 'qa',
+          mayAsk: ['techlead'],
+          effort: 'max'
+        }
+      ],
+      workflow,
+      repoCommands: { shop: { test: 'npm test', build: '', setup: '', copyFiles: ['.env'] } },
+      jiraGuide: 'Use gh to read the ticket.',
+      autoContinueAfterRestart: true
+    }
+    const exported = exportOf(settings)
+    expect(exported.workflow).toEqual(workflow)
+    expect(exported.templates).toEqual(settings.templates)
+    expect(exported.customRoles).toEqual(settings.customRoles)
+    // D120: repo commands, the Jira guide and the restart switch stay on this PC.
+    expect('repoCommands' in exported).toBe(false)
+    expect('jiraGuide' in exported).toBe(false)
+    expect('autoContinueAfterRestart' in exported).toBe(false)
+    expect(parseConfigImport(JSON.parse(JSON.stringify(exported)))).toEqual(exported)
+  })
+
+  it('D120: an old export without the new fields imports fine as the defaults', () => {
+    const old = exportOf(base)
+    const withoutNew = {
+      ...old,
+      workflow: {
+        intake: [],
+        testBeforeDone: false,
+        disabledRoles: [],
+        routing: DEFAULT_WORKFLOW.routing,
+        reviewer: '',
+        approvePlan: false,
+        reviewBeforeLand: false
+      }
+    }
+    const parsed = parseConfigImport(withoutNew)
+    expect(parsed.workflow).toEqual(DEFAULT_WORKFLOW)
+    expect(describeConfigChanges(base, parsed, titleOf)).toEqual([])
+  })
 })
 
 describe('describeConfigChanges', () => {
@@ -211,6 +268,53 @@ describe('describeConfigChanges', () => {
     const current = { ...base, developer: { model: '', extraInstructions: '', agent: 'claude' as const } }
     const imported = exportOf({ ...base, developer: { model: 'opus', extraInstructions: '', agent: 'opencode' } })
     expect(describeConfigChanges(current, imported, titleOf)).toEqual(['Developer settings changed (agent opencode)'])
+  })
+
+  it('D120: spells out the new flow fields and a role effort change in plain lines', () => {
+    const qa: OfficeCustomRole = {
+      id: 'custom-qa',
+      title: 'QA Engineer',
+      summary: '',
+      systemPrompt: '',
+      hubFolder: 'qa',
+      mayAsk: ['techlead']
+    }
+    const current: OfficeSettingsFile = {
+      ...base,
+      templates: { ba: { title: 'Product Owner' } },
+      customRoles: [qa]
+    }
+    const imported = exportOf({
+      ...base,
+      templates: { ba: { title: 'Product Owner', effort: 'low' } },
+      customRoles: [{ ...qa, effort: 'max' }],
+      workflow: { ...DEFAULT_WORKFLOW, autoFlow: false, landMode: 'pr', autoLand: true, maxParallelDevelopers: 3 }
+    })
+    expect(describeConfigChanges(current, imported, titleOf)).toEqual([
+      'Business Analyst template changed',
+      'Business Analyst effort: low',
+      'Custom role changed: QA Engineer',
+      'QA Engineer effort: max',
+      'Auto flow turned off',
+      'Land mode: open a PR',
+      'Auto-land turned on',
+      'At most 3 developers at once'
+    ])
+
+    // Turning them back says so too, and '' effort reads as the default.
+    const chosen: OfficeSettingsFile = {
+      ...base,
+      templates: { ba: { effort: 'low' } },
+      workflow: { ...DEFAULT_WORKFLOW, autoFlow: false, landMode: 'pr', autoLand: true, maxParallelDevelopers: 3 }
+    }
+    expect(describeConfigChanges(chosen, exportOf(base), titleOf)).toEqual([
+      'Business Analyst template changed',
+      'Business Analyst effort: default',
+      'Auto flow turned on',
+      'Land mode: merge locally',
+      'Auto-land turned off',
+      'No limit on parallel developers'
+    ])
   })
 })
 

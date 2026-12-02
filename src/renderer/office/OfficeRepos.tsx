@@ -4,7 +4,7 @@
 
 import { useState, type ReactElement } from 'react'
 import { FolderGit2, Github, Loader2, Plus, Trash2 } from 'lucide-react'
-import type { OfficeKnowledgeEntry, OfficeRepoView } from '../../shared/officeTypes'
+import type { OfficeKnowledgeEntry, OfficeRepoView, OfficeSettingsFile } from '../../shared/officeTypes'
 import {
   Select,
   SelectContent,
@@ -15,6 +15,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { useSharedNow } from '../state/useClock'
 import { formatAgo, knowledgeFor } from './officeLogic'
+import { OfficeRepoCommandsEditor } from './OfficeSetupRepoCommands'
 
 /** Refresh "built 5 min ago" on the same 30 s cadence as the rest of the app. */
 const NOW_REFRESH_MS = 30_000
@@ -32,6 +33,12 @@ export interface OfficeReposProps {
   readonly onBuildKnowledge: (folder: string) => Promise<void>
   /** D105: turns the repo's open GitHub issues into backlog tasks. */
   readonly onImportIssues: (repoId: string) => Promise<void>
+  /**
+   * D120: the settings draft, so a row can edit its build/test/setup commands. Optional: the row shows them only when the
+   * parent owns a draft it can save (the Office setup screen always does; the Team tab passes its own).
+   */
+  readonly settings?: OfficeSettingsFile
+  readonly onChangeSettings?: (next: OfficeSettingsFile) => void
 }
 
 /** The one-line build state of a repo: never built, building now, or ready with its age and Jarvis's summary. */
@@ -82,7 +89,9 @@ export function OfficeRepos(props: OfficeReposProps): ReactElement {
     onAddRepo,
     onRemoveRepo,
     onBuildKnowledge,
-    onImportIssues
+    onImportIssues,
+    settings,
+    onChangeSettings
   } = props
   // '' is the empty choice: Radix shows the placeholder then and no item may have an empty value.
   const [reuseChoice, setReuseChoice] = useState<string>('')
@@ -152,72 +161,84 @@ export function OfficeRepos(props: OfficeReposProps): ReactElement {
                 <li
                   key={repo.id}
                   data-office-repo={repo.id}
-                  className="flex min-w-0 items-center gap-2 rounded-md border border-border/60 bg-background/60 px-2.5 py-1.5"
+                  className="flex min-w-0 flex-col gap-1.5 rounded-md border border-border/60 bg-background/60 px-2.5 py-1.5"
                 >
-                  <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                    <span className="block truncate text-[12px] font-medium leading-snug">
-                      {repo.name}
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                      <span className="block truncate text-[12px] font-medium leading-snug">
+                        {repo.name}
+                      </span>
+                      <span className="block truncate text-[10px] text-muted-foreground/70" title={repo.path}>
+                        {repo.path}
+                      </span>
+                      <KnowledgeState entry={build} now={now} />
                     </span>
-                    <span className="block truncate text-[10px] text-muted-foreground/70" title={repo.path}>
-                      {repo.path}
-                    </span>
-                    <KnowledgeState entry={build} now={now} />
-                  </span>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="xs"
-                    data-office-build-knowledge={repo.id}
-                    className="shrink-0"
-                    title={
-                      build === undefined
-                        ? "Ask Jarvis to scan this repository into every adviser's knowledge hub"
-                        : 'Ask Jarvis to scan this repository again'
-                    }
-                    // A second build while Jarvis is still writing would interleave the notes.
-                    disabled={busy || building}
-                    onClick={(): void => {
-                      void onBuildKnowledge(repo.path)
-                    }}
-                  >
-                    {building ? (
-                      <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
-                    ) : null}
-                    {build === undefined ? 'Build knowledge' : 'Rebuild'}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="xs"
-                    data-office-import-issues={repo.id}
-                    className="shrink-0"
-                    title="Import this repository's open GitHub issues as backlog tasks (a re-import updates them)"
-                    disabled={busy || importingId === repo.id}
-                    onClick={(): void => {
-                      void importIssues(repo.id)
-                    }}
-                  >
-                    {importingId === repo.id ? (
-                      <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
-                    ) : (
-                      <Github aria-hidden="true" />
-                    )}
-                    Import issues
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-xs"
-                    className="shrink-0 text-muted-foreground hover:text-destructive"
-                    aria-label={`Remove ${repo.name}`}
-                    title="Remove from the office (the folder stays on disk)"
-                    disabled={busy}
-                    onClick={(): void => {
-                      void onRemoveRepo(repo.id)
-                    }}
-                  >
-                    <Trash2 className="size-3" aria-hidden="true" />
-                  </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="xs"
+                      data-office-build-knowledge={repo.id}
+                      className="shrink-0"
+                      title={
+                        build === undefined
+                          ? "Ask Jarvis to scan this repository into every adviser's knowledge hub"
+                          : 'Ask Jarvis to scan this repository again'
+                      }
+                      // A second build while Jarvis is still writing would interleave the notes.
+                      disabled={busy || building}
+                      onClick={(): void => {
+                        void onBuildKnowledge(repo.path)
+                      }}
+                    >
+                      {building ? (
+                        <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                      ) : null}
+                      {build === undefined ? 'Build knowledge' : 'Rebuild'}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="xs"
+                      data-office-import-issues={repo.id}
+                      className="shrink-0"
+                      title="Import this repository's open GitHub issues as backlog tasks (a re-import updates them)"
+                      disabled={busy || importingId === repo.id}
+                      onClick={(): void => {
+                        void importIssues(repo.id)
+                      }}
+                    >
+                      {importingId === repo.id ? (
+                        <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                      ) : (
+                        <Github aria-hidden="true" />
+                      )}
+                      Import issues
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-xs"
+                      className="shrink-0 text-muted-foreground hover:text-destructive"
+                      aria-label={`Remove ${repo.name}`}
+                      title="Remove from the office (the folder stays on disk)"
+                      disabled={busy}
+                      onClick={(): void => {
+                        void onRemoveRepo(repo.id)
+                      }}
+                    >
+                      <Trash2 className="size-3" aria-hidden="true" />
+                    </Button>
+                  </div>
+
+                  {/* D120: how this repo builds and tests, saved with the rest of the setup. */}
+                  {settings !== undefined && onChangeSettings !== undefined ? (
+                    <OfficeRepoCommandsEditor
+                      settings={settings}
+                      repo={repo}
+                      onChange={onChangeSettings}
+                      idScope="office-repos-repo"
+                    />
+                  ) : null}
                 </li>
               )
             })}

@@ -2,10 +2,18 @@
 // budget rules can be tested without a store or a clock. D119: the Tester is ticket-bound, so its spend belongs to the
 // task too; advisers stay shared and are never counted.
 import type { OfficeBudgetSettings, OfficeTaskStatus } from '../../shared/officeTypes'
+import { OFFICE_BUDGET_WARN_RATIO } from '../../shared/officeTypes'
 import type { TimelineTurn } from '../../shared/types'
 import type { OfficeTask } from './officeContract'
 
 export type TurnsOf = (sessionId: string) => readonly TimelineTurn[]
+
+/** D120: an adviser's involvement in one task: the turns of its session inside [from, to] belong to that task. */
+export interface AdviserWindow {
+  readonly sessionId: string
+  readonly from: number
+  readonly to: number
+}
 
 /** A finished task stops spending at its last change; an active one is still spending. */
 const FINISHED_STATUSES: readonly OfficeTaskStatus[] = ['done', 'cancelled']
@@ -46,8 +54,8 @@ function anySessionsOf(task: OfficeTask, tasks: readonly OfficeTask[]): Readonly
 }
 
 /** Every session any task has had (D119: developer and Tester), so a day's spend covers work already finished too. */
-function allSessions(tasks: readonly OfficeTask[]): ReadonlySet<string> {
-  const ids = new Set<string>()
+function allSessions(tasks: readonly OfficeTask[], adviserSessions: readonly string[] = []): ReadonlySet<string> {
+  const ids = new Set<string>(adviserSessions)
   for (const task of tasks) {
     if (task.developerSession !== undefined) ids.add(task.developerSession)
     if (task.testerSession !== undefined) ids.add(task.testerSession)
@@ -58,22 +66,40 @@ function allSessions(tasks: readonly OfficeTask[]): ReadonlySet<string> {
 /**
  * What the task's sessions spent inside its lifetime, in USD (D119: developer and Tester). Undefined when no session is
  * known or no turn has a known cost, so the caller shows nothing rather than $0.00.
+ *
+ * D120: adviser windows add the adviser turns that belong to this task (advisers are shared, so only the turns inside
+ * a window count). A turn already counted as developer/Tester is never counted twice.
  */
 export function taskSpend(
   task: OfficeTask,
   tasks: readonly OfficeTask[],
   turnsOf: TurnsOf,
-  now: number
+  now: number,
+  adviserWindows: readonly AdviserWindow[] = []
 ): number | undefined {
   const sessions = sessionsOf(task, tasks)
-  if (sessions.size === 0) return undefined
+  // A window of a developer/Tester session is already covered by the task's sessions above.
+  const windows = adviserWindows.filter((window) => !sessions.has(window.sessionId))
+  if (sessions.size === 0 && windows.length === 0) return undefined
   const end = isFinished(task) ? task.updatedAt : now
+  const counted = new Set<string>()
   let total = 0
   let known = false
   for (const sessionId of sessions) {
     for (const turn of turnsOf(sessionId)) {
       if (turn.costUsd === null || !Number.isFinite(turn.costUsd)) continue
       if (turn.startedAt < task.createdAt || turn.startedAt > end) continue
+      counted.add(turn.id)
+      total += turn.costUsd
+      known = true
+    }
+  }
+  for (const window of windows) {
+    for (const turn of turnsOf(window.sessionId)) {
+      if (counted.has(turn.id)) continue
+      if (turn.costUsd === null || !Number.isFinite(turn.costUsd)) continue
+      if (turn.startedAt < window.from || turn.startedAt > window.to) continue
+      counted.add(turn.id)
       total += turn.costUsd
       known = true
     }
@@ -81,15 +107,19 @@ export function taskSpend(
   return known ? total : undefined
 }
 
-/** All work spend of the local day [dayStart, now], each session counted once (D119: developer and Tester). */
+/**
+ * All work spend of the local day [dayStart, now], each session counted once (D119: developer and Tester).
+ * D120: `adviserSessions` adds the turns of those shared sessions to the day too.
+ */
 export function daySpend(
   tasks: readonly OfficeTask[],
   turnsOf: TurnsOf,
   dayStart: number,
-  now: number
+  now: number,
+  adviserSessions: readonly string[] = []
 ): number {
   let total = 0
-  for (const sessionId of allSessions(tasks)) {
+  for (const sessionId of allSessions(tasks, adviserSessions)) {
     for (const turn of turnsOf(sessionId)) {
       if (turn.costUsd === null || !Number.isFinite(turn.costUsd)) continue
       if (turn.startedAt < dayStart || turn.startedAt > now) continue
@@ -97,6 +127,19 @@ export function daySpend(
     }
   }
   return total
+}
+
+/**
+ * D120: the person is warned once a task's spend reaches the warning share of its cap, but not after it passed the cap
+ * (that is a budget breach, not a warning). No cap, or 0, means never.
+ */
+export function budgetWarn(spentUsd: number, capUsd: number | undefined): boolean {
+  return (
+    capUsd !== undefined &&
+    capUsd > 0 &&
+    spentUsd >= capUsd * OFFICE_BUDGET_WARN_RATIO &&
+    spentUsd < capUsd
+  )
 }
 
 export interface BudgetBreach {

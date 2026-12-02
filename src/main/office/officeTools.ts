@@ -6,13 +6,22 @@
 import { errorMessage, isRecord } from '../../shared/guards'
 import type {
   OfficeAdvisorRole,
+  OfficeCommandRun,
+  OfficeCriterionResult,
   OfficeDeveloperAgent,
   OfficeQuestion,
   OfficeQuestionKind,
   OfficeQuestionOption,
+  OfficeReviewResult,
   OfficeRole
 } from '../../shared/officeTypes'
-import { isAdvisorRole, OFFICE_DEVELOPER_AGENTS, OFFICE_QUESTION_KINDS } from '../../shared/officeTypes'
+import {
+  isAdvisorRole,
+  OFFICE_ACCEPTANCE_MAX,
+  OFFICE_CRITERION_MAX,
+  OFFICE_DEVELOPER_AGENTS,
+  OFFICE_QUESTION_KINDS
+} from '../../shared/officeTypes'
 import type { McpTool } from '../jarvis/mcpProtocol'
 import { clip, optionalText, schema, text } from '../jarvis/toolArgs'
 import type { OfficeCaller, OfficeQuestionDraft, OfficeTask, OfficeTaskStatus, OfficeToolDeps } from './officeContract'
@@ -64,6 +73,24 @@ const TEST_SUMMARY_SAVED_MAX = 2000
 const TEST_NOTE_MAX = 300
 const TEST_VERDICTS = ['pass', 'fail'] as const
 type TestVerdict = (typeof TEST_VERDICTS)[number]
+
+/** D120: an ask waits this long, then the asker carries on and the answer arrives in its session. */
+export const ASK_WAIT_MS = 60_000
+let askWaitMs = ASK_WAIT_MS
+/** D120: tests shorten the wait; production keeps the 60 s contract. */
+export function setAskWaitMs(ms: number = ASK_WAIT_MS): void {
+  askWaitMs = ms
+}
+
+/** D120: the reviewer writes a few paragraphs; each file gets a one-line note. */
+const REVIEW_SUMMARY_MAX = 4000
+const REVIEW_FILE_PATH_MAX = 260
+const REVIEW_FILE_NOTE_MAX = 300
+const REVIEW_FILES_MAX = 50
+/** D120: the Tester's evidence per criterion and per command. */
+const CRITERION_NOTE_MAX = 300
+const COMMAND_MAX = 500
+const TEST_EVIDENCE_MAX = 20
 
 /** What the Tester is asked to do after the evidence has been laid out for it. */
 const TEST_INSTRUCTION =
@@ -130,6 +157,140 @@ function developerAgentArg(args: Readonly<Record<string, unknown>>): OfficeDevel
     throw new Error(`"agent" must be one of ${OFFICE_DEVELOPER_AGENTS.join(', ')}.`)
   }
   return raw as OfficeDeveloperAgent
+}
+
+/** D120: acceptance criteria the Tester checks; blanks are dropped, long ones are refused. */
+function acceptanceArg(args: Readonly<Record<string, unknown>>): readonly string[] | undefined {
+  const raw = args.acceptance
+  if (raw === undefined || raw === null) return undefined
+  if (!Array.isArray(raw)) throw new Error('"acceptance" must be a list of criteria.')
+  if (raw.length > OFFICE_ACCEPTANCE_MAX) {
+    throw new Error(`"acceptance" must have at most ${OFFICE_ACCEPTANCE_MAX} criteria.`)
+  }
+  const criteria: string[] = []
+  for (const item of raw) {
+    if (typeof item !== 'string') throw new Error('"acceptance" must be a list of criteria.')
+    const criterion = item.trim()
+    if (criterion.length === 0) continue
+    if (criterion.length > OFFICE_CRITERION_MAX) {
+      throw new Error(`Each acceptance criterion must be at most ${OFFICE_CRITERION_MAX} characters.`)
+    }
+    criteria.push(criterion)
+  }
+  return criteria.length > 0 ? criteria : undefined
+}
+
+/** D120: a report names the dispatch it answers; absent = the caller did not know it. */
+function attemptArg(args: Readonly<Record<string, unknown>>): number | undefined {
+  const raw = args.attempt
+  if (raw === undefined || raw === null) return undefined
+  if (typeof raw !== 'number' || !Number.isInteger(raw) || raw < 1) {
+    throw new Error('"attempt" must be a whole number of 1 or more.')
+  }
+  return raw
+}
+
+/** D120: a report for an older dispatch arrives after a newer assignment replaced it; the worker must stop. */
+function requireCurrentAttempt(task: OfficeTask, attempt: number | undefined): void {
+  if (attempt === undefined || task.attempt === undefined || task.attempt === attempt) return
+  throw new Error(
+    `This report is for attempt ${attempt}, but task ${task.id} is on attempt ${task.attempt}: a newer assignment replaced yours. Stop and wait.`
+  )
+}
+
+/** D120: the Tester's per-criterion results (index into the task's acceptance list). */
+function criterionResultsArg(args: Readonly<Record<string, unknown>>): readonly OfficeCriterionResult[] | undefined {
+  const raw = args.criteria
+  if (raw === undefined || raw === null) return undefined
+  if (!Array.isArray(raw)) throw new Error('"criteria" must be a list of acceptance results.')
+  if (raw.length > TEST_EVIDENCE_MAX) {
+    throw new Error(`"criteria" must have at most ${TEST_EVIDENCE_MAX} results.`)
+  }
+  const results: OfficeCriterionResult[] = []
+  for (const item of raw) {
+    if (!isRecord(item)) throw new Error('Each criterion result needs an "index", "pass" and "note".')
+    const index = item.index
+    if (typeof index !== 'number' || !Number.isInteger(index) || index < 0) {
+      throw new Error('Each criterion result needs a 0-based whole-number "index".')
+    }
+    if (typeof item.pass !== 'boolean') throw new Error(`Criterion #${String(index)}: "pass" must be true or false.`)
+    if (item.note !== undefined && item.note !== null && typeof item.note !== 'string') {
+      throw new Error(`Criterion #${String(index)}: "note" must be text.`)
+    }
+    const note = typeof item.note === 'string' ? item.note.trim() : ''
+    if (note.length > CRITERION_NOTE_MAX) {
+      throw new Error(`Criterion #${String(index)}: "note" must be at most ${CRITERION_NOTE_MAX} characters.`)
+    }
+    results.push({ index, pass: item.pass, note })
+  }
+  return results.length > 0 ? results : undefined
+}
+
+/** D120: the commands the Tester ran and their exit codes. */
+function commandRunsArg(args: Readonly<Record<string, unknown>>): readonly OfficeCommandRun[] | undefined {
+  const raw = args.commands
+  if (raw === undefined || raw === null) return undefined
+  if (!Array.isArray(raw)) throw new Error('"commands" must be a list of command results.')
+  if (raw.length > TEST_EVIDENCE_MAX) {
+    throw new Error(`"commands" must have at most ${TEST_EVIDENCE_MAX} entries.`)
+  }
+  const commands: OfficeCommandRun[] = []
+  for (const item of raw) {
+    if (!isRecord(item)) throw new Error('Each command result needs a "command" and an "exitCode".')
+    if (typeof item.command !== 'string' || item.command.trim().length === 0) {
+      throw new Error('Each command result needs its "command".')
+    }
+    const command = item.command.trim()
+    if (command.length > COMMAND_MAX) {
+      throw new Error(`Each command must be at most ${COMMAND_MAX} characters.`)
+    }
+    if (typeof item.exitCode !== 'number' || !Number.isInteger(item.exitCode)) {
+      throw new Error(`Command "${clip(command, LOG_TEXT_MAX)}": "exitCode" must be a whole number.`)
+    }
+    commands.push({ command, exitCode: item.exitCode })
+  }
+  return commands.length > 0 ? commands : undefined
+}
+
+/** D120: the reviewer's per-file notes. */
+function reviewFilesArg(
+  args: Readonly<Record<string, unknown>>
+): readonly { readonly path: string; readonly verdict: 'ok' | 'change'; readonly note: string }[] | undefined {
+  const raw = args.files
+  if (raw === undefined || raw === null) return undefined
+  if (!Array.isArray(raw)) throw new Error('"files" must be a list of file notes.')
+  if (raw.length > REVIEW_FILES_MAX) throw new Error(`"files" must have at most ${REVIEW_FILES_MAX} entries.`)
+  const files: { path: string; verdict: 'ok' | 'change'; note: string }[] = []
+  for (const item of raw) {
+    if (!isRecord(item)) throw new Error('Each file needs a "path", a "verdict" and a "note".')
+    if (typeof item.path !== 'string' || item.path.trim().length === 0) {
+      throw new Error('Each file needs its "path".')
+    }
+    const path = item.path.trim()
+    if (path.length > REVIEW_FILE_PATH_MAX) {
+      throw new Error(`Each file path must be at most ${REVIEW_FILE_PATH_MAX} characters.`)
+    }
+    if (item.verdict !== 'ok' && item.verdict !== 'change') {
+      throw new Error(`File "${path}": "verdict" must be ok or change.`)
+    }
+    if (typeof item.note !== 'string') throw new Error(`File "${path}": "note" must be text.`)
+    const note = item.note.trim()
+    if (note.length > REVIEW_FILE_NOTE_MAX) {
+      throw new Error(`File "${path}": "note" must be at most ${REVIEW_FILE_NOTE_MAX} characters.`)
+    }
+    files.push({ path, verdict: item.verdict, note })
+  }
+  return files.length > 0 ? files : undefined
+}
+
+type ReviewVerdict = OfficeReviewResult['verdict']
+
+function reviewVerdictArg(args: Readonly<Record<string, unknown>>): ReviewVerdict {
+  const verdict = text(args, 'verdict').trim()
+  if (verdict !== 'approve' && verdict !== 'changes') {
+    throw new Error('"verdict" must be approve or changes.')
+  }
+  return verdict
 }
 
 /** D104: every dependency must exist, else the task could never be assigned and the Tech Lead would not know why. */
@@ -300,10 +461,12 @@ function taskLine(
 }
 
 /** The assignment prompt: everything a developer needs to start, and how to report back. */
-function assignmentPrompt(task: OfficeTask, instructions: string | undefined): string {
-  const lines = [`[Office] Task ${task.id}: ${task.title}`, '', task.description]
+function assignmentPrompt(task: OfficeTask, instructions: string | undefined, attempt: number): string {
+  const lines = [`[Office] Task ${task.id} (attempt ${attempt}): ${task.title}`, '', task.description]
   if (instructions !== undefined) lines.push('', 'Instructions:', instructions)
   lines.push('', REPORT_INSTRUCTION)
+  // D120: a report names its dispatch, so a later assignment can tell an old report from a current one.
+  lines.push(`This is attempt ${attempt}: pass attempt ${attempt} to office_report with every report.`)
   // D105: a pause is the person's call, so the developer must not spend more without it.
   lines.push('If the office pauses this task (budget, usage limit or an app restart), stop and wait for the person.')
   return lines.join('\n')
@@ -313,12 +476,25 @@ function assignmentPrompt(task: OfficeTask, instructions: string | undefined): s
  * The test request: the task, where the work is and what the developer reported, so the Tester can run the project's
  * own commands in the right folder instead of asking back.
  */
-function testRequestPrompt(task: OfficeTask, folder: string, instructions: string | undefined): string {
-  const lines = [`[Office] Test task ${task.id}: ${task.title}`, '', task.description, '', `Developer folder: ${folder}`]
+function testRequestPrompt(
+  task: OfficeTask,
+  folder: string,
+  instructions: string | undefined,
+  attempt: number
+): string {
+  const lines = [
+    `[Office] Test task ${task.id}: ${task.title}`,
+    '',
+    task.description,
+    '',
+    `Developer folder: ${folder}`
+  ]
   const recent = task.notes.slice(-TEST_RECENT_NOTES)
   if (recent.length > 0) lines.push('', 'Recent reports from the developer:', ...recent.map((note) => `- ${note}`))
   if (instructions !== undefined) lines.push('', 'Instructions:', instructions)
   lines.push('', TEST_INSTRUCTION)
+  // D120: the verdict names its dispatch, so a stale Tester cannot close a newer assignment.
+  lines.push(`This is attempt ${attempt}: pass attempt ${attempt} to office_test_report with the verdict.`)
   return lines.join('\n')
 }
 
@@ -472,7 +648,7 @@ function handoffTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
         note: `Handed to ${deps.template(ownerRole).title}${toTester ? ' for testing' : ''}: ${clip(expected, CONSULT_NOTE_MAX)}`
       })
       await deps.sendStep(updated.id, target.sessionId, label, brief)
-      deps.log('office_handoff', `${caller.role} → ${ownerRole} for ${updated.id}`)
+      deps.log('office_handoff', `${caller.role} → ${ownerRole} for ${updated.id}`, updated.id)
       return `Handed task ${updated.id} to ${deps.template(ownerRole).title} (session ${target.sessionId}).`
     }
   }
@@ -487,12 +663,83 @@ function adviserWasBusy(message: string): boolean {
   return detail.includes('did not finish') || detail.includes('busy') || detail.includes('usage limit')
 }
 
+/** D119: one retry on the same adviser for a transient failure; a busy adviser is not retried. */
+async function askWithRetry(
+  deps: OfficeToolDeps,
+  role: OfficeAdvisorRole,
+  from: OfficeRole,
+  question: string,
+  opts: { readonly taskId?: string } | undefined
+): Promise<string> {
+  try {
+    return await deps.askRole(role, from, question, opts)
+  } catch (firstError) {
+    if (adviserWasBusy(errorMessage(firstError))) throw firstError
+    return deps.askRole(role, from, question, opts)
+  }
+}
+
+/** The answer arrived in time, or the wait ran out; the late answer keeps running in the background. */
+function settleWithin<T>(
+  promise: Promise<T>,
+  ms: number
+): Promise<{ readonly timedOut: false; readonly value: T } | { readonly timedOut: true }> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => resolve({ timedOut: true }), ms)
+    promise.then(
+      (value) => {
+        clearTimeout(timer)
+        resolve({ timedOut: false, value })
+      },
+      (error: unknown) => {
+        clearTimeout(timer)
+        reject(error)
+      }
+    )
+  })
+}
+
+/** D120: the task keeps the failure for the person, exactly like an in-time failure. */
+async function recordAskStuck(
+  deps: OfficeToolDeps,
+  task: OfficeTask | undefined,
+  role: OfficeAdvisorRole,
+  error: unknown
+): Promise<void> {
+  if (task === undefined) return
+  const nextCount = (task.stuck?.count ?? 0) + 1
+  const detail = clip(errorMessage(error), CONSULT_NOTE_MAX)
+  const escalation =
+    nextCount >= 2
+      ? ` Auto-escalation armed after ${String(nextCount)} failures: use task action "reroute" to send it back to PM.`
+      : ''
+  await deps.tasks.update(task.id, {
+    stuck: { role, message: detail, at: Date.now(), count: nextCount },
+    note: `Adviser ${deps.template(role).title} did not respond: ${detail}.${escalation}`.trim()
+  })
+}
+
+/** The person's task view only needs the fact and a hint of the question; the store adds the role once. */
+async function recordConsulted(
+  deps: OfficeToolDeps,
+  task: OfficeTask | undefined,
+  role: OfficeAdvisorRole,
+  question: string
+): Promise<void> {
+  if (task === undefined) return
+  await deps.tasks.update(task.id, {
+    consulted: role,
+    stuck: null,
+    note: `Consulted ${deps.template(role).title}: ${clip(question, CONSULT_NOTE_MAX)}`
+  })
+}
+
 function askTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
   const advisors = deps.advisorRoles()
   const titled = advisorTitledList(advisors, deps)
   return {
     name: 'office_ask',
-    description: `Asks one of the office advisers (${titled}) a question and returns their answer. Use it when you need a decision or information from another role before you can continue. Your role's template lists which roles you may ask; asking yourself or a role outside that list fails. The answer is prefixed with the adviser's title. Consult only the advisers a task needs, not all of them; pass task_id so the task records who was consulted and the person can see why. The asked role can read the task with office_get_task.`,
+    description: `Asks one of the office advisers (${titled}) a question. It waits up to 60 seconds for the answer and returns it when it comes. If the adviser is still working after that, carry on: the answer is typed into your session later as "[Office] Answer from <title> ...". Use it when you need a decision or information from another role before you can continue. Your role's template lists which roles you may ask; asking yourself or a role outside that list fails. The answer is prefixed with the adviser's title. Consult only the advisers a task needs, not all of them; pass task_id so the task records who was consulted and the person can see why. The asked role can read the task with office_get_task.`,
     inputSchema: schema(
       {
         role: { type: 'string', enum: [...advisors], description: 'The adviser role to ask.' },
@@ -535,66 +782,55 @@ function askTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
       const askOpts = taskId !== undefined ? { taskId } : undefined
       // D119: the adviser can read the task itself with office_get_task, so the ask carries the id it names.
       const askedQuestion = taskId !== undefined ? `Task ${taskId}: ${question}` : question
-      deps.log('office_ask', `${caller.role} asks ${role}: ${clip(question, LOG_TEXT_MAX)}`)
-      let answer = ''
-      let answeredBy: OfficeAdvisorRole = role
+      deps.log('office_ask', `${caller.role} asks ${role}: ${clip(question, LOG_TEXT_MAX)}`, taskId)
+      const title = deps.template(role).title
+      const attempt = askWithRetry(deps, role, caller.role, askedQuestion, askOpts)
+
+      let answer: string
       try {
-        try {
-          answer = await deps.askRole(role, caller.role, askedQuestion, askOpts)
-        } catch (firstError) {
-          // D119: an adviser that never answered is not retried and not rerouted; the asker is told it is busy.
-          if (adviserWasBusy(errorMessage(firstError))) {
-            deps.log('office_ask', `${role} busy for ${caller.role}`)
-            return `${deps.template(role).title} is busy and did not answer within the wait. Continue without it, ask another role, or try again later.`
-          }
-          // One automatic retry on the same adviser for transient failures.
-          answer = await deps.askRole(role, caller.role, askedQuestion, askOpts).catch(async (secondError) => {
-            if (task !== undefined) {
-              const fallback = deps.suggestAdvisor(question, role)
-              if (fallback !== undefined && fallback !== role && allowed.includes(fallback)) {
-                try {
-                  const fallbackAnswer = await deps.askRole(fallback, caller.role, askedQuestion, {
-                    taskId: task.id
-                  })
-                  answeredBy = fallback
-                  await deps.tasks.update(task.id, {
-                    consulted: fallback,
-                    stuck: null,
-                    note: `Auto-rerouted from ${deps.template(role).title} to ${deps.template(fallback).title}`
-                  })
-                  return fallbackAnswer
-                } catch {
-                  // Keep the original failure context below.
-                }
+        const settled = await settleWithin(attempt, askWaitMs)
+        if (settled.timedOut) {
+          // D120: the asker carries on; the answer is typed into its session when it comes.
+          const taskSuffix = task === undefined ? '' : ` (task ${task.id})`
+          void attempt.then(
+            async (lateAnswer) => {
+              try {
+                await deps.sendPrompt(
+                  caller.sessionId,
+                  `[Office] Answer from ${title}${taskSuffix}: ${lateAnswer.trim()}`
+                )
+              } catch {
+                // The session may be gone; the task note still records the answer.
               }
+              await recordConsulted(deps, task, role, question).catch(() => undefined)
+            },
+            async (lateError) => {
+              const detail = clip(errorMessage(lateError), CONSULT_NOTE_MAX)
+              try {
+                await deps.sendPrompt(
+                  caller.sessionId,
+                  `[Office] ${title} could not answer: ${detail}. Continue without it or ask another role.`
+                )
+              } catch {
+                // The session may be gone; the stuck mark still records the failure.
+              }
+              await recordAskStuck(deps, task, role, lateError).catch(() => undefined)
             }
-            throw secondError ?? firstError
-          })
+          )
+          return `${title} is still working on it; carry on. Its answer will be typed into your session as "[Office] Answer from ${title} ...".`
         }
+        answer = settled.value
       } catch (error) {
-        if (task !== undefined) {
-          const nextCount = (task.stuck?.count ?? 0) + 1
-          const detail = clip(errorMessage(error), CONSULT_NOTE_MAX)
-          const escalation =
-            nextCount >= 2
-              ? ` Auto-escalation armed after ${String(nextCount)} failures: use task action "reroute" to send it back to PM.`
-              : ''
-          await deps.tasks.update(task.id, {
-            stuck: { role, message: detail, at: Date.now(), count: nextCount },
-            note: `Adviser ${deps.template(role).title} did not respond: ${detail}.${escalation}`.trim()
-          })
+        // D119: an adviser that never answered is told, not rerouted; the asker asks another role itself.
+        if (adviserWasBusy(errorMessage(error))) {
+          deps.log('office_ask', `${role} busy for ${caller.role}`, taskId)
+          return `${title} is busy and did not answer within the wait. Continue without it, ask another role, or try again later.`
         }
-        throw error
+        await recordAskStuck(deps, task, role, error)
+        throw new Error(`${errorMessage(error)} Ask another role with office_ask, or tell the PM.`)
       }
-      // The person's task view only needs the fact and a hint of the question; the store adds the role once.
-      if (task !== undefined) {
-        await deps.tasks.update(task.id, {
-          consulted: answeredBy,
-          stuck: null,
-          note: `Consulted ${deps.template(answeredBy).title}: ${clip(question, CONSULT_NOTE_MAX)}`
-        })
-      }
-      return `${deps.template(answeredBy).title} answers: ${answer.trim()}`
+      await recordConsulted(deps, task, role, question)
+      return `${title} answers: ${answer.trim()}`
     }
   }
 }
@@ -649,7 +885,8 @@ async function ensureCallerOwnsTesterTask(
   })
   deps.log(
     'office_tester_claim',
-    `${caller.sessionId} claimed ${task.id}${previous !== undefined ? ` from ${previous}` : ''}`
+    `${caller.sessionId} claimed ${task.id}${previous !== undefined ? ` from ${previous}` : ''}`,
+    task.id
   )
   return updated
 }
@@ -678,7 +915,7 @@ function getTaskTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
   return {
     name: 'office_get_task',
     description:
-      'Reads one task in full, read-only: id, title, status, intent, ticket, the branch or commit a test-only task tests, the repos by name, the owner role, the parent, the whole description, the last 10 notes, the Tester verdict, the plan status and the report summary. Use it for the task you are asked about (office_ask names it), or before deciding the next step. Works for every role.',
+      'Reads one task in full, read-only: id, title, status, intent, ticket, the branch or commit a test-only task tests, the repos by name, the owner role, the parent, the whole description, the last 10 notes, the Tester verdict, the acceptance criteria and their latest results, the review verdict, the PR (url, state, checks), the plan status and the report summary. Use it for the task you are asked about (office_ask names it), or before deciding the next step. Works for every role.',
     inputSchema: schema(
       {
         task_id: { type: 'string', description: 'The task id to read.' }
@@ -687,11 +924,11 @@ function getTaskTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
     ),
     run: async (args) => {
       const task = await requireTask(deps, text(args, 'task_id').trim())
-      deps.log('office_get_task', `${caller.role} read ${task.id}`)
+      deps.log('office_get_task', `${caller.role} read ${task.id}`, task.id)
       const repos = taskRepos(task)
       const repoNames = repos.map((id) => deps.repos().find((repo) => repo.id === id)?.name ?? id)
       const notes = task.notes.slice(-10)
-      return [
+      const lines = [
         `Task ${task.id}: ${task.title}`,
         `Status: ${task.status}`,
         `Intent: ${task.intent ?? 'none'}`,
@@ -707,7 +944,27 @@ function getTaskTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
         `Test: ${task.test === undefined ? 'none' : `${task.test.verdict} — ${task.test.summary}`}`,
         `Plan: ${task.plan?.status ?? 'none'}`,
         `Report: ${task.report?.summary ?? 'none'}`
-      ].join('\n')
+      ]
+      // D120: the criteria, their last results, the review and the PR are what the person checks before a close.
+      if (task.acceptance !== undefined && task.acceptance.length > 0) {
+        lines.push('Acceptance:', ...task.acceptance.map((criterion, index) => `- ${String(index + 1)}. ${criterion}`))
+      }
+      if (task.test?.criteria !== undefined && task.test.criteria.length > 0) {
+        lines.push(
+          'Criteria results:',
+          ...task.test.criteria.map(
+            (result) => `- #${String(result.index)} ${result.pass ? 'pass' : 'fail'}${result.note.length > 0 ? `: ${result.note}` : ''}`
+          )
+        )
+      }
+      if (task.review !== undefined) {
+        lines.push(`Review: ${task.review.verdict} by ${task.review.by} — ${task.review.summary}`)
+      }
+      if (task.pr !== undefined) {
+        const failing = task.pr.failing === undefined ? '' : ` (failing: ${task.pr.failing.join(', ')})`
+        lines.push(`PR: ${task.pr.url}, ${task.pr.state}, checks ${task.pr.checks}${failing}`)
+      }
+      return lines.join('\n')
     }
   }
 }
@@ -740,7 +997,7 @@ async function adviserReport(
         `[Office] ${title} finished its part of task ${task.id}: ${message}. Decide the next owner with office_handoff, or close it.`
       )
     }
-    deps.log('office_report', `${role} done ${task.id}`)
+    deps.log('office_report', `${role} done ${task.id}`, task.id)
     return pm === undefined
       ? `Task ${updated.id} is back with the PM in planning.`
       : `Task ${updated.id} is back with the PM in planning; the PM was told.`
@@ -759,7 +1016,7 @@ async function adviserReport(
         `[Office] ${title} is blocked on task ${task.id}: ${message}. Decide how to unblock it, choose another owner with office_handoff, or close it.`
       )
     }
-    deps.log('office_report', `${role} blocked ${task.id}`)
+    deps.log('office_report', `${role} blocked ${task.id}`, task.id)
     return pm === undefined
       ? `Task ${updated.id} is now in-progress and marked stuck.`
       : `Task ${updated.id} is now in-progress and marked stuck; the PM was told.`
@@ -774,7 +1031,7 @@ async function adviserReport(
       `[Office] ${title} reported on ${task.id}: ${status} - ${message}`
     )
   }
-  deps.log('office_report', `${role} ${status} ${task.id}`)
+  deps.log('office_report', `${role} ${status} ${task.id}`, task.id)
   return pm === undefined
     ? `Task ${updated.id} is now ${updated.status}.`
     : `Task ${updated.id} is now ${updated.status}; the PM was told.`
@@ -788,7 +1045,12 @@ function reportTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
       {
         task_id: { type: 'string', description: 'The task id you were assigned.' },
         status: { type: 'string', enum: [...REPORT_STATUSES], description: 'Your progress on the task.' },
-        message: { type: 'string', description: 'What you changed, what you tested, and what is still missing or blocking you.' }
+        message: { type: 'string', description: 'What you changed, what you tested, and what is still missing or blocking you.' },
+        attempt: {
+          type: 'integer',
+          minimum: 1,
+          description: 'The dispatch attempt named in your assignment (optional; a newer assignment makes this report stale).'
+        }
       },
       ['task_id', 'status', 'message']
     ),
@@ -796,10 +1058,12 @@ function reportTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
       const taskId = text(args, 'task_id').trim()
       const status = reportStatusArg(args)
       const message = text(args, 'message').trim()
+      const attempt = attemptArg(args)
       let task = await requireTask(deps, taskId)
       if (caller.role === 'tester') {
         task = await ensureCallerOwnsTesterTask(caller, task, deps)
       }
+      requireCurrentAttempt(task, attempt)
       const isDeveloper = task.developerSession === caller.sessionId
       const isTester = task.testerSession === caller.sessionId && caller.role === 'tester'
       // D119: an adviser may own the task after a handoff; it reports back to the PM, never as a developer or Tester.
@@ -835,18 +1099,35 @@ function reportTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
           : { stuck: null })
       })
 
-      deps.log('office_report', `${caller.sessionId} ${status} ${task.id}`)
+      deps.log('office_report', `${caller.sessionId} ${status} ${task.id}`, task.id)
       const notifySession = isTester ? deps.pmSession() ?? deps.techLeadSession() : deps.techLeadSession()
       const who =
         deps.listDevelopers().find((candidate) => candidate.sessionId === caller.sessionId)?.name ??
         (isTester ? deps.template('tester').title : caller.sessionId)
-      if (notifySession !== undefined) {
+      // D120: the app's flow may send a developer's done straight to the Tester; when it did, the Tech Lead is not woken.
+      let flowText = ''
+      let flowHandled = false
+      if (isDeveloper && status === 'done' && deps.flowEvent !== undefined) {
+        try {
+          const outcome = await deps.flowEvent({ kind: 'developer-done', taskId: task.id, by: who, message })
+          if (outcome.handled) {
+            flowHandled = true
+            flowText = outcome.text
+          }
+        } catch {
+          // A broken flow must not lose the report; fall back to telling the Tech Lead.
+        }
+      }
+      if (!flowHandled && notifySession !== undefined) {
         await deps.sendStep(
           task.id,
           notifySession,
           `${who} reported ${status}`,
           `[Office] ${who} reported on ${task.id}: ${status} - ${message}`
         )
+      }
+      if (flowHandled) {
+        return `Task ${task.id} is now ${updated.status}.${flowText.length > 0 ? ` ${flowText}` : ''}`
       }
       // D105: the report still counts (it is the evidence of what was spent), but a budget pause means no more work.
       const pausedNote =
@@ -866,7 +1147,7 @@ function createTaskTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
   return {
     name: 'office_create_task',
     description:
-      'Creates a developer task with a title and a description (goal, acceptance criteria, files or area it touches). It starts in "planning"; assign it with office_assign when a developer is ready. Optionally name the parent task this sub-task belongs to, the repo it is about (repo_id; the parent\'s repo is used by default) or every repo it spans (repo_ids; repo_id, when given, must be one of them and comes first), and the tasks it depends on; a sub-task without a repo_id or repo_ids inherits its parent\'s repos, and the task cannot be assigned until its dependencies are done. Returns the new task id.',
+      'Creates a developer task with a title and a description (goal, acceptance criteria, files or area it touches). It starts in "planning"; assign it with office_assign when a developer is ready. Optionally name the parent task this sub-task belongs to, the repo it is about (repo_id; the parent\'s repo is used by default) or every repo it spans (repo_ids; repo_id, when given, must be one of them and comes first), the tasks it depends on, and the acceptance criteria the Tester must check (acceptance); a sub-task without a repo_id or repo_ids inherits its parent\'s repos, and the task cannot be assigned until its dependencies are done. Returns the new task id.',
     inputSchema: schema(
       {
         title: { type: 'string', description: 'Short task title.' },
@@ -883,6 +1164,12 @@ function createTaskTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
           type: 'array',
           description: 'Task ids that must be done before this one may be assigned (optional).',
           items: { type: 'string' }
+        },
+        acceptance: {
+          type: 'array',
+          maxItems: OFFICE_ACCEPTANCE_MAX,
+          description: `The acceptance criteria the Tester checks (optional; up to ${OFFICE_ACCEPTANCE_MAX}, ${OFFICE_CRITERION_MAX} characters each).`,
+          items: { type: 'string' }
         }
       },
       ['title', 'description']
@@ -893,6 +1180,7 @@ function createTaskTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
       const parentId = optionalText(args, 'parent_id')?.trim()
       const requestedRepoId = optionalText(args, 'repo_id')?.trim()
       const dependsOn = await dependsOnArg(args, deps)
+      const acceptance = acceptanceArg(args)
       const parent = parentId === undefined ? undefined : await requireTask(deps, parentId)
       const repos = deps.repos()
       const requestedRepoIds = repoIdsArg(args, repos)
@@ -923,9 +1211,10 @@ function createTaskTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
         ...(parentId !== undefined ? { parentId } : {}),
         ...(repoId !== undefined ? { repoId } : {}),
         ...(repoIds !== undefined ? { repoIds } : {}),
-        ...(dependsOn !== undefined ? { dependsOn } : {})
+        ...(dependsOn !== undefined ? { dependsOn } : {}),
+        ...(acceptance !== undefined ? { acceptance } : {})
       })
-      deps.log('office_create_task', `${caller.role} created ${task.id}: ${clip(title, LOG_TEXT_MAX)}`)
+      deps.log('office_create_task', `${caller.role} created ${task.id}: ${clip(title, LOG_TEXT_MAX)}`, task.id)
       const blocked = blockedBy(task, await deps.tasks.list())
       return blocked.length === 0
         ? `Created task ${task.id} (${task.status}).`
@@ -942,16 +1231,27 @@ interface DeveloperCreation {
   readonly newWorktree: boolean
 }
 
+/** D120: everything resolved before a developer exists, so a full-slot queue can keep the same name/repo/agent. */
+interface DeveloperTarget {
+  /** The name the Tech Lead asked for (the queued developer keeps this). */
+  readonly name: string
+  /** The session name with the ticket and task suffix. */
+  readonly developerName: string
+  readonly task?: OfficeTask
+  readonly worktreeId?: string
+  readonly cwd?: string
+  readonly repoId?: string
+  readonly agent?: OfficeDeveloperAgent
+}
+
 /**
- * D119: the shared body of office_create_developer and office_assign_developer. Both run the same checks (plan approval,
- * backlog, pause, the one-repo-per-developer rule), the same name suffix and the same worktree notice.
+ * D119: the shared checks of office_create_developer and office_assign_developer (plan approval, backlog, pause, the
+ * one-repo-per-developer rule), and the name suffix. Resolving it apart lets a full-slot queue record the same target.
  */
-async function createDeveloperForCaller(
-  caller: OfficeCaller,
+async function resolveDeveloperTarget(
   deps: OfficeToolDeps,
-  args: Readonly<Record<string, unknown>>,
-  tool: 'office_create_developer' | 'office_assign_developer'
-): Promise<DeveloperCreation> {
+  args: Readonly<Record<string, unknown>>
+): Promise<DeveloperTarget> {
   const name = text(args, 'name').trim()
   const worktreeId = optionalText(args, 'worktree_id')?.trim()
   const cwd = optionalText(args, 'cwd')?.trim()
@@ -998,20 +1298,52 @@ async function createDeveloperForCaller(
       : task.ticketId?.trim().length
         ? `${name} · ${task.ticketId.trim()} · ${task.id}`
         : `${name} · ${task.id}`
-  const developer = await deps.createDeveloper({
-    name: developerName,
+  return {
+    name,
+    developerName,
+    ...(task !== undefined ? { task } : {}),
     ...(worktreeId !== undefined ? { worktreeId } : {}),
-    ...(repoId !== undefined ? { repoId } : {}),
     ...(cwd !== undefined ? { cwd } : {}),
+    ...(repoId !== undefined ? { repoId } : {}),
     ...(agent !== undefined ? { agent } : {})
+  }
+}
+
+/** Creates the session for a resolved target; both developer tools share this last step. */
+async function createDeveloperFromTarget(
+  caller: OfficeCaller,
+  deps: OfficeToolDeps,
+  target: DeveloperTarget,
+  tool: 'office_create_developer' | 'office_assign_developer'
+): Promise<DeveloperCreation> {
+  const repos = deps.repos()
+  const developer = await deps.createDeveloper({
+    name: target.developerName,
+    ...(target.worktreeId !== undefined ? { worktreeId: target.worktreeId } : {}),
+    ...(target.repoId !== undefined ? { repoId: target.repoId } : {}),
+    ...(target.cwd !== undefined ? { cwd: target.cwd } : {}),
+    ...(target.agent !== undefined ? { agent: target.agent } : {})
   })
-  deps.log(tool, `${caller.role} created ${developer.name} (${developer.sessionId})`)
-  const repo = repoId === undefined ? undefined : repos.find((candidate) => candidate.id === repoId)
+  deps.log(tool, `${caller.role} created ${developer.name} (${developer.sessionId})`, target.task?.id)
+  const repo = target.repoId === undefined ? undefined : repos.find((candidate) => candidate.id === target.repoId)
   return {
     developer,
-    ...(repoId !== undefined ? { repoLabel: repo?.name ?? repoId } : {}),
-    newWorktree: repoId !== undefined && worktreeId === undefined
+    ...(target.repoId !== undefined ? { repoLabel: repo?.name ?? target.repoId } : {}),
+    newWorktree: target.repoId !== undefined && target.worktreeId === undefined
   }
+}
+
+/**
+ * D119: the shared body of office_create_developer and office_assign_developer. Both run the same checks (plan approval,
+ * backlog, pause, the one-repo-per-developer rule), the same name suffix and the same worktree notice.
+ */
+async function createDeveloperForCaller(
+  caller: OfficeCaller,
+  deps: OfficeToolDeps,
+  args: Readonly<Record<string, unknown>>,
+  tool: 'office_create_developer' | 'office_assign_developer'
+): Promise<DeveloperCreation> {
+  return createDeveloperFromTarget(caller, deps, await resolveDeveloperTarget(deps, args), tool)
 }
 
 /** The creation result line, with the new-worktree notice when the developer got one. */
@@ -1044,7 +1376,15 @@ function createDeveloperTool(caller: OfficeCaller, deps: OfficeToolDeps): McpToo
       },
       ['name']
     ),
-    run: async (args) => developerCreatedLine(await createDeveloperForCaller(caller, deps, args, 'office_create_developer'))
+    run: async (args) => {
+      // D120: a new session must wait for a free slot; queued work is started by the app.
+      if (deps.developerSlotFree?.() === false) {
+        throw new Error(
+          'All developer slots are busy. Use office_assign_developer to queue the work; the app starts it when a developer frees up.'
+        )
+      }
+      return developerCreatedLine(await createDeveloperForCaller(caller, deps, args, 'office_create_developer'))
+    }
   }
 }
 
@@ -1107,11 +1447,25 @@ async function assignTaskToDeveloper(
   task: OfficeTask,
   developer: { readonly sessionId: string; readonly name: string },
   instructions: string | undefined,
-  tool: 'office_assign' | 'office_assign_developer'
+  tool: 'office_assign' | 'office_assign_developer',
+  acceptance?: readonly string[]
 ): Promise<OfficeTask> {
-  const updated = await deps.tasks.update(task.id, { status: 'assigned', developerSession: developer.sessionId })
-  await deps.sendStep(task.id, developer.sessionId, `Assignment to ${developer.name}`, assignmentPrompt(updated, instructions))
-  deps.log(tool, `${caller.role} assigned ${task.id} to ${developer.name}`)
+  // D120: each dispatch gets a number, so a report from an older dispatch can be told apart.
+  const attempt = (task.attempt ?? 0) + 1
+  const updated = await deps.tasks.update(task.id, {
+    status: 'assigned',
+    developerSession: developer.sessionId,
+    attempt,
+    queuedDeveloper: null,
+    ...(acceptance !== undefined ? { acceptance } : {})
+  })
+  await deps.sendStep(
+    task.id,
+    developer.sessionId,
+    `Assignment to ${developer.name}`,
+    assignmentPrompt(updated, instructions, attempt)
+  )
+  deps.log(tool, `${caller.role} assigned ${task.id} to ${developer.name} (attempt ${attempt})`, task.id)
   return updated
 }
 
@@ -1161,6 +1515,12 @@ function assignDeveloperTool(caller: OfficeCaller, deps: OfficeToolDeps): McpToo
           type: 'string',
           enum: [...OFFICE_DEVELOPER_AGENTS],
           description: 'The agent the developer runs on (optional; defaults to the Developer settings).'
+        },
+        acceptance: {
+          type: 'array',
+          maxItems: OFFICE_ACCEPTANCE_MAX,
+          description: `The acceptance criteria the Tester checks (optional; up to ${OFFICE_ACCEPTANCE_MAX}, ${OFFICE_CRITERION_MAX} characters each). Replaces the task's criteria when given.`,
+          items: { type: 'string' }
         }
       },
       ['task_id', 'name']
@@ -1168,10 +1528,27 @@ function assignDeveloperTool(caller: OfficeCaller, deps: OfficeToolDeps): McpToo
     run: async (args) => {
       const taskId = text(args, 'task_id').trim()
       const instructions = optionalText(args, 'instructions')?.trim()
+      const acceptance = acceptanceArg(args)
       const task = await requireTask(deps, taskId)
       // Validate the assignment before a developer exists: a refusal must not leave an idle session behind.
       await requireAssignable(deps, task)
-      const created = await createDeveloperForCaller(caller, deps, args, 'office_assign_developer')
+      // D120: resolve everything the created session would use, so the queue records the same target.
+      const target = await resolveDeveloperTarget(deps, args)
+      if (deps.developerSlotFree?.() === false) {
+        const queued = await deps.tasks.update(task.id, {
+          status: 'assigned',
+          queuedDeveloper: {
+            name: target.name,
+            ...(target.repoId !== undefined ? { repoId: target.repoId } : {}),
+            ...(target.agent !== undefined ? { agent: target.agent } : {}),
+            at: Date.now()
+          },
+          note: 'Queued: waiting for a free developer slot'
+        })
+        deps.log('office_assign_developer', `${caller.role} queued ${queued.id} for ${target.name}`, queued.id)
+        return `Task ${queued.id} is queued for ${target.name}: all developer slots are busy. The app starts it when a developer frees up.`
+      }
+      const created = await createDeveloperFromTarget(caller, deps, target, 'office_assign_developer')
       try {
         const updated = await assignTaskToDeveloper(
           caller,
@@ -1179,7 +1556,8 @@ function assignDeveloperTool(caller: OfficeCaller, deps: OfficeToolDeps): McpToo
           task,
           created.developer,
           instructions,
-          'office_assign_developer'
+          'office_assign_developer',
+          acceptance
         )
         return `${developerCreatedLine(created)} Assigned task ${updated.id} to ${created.developer.name}.`
       } catch (error) {
@@ -1220,17 +1598,20 @@ function requestTestTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
       const folder = deps.developerFolder(task.developerSession)
       if (folder === undefined) throw new Error("The developer's folder is not known.")
 
+      // D120: the test request is a dispatch too, so its verdict names the attempt.
+      const attempt = (task.attempt ?? 0) + 1
       await deps.sendStep(
         task.id,
         tester.sessionId,
         'Test request to Tester',
-        testRequestPrompt(task, folder, instructions)
+        testRequestPrompt(task, folder, instructions, attempt)
       )
       await deps.tasks.update(task.id, {
         note: 'Test requested from the Tester',
+        attempt,
         ...(tester.created ? { testerSession: tester.sessionId } : {})
       })
-      deps.log('office_request_test', `${caller.role} asked ${tester.name} to test ${task.id}`)
+      deps.log('office_request_test', `${caller.role} asked ${tester.name} to test ${task.id} (attempt ${attempt})`, task.id)
       return `Asked ${tester.name} to test task ${task.id}; the verdict will arrive with office_test_report.`
     }
   }
@@ -1262,6 +1643,40 @@ function testReportTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
         summary: {
           type: 'string',
           description: `The evidence: commands run, what passed, what failed (test name, message, how to reproduce). Up to ${TEST_SUMMARY_MAX} characters.`
+        },
+        attempt: {
+          type: 'integer',
+          minimum: 1,
+          description: 'The dispatch attempt named in the test request (optional; a newer request makes this verdict stale).'
+        },
+        criteria: {
+          type: 'array',
+          maxItems: TEST_EVIDENCE_MAX,
+          description: `One result per acceptance criterion (optional; up to ${TEST_EVIDENCE_MAX}). A pass needs every criterion present and passing.`,
+          items: {
+            type: 'object',
+            properties: {
+              index: { type: 'integer', minimum: 0, description: '0-based index into the task acceptance list.' },
+              pass: { type: 'boolean', description: 'Whether the criterion held.' },
+              note: { type: 'string', description: `Short evidence (up to ${CRITERION_NOTE_MAX} characters).` }
+            },
+            required: ['index', 'pass'],
+            additionalProperties: false
+          }
+        },
+        commands: {
+          type: 'array',
+          maxItems: TEST_EVIDENCE_MAX,
+          description: `The commands you ran and their exit codes (optional; up to ${TEST_EVIDENCE_MAX}).`,
+          items: {
+            type: 'object',
+            properties: {
+              command: { type: 'string', description: `The exact command (up to ${COMMAND_MAX} characters).` },
+              exitCode: { type: 'integer', description: 'Its exit code.' }
+            },
+            required: ['command', 'exitCode'],
+            additionalProperties: false
+          }
         }
       },
       ['task_id', 'verdict', 'summary']
@@ -1273,17 +1688,43 @@ function testReportTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
       if (summary.length > TEST_SUMMARY_MAX) {
         throw new Error(`"summary" must be at most ${TEST_SUMMARY_MAX} characters.`)
       }
+      const attempt = attemptArg(args)
+      const criteria = criterionResultsArg(args)
+      const commands = commandRunsArg(args)
       let task = await requireTask(deps, taskId)
       task = await ensureCallerOwnsTesterTask(caller, task, deps)
       if (task.testerSession !== undefined && task.testerSession !== caller.sessionId) {
         throw new Error(`Task ${task.id} is bound to another Tester session.`)
       }
+      requireCurrentAttempt(task, attempt)
+      // D120: a pass must cover every criterion the task named; a missing or failing one is not a pass.
+      const acceptance = task.acceptance ?? []
+      if (verdict === 'pass' && acceptance.length > 0) {
+        const results = criteria ?? []
+        const missing = acceptance
+          .map((_, index) => index)
+          .filter((index) => !results.some((result) => result.index === index && result.pass))
+        if (missing.length > 0) {
+          throw new Error(
+            `A pass needs every acceptance criterion passing: missing/failing ${missing.map((index) => `#${String(index)}`).join(', ')}.`
+          )
+        }
+      }
       const label = verdict === 'pass' ? 'PASS' : 'FAIL'
       const testOnlyOwned = task.intent === 'test' && task.ownerRole === 'tester'
       const ticketId = task.ticketId?.trim()
-      const askJiraGo = testOnlyOwned && verdict === 'pass' && ticketId !== undefined && ticketId.length > 0
+      // D120: absent = Jira is on (old configs keep D114); false = no Jira guide, so no go question.
+      const jiraOn = deps.jiraEnabled === undefined ? true : deps.jiraEnabled() !== false
+      const askJiraGo =
+        testOnlyOwned && verdict === 'pass' && ticketId !== undefined && ticketId.length > 0 && jiraOn
       let updated = await deps.tasks.update(task.id, {
-        test: { verdict, summary: summary.slice(0, TEST_SUMMARY_SAVED_MAX), at: Date.now() },
+        test: {
+          verdict,
+          summary: summary.slice(0, TEST_SUMMARY_SAVED_MAX),
+          at: Date.now(),
+          ...(criteria !== undefined ? { criteria } : {}),
+          ...(commands !== undefined ? { commands } : {})
+        },
         note: `Tested by Tester: ${label} — ${clip(summary, TEST_NOTE_MAX)}`,
         // Test-only: pass → review (or pending-question after the Jira go ask); fail stays in progress for a retest.
         ...(testOnlyOwned
@@ -1342,12 +1783,36 @@ function testReportTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
         }
       }
 
-      deps.log('office_test_report', `${caller.role} reported ${label} on ${task.id}`)
+      // D120: with no Jira guide a test-only PASS needs no go question, so a saved report closes the task at once.
+      let closedNoJira = false
+      if (testOnlyOwned && verdict === 'pass' && !jiraOn && reportSaved) {
+        updated = await deps.tasks.update(task.id, {
+          status: 'done',
+          note: 'Closed: test-only PASS, report in the Reports inbox'
+        })
+        closedNoJira = true
+      }
+
+      deps.log('office_test_report', `${caller.role} reported ${label} on ${task.id}`, task.id)
+      // D120: the app's flow may send a build task's verdict on by itself; when it did, the Tech Lead is not woken.
+      let flowText = ''
+      let flowHandled = false
+      if (!testOnlyOwned && deps.flowEvent !== undefined) {
+        try {
+          const outcome = await deps.flowEvent({ kind: 'test-verdict', taskId: task.id, verdict, summary })
+          if (outcome.handled) {
+            flowHandled = true
+            flowText = outcome.text
+          }
+        } catch {
+          // A broken flow must not lose the verdict; fall back to telling the Tech Lead.
+        }
+      }
       const notifySession = testOnlyOwned
         ? deps.pmSession() ?? deps.techLeadSession()
         : deps.techLeadSession()
       let told = false
-      if (notifySession !== undefined) {
+      if (!flowHandled && !closedNoJira && notifySession !== undefined) {
         const next =
           verdict === 'fail'
             ? testOnlyOwned
@@ -1374,11 +1839,15 @@ function testReportTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
       }
       const hubBits = [
         reportSaved ? ' Reports inbox updated.' : '',
+        closedNoJira ? ' Test-only PASS closed the task; the report is in the Reports inbox.' : '',
         jiraHubNote,
-        !askJiraGo && testOnlyOwned && verdict === 'pass'
+        !askJiraGo && !closedNoJira && testOnlyOwned && verdict === 'pass'
           ? ' Any other human decision still needs office_raise_question.'
           : ''
       ].join('')
+      if (flowHandled) {
+        return `Recorded task ${updated.id}: ${label}.${flowText.length > 0 ? ` ${flowText}` : ''}`
+      }
       return told
         ? `Recorded task ${updated.id}: ${label}. The office was told.${hubBits}`
         : `Recorded task ${updated.id}: ${label}.${hubBits}`
@@ -1389,6 +1858,110 @@ function testReportTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
 /** Statuses the PM may set: close or cancel after review; everything else stays with Tech Lead. */
 const PM_TASK_STATUSES: readonly OfficeTaskStatus[] = ['done', 'cancelled']
 
+/**
+ * D120: the workflow reviewer records its verdict on the developer's diff. Only that adviser gets the tool (see
+ * withReviewTool); the verdict also satisfies office_set_task_status's reviewer gate.
+ */
+function reviewReportTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
+  return {
+    name: 'office_review_report',
+    description:
+      'Records your review of the developer\'s diff for a task: verdict "approve" or "changes", a summary of what you checked, and optionally a verdict and note per file. Use it only when your role is the workflow reviewer; the task must have a developer, must not be done/cancelled and must not be on hold. An approve satisfies the reviewer requirement for office_set_task_status. The app may act on the verdict by itself (send changes back to the developer); otherwise the Tech Lead is told. Click the diff in your session first; never edit the code.',
+    inputSchema: schema(
+      {
+        task_id: { type: 'string', description: 'The task whose developer diff you reviewed.' },
+        verdict: { type: 'string', enum: ['approve', 'changes'], description: 'approve, or changes when the developer must fix it.' },
+        summary: { type: 'string', description: `What you checked and why (up to ${REVIEW_SUMMARY_MAX} characters).` },
+        files: {
+          type: 'array',
+          maxItems: REVIEW_FILES_MAX,
+          description: `Per-file notes (optional; up to ${REVIEW_FILES_MAX}).`,
+          items: {
+            type: 'object',
+            properties: {
+              path: { type: 'string', description: `The file path (up to ${REVIEW_FILE_PATH_MAX} characters).` },
+              verdict: { type: 'string', enum: ['ok', 'change'], description: 'ok, or change when this file needs work.' },
+              note: { type: 'string', description: `One line on the file (up to ${REVIEW_FILE_NOTE_MAX} characters).` }
+            },
+            required: ['path', 'verdict', 'note'],
+            additionalProperties: false
+          }
+        }
+      },
+      ['task_id', 'verdict', 'summary']
+    ),
+    run: async (args) => {
+      const reviewer = deps.reviewer()
+      const by = isAdvisorRole(caller.role) ? caller.role : undefined
+      if (reviewer === '' || by === undefined || by !== reviewer) {
+        throw new Error(
+          `Only the workflow reviewer may record a review${reviewer === '' ? ' (none is set)' : ` (${reviewer})`}.`
+        )
+      }
+      const taskId = text(args, 'task_id').trim()
+      const verdict = reviewVerdictArg(args)
+      const summary = text(args, 'summary').trim()
+      if (summary.length > REVIEW_SUMMARY_MAX) {
+        throw new Error(`"summary" must be at most ${REVIEW_SUMMARY_MAX} characters.`)
+      }
+      const files = reviewFilesArg(args)
+      const task = await requireTask(deps, taskId)
+      if (task.developerSession === undefined) {
+        throw new Error(`Task ${task.id} has no developer work to review yet.`)
+      }
+      if (task.status === 'done' || task.status === 'cancelled') {
+        throw new Error(`Task ${task.id} is ${task.status}; there is nothing to review.`)
+      }
+      if (await taskIsOnHold(deps, task)) {
+        throw new Error(`Task ${task.id} is on hold until the real person answers; review it after the answers.`)
+      }
+      const label = verdict === 'approve' ? 'APPROVE' : 'CHANGES'
+      const updated = await deps.tasks.update(task.id, {
+        review: { verdict, summary, at: Date.now(), by, ...(files !== undefined ? { files } : {}) },
+        note: `Reviewed by ${deps.template(by).title}: ${label} — ${clip(summary, TEST_NOTE_MAX)}`
+      })
+      // D120: the app's flow may send a "changes" verdict straight back to the developer.
+      let flowText = ''
+      let flowHandled = false
+      if (deps.flowEvent !== undefined) {
+        try {
+          const outcome = await deps.flowEvent({ kind: 'review-verdict', taskId: task.id, verdict, summary })
+          if (outcome.handled) {
+            flowHandled = true
+            flowText = outcome.text
+          }
+        } catch {
+          // A broken flow must not lose the review; fall back to telling the Tech Lead.
+        }
+      }
+      let told = false
+      if (!flowHandled) {
+        const lead = deps.techLeadSession()
+        if (lead !== undefined) {
+          try {
+            await deps.sendStep(
+              task.id,
+              lead,
+              'Review verdict',
+              `[Office] Review of ${task.id}: ${label} — ${summary}`
+            )
+            told = true
+          } catch {
+            // A failed send must not fail the review.
+          }
+        }
+      }
+      deps.log('office_review_report', `${caller.role} ${label} ${task.id}`, task.id)
+      if (flowHandled) {
+        return `Recorded review of task ${updated.id}: ${label}.${flowText.length > 0 ? ` ${flowText}` : ''}`
+      }
+      return told
+        ? `Recorded review of task ${updated.id}: ${label}. The Tech Lead was told.`
+        : `Recorded review of task ${updated.id}: ${label}.`
+    }
+  }
+}
+
 function setTaskStatusTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
   const pmOnly = caller.role === 'pm'
   const allowedStatuses = pmOnly ? PM_TASK_STATUSES : TASK_STATUSES
@@ -1396,7 +1969,7 @@ function setTaskStatusTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool 
     name: 'office_set_task_status',
     description: pmOnly
       ? 'Sets a task to "done" or "cancelled" after review. Closing a user-submitted task needs a report unless the Reports inbox already has one (e.g. from office_test_report). While the task is on hold for the real person\'s answers only "cancelled" can be set.'
-      : `Sets a task's status directly (${TASK_STATUSES.join(', ')}) and optionally adds a note. Closing a task the user submitted ("done") needs a report (markdown: summary, what changed, branches/worktrees and files, tests run, follow-ups) unless the Reports inbox already has one, and, when the workflow names a reviewer, a note starting "Reviewed by <role>: ". When the workflow requires a test before done, a task a developer worked on also needs a passing Tester verdict (office_request_test). When closing, pass lessons (up to ${LESSONS_MAX} short lines of ${LESSON_MAX} characters): durable commands, conventions and gotchas for future tasks, saved to the project memory. While the task is on hold for the real person's answers only "cancelled" can be set. The backlog cannot be set with this tool: only the person moves a task to the backlog, and a task in the backlog can only be cancelled. "pending-question" cannot be set by hand; raise a question instead.`,
+      : `Sets a task's status directly (${TASK_STATUSES.join(', ')}) and optionally adds a note. Closing a task the user submitted ("done") needs a report (markdown: summary, what changed, branches/worktrees and files, tests run, follow-ups) unless the Reports inbox already has one, and, when the workflow names a reviewer, a saved office_review_report approve (or a note starting "Reviewed by <role>: "). When the workflow requires a test before done, a task a developer worked on also needs a passing Tester verdict (office_request_test). When closing, pass lessons (up to ${LESSONS_MAX} short lines of ${LESSON_MAX} characters): durable commands, conventions and gotchas for future tasks, saved to the project memory. While the task is on hold for the real person's answers only "cancelled" can be set. The backlog cannot be set with this tool: only the person moves a task to the backlog, and a task in the backlog can only be cancelled. "pending-question" cannot be set by hand; raise a question instead.`,
     inputSchema: schema(
       {
         task_id: { type: 'string', description: 'The task id.' },
@@ -1450,10 +2023,11 @@ function setTaskStatusTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool 
 
         const reviewer = deps.reviewer()
         // The review note may arrive in this same call (close and record together) or in an earlier one.
+        // D120: a saved approve verdict from the reviewer satisfies the gate just like the note.
         const notes = note === undefined ? task.notes : [...task.notes, note]
-        if (reviewer !== '' && !hasReviewNote(notes)) {
+        if (reviewer !== '' && !hasReviewNote(notes) && task.review?.verdict !== 'approve') {
           throw new Error(
-            `Task ${task.id} must be reviewed by ${reviewer} before it is done: ask ${reviewer} with office_ask, then record the review with office_set_task_status note "Reviewed by ${reviewer}: ...".`
+            `Task ${task.id} must be reviewed by ${reviewer} before it is done: ask ${reviewer} with office_ask, then record the review with office_review_report or office_set_task_status note "Reviewed by ${reviewer}: ...".`
           )
         }
 
@@ -1474,7 +2048,7 @@ function setTaskStatusTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool 
       // the sessions, so the tool never patches the status itself (the note is dropped: cancelTask owns the wording).
       if (status === 'cancelled') {
         await deps.cancelTask(task.id, caller.role)
-        deps.log('office_set_task_status', `${caller.role} cancelled ${task.id}`)
+        deps.log('office_set_task_status', `${caller.role} cancelled ${task.id}`, task.id)
         return `Task ${task.id} is now cancelled.`
       }
 
@@ -1492,7 +2066,7 @@ function setTaskStatusTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool 
           lessonsNote = ` (lessons not saved: ${error instanceof Error ? error.message : String(error)})`
         }
       }
-      deps.log('office_set_task_status', `${caller.role} set ${task.id} to ${status}`)
+      deps.log('office_set_task_status', `${caller.role} set ${task.id} to ${status}`, task.id)
       return `Task ${updated.id} is now ${updated.status}.${lessonsNote}`
     }
   }
@@ -1577,7 +2151,7 @@ function raiseQuestionTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool 
         }
       }
 
-      deps.log('office_raise_question', `${caller.role} raised ${ids.join(', ')} for ${task.id}`)
+      deps.log('office_raise_question', `${caller.role} raised ${ids.join(', ')} for ${task.id}`, task.id)
       return `${what} raised to the Question hub; task ${task.id} is pending until the real person answers.`
     }
   }
@@ -1616,7 +2190,7 @@ function submitPlanTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
       })
       // D102: only a plan the person must decide on is worth a notice and the question sound.
       if (approvePlan) deps.notifyPlan(task.id)
-      deps.log('office_submit_plan', `${caller.role} sent the plan for ${task.id}`)
+      deps.log('office_submit_plan', `${caller.role} sent the plan for ${task.id}`, task.id)
       return approvePlan
         ? `Plan recorded for task ${task.id}; the office sent it to the person for approval. Stop here and wait: the office will send you their decision.`
         : `Plan recorded for task ${task.id}. No approval is needed in this workflow; you may continue.`
@@ -1670,7 +2244,7 @@ function resumeTaskTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
       }
       const updated = await deps.tasks.update(task.id, { status: 'in-progress' })
       const latest = latestAnswerFor(await deps.questions.list(), taskId)
-      deps.log('office_resume_task', `${caller.role} resumed ${taskId}`)
+      deps.log('office_resume_task', `${caller.role} resumed ${taskId}`, taskId)
       const claimNote =
         caller.role === 'tester' && updated.testerSession === caller.sessionId
           ? ` Bound Tester session is now ${caller.sessionId}.`
@@ -1682,17 +2256,32 @@ function resumeTaskTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
   }
 }
 
+/** D120: only the workflow reviewer sees office_review_report; every other role's list is unchanged. */
+function withReviewTool(
+  caller: OfficeCaller,
+  deps: OfficeToolDeps,
+  tools: readonly McpTool[]
+): readonly McpTool[] {
+  const reviewer = deps.reviewer()
+  return reviewer !== '' && caller.role === reviewer ? [...tools, reviewReportTool(caller, deps)] : tools
+}
+
 /**
  * The tools for one caller. The role decides the list, so a developer can never create tasks or read the questions,
  * and an adviser never sees task-control tools it has no business using.
  */
 export function createOfficeTools(caller: OfficeCaller, deps: OfficeToolDeps): readonly McpTool[] {
   if (caller.role === 'developer') {
-    return [askTool(caller, deps), listTasksTool(caller, deps), reportTool(caller, deps), getTaskTool(caller, deps)]
+    return withReviewTool(caller, deps, [
+      askTool(caller, deps),
+      listTasksTool(caller, deps),
+      reportTool(caller, deps),
+      getTaskTool(caller, deps)
+    ])
   }
 
   if (caller.role === 'tester') {
-    return [
+    return withReviewTool(caller, deps, [
       askTool(caller, deps),
       listTasksTool(caller, deps),
       reportTool(caller, deps),
@@ -1701,11 +2290,11 @@ export function createOfficeTools(caller: OfficeCaller, deps: OfficeToolDeps): r
       listQuestionsTool(caller, deps),
       resumeTaskTool(caller, deps),
       getTaskTool(caller, deps)
-    ]
+    ])
   }
 
   if (caller.role === 'techlead') {
-    return [
+    return withReviewTool(caller, deps, [
       askTool(caller, deps),
       listTasksTool(caller, deps),
       createTaskTool(caller, deps),
@@ -1721,22 +2310,22 @@ export function createOfficeTools(caller: OfficeCaller, deps: OfficeToolDeps): r
       listQuestionsTool(caller, deps),
       resumeTaskTool(caller, deps),
       getTaskTool(caller, deps)
-    ]
+    ])
   }
 
   if (caller.role === 'pm') {
-    return [
+    return withReviewTool(caller, deps, [
       askTool(caller, deps),
       listTasksTool(caller, deps),
       handoffTool(caller, deps),
       setTaskStatusTool(caller, deps),
       getTaskTool(caller, deps)
-    ]
+    ])
   }
 
   // D116: BA escalates unclear requirements to the Question hub (never asks the person in-session).
   if (caller.role === 'ba') {
-    return [
+    return withReviewTool(caller, deps, [
       askTool(caller, deps),
       listTasksTool(caller, deps),
       raiseQuestionTool(caller, deps),
@@ -1744,9 +2333,14 @@ export function createOfficeTools(caller: OfficeCaller, deps: OfficeToolDeps): r
       resumeTaskTool(caller, deps),
       reportTool(caller, deps),
       getTaskTool(caller, deps)
-    ]
+    ])
   }
 
   // D119: every other adviser (sa, dba, custom roles) can own a task through a handoff and hand it back to the PM.
-  return [askTool(caller, deps), listTasksTool(caller, deps), reportTool(caller, deps), getTaskTool(caller, deps)]
+  return withReviewTool(caller, deps, [
+    askTool(caller, deps),
+    listTasksTool(caller, deps),
+    reportTool(caller, deps),
+    getTaskTool(caller, deps)
+  ])
 }

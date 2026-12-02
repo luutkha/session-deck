@@ -1,17 +1,33 @@
 // Office mode (D102, D103): unit tests for the setup screen's pure logic (templates, custom adviser roles, presets,
 // the always-consult list, the Tester gate and the role cards).
 import { describe, expect, it } from 'vitest'
-import type { OfficeConfigExport, OfficeCustomRole, OfficeSettingsFile } from '../../shared/officeTypes'
-import { CUSTOM_ROLE_RE, CUSTOM_ROLES_MAX } from '../../shared/officeTypes'
+import type {
+  OfficeConfigExport,
+  OfficeCustomRole,
+  OfficeEffort,
+  OfficeRepoCommands,
+  OfficeSettingsFile
+} from '../../shared/officeTypes'
+import { CUSTOM_ROLE_RE, CUSTOM_ROLES_MAX, OFFICE_EFFORTS, OFFICE_JIRA_GUIDE_MAX } from '../../shared/officeTypes'
 import { DEFAULT_OFFICE_TEMPLATES } from '../../shared/officeTemplates'
 import { DEFAULT_WORKFLOW_PROMPT, effectiveWorkflowPrompt } from '../../shared/officeWorkflowPrompt'
 import { defaultOfficeSettingsFile } from '../../shared/officeWorkflow'
 import {
+  COPY_FILES_MAX,
+  COPY_FILE_PATH_MAX,
+  DEFAULT_ADVISOR_AGENT,
+  DEFAULT_LAND_MODE,
   DEV_INSTRUCTIONS_MAX,
   DEVELOPER_MODEL_MAX,
-  DEFAULT_ADVISOR_AGENT,
+  ECONOMY_ROLES,
   EDITOR_ROLE_ORDER,
+  EMPTY_REPO_COMMANDS,
+  MAX_PARALLEL_DEVELOPERS_MAX,
   OFFICE_AGENT_LABELS,
+  OFFICE_EFFORT_LABELS,
+  OFFICE_LAND_MODE_LABELS,
+  OFFICE_REPO_COMMAND_FIELDS,
+  REPO_COMMAND_MAX,
   ROLE_PRESETS,
   TEMPLATE_PROMPT_MAX,
   TEMPLATE_SUMMARY_MAX,
@@ -19,10 +35,15 @@ import {
   addCustomRole,
   addRolePreset,
   advisorAgent,
+  advisorEffort,
   advisorModel,
   advisorModelProblem,
+  applyEconomyPreset,
   applyImportedConfig,
   applyPreset,
+  autoContinueAfterRestart,
+  autoFlowOn,
+  autoLandOn,
   configAgent,
   currentPreset,
   customRoleId,
@@ -32,20 +53,36 @@ import {
   discardDraft,
   editorProblems,
   effectiveTemplate,
+  jiraGuide,
+  landMode,
+  maxParallelDevelopers,
   moveIntake,
   nextDraftOnSnapshot,
+  parseCopyFiles,
   removeCustomRole,
+  repoCommandsFor,
+  repoCommandsProblems,
   resetTemplate,
   roleCards,
   sameOfficeSettings,
   setAdvisorAgent,
+  setAdvisorEffort,
   setAdvisorModel,
   setAlwaysConsult,
   setApprovePlan,
+  setAutoContinueAfterRestart,
+  setAutoFlow,
+  setAutoLand,
   setBudgets,
   setCleanupDevelopers,
   setDeveloperAgent,
   setIntake,
+  setJiraGuide,
+  setLandMode,
+  setMaxParallelDevelopers,
+  setRepoCommand,
+  setRepoCommands,
+  setRepoCopyFiles,
   setReviewBeforeLand,
   setReviewer,
   setRoutingKeywords,
@@ -70,6 +107,54 @@ function makeCustomRole(id: OfficeCustomRole['id'], overrides: Partial<OfficeCus
     hubFolder: id,
     mayAsk: ['techlead'],
     ...overrides
+  }
+}
+
+/**
+ * D120: a settings file written before D120 existed: it has none of the new keys, so every reader must apply the
+ * defaults (auto flow on, merge, no auto-land, no cap, no repo commands, Jira off, no auto-continue).
+ */
+function oldSettings(): OfficeSettingsFile {
+  const base = defaultOfficeSettingsFile()
+  return {
+    hubRoot: base.hubRoot,
+    questionHubPath: base.questionHubPath,
+    model: base.model,
+    developer: base.developer,
+    templates: base.templates,
+    customRoles: base.customRoles,
+    workflow: {
+      intake: base.workflow.intake,
+      testBeforeDone: base.workflow.testBeforeDone,
+      disabledRoles: base.workflow.disabledRoles,
+      routing: base.workflow.routing,
+      reviewer: base.workflow.reviewer,
+      approvePlan: base.workflow.approvePlan,
+      reviewBeforeLand: base.workflow.reviewBeforeLand
+    },
+    repoIds: base.repoIds,
+    reportSound: base.reportSound,
+    remoteAnswers: base.remoteAnswers,
+    budget: base.budget,
+    cleanupDevelopers: base.cleanupDevelopers,
+    workflowPrompt: base.workflowPrompt
+  }
+}
+
+function makeRepoCommands(overrides: Partial<OfficeRepoCommands> = {}): OfficeRepoCommands {
+  return { test: '', build: '', setup: '', copyFiles: [], ...overrides }
+}
+
+/** Every D120 field of one draft, for the round-trip checks. */
+function d120State(settings: OfficeSettingsFile): Record<string, unknown> {
+  return {
+    autoFlow: autoFlowOn(settings),
+    landMode: landMode(settings),
+    autoLand: autoLandOn(settings),
+    maxParallelDevelopers: maxParallelDevelopers(settings),
+    repoCommands: settings.repoCommands,
+    jiraGuide: settings.jiraGuide,
+    autoContinueAfterRestart: settings.autoContinueAfterRestart
   }
 }
 
@@ -946,5 +1031,319 @@ describe('D109: the setup screen follows an outside change', () => {
     expect(reset).toEqual({ base: incoming, draft: incoming, conflict: false })
     // A later push of the same snapshot then changes nothing.
     expect(nextDraftOnSnapshot(reset.base, reset.draft, incoming)).toEqual(reset)
+  })
+})
+
+describe('D120 defaults', () => {
+  it('reads every D120 default from a settings file written before D120', () => {
+    const settings = oldSettings()
+    expect(settings.workflow.autoFlow).toBeUndefined()
+    expect(autoFlowOn(settings)).toBe(true)
+    expect(landMode(settings)).toBe('merge')
+    expect(autoLandOn(settings)).toBe(false)
+    expect(maxParallelDevelopers(settings)).toBe(0)
+    expect(settings.repoCommands).toBeUndefined()
+    expect(repoCommandsFor(settings, 'repo-1')).toBe(EMPTY_REPO_COMMANDS)
+    expect(jiraGuide(settings)).toBe('')
+    expect(autoContinueAfterRestart(settings)).toBe(false)
+  })
+
+  it('leaves an old file untouched when a D120 switch is already at its default', () => {
+    const settings = oldSettings()
+    expect(setAutoFlow(settings, true)).toBe(settings)
+    expect(setLandMode(settings, DEFAULT_LAND_MODE)).toBe(settings)
+    expect(setAutoLand(settings, false)).toBe(settings)
+    expect(setMaxParallelDevelopers(settings, 0)).toBe(settings)
+    expect(setAutoContinueAfterRestart(settings, false)).toBe(settings)
+    expect(setJiraGuide(settings, '')).toBe(settings)
+  })
+
+  it('names the land modes and the efforts as the form shows them', () => {
+    expect(OFFICE_LAND_MODE_LABELS.merge).toBe('Merge into the base branch')
+    expect(OFFICE_LAND_MODE_LABELS.pr).toBe('Push the branch and open a pull request')
+    expect(Object.keys(OFFICE_EFFORT_LABELS)).toEqual([...OFFICE_EFFORTS])
+    expect(OFFICE_EFFORT_LABELS['']).toBe('Default')
+  })
+})
+
+describe('D120 flow', () => {
+  it('turns auto flow off and back on, keeping the rest of the workflow', () => {
+    const settings = setReviewer(makeSettings(), 'ba')
+    const off = setAutoFlow(settings, false)
+    expect(off.workflow.autoFlow).toBe(false)
+    expect(autoFlowOn(off)).toBe(false)
+    expect(off.workflow.reviewer).toBe('ba')
+    expect(setAutoFlow(off, true).workflow.autoFlow).toBe(true)
+  })
+
+  it('sets the land mode', () => {
+    const settings = setLandMode(makeSettings(), 'pr')
+    expect(settings.workflow.landMode).toBe('pr')
+    expect(landMode(settings)).toBe('pr')
+    expect(setLandMode(settings, 'merge').workflow.landMode).toBe('merge')
+  })
+
+  it('reads a land mode no build knows as the merge default', () => {
+    const settings = makeSettings({
+      workflow: { ...defaultOfficeSettingsFile().workflow, landMode: 'squash' as never }
+    })
+    expect(landMode(settings)).toBe('merge')
+  })
+
+  it('sets auto land', () => {
+    const on = setAutoLand(makeSettings(), true)
+    expect(on.workflow.autoLand).toBe(true)
+    expect(autoLandOn(on)).toBe(true)
+    expect(setAutoLand(on, false).workflow.autoLand).toBe(false)
+  })
+
+  it('clamps the developer cap to a whole number from 0 to 20', () => {
+    expect(setMaxParallelDevelopers(makeSettings(), 40).workflow.maxParallelDevelopers).toBe(
+      MAX_PARALLEL_DEVELOPERS_MAX
+    )
+    expect(setMaxParallelDevelopers(makeSettings(), -3).workflow.maxParallelDevelopers).toBe(0)
+    expect(setMaxParallelDevelopers(makeSettings(), 2.9).workflow.maxParallelDevelopers).toBe(2)
+    expect(setMaxParallelDevelopers(makeSettings(), Number.NaN).workflow.maxParallelDevelopers).toBe(0)
+  })
+
+  it('reads a cap outside 0..20 as no cap, the same as main', () => {
+    const settings = makeSettings({
+      workflow: { ...defaultOfficeSettingsFile().workflow, maxParallelDevelopers: 99 }
+    })
+    expect(maxParallelDevelopers(settings)).toBe(0)
+  })
+})
+
+describe('D120 effort', () => {
+  it('reads an unset effort as the default', () => {
+    expect(advisorEffort(makeSettings(), 'pm')).toBe('')
+    expect(advisorEffort(makeSettings(), 'custom-qa' as OfficeCustomRole['id'])).toBe('')
+  })
+
+  it('stores and clears a built-in role effort like the model', () => {
+    const high = setAdvisorEffort(makeSettings(), 'sa', 'high')
+    expect(advisorEffort(high, 'sa')).toBe('high')
+    expect(high.templates.sa?.effort).toBe('high')
+    const cleared = setAdvisorEffort(high, 'sa', '')
+    expect(advisorEffort(cleared, 'sa')).toBe('')
+    // Effort alone never keeps an override.
+    expect(cleared.templates.sa).toBeUndefined()
+    expect(cleared.templates).toEqual({})
+  })
+
+  it('keeps the other fields of an override when the effort changes', () => {
+    const titled = setTemplateOverride(makeSettings(), 'ba', { title: 'Business Analyst Lead', model: 'opus' })
+    const withEffort = setAdvisorEffort(titled, 'ba', 'low')
+    expect(withEffort.templates.ba).toEqual({ title: 'Business Analyst Lead', model: 'opus', effort: 'low' })
+    expect(advisorModel(withEffort, 'ba')).toBe('opus')
+    expect(setAdvisorEffort(withEffort, 'ba', '')).toEqual(titled)
+  })
+
+  it('stores a custom adviser effort in place', () => {
+    const id = 'custom-qa' as OfficeCustomRole['id']
+    const settings = { ...makeSettings(), customRoles: [makeCustomRole(id)] }
+    const max = setAdvisorEffort(settings, id, 'max')
+    expect(advisorEffort(max, id)).toBe('max')
+    expect(max.customRoles[0]?.effort).toBe('max')
+    expect(max.customRoles[0]?.effort).toBe(max.customRoles[0]?.effort)
+  })
+
+  it('ignores an effort no build knows', () => {
+    const settings = makeSettings()
+    expect(setAdvisorEffort(settings, 'pm', 'turbo' as OfficeEffort)).toBe(settings)
+  })
+})
+
+describe('D120 applyEconomyPreset', () => {
+  it('puts PM on haiku and BA, SA and DBA on sonnet, all with low effort', () => {
+    const next = applyEconomyPreset(makeSettings())
+    expect(advisorModel(next, 'pm')).toBe('haiku')
+    for (const role of ECONOMY_ROLES) expect(advisorEffort(next, role)).toBe('low')
+    expect(advisorModel(next, 'ba')).toBe('sonnet')
+    expect(advisorModel(next, 'sa')).toBe('sonnet')
+    expect(advisorModel(next, 'dba')).toBe('sonnet')
+    // The Tech Lead, the Tester and the Developer are not touched.
+    expect(next.templates.techlead).toBeUndefined()
+    expect(next.templates.tester).toBeUndefined()
+    expect(next.developer).toEqual(makeSettings().developer)
+  })
+
+  it('leaves an adviser on another agent untouched', () => {
+    const before = setAdvisorAgent(makeSettings(), 'sa', 'opencode')
+    const next = applyEconomyPreset(setAdvisorAgent(before, 'sa', 'cursor'))
+    expect(advisorModel(next, 'sa')).toBe('')
+    expect(advisorEffort(next, 'sa')).toBe('')
+    expect(advisorModel(next, 'ba')).toBe('sonnet')
+  })
+
+  it('keeps the rest of an override and the rest of the settings', () => {
+    const settings = setTemplateOverride(makeSettings(), 'pm', { title: 'Lead Coordinator', model: 'opus' })
+    const next = applyEconomyPreset(settings)
+    expect(next.templates.pm).toEqual({ title: 'Lead Coordinator', model: 'haiku', effort: 'low' })
+    expect(next.workflow).toEqual(settings.workflow)
+    expect(next.customRoles).toEqual(settings.customRoles)
+  })
+
+  it('changes nothing when no role runs on Claude', () => {
+    let settings = makeSettings()
+    for (const role of ECONOMY_ROLES) settings = setAdvisorAgent(settings, role, 'opencode')
+    expect(applyEconomyPreset(settings)).toEqual(settings)
+  })
+})
+
+describe('D120 repo commands', () => {
+  it('reads a repo with no commands as empty', () => {
+    expect(repoCommandsFor(makeSettings(), 'repo-1')).toEqual({ test: '', build: '', setup: '', copyFiles: [] })
+  })
+
+  it('stores one command at a time and keeps the others', () => {
+    const test = setRepoCommand(makeSettings(), 'repo-1', 'test', 'npx vitest run')
+    const all = setRepoCommand(test, 'repo-1', 'build', 'npm run build')
+    expect(repoCommandsFor(all, 'repo-1')).toEqual(makeRepoCommands({ test: 'npx vitest run', build: 'npm run build' }))
+    expect(repoCommandsFor(all, 'repo-2')).toBe(EMPTY_REPO_COMMANDS)
+  })
+
+  it('removes an entry once every field is empty again', () => {
+    const settings = setRepoCommand(makeSettings(), 'repo-1', 'setup', 'npm ci')
+    const cleared = setRepoCommand(settings, 'repo-1', 'setup', '')
+    expect(cleared.repoCommands).toEqual({})
+    expect('repo-1' in (cleared.repoCommands ?? {})).toBe(false)
+  })
+
+  it('keeps an entry that only holds copy paths', () => {
+    const settings = setRepoCopyFiles(makeSettings(), 'repo-1', '.env')
+    expect(repoCommandsFor(settings, 'repo-1').copyFiles).toEqual(['.env'])
+    expect(setRepoCopyFiles(settings, 'repo-1', '')).toEqual(makeSettings())
+  })
+
+  it('parses the copy paths one per line, trimmed, without blanks or duplicates', () => {
+    expect(parseCopyFiles('\n .env \r\nconfig/local.json\n\n.env\n')).toEqual(['.env', 'config/local.json'])
+    expect(parseCopyFiles('')).toEqual([])
+  })
+
+  it('ignores an empty repo id and replaces a whole entry', () => {
+    const settings = makeSettings()
+    expect(setRepoCommands(settings, '   ', makeRepoCommands({ test: 'x' }))).toBe(settings)
+    const replaced = setRepoCommands(settings, 'repo-1', makeRepoCommands({ test: 'a', copyFiles: ['.env'] }))
+    expect(repoCommandsFor(replaced, 'repo-1')).toEqual(makeRepoCommands({ test: 'a', copyFiles: ['.env'] }))
+  })
+
+  it('accepts a command at the cap and refuses a longer one', () => {
+    const atCap = repoCommandsProblems(makeRepoCommands({ test: 'a'.repeat(REPO_COMMAND_MAX) }))
+    expect(atCap.test).toBeNull()
+    const over = repoCommandsProblems(makeRepoCommands({ build: 'a'.repeat(REPO_COMMAND_MAX + 1) }))
+    expect(over.build).toBe(`Must be ${String(REPO_COMMAND_MAX)} characters or fewer.`)
+    expect(over.test).toBeNull()
+  })
+
+  it('refuses too many copy paths and a path that leaves the worktree', () => {
+    const many = Array.from({ length: COPY_FILES_MAX + 1 }, (_value, index) => `file-${String(index)}`)
+    expect(repoCommandsProblems(makeRepoCommands({ copyFiles: many })).copyFiles).toBe(
+      `At most ${String(COPY_FILES_MAX)} paths.`
+    )
+    expect(repoCommandsProblems(makeRepoCommands({ copyFiles: ['a'.repeat(COPY_FILE_PATH_MAX + 1)] })).copyFiles).toBe(
+      `Each path must be ${String(COPY_FILE_PATH_MAX)} characters or fewer.`
+    )
+    expect(repoCommandsProblems(makeRepoCommands({ copyFiles: ['/etc/passwd'] })).copyFiles).toBe(
+      'Use a path relative to the repository.'
+    )
+    expect(repoCommandsProblems(makeRepoCommands({ copyFiles: ['C:/secret'] })).copyFiles).toBe(
+      'A drive letter is not a relative path.'
+    )
+    expect(repoCommandsProblems(makeRepoCommands({ copyFiles: ['web/../app'] })).copyFiles).toBe(
+      'A path cannot contain "..".'
+    )
+  })
+
+  it('accepts relative copy paths, including a nested one', () => {
+    const problems = repoCommandsProblems(makeRepoCommands({ copyFiles: ['.env', 'web/.env.local'] }))
+    expect(problems.copyFiles).toBeNull()
+    expect(problems.test).toBeNull()
+    expect(problems.build).toBeNull()
+    expect(problems.setup).toBeNull()
+  })
+
+  it('blocks Save on a repo command or copy path main would refuse', () => {
+    const problems = editorProblems(
+      setRepoCommand(makeSettings(), 'repo-1', 'test', 'a'.repeat(REPO_COMMAND_MAX + 1))
+    )
+    expect(problems).toContain('The test command for "repo-1": Must be 1000 characters or fewer.')
+    const copyProblems = editorProblems(setRepoCopyFiles(makeSettings(), 'repo-1', '../outside'))
+    expect(copyProblems.some((problem) => problem.includes('A path cannot contain ".."'))).toBe(true)
+  })
+
+  it('lists the three commands in form order', () => {
+    expect(OFFICE_REPO_COMMAND_FIELDS).toEqual(['test', 'build', 'setup'])
+  })
+})
+
+describe('D120 Jira guide and restart', () => {
+  it('reads an unset guide as off and stores the person\u2019s text', () => {
+    expect(jiraGuide(oldSettings())).toBe('')
+    const guide = 'Read tickets with the jira CLI, then comment the QA result.'
+    const settings = setJiraGuide(makeSettings(), guide)
+    expect(jiraGuide(settings)).toBe(guide)
+    expect(setJiraGuide(settings, '')).toEqual(makeSettings())
+  })
+
+  it('blocks Save on a guide longer than the cap', () => {
+    const atCap = setJiraGuide(makeSettings(), 'a'.repeat(OFFICE_JIRA_GUIDE_MAX))
+    expect(editorProblems(atCap)).not.toContain(
+      `The Jira guide must be ${String(OFFICE_JIRA_GUIDE_MAX)} characters or fewer.`
+    )
+    const over = setJiraGuide(makeSettings(), 'a'.repeat(OFFICE_JIRA_GUIDE_MAX + 1))
+    expect(editorProblems(over)).toContain(
+      `The Jira guide must be ${String(OFFICE_JIRA_GUIDE_MAX)} characters or fewer.`
+    )
+  })
+
+  it('turns auto continue after a restart on and off', () => {
+    expect(autoContinueAfterRestart(makeSettings())).toBe(false)
+    const on = setAutoContinueAfterRestart(makeSettings(), true)
+    expect(on.autoContinueAfterRestart).toBe(true)
+    expect(autoContinueAfterRestart(on)).toBe(true)
+    expect(setAutoContinueAfterRestart(on, false).autoContinueAfterRestart).toBe(false)
+  })
+})
+
+describe('D120 draft round-trips', () => {
+  /** A draft with every D120 field set to a non-default value. */
+  function fullDraft(): OfficeSettingsFile {
+    let settings = setAutoFlow(makeSettings(), false)
+    settings = setLandMode(settings, 'pr')
+    settings = setAutoLand(settings, true)
+    settings = setMaxParallelDevelopers(settings, 3)
+    settings = setAdvisorEffort(setAdvisorModel(settings, 'dba', 'sonnet'), 'dba', 'low')
+    settings = setRepoCommand(settings, 'repo-1', 'test', 'npx vitest run')
+    settings = setRepoCommand(settings, 'repo-1', 'build', 'npm run build')
+    settings = setRepoCopyFiles(settings, 'repo-1', '.env\nweb/.env.local')
+    settings = setJiraGuide(settings, 'jira view ABC-1; jira comment ABC-1 "QA ok"')
+    return setAutoContinueAfterRestart(settings, true)
+  }
+
+  it('keeps every D120 field when something else is edited', () => {
+    const draft = fullDraft()
+    const before = d120State(draft)
+    const edits: readonly OfficeSettingsFile[] = [
+      setBudgets(draft, { perTaskUsd: 5 }),
+      setRoutingKeywords(draft, 'dba', 'database, sql'),
+      setReviewer(draft, 'ba'),
+      setTestBeforeDone(draft, true),
+      setApprovePlan(draft, true),
+      toggleAdviser(draft, 'tester', false),
+      applyPreset(draft, 'full'),
+      setWorkflowPrompt(draft, 'A new prompt'),
+      setAdvisorModel(draft, 'pm', 'opus'),
+      setDeveloperAgent(draft, 'opencode'),
+      addCustomRole(draft, 'QA Lead')
+    ]
+    for (const edited of edits) expect(d120State(edited)).toEqual(before)
+  })
+
+  it('keeps the D120 fields main saved even after a full JSON round-trip', () => {
+    const draft = fullDraft()
+    const reloaded = JSON.parse(JSON.stringify(draft)) as OfficeSettingsFile
+    expect(sameOfficeSettings(reloaded, draft)).toBe(true)
+    expect(d120State(reloaded)).toEqual(d120State(draft))
   })
 })

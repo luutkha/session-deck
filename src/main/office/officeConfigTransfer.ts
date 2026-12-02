@@ -5,10 +5,11 @@ import { errorMessage, isRecord } from '../../shared/guards'
 import type {
   OfficeAdvisorRole,
   OfficeConfigExport,
+  OfficeEffort,
   OfficeSettingsFile,
   OfficeWorkflow
 } from '../../shared/officeTypes'
-import { CUSTOM_ROLES_MAX, OFFICE_ROLES } from '../../shared/officeTypes'
+import { CUSTOM_ROLES_MAX, OFFICE_EFFORTS, OFFICE_ROLES } from '../../shared/officeTypes'
 import {
   filterWorkflowRoles,
   parseCustomRole,
@@ -115,6 +116,16 @@ function storedModel(value: unknown): string {
   return isRecord(value) && typeof value.model === 'string' ? value.model : ''
 }
 
+/** D120: a stored effort; absent or unknown means the agent's default (undefined). '' is a chosen default. */
+function storedEffort(value: unknown): OfficeEffort | undefined {
+  return isRecord(value) ? OFFICE_EFFORTS.find((effort) => effort === value.effort) : undefined
+}
+
+/** D120: the effort in words for a change line ("low", or "default" for ''/absent). */
+function effortText(effort: OfficeEffort | undefined): string {
+  return effort === undefined || effort === '' ? 'default' : effort
+}
+
 /** D108: what a template change means in words (" (agent opencode, model opus)"); empty when only other fields moved. */
 function templateDetail(before: unknown, after: unknown): string {
   const details: string[] = []
@@ -147,6 +158,29 @@ function workflowChanges(current: OfficeWorkflow, next: OfficeWorkflow, titleOf:
 }
 
 /**
+ * D120: the plain lines for the new flow fields ("Auto flow turned off", "Land mode: open a PR", ...). Old files
+ * without them read as their defaults, so they produce no line.
+ */
+function newWorkflowChanges(current: OfficeWorkflow, next: OfficeWorkflow): string[] {
+  const lines: string[] = []
+  const autoFlow = next.autoFlow ?? true
+  if ((current.autoFlow ?? true) !== autoFlow) lines.push(`Auto flow turned ${autoFlow ? 'on' : 'off'}`)
+  const landMode = next.landMode ?? 'merge'
+  if ((current.landMode ?? 'merge') !== landMode) {
+    lines.push(`Land mode: ${landMode === 'pr' ? 'open a PR' : 'merge locally'}`)
+  }
+  const autoLand = next.autoLand ?? false
+  if ((current.autoLand ?? false) !== autoLand) lines.push(`Auto-land turned ${autoLand ? 'on' : 'off'}`)
+  const maxDevelopers = next.maxParallelDevelopers ?? 0
+  if ((current.maxParallelDevelopers ?? 0) !== maxDevelopers) {
+    lines.push(
+      maxDevelopers > 0 ? `At most ${maxDevelopers} developers at once` : 'No limit on parallel developers'
+    )
+  }
+  return lines
+}
+
+/**
  * The plain lines Import shows before applying anything: one per changed area, empty when the file changes nothing.
  * `titleOf` names a role the way the Office screen does (its template title).
  */
@@ -163,6 +197,10 @@ export function describeConfigChanges(
     if (!sameValue(before, after)) {
       lines.push(`${titleOf(role)} template changed${templateDetail(before, after)}`)
     }
+    // D120: the effort change gets its own plain line ("Business Analyst effort: low").
+    if (effortText(storedEffort(before)) !== effortText(storedEffort(after))) {
+      lines.push(`${titleOf(role)} effort: ${effortText(storedEffort(after))}`)
+    }
   }
 
   const currentRoles = new Map(current.customRoles.map((role) => [role.id, role]))
@@ -172,6 +210,9 @@ export function describeConfigChanges(
     else if (!sameValue(before, role)) {
       lines.push(`Custom role changed: ${role.title}${templateDetail(before, role)}`)
     }
+    if (before !== undefined && effortText(storedEffort(before)) !== effortText(storedEffort(role))) {
+      lines.push(`${role.title} effort: ${effortText(storedEffort(role))}`)
+    }
   }
   const importedIds = new Set(imported.customRoles.map((role) => role.id))
   for (const role of current.customRoles) {
@@ -179,6 +220,7 @@ export function describeConfigChanges(
   }
 
   lines.push(...workflowChanges(current.workflow, imported.workflow, titleOf))
+  lines.push(...newWorkflowChanges(current.workflow, imported.workflow))
 
   if (current.workflowPrompt !== imported.workflowPrompt) {
     lines.push(imported.workflowPrompt === '' ? 'Workflow prompt reset to the built-in one' : 'Workflow prompt replaced')

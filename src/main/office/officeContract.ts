@@ -21,7 +21,11 @@ import type {
   OfficeTaskStuck,
   OfficeTaskStatus,
   OfficeTaskStep,
-  OfficeTestResult
+  OfficeTestResult,
+  OfficeReviewResult,
+  OfficeTaskPr,
+  OfficeQueuedDeveloper,
+  OfficeRepoCommands
 } from '../../shared/officeTypes'
 import type { QuestionHub } from './questionHub'
 
@@ -86,6 +90,20 @@ export interface OfficeTask {
   readonly testStale?: boolean
   /** D106: every repo of a task that spans several; repoId is always repoIds[0] when both exist. */
   readonly repoIds?: readonly string[]
+  /** D120: acceptance criteria (the Tester checks each one). */
+  readonly acceptance?: readonly string[]
+  /** D120: the reviewer's latest verdict. */
+  readonly review?: OfficeReviewResult
+  /** D120: the PR opened for it (landMode 'pr'). */
+  readonly pr?: OfficeTaskPr
+  /** D120: dispatch counter; bumped each time work is sent to a developer or Tester for this task. */
+  readonly attempt?: number
+  /** D120: a developer waiting for a free slot. */
+  readonly queuedDeveloper?: OfficeQueuedDeveloper
+  /** D120: the newest long-brief file written for it. */
+  readonly briefPath?: string
+  /** D120: the 80% budget warning was given (once per task). */
+  readonly budgetWarned?: boolean
 }
 
 export interface OfficeTaskCreateInput {
@@ -109,6 +127,8 @@ export interface OfficeTaskCreateInput {
   readonly intent?: OfficeTaskIntent
   /** D119 */
   readonly testRef?: string
+  /** D120 */
+  readonly acceptance?: readonly string[]
 }
 
 export interface OfficeTaskPatch {
@@ -147,6 +167,17 @@ export interface OfficeTaskPatch {
   readonly reviewed?: { readonly at: number }
   readonly budgetUsd?: number
   readonly testStale?: boolean
+  /** D120 */
+  readonly acceptance?: readonly string[]
+  readonly review?: OfficeReviewResult
+  /** null clears it. */
+  readonly pr?: OfficeTaskPr | null
+  readonly attempt?: number
+  /** null clears it. */
+  readonly queuedDeveloper?: OfficeQueuedDeveloper | null
+  /** null clears it. */
+  readonly briefPath?: string | null
+  readonly budgetWarned?: boolean
 }
 
 export interface OfficeTaskStore {
@@ -264,7 +295,42 @@ export interface OfficeToolDeps {
    * Missing/false means the task's bound Tester is gone and any matching Tester may reclaim it.
    */
   readonly testerSessionExists?: (sessionId: string) => boolean
-  readonly log: (tool: string, detail: string) => void
+  /** D120: taskId (when the call is about one task) puts the line in that task's activity log. */
+  readonly log: (tool: string, detail: string, taskId?: string) => void
+  /**
+   * D120 (workflow.autoFlow): the app makes the obvious next move after a report. `handled: true` means the app did it
+   * (and told whoever needs to know), so the tool must NOT also wake the Tech Lead/PM; `text` goes back to the caller.
+   * Absent or `handled: false` = the old behaviour (tell the Tech Lead/PM).
+   */
+  readonly flowEvent?: (event: OfficeFlowEvent) => Promise<OfficeFlowOutcome>
+  /** D120: false when workflow.maxParallelDevelopers is reached (the developer is queued instead of created). */
+  readonly developerSlotFree?: () => boolean
+  /** D120: the repo's build/test/setup commands (absent = none set). */
+  readonly repoCommands?: (repoId: string) => OfficeRepoCommands | undefined
+  /** D120: true when the person wrote a Jira guide (Jira features on). */
+  readonly jiraEnabled?: () => boolean
+}
+
+/** D120: what happened that the app may act on by itself (officeFlow.ts decides, officeWiring.ts acts). */
+export type OfficeFlowEvent =
+  | { readonly kind: 'developer-done'; readonly taskId: string; readonly by: string; readonly message: string }
+  | {
+      readonly kind: 'test-verdict'
+      readonly taskId: string
+      readonly verdict: 'pass' | 'fail'
+      readonly summary: string
+    }
+  | {
+      readonly kind: 'review-verdict'
+      readonly taskId: string
+      readonly verdict: 'approve' | 'changes'
+      readonly summary: string
+    }
+
+export interface OfficeFlowOutcome {
+  readonly handled: boolean
+  /** One line for the caller, e.g. "The app sent it to the Tester." */
+  readonly text: string
 }
 
 /**
@@ -280,6 +346,8 @@ export interface OfficeJarvisApi {
     readonly backlog?: boolean
     readonly intent?: 'build' | 'test'
     readonly ticketId?: string
+    /** D120: acceptance criteria (validated again by the wiring). */
+    readonly acceptance?: readonly string[]
   }): Promise<string>
   /** Active tasks, one line each (id, status, title, badges); finished ones too when asked. */
   listTasks(includeFinished: boolean): Promise<string>

@@ -1665,7 +1665,10 @@ async function main() {
     // ---------- 5. the Jira go closes the task
     const qaMcp = qaTester === null ? null : await waitFor(() => configForSession(qaTester.id), 30000, 500)
     t.check('D119: the ticket Tester has an Office MCP config', !!qaMcp)
-    const qaReport = qaMcp === null || qaTask === undefined ? null : await call(qaMcp, 'office_test_report', {
+    // D120: the Jira go question only exists once the person wrote a Jira guide; restored after this check.
+    const jiraGuideBefore = (await office()).settings.jiraGuide ?? ''
+    await ev(`window.api.officeSetSettings(${js({ ...(await office()).settings, jiraGuide: 'E2E: comment with jira-cli.' })})`)
+    const qaReport =qaMcp === null || qaTask === undefined ? null : await call(qaMcp, 'office_test_report', {
       task_id: qaTask.id,
       verdict: 'pass',
       summary: 'D119: the smoke suite passed on main.'
@@ -1682,6 +1685,7 @@ async function main() {
     const qaDone = qaTask === undefined ? null : await waitFor(async () => ((await taskNow(qaTask.id))?.status === 'done' ? true : null), 15000, 300)
     t.check('D119: answering the Jira confirm closes the task done',
       jiraAnswer === 'resolved' && !!qaDone, `${jiraAnswer} / ${qaTask === undefined ? '(no task)' : (await taskNow(qaTask.id))?.status}`)
+    await ev(`window.api.officeSetSettings(${js({ ...(await office()).settings, jiraGuide: jiraGuideBefore })})`)
 
     // ---------- 8. office_assign_developer creates and assigns in one call (it supplies check 6's developer)
     const subTitle = 'D119 sub-task: Quinn adds the toggle'
@@ -1749,6 +1753,356 @@ async function main() {
     )
     t.check('D119: advisers with a session report numeric turn counts', turnsOk,
       advisorsWithSession.map((a) => `${a.role}:${String(a.turns)}`).join(','))
+
+    // ======================================================================== D120 (Office v12)
+    // The fixes and the new flow of D120 against the built app: acceptance criteria the Tester checks, the app moving
+    // work along by itself, stale reports, the activity log, the reviewer's diff, the developer cap and its queue,
+    // Land all, Jira behind a guide, a worktree's copied files and setup, the settings round trip and Continue all.
+    const d120Start = (await office()).settings
+    /** A settings change through the same IPC the Setup screen saves with (the section restores them at its end). */
+    const d120Set = async (patch) => {
+      const current = (await office()).settings
+      const next = typeof patch === 'function' ? patch(current) : { ...current, ...patch }
+      return ev(`window.api.officeSetSettings(${js(next)})`)
+    }
+    /** The Office MCP config of a session (adviser or developer), once its launch file exists. */
+    const d120Config = (sessionId) => waitFor(() => configForSession(sessionId), 30000, 500)
+    const d120Call = async (sessionId, name, args) => {
+      const config = await d120Config(sessionId)
+      return config === null ? { error: { message: `no Office MCP config for ${sessionId}` } } : call(config, name, args)
+    }
+
+    // ---------- 1. acceptance criteria reach the task and the Tech Lead's brief
+    const criteriaTitle = 'D120 acceptance: invoice totals'
+    const criteria = ['Shows a total', 'Handles zero']
+    const criteriaSent = await ev(`window.api.officeSubmitTask(${js(criteriaTitle)}, 'A totals page for the invoice list.', ${js(officeRepo.id)}, { acceptance: ${js(criteria)} }).then(() => ({ ok: true }), (e) => ({ ok: false, message: String((e && e.message) || e) }))`)
+    const criteriaTask = await waitFor(() => taskByTitle(criteriaTitle), 20000, 400)
+    t.check(
+      'D120: a submitted task stores its acceptance criteria',
+      criteriaSent.ok === true && !!criteriaTask && JSON.stringify(criteriaTask.acceptance) === JSON.stringify(criteria),
+      JSON.stringify({ ok: criteriaSent.ok, message: criteriaSent.message, acceptance: criteriaTask?.acceptance }).slice(0, 300)
+    )
+    const criteriaHandoff = criteriaTask === undefined ? null : await handoffToLead(criteriaTask.id, 'Deliver the invoice totals page.')
+    const criteriaInBrief = await waitFor(async () => ((await replayHas(leadSession.id, 'Shows a total')) ? true : null), 70000, 500)
+    t.check('D120: the Tech Lead\'s brief carries the acceptance criteria', !!criteriaInBrief,
+      isError(criteriaHandoff) ? toolText(criteriaHandoff).slice(0, 240) : '')
+
+    // ---------- 2. autoFlow: developer done -> Tester -> back -> Tester -> done closes the sub-task
+    snap = await d120Set((current) => ({ ...current, workflow: { ...current.workflow, autoFlow: true, testBeforeDone: true, reviewer: '', maxParallelDevelopers: 0 } }))
+    t.check('D120: the app-driven flow is on with the test gate and no reviewer',
+      snap.settings.workflow.autoFlow === true && snap.settings.workflow.testBeforeDone === true && snap.settings.workflow.reviewer === '')
+    const flowSubTitle = 'D120 flow: add the total row'
+    await call(byRole.techlead, 'office_create_task', { title: flowSubTitle, description: 'Add the total row to the invoice list.', parent_id: criteriaTask?.id ?? 'missing', repo_id: officeRepo.id })
+    const flowSub = await waitFor(() => taskByTitle(flowSubTitle), 10000, 250)
+    const flowDevMade = flowSub === undefined ? null : await call(byRole.techlead, 'office_assign_developer', {
+      task_id: flowSub.id,
+      name: 'Rina',
+      repo_id: officeRepo.id,
+      acceptance: ['Works']
+    })
+    const flowAssigned = flowSub === undefined ? null : await waitFor(async () => {
+      const view = await taskNow(flowSub.id)
+      return view?.developerSession !== undefined ? view : null
+    }, 20000, 300)
+    const rinaId = flowAssigned?.developerSession
+    t.check('D120: office_assign_developer stores the sub-task criteria and starts a developer',
+      !isError(flowDevMade) && !!flowAssigned && JSON.stringify(flowAssigned.acceptance) === JSON.stringify(['Works']),
+      JSON.stringify({ answer: toolText(flowDevMade).slice(0, 160), acceptance: flowAssigned?.acceptance }).slice(0, 300))
+    const rinaDone = rinaId === undefined ? null : await d120Call(rinaId, 'office_report', {
+      task_id: flowSub.id,
+      status: 'done',
+      message: 'The total row is in and the empty list shows 0.',
+      attempt: flowAssigned.attempt
+    })
+    const testerId = flowSub === undefined ? null : await waitFor(async () => ((await taskNow(flowSub.id))?.testerSession ?? null), 15000, 300)
+    const testerSessionNow = testerId === null ? undefined : (await ev('window.api.getStore()')).data.sessions.find((session) => session.id === testerId)
+    const testerTold = testerId === null ? null : await waitFor(async () => ((await replayHas(testerId, 'attempt')) ? true : null), 60000, 500)
+    await sleep(3000)
+    const leadWoken = await replayHas(leadSession.id, `reported on ${String(flowSub?.id)}`)
+    t.check('D120: developer done goes to the Tester, not the Tech Lead',
+      !isError(rinaDone) && testerSessionNow?.officeRole === 'tester' && !!testerTold && leadWoken === false,
+      JSON.stringify({ report: toolText(rinaDone).slice(0, 140), tester: testerSessionNow?.name, testerTold, leadWoken }).slice(0, 400))
+    const noCriteria = testerId === null ? null : await d120Call(testerId, 'office_test_report', { task_id: flowSub.id, verdict: 'pass', summary: 'Looks fine.' })
+    t.check('D120: a pass without the criteria is refused',
+      !!noCriteria && isError(noCriteria) && /A pass needs every acceptance criterion/i.test(toolText(noCriteria)),
+      (toolText(noCriteria) || JSON.stringify(noCriteria)).slice(0, 240))
+    const failReport = testerId === null ? null : await d120Call(testerId, 'office_test_report', { task_id: flowSub.id, verdict: 'fail', summary: 'The zero case renders "NaN".' })
+    const backWithProblems = rinaId === undefined ? null : await waitFor(async () => ((await replayHas(rinaId, 'found problems')) ? true : null), 60000, 500)
+    t.check('D120: a failed test goes back to the developer', !isError(failReport) && !!backWithProblems,
+      JSON.stringify({ answer: toolText(failReport).slice(0, 140), back: backWithProblems }).slice(0, 300))
+    // ---------- 3. a report for an older dispatch is refused
+    const d120StaleReport = rinaId === undefined ? null : await d120Call(rinaId, 'office_report', { task_id: flowSub.id, status: 'done', message: 'Fixed.', attempt: 1 })
+    t.check('D120: an older attempt is refused',
+      !!d120StaleReport && isError(d120StaleReport) && /newer assignment replaced yours/i.test(toolText(d120StaleReport)),
+      (toolText(d120StaleReport) || JSON.stringify(d120StaleReport)).slice(0, 260))
+    const attemptNow = flowSub === undefined ? undefined : (await taskNow(flowSub.id))?.attempt
+    const rinaDoneAgain = rinaId === undefined ? null : await d120Call(rinaId, 'office_report', {
+      task_id: flowSub.id,
+      status: 'done',
+      message: 'The zero case now shows 0.',
+      attempt: attemptNow
+    })
+    const attemptAgain = flowSub === undefined ? undefined : (await taskNow(flowSub.id))?.attempt
+    const testerAgain = testerId === null ? null : await waitFor(async () => ((await replayHas(testerId, `attempt ${String(attemptAgain)}`)) ? true : null), 60000, 500)
+    t.check('D120: the Tester gets the fixed work again', !isError(rinaDoneAgain) && !!testerAgain,
+      JSON.stringify({ answer: toolText(rinaDoneAgain).slice(0, 140), attempt: attemptAgain, again: testerAgain }).slice(0, 300))
+    const passReport = testerId === null ? null : await d120Call(testerId, 'office_test_report', {
+      task_id: flowSub.id,
+      verdict: 'pass',
+      summary: 'Both criteria pass.',
+      criteria: [{ index: 0, pass: true, note: 'ok' }]
+    })
+    const flowClosed = flowSub === undefined ? null : await waitFor(async () => ((await taskNow(flowSub.id))?.status === 'done' ? true : null), 15000, 300)
+    t.check('D120: a passing test with every criterion closes the sub-task', !isError(passReport) && !!flowClosed,
+      JSON.stringify({ answer: toolText(passReport).slice(0, 160), status: (await taskNow(flowSub?.id ?? ''))?.status }).slice(0, 300))
+    const reportRequest = criteriaTask === undefined ? null : await waitFor(async () => ((await replayHas(leadSession.id, `Every sub-task of ${criteriaTask.id}`)) ? true : null), 30000, 500)
+    t.check('D120: the Tech Lead is asked for the report of the finished parent', !!reportRequest)
+
+    // ---------- 4. the task activity log has tool calls and the app's own moves
+    const activity = flowSub === undefined ? [] : await ev(`window.api.officeTaskActivity(${js(flowSub.id)})`)
+    t.check('D120: the task activity log has a tool line and an app-flow line',
+      Array.isArray(activity) && activity.some((entry) => entry.kind === 'tool') && activity.some((entry) => entry.kind === 'flow'),
+      JSON.stringify((Array.isArray(activity) ? activity : []).map((entry) => entry.kind)).slice(0, 240))
+
+    // ---------- 5. the reviewer reads the diff; changes go back; approve closes
+    snap = await d120Set((current) => ({ ...current, workflow: { ...current.workflow, reviewer: 'sa', testBeforeDone: false, autoFlow: true } }))
+    t.check('D120: the SA can be the workflow reviewer with the test gate off',
+      snap.settings.workflow.reviewer === 'sa' && snap.settings.workflow.testBeforeDone === false && snap.settings.workflow.autoFlow === true)
+    await call(byRole.techlead, 'office_create_task', { title: 'D120 review parent', description: 'The parent of the review sub-task.', repo_id: officeRepo.id })
+    const reviewParent = await waitFor(() => taskByTitle('D120 review parent'), 10000, 250)
+    await call(byRole.techlead, 'office_create_task', {
+      title: 'D120 review: the review sub-task',
+      description: 'A change the SA reads as a diff.',
+      parent_id: reviewParent?.id ?? 'missing',
+      repo_id: officeRepo.id
+    })
+    const reviewSub = await waitFor(() => taskByTitle('D120 review: the review sub-task'), 10000, 250)
+    const reviewDevMade = reviewSub === undefined ? null : await call(byRole.techlead, 'office_assign_developer', { task_id: reviewSub.id, name: 'Remy', repo_id: officeRepo.id })
+    const reviewAssigned = reviewSub === undefined ? null : await waitFor(async () => {
+      const view = await taskNow(reviewSub.id)
+      return view?.developerSession !== undefined ? view : null
+    }, 20000, 300)
+    const remyId = reviewAssigned?.developerSession
+    t.check('D120: the review sub-task has its developer', !isError(reviewDevMade) && !!reviewAssigned,
+      JSON.stringify({ answer: toolText(reviewDevMade).slice(0, 160), developer: remyId }).slice(0, 280))
+    const remyDone = remyId === undefined ? null : await d120Call(remyId, 'office_report', {
+      task_id: reviewSub.id,
+      status: 'done',
+      message: 'The change is ready for review.',
+      attempt: reviewAssigned.attempt
+    })
+    const saId = byRole.sa.mcpServers.office.headers['x-office-session']
+    const reviewAsked = saId === undefined ? null : await waitFor(async () => ((await replayHas(saId, 'office_review_report')) ? true : null), 60000, 500)
+    const diffFile = reviewSub === undefined ? '' : path.join(officeDir, 'reviews', `${reviewSub.id.replace(/[^a-zA-Z0-9_-]/g, '_')}.diff`)
+    t.check('D120: developer done writes the diff and asks the SA to review',
+      !isError(remyDone) && !!reviewAsked && diffFile !== '' && fs.existsSync(diffFile),
+      JSON.stringify({ answer: toolText(remyDone).slice(0, 140), asked: reviewAsked, diff: diffFile }).slice(0, 360))
+    const reviewChanges = reviewSub === undefined ? null : await call(byRole.sa, 'office_review_report', { task_id: reviewSub.id, verdict: 'changes', summary: 'The empty state is missing.' })
+    const backToRemy = remyId === undefined ? null : await waitFor(async () => ((await replayHas(remyId, 'found problems')) ? true : null), 60000, 500)
+    t.check('D120: review changes go back to the developer', !isError(reviewChanges) && !!backToRemy,
+      JSON.stringify({ answer: toolText(reviewChanges).slice(0, 140), back: backToRemy }).slice(0, 300))
+    const remyAttempt = reviewSub === undefined ? undefined : (await taskNow(reviewSub.id))?.attempt
+    const remyDoneAgain = remyId === undefined ? null : await d120Call(remyId, 'office_report', {
+      task_id: reviewSub.id,
+      status: 'done',
+      message: 'Added the empty state.',
+      attempt: remyAttempt
+    })
+    const saReviewedTwice = saId === undefined ? null : await waitFor(async () => {
+      const text = norm(await replayOf(saId))
+      return text.split(`Review task ${String(reviewSub?.id)}`).length - 1 >= 2 ? true : null
+    }, 60000, 500)
+    t.check('D120: the fixed work goes to the SA again', !isError(remyDoneAgain) && !!saReviewedTwice,
+      JSON.stringify({ answer: toolText(remyDoneAgain).slice(0, 140), twice: saReviewedTwice }).slice(0, 300))
+    const reviewApprove = reviewSub === undefined ? null : await call(byRole.sa, 'office_review_report', { task_id: reviewSub.id, verdict: 'approve', summary: 'The diff matches the task.' })
+    const reviewClosed = reviewSub === undefined ? null : await waitFor(async () => ((await taskNow(reviewSub.id))?.status === 'done' ? true : null), 15000, 300)
+    t.check('D120: review approve closes the sub-task', !isError(reviewApprove) && !!reviewClosed,
+      JSON.stringify({ answer: toolText(reviewApprove).slice(0, 140), status: (await taskNow(reviewSub?.id ?? ''))?.status }).slice(0, 300))
+    const baReview = reviewSub === undefined ? null : await call(byRole.ba, 'office_review_report', { task_id: reviewSub.id, verdict: 'approve', summary: 'Should not work.' })
+    t.check('D120: a non-reviewer adviser has no office_review_report', !!baReview && isError(baReview), JSON.stringify(baReview).slice(0, 240))
+    snap = await d120Set((current) => ({ ...current, workflow: { ...current.workflow, reviewer: '' } }))
+
+    // ---------- 6. the developer cap queues work and starts it when a slot frees
+    // Earlier sections left developers holding slots. Their tasks are finished here (the board's task B stays visible
+    // for the screenshot, the rest are cancelled) so the cap can be tested with exactly one busy developer.
+    snap = await office()
+    const d120ActiveDev = snap.tasks.filter(
+      (task) =>
+        ['planning', 'assigned', 'in-progress', 'pending-question', 'review'].includes(task.status) &&
+        task.developerSession !== undefined
+    )
+    for (const active of d120ActiveDev) {
+      if (taskB !== undefined && active.id === taskB.id) {
+        const closed = await call(byRole.techlead, 'office_set_task_status', { task_id: active.id, status: 'done' })
+        if (isError(closed)) await call(byRole.techlead, 'office_set_task_status', { task_id: active.id, status: 'cancelled' })
+      } else {
+        await call(byRole.techlead, 'office_set_task_status', { task_id: active.id, status: 'cancelled' })
+      }
+    }
+    const d120SlotsFree = await waitFor(async () => ((await office()).developerSlots?.running === 0 ? true : null), 15000, 300)
+    t.check('D120: the earlier developer work is closed so one slot can be tested', !!d120SlotsFree,
+      JSON.stringify((await office()).developerSlots))
+    snap = await d120Set((current) => ({ ...current, workflow: { ...current.workflow, maxParallelDevelopers: 1, testBeforeDone: false, reviewer: '' } }))
+    t.check('D120: the developer cap can be set to one', snap.settings.workflow.maxParallelDevelopers === 1)
+    const busyTitle = 'D120 queue: the work that holds the slot'
+    await call(byRole.techlead, 'office_create_task', { title: busyTitle, description: 'Hold the only developer slot.', repo_id: officeRepoB?.id })
+    const busyTask = await waitFor(() => taskByTitle(busyTitle), 10000, 250)
+    const busyMade = busyTask === undefined ? null : await call(byRole.techlead, 'office_assign_developer', { task_id: busyTask.id, name: 'SlotOne', repo_id: officeRepoB?.id })
+    const busyAssigned = busyTask === undefined ? null : await waitFor(async () => {
+      const view = await taskNow(busyTask.id)
+      return view?.developerSession !== undefined ? view : null
+    }, 30000, 300)
+    t.check('D120: the first developer takes the only slot', !isError(busyMade) && !!busyAssigned,
+      JSON.stringify({ answer: toolText(busyMade).slice(0, 160), developer: busyAssigned?.developerSession }).slice(0, 300))
+    const queuedTitle = 'D120 queue: the work that waits'
+    await call(byRole.techlead, 'office_create_task', { title: queuedTitle, description: 'Wait for a developer slot.', repo_id: officeRepoB?.id })
+    const queuedTask = await waitFor(() => taskByTitle(queuedTitle), 10000, 250)
+    const developersBefore = (await ev('window.api.getStore()')).data.sessions.filter(
+      (session) => session.officeRole === 'developer' && session.closedAt === undefined
+    ).length
+    const queuedMade = queuedTask === undefined ? null : await call(byRole.techlead, 'office_assign_developer', { task_id: queuedTask.id, name: 'SlotTwo', repo_id: officeRepoB?.id })
+    const queuedView = queuedTask === undefined ? null : await waitFor(async () => {
+      const view = await taskNow(queuedTask.id)
+      return view?.queuedDeveloper !== undefined ? view : null
+    }, 15000, 300)
+    const developersAfter = (await ev('window.api.getStore()')).data.sessions.filter(
+      (session) => session.officeRole === 'developer' && session.closedAt === undefined
+    ).length
+    snap = await office()
+    t.check('D120: with the slot full the work is queued and no session starts',
+      !!queuedView && (snap.developerSlots?.queued ?? 0) >= 1 && developersAfter === developersBefore,
+      JSON.stringify({
+        queued: queuedView?.queuedDeveloper,
+        slots: snap.developerSlots,
+        developers: `${developersBefore} -> ${developersAfter}`,
+        answer: toolText(queuedMade).slice(0, 160)
+      }).slice(0, 420))
+    const busyClosed = busyTask === undefined ? null : await call(byRole.techlead, 'office_set_task_status', { task_id: busyTask.id, status: 'cancelled' })
+    const queueStarted = queuedTask === undefined ? null : await waitFor(async () => {
+      const view = await taskNow(queuedTask.id)
+      return view?.developerSession !== undefined && view.queuedDeveloper === undefined ? view : null
+    }, 10000, 300)
+    t.check('D120: closing the busy task starts the queued developer within 10 s', !isError(busyClosed) && !!queueStarted,
+      JSON.stringify({ close: toolText(busyClosed).slice(0, 100), view: queueStarted ?? (await taskNow(queuedTask?.id ?? '')) }).slice(0, 400))
+
+    // ---------- 7. Land all merges every done task of the repo (the queued developer's commit)
+    const queueDevId = queueStarted?.developerSession
+    const queueStore = (await ev('window.api.getStore()')).data
+    const queueDevSession = queueStore.sessions.find((session) => session.id === queueDevId)
+    const queueTree = queueStore.worktrees?.find((tree) => tree.id === queueDevSession?.worktreeId)
+    if (queueDevSession !== undefined && typeof queueDevSession.cwd === 'string' && fs.existsSync(queueDevSession.cwd)) {
+      fs.writeFileSync(path.join(queueDevSession.cwd, 'QUEUED.md'), 'the queued developer committed this\n')
+      git(queueDevSession.cwd, 'add', 'QUEUED.md')
+      git(queueDevSession.cwd, 'commit', '-q', '-m', 'The queued developer commits')
+    }
+    const queuedClosed = queuedTask === undefined ? null : await call(byRole.techlead, 'office_set_task_status', { task_id: queuedTask.id, status: 'done' })
+    const landAll = await ev(`window.api.officeLandAll(${js(officeRepoB?.id ?? '')}).then((s) => ({ ok: true, task: s.tasks.find((x) => x.id === ${js(queuedTask?.id ?? '')}) }), (e) => ({ ok: false, message: String((e && e.message) || e) }))`)
+    t.check('D120: Land all lands the done task with a committed worktree',
+      !isError(queuedClosed) && landAll.ok === true && !!landAll.task?.landed,
+      JSON.stringify({ close: toolText(queuedClosed).slice(0, 80), land: landAll.task?.landed, message: landAll.message, worktree: queueTree?.path }).slice(0, 420))
+    snap = await d120Set((current) => ({ ...current, workflow: { ...current.workflow, maxParallelDevelopers: 0 } }))
+
+    // ---------- 8. Jira stays off until the person writes a guide
+    snap = await office()
+    if ((snap.settings.jiraGuide ?? '') !== '') snap = await d120Set({ jiraGuide: '' })
+    const jiraRefused = await refused(`window.api.officeImportJira(['ABC-1'], null)`)
+    t.check('D120: Jira import is refused while the guide is empty', /Jira guide/i.test(jiraRefused), jiraRefused.slice(0, 200))
+    snap = await d120Set({ jiraGuide: 'Use the Jira CLI: jira issue view <id>, then comment with jira issue comment <id>.' })
+    t.check('D120: the Jira guide saves', (snap.settings.jiraGuide ?? '').includes('jira issue view'))
+    const jiraImport = await ev(`window.api.officeImportJira(['ABC-1', 'ABC-2'], null)`)
+    const jiraTasks = jiraImport.tasks.filter((task) => task.ticketId === 'ABC-1' || task.ticketId === 'ABC-2')
+    t.check('D120: importing Jira tickets makes backlog tasks',
+      jiraTasks.length === 2 && jiraTasks.every((task) => task.status === 'backlog') &&
+        ['ABC-1', 'ABC-2'].every((ticket) => jiraTasks.some((task) => task.ticketId === ticket)),
+      JSON.stringify(jiraTasks.map((task) => [task.ticketId, task.status])).slice(0, 220))
+    const jiraAgain = await ev(`window.api.officeImportJira(['ABC-1'], null)`)
+    const jiraAgainTasks = jiraAgain.tasks.filter((task) => task.ticketId === 'ABC-1' || task.ticketId === 'ABC-2')
+    t.check('D120: importing the same ticket again adds no task', jiraAgainTasks.length === 2, String(jiraAgainTasks.length))
+    snap = await d120Set({ jiraGuide: d120Start.jiraGuide ?? '' })
+
+    // ---------- 9. a new worktree gets the repo's copied files and its setup
+    fs.writeFileSync(path.join(officeRepo.path, '.env.e2e'), 'E2E=1\n')
+    const setupCommand = 'node -e "require(\'fs\').writeFileSync(\'setup-ran.txt\',\'ok\')"'
+    const currentRepoCommands = (await office()).settings.repoCommands ?? {}
+    snap = await d120Set({
+      repoCommands: {
+        ...currentRepoCommands,
+        [officeRepo.id]: { test: '', build: '', setup: setupCommand, copyFiles: ['.env.e2e'] }
+      }
+    })
+    t.check('D120: the repo setup commands save', snap.settings.repoCommands?.[officeRepo.id]?.setup === setupCommand)
+    await call(byRole.techlead, 'office_create_task', {
+      title: 'D120 setup: a prepared worktree',
+      description: 'The worktree needs .env.e2e and the setup command.',
+      repo_id: officeRepo.id
+    })
+    const setupTask = await waitFor(() => taskByTitle('D120 setup: a prepared worktree'), 10000, 250)
+    const setupDevMade = setupTask === undefined ? null : await call(byRole.techlead, 'office_assign_developer', { task_id: setupTask.id, name: 'SetupDev', repo_id: officeRepo.id })
+    const setupDev = setupTask === undefined ? null : await waitFor(async () => {
+      const view = await taskNow(setupTask.id)
+      if (view?.developerSession === undefined) return null
+      const session = (await ev('window.api.getStore()')).data.sessions.find((candidate) => candidate.id === view.developerSession)
+      return session === undefined ? null : { view, session }
+    }, 30000, 300)
+    const setupFiles = setupDev === null ? null : await waitFor(() => {
+      if (!fs.existsSync(path.join(setupDev.session.cwd, '.env.e2e'))) return null
+      if (!fs.existsSync(path.join(setupDev.session.cwd, 'setup-ran.txt'))) return null
+      return true
+    }, 30000, 300)
+    t.check('D120: a new worktree has the copied .env.e2e and setup-ran.txt',
+      !isError(setupDevMade) && !!setupFiles, `folder ${setupDev?.session.cwd ?? '(none)'}`)
+    const setupNotes = setupTask === undefined ? null : await waitFor(async () => {
+      const view = await taskNow(setupTask.id)
+      return view?.notes.some((note) => note.includes('Worktree setup')) ? true : null
+    }, 15000, 300)
+    t.check('D120: the task notes say the worktree setup ran', !!setupNotes,
+      JSON.stringify((await taskNow(setupTask?.id ?? ''))?.notes ?? []).slice(-320))
+    snap = await d120Set({ repoCommands: d120Start.repoCommands ?? {} })
+
+    // ---------- 10. the D120 settings round trip, and the Setup screen's auto-flow text
+    const beforeRound = (await office()).settings
+    const roundTrip = await ev(`window.api.officeSetSettings(${js({
+      ...beforeRound,
+      jiraGuide: 'x',
+      autoContinueAfterRestart: true,
+      templates: { ...beforeRound.templates, ba: { ...(beforeRound.templates.ba ?? {}), effort: 'low' } },
+      workflow: { ...beforeRound.workflow, autoFlow: false, landMode: 'pr', autoLand: true, maxParallelDevelopers: 3 }
+    })})`)
+    t.check('D120: the D120 settings round trip through officeState',
+      roundTrip.settings.workflow.autoFlow === false &&
+        roundTrip.settings.workflow.landMode === 'pr' &&
+        roundTrip.settings.workflow.autoLand === true &&
+        roundTrip.settings.workflow.maxParallelDevelopers === 3 &&
+        roundTrip.settings.jiraGuide === 'x' &&
+        roundTrip.settings.autoContinueAfterRestart === true &&
+        roundTrip.settings.templates?.ba?.effort === 'low',
+      JSON.stringify({
+        workflow: roundTrip.settings.workflow,
+        jiraGuide: roundTrip.settings.jiraGuide,
+        restart: roundTrip.settings.autoContinueAfterRestart,
+        ba: roundTrip.settings.templates?.ba
+      }).slice(0, 420))
+    const restoredRound = await ev(`window.api.officeSetSettings(${js(beforeRound)})`)
+    t.check('D120: the round-trip settings are restored',
+      restoredRound.settings.workflow.autoFlow !== false &&
+        (restoredRound.settings.jiraGuide ?? '') === (beforeRound.jiraGuide ?? '') &&
+        (restoredRound.settings.templates?.ba?.effort ?? '') === (beforeRound.templates?.ba?.effort ?? '') &&
+        (restoredRound.settings.workflow.maxParallelDevelopers ?? 0) === (beforeRound.workflow.maxParallelDevelopers ?? 0))
+    await click(`document.querySelector('[data-office-tab="setup"]')`, 'Setup tab')
+    const autoFlowText = await waitFor(() => ev(`(() => {
+      const flow = document.querySelector('[data-office-flow]')
+      return flow && flow.innerText.includes('The app moves tasks along by itself') ? true : null
+    })()`), 8000, 200)
+    t.check('D120: the Office setup screen shows "The app moves tasks along by itself"', !!autoFlowText)
+    await click(`document.querySelector('[data-office-tab="team"]')`, 'Team tab')
+
+    // ---------- 11. Continue all
+    const continueAll = await ev(`window.api.officeContinueAll().then((s) => ({ ok: true, tasks: s.tasks.length }), (e) => ({ ok: false, message: String((e && e.message) || e) }))`)
+    t.check('D120: Continue all resolves with a snapshot', continueAll.ok === true && typeof continueAll.tasks === 'number', JSON.stringify(continueAll))
+
+    // ['D120'] the section leaves every setting as it found it for the rest of the suite.
+    const finalRestore = await ev(`window.api.officeSetSettings(${js(d120Start)}).then(() => ({ ok: true }), (e) => ({ ok: false, message: String((e && e.message) || e) }))`)
+    t.check('D120: the section leaves the Office settings as it found them', finalRestore.ok === true, JSON.stringify(finalRestore).slice(0, 240))
 
     // ---------- screenshot
     if (process.env.E2E_SHOT_DIR) {
