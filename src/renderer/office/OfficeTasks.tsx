@@ -26,6 +26,7 @@ import {
   type LucideIcon
 } from 'lucide-react'
 import type {
+  OfficeFlowPlan,
   OfficeLandMode,
   OfficeQuestion,
   OfficeRepoView,
@@ -608,6 +609,8 @@ export interface OfficeTasksProps {
   readonly techLeadSessionId?: string
   /** D103: adviser role -> title for the consulted chip (absent = upper-cased role ids). */
   readonly advisorTitles?: Readonly<Record<string, string>>
+  /** D121: the office's flow, so the drawer can name the route and step a task follows. */
+  readonly flowPlan?: OfficeFlowPlan
   /** D104: the test gate is on, so the land confirm warns about a test that did not pass. */
   readonly testGateOn: boolean
   /** D105: the workflow asks the person to review the changes before they merge. */
@@ -640,6 +643,7 @@ export function OfficeTasks(props: OfficeTasksProps): ReactElement {
     busy,
     techLeadSessionId,
     advisorTitles,
+    flowPlan,
     testGateOn,
     reviewBeforeLand,
     todayCostUsd,
@@ -956,6 +960,7 @@ export function OfficeTasks(props: OfficeTasksProps): ReactElement {
         tasks={tasks}
         questions={questions}
         advisorTitles={advisorTitles}
+        flowPlan={flowPlan}
         ownerSessionId={
           detailsTask !== null ? taskOwnerSession(detailsTask, techLeadSessionId) : undefined
         }

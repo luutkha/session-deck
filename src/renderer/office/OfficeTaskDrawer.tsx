@@ -5,10 +5,12 @@
 import { useEffect, useState, type ReactElement } from 'react'
 import { ExternalLink, FileText, Play } from 'lucide-react'
 import type {
+  OfficeFlowPlan,
   OfficeQuestion,
   OfficeTaskStatus,
   OfficeTaskView
 } from '../../shared/officeTypes'
+import { describeStep } from '../../shared/officeFlowPlan'
 import { errorMessage } from '../../shared/guards'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -75,6 +77,8 @@ export interface OfficeTaskDrawerProps {
   readonly questions: readonly OfficeQuestion[]
   /** D103: adviser role -> title (absent = upper-cased role ids). */
   readonly advisorTitles?: Readonly<Record<string, string>>
+  /** D121: the office's flow, so a task says which route and step it follows (absent = nothing to show). */
+  readonly flowPlan?: OfficeFlowPlan
   /** D105: the session the issue link opens through (absent = the issue number stays plain text). */
   readonly ownerSessionId?: string
   readonly busy: boolean
@@ -90,6 +94,7 @@ export function OfficeTaskDrawer(props: OfficeTaskDrawerProps): ReactElement {
     tasks,
     questions,
     advisorTitles,
+    flowPlan,
     ownerSessionId,
     busy,
     onOpenChange,
@@ -133,6 +138,17 @@ export function OfficeTaskDrawer(props: OfficeTaskDrawerProps): ReactElement {
   const commands = task?.test?.commands ?? []
   const briefPath =
     task?.briefPath !== undefined && task.briefPath.trim().length > 0 ? task.briefPath.trim() : null
+  // D121: the route and step this task follows, when the office runs the person's own flow.
+  const flowRoute =
+    task?.flowRouteId !== undefined && flowPlan !== undefined
+      ? flowPlan.routes.find((route) => route.id === task.flowRouteId)
+      : undefined
+  const flowStep = task?.flowStep ?? 0
+  const flowCurrent = flowRoute?.steps[flowStep]
+  const flowLine =
+    flowRoute !== undefined && flowCurrent !== undefined
+      ? `Flow: ${flowRoute.name} · step ${String(flowStep + 1)} of ${String(flowRoute.steps.length)}: ${describeStep(flowCurrent, (role) => advisorTitles?.[role] ?? role.toUpperCase())}`
+      : null
 
   return (
     <Dialog open={task !== null} onOpenChange={onOpenChange}>
@@ -201,6 +217,11 @@ export function OfficeTaskDrawer(props: OfficeTaskDrawerProps): ReactElement {
                       <span className="text-muted-foreground">#{task.issue.number}</span>
                     )}
                   </Badge>
+                ) : null}
+                {flowLine !== null ? (
+                  <span data-office-drawer-flow="" className="w-full text-[10px] leading-snug text-muted-foreground">
+                    {flowLine}
+                  </span>
                 ) : null}
               </>
             ) : null}

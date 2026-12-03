@@ -1,6 +1,8 @@
-// D120: the app's own next move after a report (workflow.autoFlow). Pure: the caller passes the event, the task and the
-// resolved workflow switches, so the flow rules can be tested without a store, a session or a clock. officeWiring acts.
-import type { OfficeAdvisorRole } from '../../shared/officeTypes'
+// D120/D121: the app's own next move after a report (workflow.autoFlow), either the built-in order or the person's
+// compiled route. Pure: the caller passes the event, the task and the resolved switches, so the flow rules can be tested
+// without a store, a session or a clock. officeWiring acts.
+import type { OfficeAdvisorRole, OfficeFlowRoute, OfficeLandMode } from '../../shared/officeTypes'
+import { developIndex, stepAfter } from '../../shared/officeFlowPlan'
 import type { OfficeFlowEvent, OfficeTask } from './officeContract'
 
 export interface FlowContext {
@@ -14,14 +16,19 @@ export interface FlowContext {
   readonly autoLand: boolean
   /** workflow.reviewBeforeLand. */
   readonly reviewBeforeLand: boolean
+  /** D121: the person's route for this task (absent = the built-in flow). */
+  readonly route?: OfficeFlowRoute
+  /** D121: workflow.landMode (absent = 'merge'), used by a land step with no mode of its own. */
+  readonly landMode?: OfficeLandMode
 }
 
 export type FlowDecision =
   | { kind: 'none' }
-  | { kind: 'request-test' }
-  | { kind: 'request-review' }
-  | { kind: 'back-to-developer'; reason: string }
-  | { kind: 'close'; land: boolean }
+  | { kind: 'request-test'; nextStep?: number }
+  | { kind: 'request-review'; role?: OfficeAdvisorRole; nextStep?: number }
+  | { kind: 'request-approval'; note: string; nextStep: number }
+  | { kind: 'back-to-developer'; reason: string; nextStep?: number }
+  | { kind: 'close'; land: boolean; landMode?: OfficeLandMode; nextStep?: number }
   | { kind: 'ask-report' }
 
 /** A task nobody is working on: the app must not move it (a hold waits for answers, a pause waits for Continue). */
@@ -57,12 +64,76 @@ function finish(event: OfficeFlowEvent, task: OfficeTask, ctx: FlowContext): Flo
   return { kind: 'ask-report' }
 }
 
+/** D121: the end of a route (its report step or a step after the last one): finish without landing. */
+function finishWithoutLand(task: OfficeTask): FlowDecision {
+  if (task.parentId !== undefined) return { kind: 'close', land: false }
+  if (task.report !== undefined) return { kind: 'close', land: false }
+  return { kind: 'ask-report' }
+}
+
+/** D121: the decision the step at `index` asks for; -1 (and a report step) finishes as today without landing. */
+function goToStep(route: OfficeFlowRoute, index: number, task: OfficeTask, ctx: FlowContext): FlowDecision {
+  if (index < 0 || index >= route.steps.length) return finishWithoutLand(task)
+  const step = route.steps[index]
+  switch (step.kind) {
+    case 'test':
+      return { kind: 'request-test', nextStep: index }
+    case 'review':
+      return { kind: 'request-review', role: step.role, nextStep: index }
+    case 'approve':
+      return { kind: 'request-approval', note: step.note ?? '', nextStep: index }
+    case 'land':
+      return { kind: 'close', land: true, landMode: step.landMode ?? ctx.landMode ?? 'merge', nextStep: index }
+    case 'report':
+      return finishWithoutLand(task)
+    case 'advise':
+    case 'develop':
+      // A route never sends the app backwards into these; keep the old behaviour instead of guessing.
+      return { kind: 'none' }
+  }
+}
+
+/**
+ * D121: the person's route decides the next step. The current step is task.flowStep, or the route's develop step when
+ * the task has none yet; the app then follows the route's own order instead of the built-in order.
+ */
+function decideRouteFlow(event: OfficeFlowEvent, task: OfficeTask, ctx: FlowContext): FlowDecision {
+  const route = ctx.route
+  if (route === undefined) return { kind: 'none' }
+  const current = task.flowStep ?? developIndex(route)
+  const goTo = (index: number): FlowDecision => goToStep(route, index, task, ctx)
+  switch (event.kind) {
+    case 'developer-done':
+      return goTo(stepAfter(route, current))
+    case 'test-verdict': {
+      if (event.verdict === 'fail') {
+        const develop = developIndex(route)
+        if (task.developerSession === undefined || develop < 0) return { kind: 'none' }
+        return { kind: 'back-to-developer', reason: event.summary, nextStep: develop }
+      }
+      return goTo(stepAfter(route, current))
+    }
+    case 'review-verdict':
+      if (event.verdict === 'changes') {
+        // Like a failed test: only a developer can act on requested changes; otherwise the Tech Lead hears it.
+        if (task.developerSession === undefined) return { kind: 'none' }
+        return { kind: 'back-to-developer', reason: event.summary, nextStep: developIndex(route) }
+      }
+      return goTo(stepAfter(route, current))
+    case 'person-approved':
+      if (event.approved) return goTo(stepAfter(route, current))
+      if (task.developerSession === undefined) return { kind: 'none' }
+      return { kind: 'back-to-developer', reason: event.text, nextStep: developIndex(route) }
+  }
+}
+
 /**
  * D120: what Office does by itself after a developer, Tester or reviewer report. `none` keeps the old behaviour (wake the
- * Tech Lead / PM). A task on hold, paused or finished is never moved.
+ * Tech Lead / PM). A task on hold, paused or finished is never moved. D121: with a route, the route's steps decide.
  */
 export function decideFlow(event: OfficeFlowEvent, task: OfficeTask, ctx: FlowContext): FlowDecision {
   if (!ctx.autoFlow || isIdle(task)) return { kind: 'none' }
+  if (ctx.route !== undefined) return decideRouteFlow(event, task, ctx)
 
   switch (event.kind) {
     case 'developer-done':

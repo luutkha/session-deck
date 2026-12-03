@@ -212,6 +212,9 @@ function taskView(task: OfficeTask, ctx: TaskViewContext): OfficeTaskView {
     ...(task.attempt !== undefined ? { attempt: task.attempt } : {}),
     ...(task.queuedDeveloper !== undefined ? { queuedDeveloper: task.queuedDeveloper } : {}),
     ...(task.briefPath !== undefined ? { briefPath: task.briefPath } : {}),
+    // D121: the route of the person's flow and the step in progress.
+    ...(task.flowRouteId !== undefined ? { flowRouteId: task.flowRouteId } : {}),
+    ...(task.flowStep !== undefined ? { flowStep: task.flowStep } : {}),
     // D120: the 80% warning; a task already over its cap is a budget breach, not a warning (budgetWarn says so).
     ...(budgetWarn(costUsd ?? 0, capUsd) ? { budgetWarn: true } : {})
   }

@@ -357,6 +357,19 @@ function parseAttempt(value: unknown): number | undefined {
   return value
 }
 
+/** D121: the id of a route of the person's flow (same shape asFlowPlan accepts), or undefined. */
+function parseFlowRouteId(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const id = value.trim()
+  return /^[a-z0-9][a-z0-9-]{0,39}$/.test(id) ? id : undefined
+}
+
+/** D121: an index into a route's steps; a whole number of 0 or more. */
+function parseFlowStep(value: unknown): number | undefined {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) return undefined
+  return value
+}
+
 /** D120: the newest brief file path, or undefined when empty. */
 function parseBriefPath(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined
@@ -547,6 +560,9 @@ function parseTask(raw: unknown): OfficeTask | null {
   const queuedDeveloper = parseQueuedDeveloper(raw.queuedDeveloper)
   const briefPath = parseBriefPath(raw.briefPath)
   const budgetWarned = raw.budgetWarned === true
+  // D121: the person's flow route the task follows and the step in progress are optional too.
+  const flowRouteId = parseFlowRouteId(raw.flowRouteId)
+  const flowStep = parseFlowStep(raw.flowStep)
 
   return {
     id: taskId,
@@ -588,7 +604,9 @@ function parseTask(raw: unknown): OfficeTask | null {
     ...(attempt !== undefined ? { attempt } : {}),
     ...(queuedDeveloper !== undefined ? { queuedDeveloper } : {}),
     ...(briefPath !== undefined ? { briefPath } : {}),
-    ...(budgetWarned ? { budgetWarned } : {})
+    ...(budgetWarned ? { budgetWarned } : {}),
+    ...(flowRouteId !== undefined ? { flowRouteId } : {}),
+    ...(flowStep !== undefined ? { flowStep } : {})
   }
 }
 
@@ -649,6 +667,8 @@ export function addTask(
   const testRef = parseTestRef(input.testRef)
   const intent = parseIntent(input.intent)
   const acceptance = parseAcceptance(input.acceptance)
+  // D121: the person's route for this task (absent = the built-in flow).
+  const flowRouteId = parseFlowRouteId(input.flowRouteId)
   // The tool path makes sub-tasks; the person's New task form passes 'user'.
   const origin: OfficeTaskOrigin = input.origin === 'user' ? 'user' : 'techlead'
   // D105: a saved-for-later task waits in the backlog, where nobody works on it until the person starts it.
@@ -687,7 +707,8 @@ export function addTask(
     ...(ticketId !== undefined ? { ticketId } : {}),
     ...(testRef !== undefined ? { testRef } : {}),
     ...(intent !== undefined ? { intent } : {}),
-    ...(acceptance !== undefined ? { acceptance } : {})
+    ...(acceptance !== undefined ? { acceptance } : {}),
+    ...(flowRouteId !== undefined ? { flowRouteId } : {})
   }
 
   const next = [...list, task]
@@ -947,6 +968,13 @@ export function patchTask(
 
   let budgetWarned = current.budgetWarned
   if (patch.budgetWarned !== undefined) budgetWarned = patch.budgetWarned === true ? true : undefined
+  // D121: the flow route and the step in progress are patched by the wiring at submit and on every move.
+  let flowRouteId = current.flowRouteId
+  if (patch.flowRouteId !== undefined) {
+    flowRouteId = patch.flowRouteId === null ? undefined : parseFlowRouteId(patch.flowRouteId)
+  }
+  let flowStep = current.flowStep
+  if (patch.flowStep !== undefined) flowStep = parseFlowStep(patch.flowStep)
   if (status === 'done' || status === 'cancelled') queuedDeveloper = undefined
 
   // D104: the timeline records every status change and every note, so the drawer can tell the task's story.
@@ -1002,7 +1030,9 @@ export function patchTask(
     ...(attempt !== undefined ? { attempt } : {}),
     ...(queuedDeveloper !== undefined ? { queuedDeveloper } : {}),
     ...(briefPath !== undefined ? { briefPath } : {}),
-    ...(budgetWarned ? { budgetWarned } : {})
+    ...(budgetWarned ? { budgetWarned } : {}),
+    ...(flowRouteId !== undefined ? { flowRouteId } : {}),
+    ...(flowStep !== undefined ? { flowStep } : {})
   }
   return { list: list.map((item) => (item.id === current.id ? task : item)), task }
 }

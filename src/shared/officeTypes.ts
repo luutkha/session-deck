@@ -559,6 +559,10 @@ export interface OfficeTaskView {
   readonly briefPath?: string
   /** D120: spend reached 80% of its cap. */
   readonly budgetWarn?: boolean
+  /** D121: the route of the person's flow this task follows (absent = the built-in flow). */
+  readonly flowRouteId?: string
+  /** D121: index into that route's steps of the step in progress. */
+  readonly flowStep?: number
 }
 
 export interface OfficeSessionView {
@@ -613,7 +617,68 @@ export interface OfficeSettingsFile {
   readonly jiraGuide?: string
   /** D120: tasks paused by an app restart continue by themselves once Office is up. Absent = off. */
   readonly autoContinueAfterRestart?: boolean
+  /** D121: the person's own flow (absent = the built-in flow). */
+  readonly flowPlan?: OfficeFlowPlan
 }
+
+/**
+ * D121: one step of a flow the person wrote. advise = an adviser is consulted before development (the Tech Lead's
+ * brief lists them in order); develop = developers build it; test = the Tester; review = the named adviser reviews the
+ * diff; approve = the person approves in the Question hub before the next step; land = merge or PR; report = the Tech
+ * Lead writes the completion report and closes. The app runs the steps after develop in order (officeFlow.ts).
+ */
+export type OfficeFlowStepKind = 'advise' | 'develop' | 'test' | 'review' | 'approve' | 'land' | 'report'
+export const OFFICE_FLOW_STEP_KINDS: readonly OfficeFlowStepKind[] = [
+  'advise',
+  'develop',
+  'test',
+  'review',
+  'approve',
+  'land',
+  'report'
+]
+
+export interface OfficeFlowStep {
+  readonly kind: OfficeFlowStepKind
+  /** advise and review: the adviser role (required for them, absent otherwise). */
+  readonly role?: OfficeAdvisorRole
+  /** land: merge or PR (absent = workflow.landMode). */
+  readonly landMode?: OfficeLandMode
+  /** What this step should pay attention to, in the person's words (max OFFICE_FLOW_NOTE_MAX). */
+  readonly note?: string
+}
+
+/** D121: the steps for one kind of task. A task takes the first route whose match fits; none = the default route. */
+export interface OfficeFlowRoute {
+  /** Short id, unique in the plan: lowercase letters, digits, dashes (max 40). */
+  readonly id: string
+  /** What the person calls it ("Bug fix", "Feature"). */
+  readonly name: string
+  readonly match: {
+    /** Fits only tasks of this intent (absent = any). */
+    readonly intent?: OfficeTaskIntent
+    /** Fits when the title or description contains any of these words (case-insensitive; absent/empty = any). */
+    readonly keywords?: readonly string[]
+  }
+  /** In order. Exactly one 'develop' for a build route; a test route has no 'develop' (the Tester owns it, D112). */
+  readonly steps: readonly OfficeFlowStep[]
+}
+
+/** D121: the person's flow: their words and what Compile made of them (absent in settings = the built-in flow). */
+export interface OfficeFlowPlan {
+  /** The plain-words flow the person wrote (max OFFICE_FLOW_PROMPT_MAX). */
+  readonly prompt: string
+  /** Tried in order (max OFFICE_FLOW_ROUTES_MAX). */
+  readonly routes: readonly OfficeFlowRoute[]
+  /** The route a task takes when none matches ('' = the built-in flow for those tasks). */
+  readonly defaultRouteId: string
+  readonly compiledAt: number
+}
+
+export const OFFICE_FLOW_PROMPT_MAX = 4000
+export const OFFICE_FLOW_ROUTES_MAX = 12
+export const OFFICE_FLOW_STEPS_MAX = 16
+export const OFFICE_FLOW_NOTE_MAX = 300
 
 /** D120 */
 export const OFFICE_JIRA_GUIDE_MAX = 4000
@@ -633,6 +698,8 @@ export interface OfficeConfigExport {
   readonly workflow: OfficeWorkflow
   readonly workflowPrompt: string
   readonly developer: OfficeDeveloperConfig
+  /** D121: the person's own flow (absent = the built-in flow; older files have none). */
+  readonly flowPlan?: OfficeFlowPlan
 }
 
 /** D106: what Import shows before anything changes. */

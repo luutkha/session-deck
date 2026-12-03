@@ -51,6 +51,15 @@ export interface OfficeTaskPromptContext {
   readonly autoFlow?: boolean
   /** D120: workflow.maxParallelDevelopers; 0 or absent = no cap. */
   readonly maxParallelDevelopers?: number
+  /** D121: the person's compiled flow for this task (describeRoute plus the steps' notes); absent = built-in flow. */
+  readonly flowText?: string
+  /** D121: the route's name, so the PM brief can quote it. */
+  readonly flowName?: string
+}
+
+/** D121: the person's flow text, or '' when the task follows the built-in flow. */
+function flowTextOf(ctx: OfficeTaskPromptContext): string {
+  return ctx.flowText?.trim() ?? ''
 }
 
 /** One-line context PM needs before picking the first handoff. */
@@ -72,6 +81,8 @@ export function buildPmTaskPrompt(
   // D120: the whole description is sent. D119 writes a long brief to a file, so clipping loses the person's words
   // for no gain and the "ask the Tech Lead" fallback only made the PM look like it had the full text when it did not.
   const description = task.description.trim()
+  const flow = flowTextOf(ctx)
+  const flowName = ctx.flowName?.trim() ?? ''
   const lines = [
     `[Office] New task from the user (id ${task.id}): ${task.title}`,
     '',
@@ -81,6 +92,15 @@ export function buildPmTaskPrompt(
     '',
     pmContext(task, ctx),
     '',
+    // D121: the person saved this flow, so the PM routes the task into it rather than inventing one.
+    ...(flow.length > 0
+      ? [
+          flowName.length > 0
+            ? `This task follows the person's flow "${flowName}": ${flow}. Route it so that flow can run.`
+            : `This task follows the person's flow: ${flow}. Route it so that flow can run.`,
+          ''
+        ]
+      : []),
     'You are PM. Do not deep-analyze. Decide the first handoff quickly:',
     `- Read the full task text with office_get_task ${task.id} before routing.`,
     '- Testing-only work: hand off to tester (Tester owns a ticket session/worktree; no developer hop).',
@@ -290,6 +310,13 @@ export function buildTechLeadTaskPrompt(
   if (criteria.length > 0 && !withId.includes(criteria)) extras.push(`Acceptance criteria:\n${criteria}`)
   const similar = ctx.similar?.trim() ?? ''
   if (similar.length > 0 && !withId.includes(similar)) extras.push(`Similar work from earlier tasks:\n${similar}`)
+  // D121: the person's own flow; the app runs the steps after development, so the Tech Lead only consults and builds.
+  const flow = flowTextOf(ctx)
+  if (flow.length > 0 && !withId.includes(flow)) {
+    extras.push(
+      `The person's flow for this task: ${flow}. Consult the advisers of its 'advises' steps in that order (office_ask with task_id) before development; the app runs the steps after development (tests, reviews, approvals, landing) by itself.`
+    )
+  }
   return extras.length === 0 ? withId : `${withId}\n\n${extras.join('\n\n')}`
 }
 
@@ -384,6 +411,8 @@ export interface ReviewBriefInput {
   readonly diffPath: string
   /** D120: the Tester's summary, so the reviewer does not repeat the test run. */
   readonly testSummary?: string
+  /** D121: what the person asked this review step to check. */
+  readonly stepNote?: string
   readonly attempt?: number
 }
 
@@ -395,6 +424,9 @@ export function reviewBrief(input: ReviewBriefInput): string {
     `Read the diff at ${input.diffPath.trim()} and the worktree around it.`,
     `Read the task and its notes with office_get_task ${input.task.id}.`
   ]
+  // D121: the person's own words for this review step, when the flow names a note.
+  const stepNote = input.stepNote?.trim() ?? ''
+  if (stepNote.length > 0) lines.push(`The person asked this review to check: ${stepNote}`)
   const criteria = acceptanceBullets(input.acceptance)
   if (criteria.length > 0) lines.push('', 'Acceptance criteria to check:', criteria)
   const summary = input.testSummary?.trim() ?? ''

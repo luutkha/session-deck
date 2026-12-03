@@ -1,7 +1,7 @@
 // Office mode (D101, D102): the user-editable Office settings file (<userData>/office/config.json). Pure: parsing is
 // forgiving (one bad field falls back to the default, never throws) because a hand-edited file must not stop the app
 // from opening, while validateOfficeSettings is strict because it guards an IPC write.
-import { isRecord } from '../../shared/guards'
+import { errorMessage, isRecord } from '../../shared/guards'
 import type {
   BuiltinOfficeRole,
   OfficeAdvisorRole,
@@ -10,6 +10,7 @@ import type {
   OfficeDeveloperAgent,
   OfficeDeveloperConfig,
   OfficeEffort,
+  OfficeFlowPlan,
   OfficeLandMode,
   OfficeRemoteAnswersSettings,
   OfficeRepoCommands,
@@ -21,6 +22,7 @@ import type {
   OptionalAdvisorRole
 } from '../../shared/officeTypes'
 import {
+  ADVISOR_ROLES,
   CUSTOM_ROLES_MAX,
   OFFICE_DEVELOPER_AGENTS,
   OFFICE_EFFORTS,
@@ -34,6 +36,7 @@ import {
   isOfficeRole
 } from '../../shared/officeTypes'
 import { hubFolderName } from '../../shared/officeTemplates'
+import { asFlowPlan } from '../../shared/officeFlowPlan'
 import {
   DEFAULT_DEVELOPER_CONFIG,
   DEFAULT_ROUTING,
@@ -75,7 +78,7 @@ const COPY_FILES_MAX = 20
 export const COPY_FILE_PATH_MAX = 260
 
 /** D120: the settings a renderer may leave out (an old caller or an old file): they default instead of failing. */
-const OPTIONAL_SETTINGS_KEYS = ['repoCommands', 'jiraGuide', 'autoContinueAfterRestart'] as const
+const OPTIONAL_SETTINGS_KEYS = ['repoCommands', 'jiraGuide', 'autoContinueAfterRestart', 'flowPlan'] as const
 
 /** The fields of the file, in one place so the parser, the validator and the error text cannot drift. */
 const REQUIRED_SETTINGS_KEYS = [
@@ -384,6 +387,31 @@ export function parseJiraGuide(value: unknown): string {
   return trimmed.length <= OFFICE_JIRA_GUIDE_MAX ? trimmed : ''
 }
 
+/**
+ * D121: the adviser roles a flow may name: the built-in advisers plus this file's own custom roles. A plan naming any
+ * other role (a custom role the person has since deleted) could never run a step.
+ */
+export function flowRoles(customRoles: readonly OfficeCustomRole[]): readonly OfficeAdvisorRole[] {
+  return [...ADVISOR_ROLES, ...customRoles.map((role) => role.id)]
+}
+
+/**
+ * D121: a stored flow plan. A plan asFlowPlan refuses is DROPPED, so the built-in flow applies (the same spirit as D108
+ * dropping a bad value instead of breaking the file); an absent plan stays absent.
+ */
+export function parseFlowPlan(
+  value: unknown,
+  customRoles: readonly OfficeCustomRole[],
+  now: number
+): OfficeFlowPlan | undefined {
+  if (value === undefined || value === null) return undefined
+  try {
+    return asFlowPlan(value, flowRoles(customRoles), now)
+  } catch {
+    return undefined
+  }
+}
+
 /** D104: the phone page settings; absent or broken means off on the default port. */
 export function parseRemoteAnswers(value: unknown): OfficeRemoteAnswersSettings {
   if (!isRecord(value)) return { enabled: false, port: OFFICE_REMOTE_DEFAULT_PORT }
@@ -435,13 +463,18 @@ export function filterWorkflowRoles(
 }
 
 /** The parsed config.json. Never throws: a garbled file means "all defaults", not a broken Office. */
-export function parseOfficeSettings(raw: unknown, options: { readonly migrate: boolean } = { migrate: true }): OfficeSettingsFile {
+export function parseOfficeSettings(
+  raw: unknown,
+  options: { readonly migrate: boolean; readonly now?: number } = { migrate: true }
+): OfficeSettingsFile {
   if (!isRecord(raw)) return defaultOfficeSettings()
   const customRoles = parseCustomRoles(raw.customRoles)
   // Only a stored file is migrated; an IPC save (validateOfficeSettings) is already the current shape.
   const parsedWorkflow = parseWorkflow(raw.workflow)
   const workflow = options.migrate ? migrateWorkflow(parsedWorkflow, raw.version) : parsedWorkflow
   const developer = parseDeveloperConfig(raw.developer)
+  // D121: a plan this build cannot run is dropped here, so the built-in flow applies; absent stays absent.
+  const flowPlan = parseFlowPlan(raw.flowPlan, customRoles, options.now ?? Date.now())
   return {
     hubRoot: parsePath(raw.hubRoot),
     questionHubPath: parsePath(raw.questionHubPath),
@@ -462,7 +495,8 @@ export function parseOfficeSettings(raw: unknown, options: { readonly migrate: b
     // D120: absent in older files: no repo commands, Jira off, no auto-continue after a restart.
     repoCommands: parseRepoCommands(raw.repoCommands),
     jiraGuide: parseJiraGuide(raw.jiraGuide),
-    autoContinueAfterRestart: typeof raw.autoContinueAfterRestart === 'boolean' ? raw.autoContinueAfterRestart : false
+    autoContinueAfterRestart: typeof raw.autoContinueAfterRestart === 'boolean' ? raw.autoContinueAfterRestart : false,
+    ...(flowPlan !== undefined ? { flowPlan } : {})
   }
 }
 
@@ -648,6 +682,15 @@ export function validateOfficeSettings(raw: unknown): OfficeSettingsFile {
     const roleEffortProblem = effortProblem(role.effort)
     if (roleEffortProblem !== null) {
       throw new Error(`Invalid effort for custom role "${parsedRole.title}": it ${roleEffortProblem}.`)
+    }
+  }
+  // D121: a flow Office could not run is refused with asFlowPlan's own words; absent means the built-in flow.
+  if (raw.flowPlan !== undefined && raw.flowPlan !== null) {
+    const customRoles = parseCustomRoles(raw.customRoles)
+    try {
+      asFlowPlan(raw.flowPlan, flowRoles(customRoles), Date.now())
+    } catch (error) {
+      throw new Error(`Your flow: ${errorMessage(error)}`)
     }
   }
   if (!isRecord(raw.workflow)) throw new Error('The workflow must be an object.')

@@ -350,6 +350,21 @@ A task can be paused by the person (restart, quota, budget); stop when the offic
     expect(prompt).toContain('- t-7 (2026-11-20): the theme switch lives in Settings.')
   })
 
+  it('D121: states the person flow, the advise order and what the app runs itself', () => {
+    const prompt = buildTechLeadTaskPrompt(
+      TASK,
+      context({ flowText: 'BA advises → Developer builds → Tester tests → SA reviews → Open a PR → Report' })
+    )
+    expect(prompt).toContain(
+      "The person's flow for this task: BA advises → Developer builds → Tester tests → SA reviews → Open a PR → Report."
+    )
+    expect(prompt).toContain("Consult the advisers of its 'advises' steps in that order (office_ask with task_id)")
+    expect(prompt).toContain('the app runs the steps after development')
+    expect(prompt).toContain('by itself')
+    // Absent: the built-in flow text is unchanged.
+    expect(buildTechLeadTaskPrompt(TASK, context())).not.toContain("person's flow for this task")
+  })
+
   it('D120: says the app moves the work along, unless autoFlow is off', () => {
     const flowing = buildTechLeadTaskPrompt(TASK, context())
     expect(flowing).toContain('The app moves the work along: after a developer reports done')
@@ -414,6 +429,18 @@ describe('D120 brief builders', () => {
     expect(brief).toContain("verdict: 'approve' or 'changes'")
     expect(brief).toContain("verdict: 'ok' | 'change'")
     expect(brief).toContain('Never edit code')
+  })
+
+  it('D121: reviewBrief carries the note the person attached to the review step', () => {
+    const brief = reviewBrief({
+      task: { id: 't-42', title: 'Add dark mode' },
+      diffPath: 'C:\\office\\diffs\\t-42.diff',
+      stepNote: 'Check the API shape'
+    })
+    expect(brief).toContain('The person asked this review to check: Check the API shape')
+    expect(
+      reviewBrief({ task: { id: 't-42', title: 'Add dark mode' }, diffPath: 'd.diff' })
+    ).not.toContain('asked this review to check')
   })
 
   it('backToDeveloperBrief names the source, the reason and the same attempt', () => {
@@ -539,5 +566,20 @@ describe('buildPmTaskPrompt', () => {
     expect(prompt).toContain('Repositories (this task spans them): SessionDeck at C:\\code\\session-deck (id repo-7); Shop at C:\\code\\shop (id repo-8)')
     expect(prompt).not.toContain('office_assign_developer')
     expect(prompt).not.toContain('one developer per repository')
+  })
+
+  it('D121: names the person flow and asks the PM to route into it', () => {
+    const prompt = buildPmTaskPrompt(
+      { id: 't-1', title: 'X', description: 'Y' },
+      context({ flowName: 'Bug fix', flowText: 'Developer builds → Tester tests → Report' })
+    )
+    expect(prompt).toContain(
+      'This task follows the person\'s flow "Bug fix": Developer builds → Tester tests → Report. Route it so that flow can run.'
+    )
+    // Without a name the sentence still works; without a flow the brief is unchanged.
+    expect(
+      buildPmTaskPrompt({ id: 't-1', title: 'X', description: 'Y' }, context({ flowText: 'Tester tests' }))
+    ).toContain("This task follows the person's flow: Tester tests.")
+    expect(buildPmTaskPrompt({ id: 't-1', title: 'X', description: 'Y' }, context())).not.toContain("person's flow")
   })
 })

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import type { OfficeFlowRoute, OfficeFlowStep } from '../../shared/officeTypes'
 import type { OfficeFlowEvent, OfficeTask } from './officeContract'
 import { decideFlow, parentReadyForReport, type FlowContext } from './officeFlow'
 
@@ -216,5 +217,226 @@ describe('parentReadyForReport', () => {
     expect(
       parentReadyForReport(task({ id: 'p1', report: { summary: 'Done.', at: 2, read: false } }), children)
     ).toBe(false)
+  })
+})
+
+// ---- D121: a route of the person's flow decides ----------------------------------------------------------------
+
+function flowRoute(steps: readonly OfficeFlowStep[], id = 'feature'): OfficeFlowRoute {
+  return { id, name: 'Feature', match: {}, steps }
+}
+
+const FEATURE_STEPS: readonly OfficeFlowStep[] = [
+  { kind: 'advise', role: 'ba' },
+  { kind: 'develop' },
+  { kind: 'test' },
+  { kind: 'review', role: 'sa' },
+  { kind: 'approve', note: 'Ship it?' },
+  { kind: 'land', landMode: 'pr' },
+  { kind: 'report' }
+]
+
+const featureRoute = flowRoute(FEATURE_STEPS)
+const personApproved: OfficeFlowEvent = { kind: 'person-approved', taskId: 't1', approved: true, text: 'Go.' }
+const personRejected: OfficeFlowEvent = {
+  kind: 'person-approved',
+  taskId: 't1',
+  approved: false,
+  text: 'The header is wrong.'
+}
+
+describe('decideFlow with a route: developer done', () => {
+  it('goes to the step after develop', () => {
+    const working = task({ developerSession: 'dev-1', flowStep: 1 })
+    expect(decideFlow(developerDone, working, ctx({ route: featureRoute }))).toEqual({
+      kind: 'request-test',
+      nextStep: 2
+    })
+  })
+
+  it('treats a task with no flowStep as being on the develop step', () => {
+    expect(decideFlow(developerDone, task({ developerSession: 'dev-1' }), ctx({ route: featureRoute }))).toEqual({
+      kind: 'request-test',
+      nextStep: 2
+    })
+  })
+
+  it('finishes without landing after the last step', () => {
+    const finishing = task({ developerSession: 'dev-1', flowStep: 6 })
+    expect(decideFlow(developerDone, finishing, ctx({ route: featureRoute }))).toEqual({ kind: 'ask-report' })
+    const subTask = task({ parentId: 'parent', flowStep: 6 })
+    expect(decideFlow(developerDone, subTask, ctx({ route: featureRoute }))).toEqual({ kind: 'close', land: false })
+  })
+
+  it('lands when the route puts land directly after develop', () => {
+    const route = flowRoute([{ kind: 'develop' }, { kind: 'land', landMode: 'merge' }, { kind: 'report' }])
+    const working = task({ developerSession: 'dev-1', flowStep: 0 })
+    expect(decideFlow(developerDone, working, ctx({ route }))).toEqual({
+      kind: 'close',
+      land: true,
+      landMode: 'merge',
+      nextStep: 1
+    })
+  })
+})
+
+describe('decideFlow with a route: test and review verdicts', () => {
+  it('asks the route’s review after a pass, naming its role', () => {
+    const tested = task({ developerSession: 'dev-1', flowStep: 2 })
+    expect(decideFlow(testPass, tested, ctx({ route: featureRoute }))).toEqual({
+      kind: 'request-review',
+      role: 'sa',
+      nextStep: 3
+    })
+  })
+
+  it('sends a failure back to the develop step', () => {
+    const tested = task({ developerSession: 'dev-1', flowStep: 2 })
+    expect(decideFlow(testFail, tested, ctx({ route: featureRoute }))).toEqual({
+      kind: 'back-to-developer',
+      reason: 'Login broken.',
+      nextStep: 1
+    })
+  })
+
+  it('does nothing on a test failure with no developer (a test route)', () => {
+    expect(decideFlow(testFail, task({ flowStep: 0 }), ctx({ route: flowRoute([{ kind: 'test' }]) }))).toEqual({
+      kind: 'none'
+    })
+  })
+
+  it('sends review changes back to the develop step', () => {
+    const reviewed = task({ developerSession: 'dev-1', flowStep: 3 })
+    expect(decideFlow(reviewChanges, reviewed, ctx({ route: featureRoute }))).toEqual({
+      kind: 'back-to-developer',
+      reason: 'Rename it.',
+      nextStep: 1
+    })
+  })
+
+  it('asks the person to approve after a review approval', () => {
+    const reviewed = task({ developerSession: 'dev-1', flowStep: 3 })
+    expect(decideFlow(reviewApprove, reviewed, ctx({ route: featureRoute }))).toEqual({
+      kind: 'request-approval',
+      note: 'Ship it?',
+      nextStep: 4
+    })
+  })
+
+  it('follows two reviews by different roles in order', () => {
+    const twoReviews = flowRoute([
+      { kind: 'develop' },
+      { kind: 'review', role: 'sa' },
+      { kind: 'review', role: 'dba' },
+      { kind: 'approve' },
+      { kind: 'report' }
+    ])
+    const afterFirst = task({ developerSession: 'dev-1', flowStep: 1 })
+    expect(decideFlow(reviewApprove, afterFirst, ctx({ route: twoReviews }))).toEqual({
+      kind: 'request-review',
+      role: 'dba',
+      nextStep: 2
+    })
+    const afterSecond = task({ developerSession: 'dev-1', flowStep: 2 })
+    expect(decideFlow(reviewApprove, afterSecond, ctx({ route: twoReviews }))).toEqual({
+      kind: 'request-approval',
+      note: '',
+      nextStep: 3
+    })
+  })
+})
+
+describe('decideFlow with a route: the person approves', () => {
+  it('lands the route’s land step with the mode it names', () => {
+    const approved = task({ developerSession: 'dev-1', flowStep: 4 })
+    expect(decideFlow(personApproved, approved, ctx({ route: featureRoute }))).toEqual({
+      kind: 'close',
+      land: true,
+      landMode: 'pr',
+      nextStep: 5
+    })
+  })
+
+  it('uses the workflow land mode when the step names none', () => {
+    const route = flowRoute([
+      { kind: 'develop' },
+      { kind: 'approve' },
+      { kind: 'land' },
+      { kind: 'report' }
+    ])
+    const approved = task({ developerSession: 'dev-1', flowStep: 1 })
+    expect(decideFlow(personApproved, approved, ctx({ route, landMode: 'merge' }))).toEqual({
+      kind: 'close',
+      land: true,
+      landMode: 'merge',
+      nextStep: 2
+    })
+  })
+
+  it('lands even when autoLand is off (the route asked for it)', () => {
+    const approved = task({ developerSession: 'dev-1', flowStep: 4 })
+    expect(decideFlow(personApproved, approved, ctx({ route: featureRoute, autoLand: false }))).toMatchObject({
+      land: true
+    })
+  })
+
+  it('sends a rejection back to the develop step with the person’s words', () => {
+    const approved = task({ developerSession: 'dev-1', flowStep: 4 })
+    expect(decideFlow(personRejected, approved, ctx({ route: featureRoute }))).toEqual({
+      kind: 'back-to-developer',
+      reason: 'The header is wrong.',
+      nextStep: 1
+    })
+  })
+
+  it('does nothing on a rejection without a developer', () => {
+    expect(decideFlow(personRejected, task({ flowStep: 4 }), ctx({ route: featureRoute }))).toEqual({
+      kind: 'none'
+    })
+  })
+
+  it('finishes at a report step without landing', () => {
+    const route = flowRoute([
+      { kind: 'develop' },
+      { kind: 'approve' },
+      { kind: 'report' }
+    ])
+    const approved = task({ developerSession: 'dev-1', flowStep: 1 })
+    expect(decideFlow(personApproved, approved, ctx({ route }))).toEqual({ kind: 'ask-report' })
+    const subTask = task({ parentId: 'parent', developerSession: 'dev-1', flowStep: 1 })
+    expect(decideFlow(personApproved, subTask, ctx({ route }))).toEqual({ kind: 'close', land: false })
+  })
+
+  it('does nothing without a route', () => {
+    expect(decideFlow(personApproved, task({ developerSession: 'dev-1' }), ctx())).toEqual({ kind: 'none' })
+  })
+})
+
+describe('decideFlow with a route: test routes and guards', () => {
+  const testOnlyRoute = flowRoute([{ kind: 'test' }, { kind: 'approve' }, { kind: 'report' }], 'qa')
+
+  it('asks the person to approve after a test pass', () => {
+    expect(decideFlow(testPass, task({ flowStep: 0 }), ctx({ route: testOnlyRoute }))).toEqual({
+      kind: 'request-approval',
+      note: '',
+      nextStep: 1
+    })
+  })
+
+  it('finishes at the report step of a test route', () => {
+    expect(decideFlow(personApproved, task({ flowStep: 1 }), ctx({ route: testOnlyRoute }))).toEqual({
+      kind: 'ask-report'
+    })
+  })
+
+  it('does nothing when autoFlow is off or the task is not active', () => {
+    const working = task({ developerSession: 'dev-1', flowStep: 1 })
+    expect(decideFlow(developerDone, working, ctx({ route: featureRoute, autoFlow: false }))).toEqual({ kind: 'none' })
+    expect(decideFlow(developerDone, task({ status: 'done', flowStep: 1 }), ctx({ route: featureRoute }))).toEqual({
+      kind: 'none'
+    })
+    expect(
+      decideFlow(developerDone, task({ paused: { reason: 'restart', at: 2 }, flowStep: 1 }), ctx({ route: featureRoute }))
+    ).toEqual({ kind: 'none' })
   })
 })

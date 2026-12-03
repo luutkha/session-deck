@@ -71,6 +71,10 @@ interface SetupOptions {
   readonly jiraEnabled?: () => boolean
   /** D120: the app's auto-flow; handled events skip the usual Tech Lead/PM notify. */
   readonly flowEvent?: (event: OfficeFlowEvent) => Promise<OfficeFlowOutcome>
+  /** D121: every adviser that may review. */
+  readonly reviewerRoles?: readonly OfficeAdvisorRole[]
+  /** D121: the adviser expected to review a task now. */
+  readonly expectedReviewer?: (task: OfficeTask) => OfficeAdvisorRole | undefined
 }
 
 function setup(role: OfficeRole, options: SetupOptions = {}) {
@@ -347,6 +351,8 @@ function setup(role: OfficeRole, options: SetupOptions = {}) {
     pmSession: () => 'pm-session',
     testerSessionExists: options.testerSessionExists,
     ...(options.flowEvent !== undefined ? { flowEvent: options.flowEvent } : {}),
+    ...(options.reviewerRoles !== undefined ? { reviewerRoles: () => options.reviewerRoles ?? [] } : {}),
+    ...(options.expectedReviewer !== undefined ? { expectedReviewer: options.expectedReviewer } : {}),
     ...(options.developerSlotFree !== undefined ? { developerSlotFree: options.developerSlotFree } : {}),
     ...(options.jiraEnabled !== undefined ? { jiraEnabled: options.jiraEnabled } : {}),
     log: (tool, detail, taskId) => {
@@ -391,6 +397,8 @@ function setup(role: OfficeRole, options: SetupOptions = {}) {
     readonly queuedDeveloper?: OfficeQueuedDeveloper
     readonly briefPath?: string
     readonly budgetWarned?: boolean
+    readonly flowRouteId?: string
+    readonly flowStep?: number
   }): OfficeTask => {
     const task: OfficeTask = {
       id: input.id,
@@ -425,7 +433,9 @@ function setup(role: OfficeRole, options: SetupOptions = {}) {
       ...(input.attempt !== undefined ? { attempt: input.attempt } : {}),
       ...(input.queuedDeveloper !== undefined ? { queuedDeveloper: input.queuedDeveloper } : {}),
       ...(input.briefPath !== undefined ? { briefPath: input.briefPath } : {}),
-      ...(input.budgetWarned !== undefined ? { budgetWarned: input.budgetWarned } : {})
+      ...(input.budgetWarned !== undefined ? { budgetWarned: input.budgetWarned } : {}),
+      ...(input.flowRouteId !== undefined ? { flowRouteId: input.flowRouteId } : {}),
+      ...(input.flowStep !== undefined ? { flowStep: input.flowStep } : {})
     }
     tasks.push(task)
     return task
@@ -561,6 +571,13 @@ describe('createOfficeTools tool lists', () => {
     // Another adviser keeps its usual list; no reviewer means nobody gets the tool.
     expect(names('dba', { reviewer: 'sa' })).not.toContain('office_review_report')
     expect(names('sa')).not.toContain('office_review_report')
+  })
+
+  it('D121: lists office_review_report for every review role of the flow', () => {
+    expect(names('dba', { reviewerRoles: ['sa', 'dba'] })).toContain('office_review_report')
+    expect(names('sa', { reviewerRoles: ['sa', 'dba'] })).toContain('office_review_report')
+    // A role outside the listed reviewers keeps its usual list.
+    expect(names('ba', { reviewerRoles: ['sa', 'dba'] })).not.toContain('office_review_report')
   })
 })
 
@@ -1487,6 +1504,17 @@ describe('office_get_task', () => {
     expect(answer).toContain('Report: none')
   })
 
+  it('D121: shows the flow route and the step in progress', async () => {
+    const { run, addTask } = setup('developer')
+    addTask({ id: 't1', flowRouteId: 'feature', flowStep: 2 })
+    addTask({ id: 't2' })
+
+    const answer = await run('office_get_task', { task_id: 't1' })
+
+    expect(answer).toContain('Flow: feature step 3')
+    expect(await run('office_get_task', { task_id: 't2' })).not.toContain('Flow:')
+  })
+
   it('D119: rejects an unknown task', async () => {
     const { run } = setup('tester')
     await expect(run('office_get_task', { task_id: 't9' })).rejects.toThrow('No task with id t9.')
@@ -2253,6 +2281,55 @@ describe('office_test_report', () => {
     expect(answer).toBe('Recorded task t1: FAIL. The app sent the failures to the developer.')
   })
 
+  it('D121: a handled test-only PASS flow skips the Jira go and the close', async () => {
+    const events: OfficeFlowEvent[] = []
+    const { run, addTask, tasks, questions, steps, reports } = setup('tester', {
+      jiraEnabled: () => true,
+      flowEvent: async (event) => {
+        events.push(event)
+        return { handled: true, text: 'The app asked you to approve.' }
+      }
+    })
+    addTask({
+      id: 't1',
+      status: 'in-progress',
+      origin: 'user',
+      intent: 'test',
+      ownerRole: 'tester',
+      ticketId: 'SHGHL-1',
+      testerSession: 'tester-1'
+    })
+
+    const answer = await run('office_test_report', { task_id: 't1', verdict: 'pass', summary: 'All good.' })
+
+    expect(events).toEqual([{ kind: 'test-verdict', taskId: 't1', verdict: 'pass', summary: 'All good.' }])
+    expect(questions).toEqual([])
+    expect(steps).toEqual([])
+    expect(reports).toHaveLength(1)
+    expect(tasks[0].status).toBe('review')
+    expect(answer).toBe('Recorded task t1: PASS. The app asked you to approve.')
+  })
+
+  it('D121: an unhandled test-only PASS flow keeps the Jira go question', async () => {
+    const { run, addTask, questions } = setup('tester', {
+      jiraEnabled: () => true,
+      flowEvent: async () => ({ handled: false, text: 'Not mine.' })
+    })
+    addTask({
+      id: 't1',
+      status: 'in-progress',
+      origin: 'user',
+      intent: 'test',
+      ownerRole: 'tester',
+      ticketId: 'SHGHL-1',
+      testerSession: 'tester-1'
+    })
+
+    await run('office_test_report', { task_id: 't1', verdict: 'pass', summary: 'All good.' })
+
+    expect(questions).toHaveLength(1)
+  })
+
   it('D120: a ticket PASS with no Jira guide closes the task and asks nobody', async () => {
     const { run, addTask, tasks, questions, steps, reports } = setup('tester', { jiraEnabled: () => false })
     addTask({
@@ -2390,6 +2467,25 @@ describe('office_review_report', () => {
       files: [{ path: 'src/a.ts', verdict: 'ok', note: 'Clear.' }]
     })
     expect(tasks[0].notes).toEqual(['Reviewed by Solution Architect: APPROVE — Small and correct.'])
+  })
+
+  it('D121: waits for the adviser the flow expects, not another listed reviewer', async () => {
+    const sa = setup('sa', {
+      reviewer: 'sa',
+      reviewerRoles: ['sa', 'dba'],
+      expectedReviewer: () => 'dba'
+    })
+    sa.addTask({ id: 't1', status: 'review', developerSession: 'dev-1' })
+
+    await expect(
+      sa.run('office_review_report', { task_id: 't1', verdict: 'approve', summary: 'Looks fine.' })
+    ).rejects.toThrow("Task t1 waits for Database Administrator's review, not yours.")
+    expect(sa.tasks[0].review).toBeUndefined()
+
+    const dba = setup('dba', { reviewerRoles: ['sa', 'dba'], expectedReviewer: () => 'dba' })
+    dba.addTask({ id: 't1', status: 'review', developerSession: 'dev-1' })
+    await dba.run('office_review_report', { task_id: 't1', verdict: 'approve', summary: 'Fine.' })
+    expect(dba.tasks[0].review?.by).toBe('dba')
   })
 
   it('D120: a handled review-verdict flow skips the Tech Lead step', async () => {

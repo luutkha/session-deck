@@ -13,7 +13,8 @@ import type {
   OfficeSubmitOptions,
   OfficeTaskAction,
   OfficeTaskPriority,
-  OfficeActivityEntry
+  OfficeActivityEntry,
+  OfficeFlowPlan
 } from '../shared/officeTypes'
 import type {
   BranchStatus,
@@ -361,6 +362,9 @@ const api: Api = {
   },
   officeOpenTaskLink(taskId: string, kind: 'brief' | 'pr'): Promise<void> {
     return ipcRenderer.invoke(IPC.officeOpenTaskLink, taskId, kind)
+  },
+  officeCompileFlow(prompt: string): Promise<OfficeFlowPlan> {
+    return ipcRenderer.invoke(IPC.officeCompileFlow, prompt)
   },
 
   onOfficeChanged(cb: (snapshot: OfficeSnapshot) => void): () => void {

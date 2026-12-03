@@ -5,13 +5,17 @@ import { errorMessage, isRecord } from '../../shared/guards'
 import type {
   OfficeAdvisorRole,
   OfficeConfigExport,
+  OfficeCustomRole,
   OfficeEffort,
+  OfficeFlowPlan,
   OfficeSettingsFile,
   OfficeWorkflow
 } from '../../shared/officeTypes'
 import { CUSTOM_ROLES_MAX, OFFICE_EFFORTS, OFFICE_ROLES } from '../../shared/officeTypes'
+import { asFlowPlan } from '../../shared/officeFlowPlan'
 import {
   filterWorkflowRoles,
+  flowRoles,
   parseCustomRole,
   parseCustomRoles,
   parseTemplates,
@@ -23,11 +27,17 @@ import {
 const CONFIG_KIND = 'sessiondeck-office-config' as const
 const CONFIG_VERSION = 1 as const
 
+/**
+ * D106/D121: the export carries the person's flow too (it is flow, like the workflow and its prompt), so the shared
+ * OfficeConfigExport shape is widened here rather than in the frozen contract. An old file without it stays valid.
+ */
+export type OfficeConfigExportWithFlow = OfficeConfigExport & { readonly flowPlan?: OfficeFlowPlan }
+
 /** The one message the person sees for "you picked some other JSON file". */
 const NOT_A_CONFIG = 'This is not a SessionDeck Office config file.'
 
 /** What Export writes: the templates, the flow and the Developer settings, and nothing tied to this PC. */
-export function buildConfigExport(settings: OfficeSettingsFile, now: number): OfficeConfigExport {
+export function buildConfigExport(settings: OfficeSettingsFile, now: number): OfficeConfigExportWithFlow {
   return {
     kind: CONFIG_KIND,
     version: CONFIG_VERSION,
@@ -37,7 +47,9 @@ export function buildConfigExport(settings: OfficeSettingsFile, now: number): Of
     workflow: settings.workflow,
     workflowPrompt: settings.workflowPrompt,
     // A developer always has an agent; an old in-memory file without one is Claude.
-    developer: { ...settings.developer, agent: settings.developer.agent ?? 'claude' }
+    developer: { ...settings.developer, agent: settings.developer.agent ?? 'claude' },
+    // D121: absent in the settings means the built-in flow, so the file says nothing rather than "null".
+    ...(settings.flowPlan === undefined ? {} : { flowPlan: settings.flowPlan })
   }
 }
 
@@ -51,10 +63,19 @@ function readPart<T>(part: string, read: () => T): T {
 }
 
 /**
+ * D121: the file's own flow, validated against the custom roles it carries (a route naming a role the file does not
+ * have could never run). A file from before flows has none, which means the built-in flow.
+ */
+function readFlowPlan(value: unknown, customRoles: readonly OfficeCustomRole[]): OfficeFlowPlan | undefined {
+  if (value === undefined || value === null) return undefined
+  return asFlowPlan(value, flowRoles(customRoles), Date.now())
+}
+
+/**
  * The parsed file Import read, or a plain Error for a file that is not one of ours. Every part goes through the same
  * rules as officeConfigFile (a broken part names itself); unknown template roles are dropped, never refused.
  */
-export function parseConfigImport(raw: unknown): OfficeConfigExport {
+export function parseConfigImport(raw: unknown): OfficeConfigExportWithFlow {
   if (!isRecord(raw) || raw.kind !== CONFIG_KIND || raw.version !== CONFIG_VERSION) {
     throw new Error(NOT_A_CONFIG)
   }
@@ -76,6 +97,8 @@ export function parseConfigImport(raw: unknown): OfficeConfigExport {
   const workflow = filterWorkflowRoles(parseWorkflow(raw.workflow), customRoles)
   const workflowPrompt = readPart('workflow prompt', () => validateWorkflowPrompt(raw.workflowPrompt))
   const developer = readPart('Developer settings', () => validateDeveloperSettings(raw.developer))
+  // D121: a broken flow fails the import with the reason, like the other parts; absent means the built-in flow.
+  const flowPlan = readPart('flow', () => readFlowPlan(raw.flowPlan, customRoles))
   return {
     kind: CONFIG_KIND,
     version: CONFIG_VERSION,
@@ -84,7 +107,8 @@ export function parseConfigImport(raw: unknown): OfficeConfigExport {
     customRoles,
     workflow,
     workflowPrompt,
-    developer: { ...developer, agent: developer.agent ?? 'claude' }
+    developer: { ...developer, agent: developer.agent ?? 'claude' },
+    ...(flowPlan === undefined ? {} : { flowPlan })
   }
 }
 
@@ -186,7 +210,7 @@ function newWorkflowChanges(current: OfficeWorkflow, next: OfficeWorkflow): stri
  */
 export function describeConfigChanges(
   current: OfficeSettingsFile,
-  imported: OfficeConfigExport,
+  imported: OfficeConfigExportWithFlow,
   titleOf: (role: string) => string
 ): readonly string[] {
   const lines: string[] = []
@@ -226,6 +250,14 @@ export function describeConfigChanges(
     lines.push(imported.workflowPrompt === '' ? 'Workflow prompt reset to the built-in one' : 'Workflow prompt replaced')
   }
 
+  // D121: the person's own flow is flow, so a changed plan says so; no plan on either side is the built-in flow.
+  if (!sameValue(current.flowPlan, imported.flowPlan)) {
+    const routes = imported.flowPlan?.routes.length ?? 0
+    if (imported.flowPlan === undefined) lines.push('Flow: back to the built-in flow')
+    else if (current.flowPlan === undefined) lines.push(`Flow: your own flow (${routes} routes)`)
+    else lines.push(`Flow: changed (${routes} routes)`)
+  }
+
   if (!sameValue(current.developer, imported.developer)) {
     lines.push(`Developer settings changed (agent ${imported.developer.agent ?? 'claude'})`)
   }
@@ -237,8 +269,8 @@ export function describeConfigChanges(
  * Import applied: the templates, the custom roles, the flow, its prompt and the Developer settings are replaced;
  * the person's own paths, repos, model, sounds, phone page, budget and cleanup choice stay.
  */
-export function applyConfigImport(current: OfficeSettingsFile, imported: OfficeConfigExport): OfficeSettingsFile {
-  return {
+export function applyConfigImport(current: OfficeSettingsFile, imported: OfficeConfigExportWithFlow): OfficeSettingsFile {
+  const applied: OfficeSettingsFile = {
     ...current,
     templates: imported.templates,
     customRoles: imported.customRoles,
@@ -246,4 +278,8 @@ export function applyConfigImport(current: OfficeSettingsFile, imported: OfficeC
     workflowPrompt: imported.workflowPrompt,
     developer: imported.developer
   }
+  if (imported.flowPlan !== undefined) return { ...applied, flowPlan: imported.flowPlan }
+  // D121: a file without a flow resets to the built-in flow, so the current plan is removed, not left behind.
+  const { flowPlan: _reset, ...rest } = applied
+  return rest
 }

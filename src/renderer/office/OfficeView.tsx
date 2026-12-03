@@ -261,6 +261,7 @@ export function OfficeView({ onOpenSession, worktrees }: OfficeViewProps): React
                   !snapshot.settings.workflow.disabledRoles.includes('tester')
                 }
                 advisorTitles={advisorTitles}
+                flowPlan={snapshot.settings.flowPlan}
                 reviewBeforeLand={snapshot.settings.workflow.reviewBeforeLand}
                 todayCostUsd={snapshot.todayCostUsd}
                 budgetPerDayUsd={snapshot.settings.budget.perDayUsd}

@@ -4,10 +4,11 @@ import {
   applyConfigImport,
   buildConfigExport,
   describeConfigChanges,
-  parseConfigImport
+  parseConfigImport,
+  type OfficeConfigExportWithFlow
 } from './officeConfigTransfer'
 import { DEFAULT_WORKFLOW } from '../../shared/officeWorkflow'
-import type { OfficeConfigExport, OfficeCustomRole, OfficeSettingsFile } from '../../shared/officeTypes'
+import type { OfficeCustomRole, OfficeFlowPlan, OfficeSettingsFile } from '../../shared/officeTypes'
 
 const TITLES: Readonly<Record<string, string>> = {
   ba: 'Business Analyst',
@@ -24,7 +25,29 @@ function titleOf(role: string): string {
 
 const base = defaultOfficeSettings()
 
-function exportOf(settings: OfficeSettingsFile, now = 1000): OfficeConfigExport {
+/** D121: a valid flow: one build route with a BA advice, one test route, the build one as default. */
+const FLOW: OfficeFlowPlan = {
+  prompt: 'Features: BA, then a developer, then the Tester, open a PR.',
+  routes: [
+    {
+      id: 'feature',
+      name: 'Feature',
+      match: { intent: 'build', keywords: ['feature'] },
+      steps: [
+        { kind: 'advise', role: 'ba' },
+        { kind: 'develop' },
+        { kind: 'test' },
+        { kind: 'land', landMode: 'pr' },
+        { kind: 'report' }
+      ]
+    },
+    { id: 'qa', name: 'QA pass', match: { intent: 'test' }, steps: [{ kind: 'test' }, { kind: 'report' }] }
+  ],
+  defaultRouteId: 'feature',
+  compiledAt: 500
+}
+
+function exportOf(settings: OfficeSettingsFile, now = 1000): OfficeConfigExportWithFlow {
   return buildConfigExport(settings, now)
 }
 
@@ -141,6 +164,26 @@ describe('buildConfigExport / parseConfigImport', () => {
     const parsed = parseConfigImport(withoutNew)
     expect(parsed.workflow).toEqual(DEFAULT_WORKFLOW)
     expect(describeConfigChanges(base, parsed, titleOf)).toEqual([])
+  })
+
+  it('D121: carries the person’s flow, refuses a broken one with the reason, and lets an old file without it in', () => {
+    const exported = exportOf({ ...base, flowPlan: FLOW }, 42)
+    expect(exported.flowPlan).toEqual(FLOW)
+    expect(parseConfigImport(JSON.parse(JSON.stringify(exported))).flowPlan).toEqual(FLOW)
+
+    // A file from before flows: no key, no change line, the built-in flow applies.
+    const old = exportOf(base)
+    expect('flowPlan' in old).toBe(false)
+    expect(parseConfigImport(JSON.parse(JSON.stringify(old))).flowPlan).toBeUndefined()
+
+    expect(() => parseConfigImport({ ...exported, flowPlan: { ...FLOW, routes: [] } })).toThrow(
+      /flow part is broken: The flow needs 1 to 12 routes/
+    )
+    // A route naming a custom role the file does not carry could never run: Import refuses it with the reason.
+    const customSteps = [{ kind: 'advise', role: 'custom-qa' }, { kind: 'develop' }, { kind: 'report' }]
+    expect(() =>
+      parseConfigImport({ ...exported, flowPlan: { ...FLOW, routes: [{ ...FLOW.routes[0], steps: customSteps }] } })
+    ).toThrow(/flow part is broken: .*role must be an adviser of this office/)
   })
 })
 
@@ -316,6 +359,17 @@ describe('describeConfigChanges', () => {
       'No limit on parallel developers'
     ])
   })
+
+  it('D121: says your own flow, back to the built-in flow, or a changed flow with its route count', () => {
+    const mine: OfficeSettingsFile = { ...base, flowPlan: FLOW }
+    expect(describeConfigChanges(base, exportOf(mine), titleOf)).toEqual(['Flow: your own flow (2 routes)'])
+    expect(describeConfigChanges(mine, exportOf(base), titleOf)).toEqual(['Flow: back to the built-in flow'])
+    expect(describeConfigChanges(mine, exportOf({ ...base, flowPlan: { ...FLOW, prompt: 'Bugs only.' } }), titleOf)).toEqual([
+      'Flow: changed (2 routes)'
+    ])
+    // The same plan exported and imported back is not a change (the compile time included).
+    expect(describeConfigChanges(mine, exportOf(mine), titleOf)).toEqual([])
+  })
 })
 
 describe('applyConfigImport', () => {
@@ -358,5 +412,16 @@ describe('applyConfigImport', () => {
     expect(applied.remoteAnswers).toEqual({ enabled: true, port: 5050 })
     expect(applied.budget).toEqual({ perTaskUsd: 5, perDayUsd: 25 })
     expect(applied.cleanupDevelopers).toBe(false)
+  })
+
+  it('D121: replaces the person’s flow, and a file without one resets to the built-in flow', () => {
+    const current: OfficeSettingsFile = { ...base, flowPlan: FLOW }
+    const applied = applyConfigImport(current, exportOf({ ...base, flowPlan: { ...FLOW, prompt: 'Theirs.' } }))
+    expect(applied.flowPlan?.prompt).toBe('Theirs.')
+
+    const reset = applyConfigImport(current, exportOf(base))
+    expect(reset.flowPlan).toBeUndefined()
+    // Removed, not an undefined key: the next save writes no flow at all.
+    expect('flowPlan' in reset).toBe(false)
   })
 })

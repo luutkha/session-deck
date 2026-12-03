@@ -104,6 +104,10 @@ export interface OfficeTask {
   readonly briefPath?: string
   /** D120: the 80% budget warning was given (once per task). */
   readonly budgetWarned?: boolean
+  /** D121: the route of the person's flow, chosen at submit (absent = the built-in flow). */
+  readonly flowRouteId?: string
+  /** D121: index into the route's steps of the step in progress. */
+  readonly flowStep?: number
 }
 
 export interface OfficeTaskCreateInput {
@@ -129,6 +133,8 @@ export interface OfficeTaskCreateInput {
   readonly testRef?: string
   /** D120 */
   readonly acceptance?: readonly string[]
+  /** D121 */
+  readonly flowRouteId?: string
 }
 
 export interface OfficeTaskPatch {
@@ -178,6 +184,9 @@ export interface OfficeTaskPatch {
   /** null clears it. */
   readonly briefPath?: string | null
   readonly budgetWarned?: boolean
+  /** D121: null clears it. */
+  readonly flowRouteId?: string | null
+  readonly flowStep?: number
 }
 
 export interface OfficeTaskStore {
@@ -309,6 +318,16 @@ export interface OfficeToolDeps {
   readonly repoCommands?: (repoId: string) => OfficeRepoCommands | undefined
   /** D120: true when the person wrote a Jira guide (Jira features on). */
   readonly jiraEnabled?: () => boolean
+  /**
+   * D121: every adviser that may review: the workflow reviewer plus each 'review' step's role in the person's flow.
+   * office_review_report is listed for these roles (absent = only reviewer()).
+   */
+  readonly reviewerRoles?: () => readonly OfficeAdvisorRole[]
+  /**
+   * D121: the adviser expected to review this task now (its flow's current review step), or undefined when the task
+   * follows no flow (then reviewer() is expected).
+   */
+  readonly expectedReviewer?: (task: OfficeTask) => OfficeAdvisorRole | undefined
 }
 
 /** D120: what happened that the app may act on by itself (officeFlow.ts decides, officeWiring.ts acts). */
@@ -326,6 +345,8 @@ export type OfficeFlowEvent =
       readonly verdict: 'approve' | 'changes'
       readonly summary: string
     }
+  /** D121: the person answered an 'approve' step of their flow in the Question hub. */
+  | { readonly kind: 'person-approved'; readonly taskId: string; readonly approved: boolean; readonly text: string }
 
 export interface OfficeFlowOutcome {
   readonly handled: boolean

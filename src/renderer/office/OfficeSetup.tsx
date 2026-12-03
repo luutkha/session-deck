@@ -24,6 +24,7 @@ import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/utils'
 import { OfficePipeline } from './OfficePipeline'
 import { OfficeRoleCards } from './OfficeRoleCards'
+import { OfficeSetupFlow } from './OfficeSetupFlow'
 import { OfficeSetupJira } from './OfficeSetupJira'
 import { OfficeSetupRepoCommands } from './OfficeSetupRepoCommands'
 import { OfficeWorkflowPrompt } from './OfficeWorkflowPrompt'
@@ -248,6 +249,9 @@ export function OfficeSetup({
         <OfficeRoleCards settings={draft} onChange={setDraft} />
 
         <OfficePipeline settings={draft} onChange={setDraft} />
+
+        {/* D121: the person's own flow, compiled once into routes of steps. */}
+        <OfficeSetupFlow settings={draft} onChange={setDraft} />
 
         {/* D120: what happens to the tasks an app restart paused. */}
         <section

@@ -6,9 +6,35 @@ import {
   validateOfficeSettings
 } from './officeConfigFile'
 import { DEFAULT_WORKFLOW } from '../../shared/officeWorkflow'
-import { OFFICE_REMOTE_DEFAULT_PORT, type OfficeSettingsFile } from '../../shared/officeTypes'
+import {
+  OFFICE_REMOTE_DEFAULT_PORT,
+  type OfficeFlowPlan,
+  type OfficeSettingsFile
+} from '../../shared/officeTypes'
 
 const base = defaultOfficeSettings()
+
+/** D121: a valid flow: one build route with a BA advice, one test route, the build one as default. */
+const FLOW: OfficeFlowPlan = {
+  prompt: 'Features: BA, then a developer, then the Tester, open a PR.',
+  routes: [
+    {
+      id: 'feature',
+      name: 'Feature',
+      match: { intent: 'build', keywords: ['feature'] },
+      steps: [
+        { kind: 'advise', role: 'ba' },
+        { kind: 'develop' },
+        { kind: 'test' },
+        { kind: 'land', landMode: 'pr' },
+        { kind: 'report' }
+      ]
+    },
+    { id: 'qa', name: 'QA pass', match: { intent: 'test' }, steps: [{ kind: 'test' }, { kind: 'report' }] }
+  ],
+  defaultRouteId: 'feature',
+  compiledAt: 500
+}
 
 function full(patch: Partial<Record<keyof OfficeSettingsFile, unknown>> = {}): Record<string, unknown> {
   return { ...base, ...patch }
@@ -578,5 +604,76 @@ describe('officeConfigFile', () => {
     expect(() => validateOfficeSettings(full({ jiraGuide: 'x'.repeat(4001) }))).toThrow(/Jira guide/)
     expect(() => validateOfficeSettings(full({ jiraGuide: 42 }))).toThrow(/Jira guide/)
     expect(() => validateOfficeSettings(full({ autoContinueAfterRestart: 'yes' }))).toThrow(/autoContinueAfterRestart/)
+  })
+
+  it('D121: reads the person’s flow, dropping a plan this build cannot run', () => {
+    expect(parseOfficeSettings({}).flowPlan).toBeUndefined()
+    expect(parseOfficeSettings({ flowPlan: FLOW }).flowPlan).toEqual(FLOW)
+    // asFlowPlan fills a missing compile time instead of refusing the plan.
+    const { compiledAt: _time, ...withoutTime } = FLOW
+    expect(parseOfficeSettings({ flowPlan: withoutTime }, { migrate: true, now: 777 }).flowPlan?.compiledAt).toBe(777)
+
+    // A plan whose route names a custom role is known only while the same file carries that role.
+    const customPlan = {
+      ...FLOW,
+      routes: [
+        { ...FLOW.routes[0], steps: [{ kind: 'advise', role: 'custom-qa' }, { kind: 'develop' }, { kind: 'report' }] }
+      ],
+      defaultRouteId: ''
+    }
+    const customRoles = [{ id: 'custom-qa', title: 'QA' }]
+    expect(parseOfficeSettings({ flowPlan: customPlan, customRoles }).flowPlan?.routes[0].steps[0].role).toBe('custom-qa')
+    expect(parseOfficeSettings({ flowPlan: customPlan }).flowPlan).toBeUndefined()
+
+    // A broken plan is dropped, never a broken Office: the built-in flow applies.
+    expect(parseOfficeSettings({ flowPlan: { ...FLOW, routes: [] } }).flowPlan).toBeUndefined()
+    expect(parseOfficeSettings({ flowPlan: { ...FLOW, routes: 'none' } }).flowPlan).toBeUndefined()
+    expect(parseOfficeSettings({ flowPlan: 'mine' }).flowPlan).toBeUndefined()
+    expect(parseOfficeSettings({ flowPlan: null }).flowPlan).toBeUndefined()
+  })
+
+  it('D121: validate saves the flow and refuses a broken one with "Your flow:" and its own reason', () => {
+    const saved = validateOfficeSettings(full({ flowPlan: { ...FLOW, prompt: '  Mine.  ' } }))
+    expect(saved.flowPlan?.prompt).toBe('Mine.')
+    expect(saved.flowPlan?.compiledAt).toBe(500)
+    // Absent is fine: the built-in flow (and flowPlan is a known key, not an "unknown key").
+    expect(validateOfficeSettings(full()).flowPlan).toBeUndefined()
+
+    expect(() => validateOfficeSettings(full({ flowPlan: { ...FLOW, routes: [] } }))).toThrow(
+      'Your flow: The flow needs 1 to 12 routes.'
+    )
+    expect(() =>
+      validateOfficeSettings(
+        full({
+          flowPlan: {
+            ...FLOW,
+            routes: [{ ...FLOW.routes[0], steps: [{ kind: 'develop' }, { kind: 'develop' }] }]
+          }
+        })
+      )
+    ).toThrow('Your flow: Route "feature": a build route needs exactly one "develop" step.')
+
+    // A custom role the save itself carries is a valid adviser; without it the same plan is refused.
+    const customPlan = {
+      ...FLOW,
+      routes: [
+        { ...FLOW.routes[0], steps: [{ kind: 'advise', role: 'custom-qa' }, { kind: 'develop' }, { kind: 'report' }] }
+      ],
+      defaultRouteId: ''
+    }
+    expect(
+      validateOfficeSettings(full({ flowPlan: customPlan, customRoles: [{ id: 'custom-qa', title: 'QA' }] })).flowPlan?.routes[0]
+        .steps[0].role
+    ).toBe('custom-qa')
+    expect(() => validateOfficeSettings(full({ flowPlan: customPlan }))).toThrow(
+      'Your flow: Step 1 of route "feature": role must be an adviser of this office.'
+    )
+  })
+
+  it('D121: writes the flow to the file and reads it back; a file without one has no flow at all', () => {
+    const text = serializeOfficeSettings({ ...base, flowPlan: FLOW })
+    expect(text).toContain('"flowPlan"')
+    expect(parseOfficeSettings(JSON.parse(text))).toEqual({ ...base, flowPlan: FLOW })
+    expect(serializeOfficeSettings(base)).not.toContain('"flowPlan"')
   })
 })

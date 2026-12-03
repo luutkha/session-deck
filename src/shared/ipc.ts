@@ -17,7 +17,8 @@ import type {
   OfficeSubmitOptions,
   OfficeTaskAction,
   OfficeTaskPriority,
-  OfficeActivityEntry
+  OfficeActivityEntry,
+  OfficeFlowPlan
 } from './officeTypes'
 
 export const IPC = {
@@ -67,6 +68,7 @@ export const IPC = {
   officeOpenPr: 'office:openPr', // (taskId) -> OfficeSnapshot: pushes the developer's branch and opens a PR (gh), whatever the land mode (D120)
   officeSummarizeFreshAdvisor: 'office:summarizeFreshAdvisor', // (role) -> OfficeSnapshot: the adviser writes a summary into its knowledge hub, then starts a fresh conversation (D120)
   officeImportJira: 'office:importJira', // (ticketIds string[] 1..50, repoId | null) -> OfficeSnapshot: backlog tasks for Jira tickets (refused while the Jira guide is empty; never duplicates) (D120)
+  officeCompileFlow: 'office:compileFlow', // (prompt 1..4000) -> OfficeFlowPlan: the PM turns the person's plain-words flow into routes of steps; nothing is saved (Save goes through officeSetSettings flowPlan) (D121)
   officeOpenTaskLink: 'office:openTaskLink', // (taskId, 'brief' | 'pr') -> void: opens the task's brief file or PR page (main resolves it, never a renderer path) (D120)
   jarvisUiReply: 'jarvis:uiReply', // (commandId, ok boolean, text <= 20000): the window's answer to an evJarvisUi (D55)
   sessionRename: 'session:rename',
@@ -285,6 +287,8 @@ export interface Api {
   officeSummarizeFreshAdvisor(role: OfficeAdvisorRole): Promise<OfficeSnapshot>
   officeImportJira(ticketIds: readonly string[], repoId: string | null): Promise<OfficeSnapshot>
   officeOpenTaskLink(taskId: string, kind: 'brief' | 'pr'): Promise<void>
+  /** D121 */
+  officeCompileFlow(prompt: string): Promise<OfficeFlowPlan>
   onOfficeChanged(cb: (snapshot: OfficeSnapshot) => void): () => void
   /** D52: finds text in the saved Claude conversations of SessionDeck's sessions (read-only). */
   searchConversations(query: string): Promise<ConversationSearchResult>

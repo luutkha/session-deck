@@ -2104,6 +2104,91 @@ async function main() {
     const finalRestore = await ev(`window.api.officeSetSettings(${js(d120Start)}).then(() => ({ ok: true }), (e) => ({ ok: false, message: String((e && e.message) || e) }))`)
     t.check('D120: the section leaves the Office settings as it found them', finalRestore.ok === true, JSON.stringify(finalRestore).slice(0, 240))
 
+    // ======================================================================== D121 (Office flow from a prompt)
+    // The person's own flow against the built app: a broken plan is refused, a valid one saves and reads back, a task
+    // takes its keyword route or the default, Office setup shows the saved flow, Compile refuses an empty prompt, and
+    // removing the plan puts new tasks back on the built-in flow. The section restores the settings at its end.
+    const d121Start = (await office()).settings
+    const d121Plan = {
+      prompt: 'Docs: a developer, then SA reviews, then a report. Everything else: a developer, then the Tester, then land.',
+      routes: [
+        {
+          id: 'docs',
+          name: 'Docs',
+          match: { intent: 'build', keywords: ['docs'] },
+          steps: [{ kind: 'develop' }, { kind: 'review', role: 'sa' }, { kind: 'report' }]
+        },
+        {
+          id: 'default',
+          name: 'Default',
+          match: { intent: 'build' },
+          steps: [{ kind: 'develop' }, { kind: 'test' }, { kind: 'land' }]
+        }
+      ],
+      defaultRouteId: 'default',
+      compiledAt: 1700000000000
+    }
+
+    // ---------- 1. a route with zero steps is refused, naming the person's flow
+    const d121Broken = await refused(`window.api.officeSetSettings(${js({
+      ...d121Start,
+      flowPlan: { ...d121Plan, routes: [{ id: 'empty', name: 'Empty', match: {}, steps: [] }], defaultRouteId: '' }
+    })})`)
+    t.check('D121: saving a flow whose route has no steps is refused with "Your flow"', /Your flow/i.test(d121Broken),
+      String(d121Broken).slice(0, 260))
+
+    // ---------- 2. a valid flow saves through the same IPC the Setup screen uses and reads back
+    const d121Saved = await d120Set({ flowPlan: d121Plan })
+    const d121PlanNow = d121Saved.settings.flowPlan
+    t.check('D121: a valid flow saves and reads back',
+      JSON.stringify(d121PlanNow?.routes?.map((route) => route.id)) === JSON.stringify(['docs', 'default']) &&
+        d121PlanNow?.defaultRouteId === 'default' &&
+        d121PlanNow?.prompt === d121Plan.prompt &&
+        d121PlanNow?.compiledAt === d121Plan.compiledAt,
+      JSON.stringify(d121PlanNow).slice(0, 340))
+
+    // ---------- 3. the keyword route wins for "docs", another task gets the default route
+    const d121DocsTitle = 'D121 docs: the keyword route'
+    const d121PlainTitle = 'D121 plain: the default route'
+    await ev(`window.api.officeSubmitTask(${js(d121DocsTitle)}, 'Update the README for the new flow.', ${js(officeRepo.id)}, { backlog: true })`)
+    await ev(`window.api.officeSubmitTask(${js(d121PlainTitle)}, 'A small change with no keyword.', ${js(officeRepo.id)}, { backlog: true })`)
+    const d121DocsTask = await waitFor(() => taskByTitle(d121DocsTitle), 10000, 250)
+    const d121PlainTask = await waitFor(() => taskByTitle(d121PlainTitle), 10000, 250)
+    t.check('D121: a task with the keyword takes its route, another the default route',
+      d121DocsTask?.flowRouteId === 'docs' && d121PlainTask?.flowRouteId === 'default',
+      JSON.stringify({ docs: d121DocsTask?.flowRouteId, plain: d121PlainTask?.flowRouteId }).slice(0, 240))
+
+    // ---------- 4. Office setup shows the "Your flow" section and the saved plan
+    await click(`document.querySelector('[data-office-tab="setup"]')`, 'Setup tab')
+    const d121SetupText = await waitFor(() => ev(`(() => {
+      const heading = document.getElementById('office-flow-title')
+      const status = document.querySelector('section[aria-labelledby="office-flow-title"] [data-office-flow-status]')
+      const text = status ? status.textContent : ''
+      return heading && heading.textContent.trim() === 'Your flow' && text.includes('Using your flow') && text.includes('2 routes') ? text : null
+    })()`), 8000, 200)
+    t.check('D121: the Office setup screen shows "Your flow" with the saved routes', d121SetupText !== null,
+      String(d121SetupText ?? '').slice(0, 240))
+    await click(`document.querySelector('[data-office-tab="team"]')`, 'Team tab')
+
+    // ---------- 5. Compile refuses an empty prompt before it asks the PM
+    const d121Empty = await refused(`window.api.officeCompileFlow('')`)
+    t.check('D121: officeCompileFlow refuses an empty prompt', /Write the flow first/i.test(d121Empty),
+      String(d121Empty).slice(0, 240))
+
+    // ---------- 6. removing the flow puts new tasks back on the built-in flow
+    const d121BeforeRemove = (await office()).settings
+    const { flowPlan: _d121Dropped, ...d121NoFlowSettings } = d121BeforeRemove
+    const d121Removed = await ev(`window.api.officeSetSettings(${js(d121NoFlowSettings)}).then((s) => ({ ok: true, hasFlow: s.settings.flowPlan !== undefined }), (e) => ({ ok: false, message: String((e && e.message) || e) }))`)
+    const d121NoFlowTitle = 'D121 built-in: no flow plan'
+    await ev(`window.api.officeSubmitTask(${js(d121NoFlowTitle)}, 'A task after the plan was removed.', ${js(officeRepo.id)}, { backlog: true })`)
+    const d121NoFlowTask = await waitFor(() => taskByTitle(d121NoFlowTitle), 10000, 250)
+    t.check('D121: removing the flow leaves a new task with no flowRouteId',
+      d121Removed.ok === true && d121Removed.hasFlow === false && d121NoFlowTask !== undefined && d121NoFlowTask.flowRouteId === undefined,
+      JSON.stringify({ removed: d121Removed, flowRouteId: d121NoFlowTask?.flowRouteId }).slice(0, 300))
+
+    // ['D121'] the section leaves every setting as it found it for the rest of the suite.
+    await ev(`window.api.officeSetSettings(${js(d121Start)})`)
+
     // ---------- screenshot
     if (process.env.E2E_SHOT_DIR) {
       fs.mkdirSync(process.env.E2E_SHOT_DIR, { recursive: true })

@@ -14,6 +14,9 @@ import type {
   OfficeDeveloperConfig,
   OfficeErrorEntry,
   OfficeEffort,
+  OfficeFlowPlan,
+  OfficeFlowRoute,
+  OfficeLandMode,
   OfficeQuestion,
   OfficeReleaseNotes,
   OfficeRemoteView,
@@ -23,12 +26,22 @@ import type {
   OfficeSnapshot,
   OfficeSubmitOptions,
   OfficeTaskAction,
+  OfficeTaskIntent,
   OfficeTaskPriority,
   OfficeTaskStatus,
   OfficeTaskTemplate
 } from '../../shared/officeTypes'
 import { activeAdvisorRoles, routeByWorkflow } from '../../shared/officeWorkflow'
 import { isAdvisorRole, isCustomRole, isOfficeRole } from '../../shared/officeTypes'
+import {
+  asFlowPlan,
+  describeRoute,
+  describeStep,
+  developIndex,
+  flowCompilePrompt,
+  parseFlowAnswer,
+  pickRoute
+} from '../../shared/officeFlowPlan'
 import type { MergeResult, RuntimeState, Session, TimelineTurn } from '../../shared/types'
 import { IPC } from '../../shared/ipc'
 import { errorMessage, isRecord } from '../../shared/guards'
@@ -91,6 +104,7 @@ import {
   type OfficeTaskPromptContext
 } from './officeTaskPrompt'
 import { similarTasks, similarTasksSection } from './officeSimilar'
+import { OFFICE_FLOW_PROMPT_MAX } from '../../shared/officeTypes'
 import { prepareWorktree, setupNote, type RepoSetupIo } from './officeRepoSetup'
 import { createOfficeTasks } from './officeTasks'
 import { createOfficeTools } from './officeTools'
@@ -398,6 +412,8 @@ export interface OfficeSubmitTaskInput {
   readonly acceptance?: readonly string[]
   /** D105: the New task form's extras (backlog, priority, test ref). */
   readonly options?: OfficeSubmitOptions
+  /** D121: the route of the person's flow for this task (absent = none picked, the built-in flow). */
+  readonly flowRouteId?: string
 }
 
 /** What handing a task to PM needs; injected so the body is testable without Electron or a real store. */
@@ -459,7 +475,8 @@ export async function submitTaskToPm(
     ...(input.testRef !== undefined ? { testRef: input.testRef } : {}),
     ...(input.acceptance !== undefined ? { acceptance: input.acceptance } : {}),
     ...(first !== undefined ? { repoId: first } : {}),
-    ...(repoIds.length > 1 ? { repoIds } : {})
+    ...(repoIds.length > 1 ? { repoIds } : {}),
+    ...(input.flowRouteId !== undefined ? { flowRouteId: input.flowRouteId } : {})
   })
   await sendBriefToPm(deps, task)
   return task
@@ -1364,6 +1381,48 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
   }
 
   /**
+   * D121: the plan the person saved (absent = the built-in flow), the route a task follows (its own route, else its
+   * parent's; a route id the current plan no longer has means the built-in flow) and the route id a new task gets.
+   */
+  const flowPlan = (): OfficeFlowPlan | undefined => readSettings().flowPlan
+
+  const flowRouteFor = (task: OfficeTask, tasks: readonly OfficeTask[]): OfficeFlowRoute | undefined => {
+    const plan = flowPlan()
+    if (plan === undefined) return undefined
+    const own = task.flowRouteId
+    const parentId =
+      own === undefined && task.parentId !== undefined
+        ? tasks.find((candidate) => candidate.id === task.parentId)?.flowRouteId
+        : undefined
+    const id = own ?? parentId
+    return id === undefined ? undefined : plan.routes.find((route) => route.id === id)
+  }
+
+  const flowStepOf = (route: OfficeFlowRoute, task: OfficeTask): number => task.flowStep ?? developIndex(route)
+
+  /** D121: the route id a task gets at submit (undefined = the built-in flow for it). */
+  const flowRouteIdFor = (task: {
+    readonly title: string
+    readonly description: string
+    readonly intent?: OfficeTaskIntent
+  }): string | undefined => pickRoute(flowPlan(), task)?.id
+
+  /** D121: the route written into the PM/Tech Lead briefs ("Feature: BA advises → ... → Report" + its notes). */
+  const flowBriefFields = (
+    task: OfficeTask,
+    tasks: readonly OfficeTask[] = knownTasks
+  ): { readonly flowName?: string; readonly flowText?: string } => {
+    const route = flowRouteFor(task, tasks)
+    if (route === undefined) return {}
+    const titleOf = (role: string): string => (isOfficeRole(role) ? template(role).title : role)
+    const notes = route.steps.flatMap((step) =>
+      step.note === undefined || step.note.trim().length === 0 ? [] : [`${describeStep(step, titleOf)}: ${step.note.trim()}`]
+    )
+    const described = describeRoute(route, titleOf)
+    return { flowName: route.name, flowText: notes.length > 0 ? `${described}\nNotes: ${notes.join('; ')}` : described }
+  }
+
+  /**
    * D103: "Tech Lead decides". Every active adviser (except the Tech Lead itself) is a possible consult, with the
    * keywords that point at it; the workflow's intake list is only the "always consult" set, which is empty by default.
    */
@@ -1418,7 +1477,9 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
       ...(similar.length > 0 ? { similar } : {}),
       // D120: absent = on, so an old config keeps the app's own moves.
       autoFlow: settings.workflow.autoFlow !== false,
-      maxParallelDevelopers: settings.workflow.maxParallelDevelopers ?? 0
+      maxParallelDevelopers: settings.workflow.maxParallelDevelopers ?? 0,
+      // D121: the person's route of this task (its own or its parent's), when one applies.
+      ...flowBriefFields(task)
     }
   }
 
@@ -1554,6 +1615,8 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     const testRef = options.testRef ?? input.testRef
     // D120: acceptance criteria come from the form's options (validated) or the API input; a bad one is refused here.
     const acceptance = input.acceptance === undefined ? options.acceptance : asAcceptance(input.acceptance)
+    // D121: the person's own flow picks a route for this task (absent = the built-in flow for it).
+    const flowRouteId = flowRouteIdFor({ title: input.title, description: input.description, intent })
     if (options.backlog === true) {
       // A backlog task must not start the team or spend anything: it waits for the person's Start.
       const task = await officeTasks.create({
@@ -1567,6 +1630,7 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
         ...(acceptance !== undefined ? { acceptance } : {}),
         ...(firstRepoId !== undefined ? { repoId: firstRepoId } : {}),
         ...(repoIds.length > 1 ? { repoIds } : {}),
+        ...(flowRouteId !== undefined ? { flowRouteId } : {}),
         ...(options.priority !== undefined ? { priority: options.priority } : {})
       })
       return { task, snapshot: await buildSnapshot() }
@@ -1583,6 +1647,7 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
         ...(acceptance !== undefined ? { acceptance } : {}),
         ...(firstRepoId !== undefined ? { repoId: firstRepoId } : {}),
         ...(repoIds.length > 1 ? { repoIds } : {}),
+        ...(flowRouteId !== undefined ? { flowRouteId } : {}),
         ...(options.priority !== undefined ? { priority: options.priority } : {})
       })
       await handoffTestTask(task)
@@ -1600,6 +1665,7 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
         ...(acceptance !== undefined ? { acceptance } : {}),
         ...(firstRepoId !== undefined ? { repoId: firstRepoId } : {}),
         ...(repoIds.length > 1 ? { repoIds } : {}),
+        ...(flowRouteId !== undefined ? { flowRouteId } : {}),
         ...(options.priority !== undefined ? { priority: options.priority } : {})
       }
     )
@@ -1809,6 +1875,33 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     return role !== '' && advisorRoles().includes(role) ? role : ''
   }
 
+  /**
+   * D121: every adviser that may review now: the workflow reviewer plus each 'review' step's role of the saved flow.
+   * office_review_report is listed for these roles; the task's own current step picks the one expected next.
+   */
+  const reviewerRoles = (): readonly OfficeAdvisorRole[] => {
+    const roles: OfficeAdvisorRole[] = []
+    const workflowReviewer = reviewerRole()
+    if (workflowReviewer !== '') roles.push(workflowReviewer)
+    const active = advisorRoles()
+    for (const route of readSettings().flowPlan?.routes ?? []) {
+      for (const step of route.steps) {
+        if (step.kind !== 'review' || step.role === undefined) continue
+        if (!active.includes(step.role) || roles.includes(step.role)) continue
+        roles.push(step.role)
+      }
+    }
+    return roles
+  }
+
+  /** D121: the adviser whose review the task's current step asks for, or undefined when it is not a review step. */
+  const expectedReviewer = (task: OfficeTask): OfficeAdvisorRole | undefined => {
+    const route = flowRouteFor(task, knownTasks)
+    if (route === undefined) return undefined
+    const step = route.steps[flowStepOf(route, task)]
+    return step?.kind === 'review' ? step.role : undefined
+  }
+
   /** The old office_request_test path, shared so the flow sends exactly the brief the tool does. */
   const requestTestForTask = async (task: OfficeTask): Promise<OfficeFlowOutcome> => {
     if (task.developerSession === undefined) return { handled: false, text: '' }
@@ -1837,9 +1930,16 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     return { handled: true, text: 'The app sent it to the Tester.' }
   }
 
-  /** Writes the developer branch diff and wakes the reviewer with the brief that names the file. */
-  const requestReviewForTask = async (task: OfficeTask): Promise<OfficeFlowOutcome> => {
-    const reviewer = reviewerRole()
+  /**
+   * Writes the developer branch diff and wakes the reviewer with the brief that names the file. D121: a flow's review
+   * step names the adviser and may carry a note for it; without one the workflow reviewer reviews.
+   */
+  const requestReviewForTask = async (
+    task: OfficeTask,
+    role?: OfficeAdvisorRole,
+    stepNote?: string
+  ): Promise<OfficeFlowOutcome> => {
+    const reviewer = role !== undefined && advisorRoles().includes(role) ? role : reviewerRole()
     if (reviewer === '') throw new Error('The workflow has no reviewer to send this task to.')
     const session =
       task.developerSession === undefined
@@ -1860,18 +1960,17 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     await io.writeFile(diffPath, body)
     const adviser = await service.ensureAdvisor(reviewer)
     const title = template(reviewer).title
-    await sendStep(
-      task.id,
-      adviser.id,
-      `Review request to ${title}`,
-      reviewBrief({
-        task,
-        ...(task.acceptance !== undefined ? { acceptance: task.acceptance } : {}),
-        diffPath,
-        ...(task.test?.summary !== undefined ? { testSummary: task.test.summary } : {}),
-        ...(task.attempt !== undefined ? { attempt: task.attempt } : {})
-      })
-    )
+    const note = stepNote?.trim() ?? ''
+    // D121: TODO when officeTaskPrompt's reviewBrief gains `stepNote` (another session), this reaches the reviewer.
+    const briefInput = {
+      task,
+      ...(task.acceptance !== undefined ? { acceptance: task.acceptance } : {}),
+      diffPath,
+      ...(task.test?.summary !== undefined ? { testSummary: task.test.summary } : {}),
+      ...(task.attempt !== undefined ? { attempt: task.attempt } : {}),
+      ...(note.length > 0 ? { stepNote: note } : {})
+    }
+    await sendStep(task.id, adviser.id, `Review request to ${title}`, reviewBrief(briefInput))
     await officeTasks.update(task.id, { note: `Office sent it to ${title} for review` })
     addFlow(task.id, `Sent ${task.id} to ${title} for review`)
     return { handled: true, text: `The app sent it to ${title} for review.` }
@@ -1913,7 +2012,11 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
   }
 
   /** Tested/reviewed work closes; a parent whose last sub-task just closed gets its report request; auto-land runs behind. */
-  const closeByFlow = async (task: OfficeTask, land: boolean): Promise<OfficeFlowOutcome> => {
+  const closeByFlow = async (
+    task: OfficeTask,
+    land: boolean,
+    mode?: OfficeLandMode
+  ): Promise<OfficeFlowOutcome> => {
     const closed = await officeTasks.update(task.id, { status: 'done', note: 'Closed by Office: tested/reviewed' })
     addFlow(task.id, `Closed ${task.id} as done`)
     const tasks = await officeTasks.list()
@@ -1922,8 +2025,8 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
       if (parent !== undefined && parentReadyForReport(parent, tasks)) await askTechLeadForReport(parent, tasks)
     }
     if (land) {
-      // A later session switches Land to the land mode; here the existing merge path runs, behind the report.
-      void landTask(closed).catch((error: unknown) => {
+      // D121: a flow's land step names its mode (merge or PR); otherwise the workflow's own land mode runs.
+      void landTask(closed, mode).catch((error: unknown) => {
         reportError('Office auto-land', error)
         void officeTasks
           .update(closed.id, { note: `Land failed: ${errorMessage(error)}` })
@@ -1934,28 +2037,93 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
   }
 
   /**
+   * D121: a flow's 'approve' step raises ONE Question-hub confirm and holds the task until the person answers. The hub's
+   * own change hook sends the notice and plays the question sound; applyAnswers moves the task on.
+   */
+  /** D121: asks the PM to compile the person's flow, then validates it; the window previews it before any Save. */
+  const compileFlow = async (rawPrompt: unknown): Promise<OfficeFlowPlan> => {
+    const prompt = typeof rawPrompt === 'string' ? rawPrompt.trim() : ''
+    if (prompt.length === 0) throw new Error('Write the flow first.')
+    if (prompt.length > OFFICE_FLOW_PROMPT_MAX) {
+      throw new Error(`The flow must be at most ${String(OFFICE_FLOW_PROMPT_MAX)} characters.`)
+    }
+    await service.ensureAdvisor('pm')
+    const roles = advisorRoles().filter((role) => role !== 'tester')
+    const answer = await askRole(
+      'pm',
+      'techlead',
+      flowCompilePrompt(
+        prompt,
+        roles.map((role) => ({ role, title: template(role).title }))
+      )
+    )
+    let parsed: unknown
+    try {
+      parsed = parseFlowAnswer(answer)
+    } catch (error) {
+      throw new Error(`${errorMessage(error)} Write it more plainly and compile again.`)
+    }
+    try {
+      return asFlowPlan(isRecord(parsed) ? { ...parsed, prompt } : parsed, roles, io.now())
+    } catch (error) {
+      throw new Error(`The PM's flow is not valid: ${errorMessage(error)} Write it more plainly and compile again.`)
+    }
+  }
+
+  const requestApprovalForTask = async (task: OfficeTask, note: string): Promise<OfficeFlowOutcome> => {
+    const trimmed = note.trim()
+    const text = `Approve "${task.title}" to go on?${trimmed.length > 0 ? ` ${trimmed}` : ''}`
+    const raised = await questionHub.raiseBatch({
+      task: task.id,
+      askedBy: 'pm',
+      context: '[flow approval] Your flow asks for your OK at this step.',
+      questions: [{ text, kind: 'confirm', recommended: 'yes' }]
+    })
+    await officeTasks.update(task.id, {
+      status: 'pending-question',
+      note: `Question ${raised[0]?.id ?? ''} raised to the Question hub: ${text}`
+    })
+    addFlow(task.id, `Waiting for your approval of ${task.id}`)
+    return { handled: true, text: 'The app asked you to approve it.' }
+  }
+
+  /**
    * D120: after a developer, Tester or reviewer report the app decides the next move itself. Any failure leaves the old
    * behaviour in place (the tool wakes the Tech Lead/PM), so a broken flow never loses the work.
    */
   const flowEvent = async (event: OfficeFlowEvent): Promise<OfficeFlowOutcome> => {
-    const task = await officeTasks.get(event.taskId)
+    let task = await officeTasks.get(event.taskId)
     if (task === undefined) return { handled: false, text: '' }
     const settings = readSettings()
+    const route = flowRouteFor(task, await officeTasks.list())
+    // D121: a test-only task with no route keeps the D114/D120 tool logic (the report and the Jira-go question).
+    if (event.kind === 'test-verdict' && task.intent === 'test' && route === undefined) {
+      return { handled: false, text: '' }
+    }
     const decision = decideFlow(event, task, {
       autoFlow: settings.workflow.autoFlow !== false,
       testBeforeDone: testGate(),
       reviewer: reviewerRole(),
       autoLand: settings.workflow.autoLand === true,
-      reviewBeforeLand: settings.workflow.reviewBeforeLand
+      reviewBeforeLand: settings.workflow.reviewBeforeLand,
+      ...(route !== undefined ? { route } : {}),
+      landMode: settings.workflow.landMode ?? 'merge'
     })
     try {
       if (decision.kind === 'none') return { handled: false, text: '' }
+      // D121: every move records the step it moved to, so the task's current step is the route's own index.
+      const nextStep = 'nextStep' in decision ? decision.nextStep : undefined
+      if (nextStep !== undefined) task = await officeTasks.update(task.id, { flowStep: nextStep })
       if (decision.kind === 'request-test') return await requestTestForTask(task)
-      if (decision.kind === 'request-review') return await requestReviewForTask(task)
-      if (decision.kind === 'back-to-developer') {
-        return await sendToDeveloper(task, event.kind === 'review-verdict' ? 'review' : 'test', decision.reason)
+      if (decision.kind === 'request-review') {
+        const step = route === undefined || decision.nextStep === undefined ? undefined : route.steps[decision.nextStep]
+        return await requestReviewForTask(task, decision.role, step?.note)
       }
-      if (decision.kind === 'close') return await closeByFlow(task, decision.land)
+      if (decision.kind === 'request-approval') return await requestApprovalForTask(task, decision.note)
+      if (decision.kind === 'back-to-developer') {
+        return await sendToDeveloper(task, event.kind === 'test-verdict' ? 'test' : 'review', decision.reason)
+      }
+      if (decision.kind === 'close') return await closeByFlow(task, decision.land, decision.landMode)
       await askTechLeadForReport(task, await officeTasks.list())
       return { handled: true, text: 'The app asked the Tech Lead for the report.' }
     } catch (error) {
@@ -2125,6 +2293,9 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     saveReport,
     repos: officeRepos,
     reviewer: reviewerRole,
+    // D121: the flow's review roles may review too; the task's own current step says which one is expected now.
+    reviewerRoles,
+    expectedReviewer,
     // D103: a switched-off Tester cannot pass anything, so its gate is off with it.
     testBeforeDone: testGate,
     developerFolder: (sessionId) => deps.store.get().sessions.find((session) => session.id === sessionId)?.cwd,
@@ -2249,7 +2420,23 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
       const jiraGoAnswered = answered.some(
         (question) => questionsForTask([question], task).length > 0 && isJiraGoQuestion(question, task)
       )
+      // D121: the answer to an 'approve' step of the person's flow moves the flow on (or back to the developer).
+      const flowApproval = answered.find(
+        (question) =>
+          questionsForTask([question], task).length > 0 && question.context.startsWith('[flow approval]')
+      )
       const released = await releaseTask(task, questions)
+      if (flowApproval !== undefined) {
+        const approved = (flowApproval.answerData?.selected ?? []).includes('yes')
+        const outcome = await flowEvent({
+          kind: 'person-approved',
+          taskId: released.id,
+          approved,
+          text: flowApproval.answerData?.text.trim() || (approved ? 'Approved.' : 'Not approved.')
+        })
+        // Handled: the app already sent the next step; telling the owner "continue now" as well would double it.
+        if (outcome.handled) continue
+      }
       await tellOwnerAnswers(released, questions)
       if (jiraGoAnswered) {
         // The report already exists, so the close asks for no new one (the tool path's rule, done directly here).
@@ -2792,14 +2979,14 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
   }
 
   /** D104: merges the developer's branch into its base from the task card and records what happened. */
-  const landTaskOnce = async (task: OfficeTask, worktreeId: string): Promise<void> => {
+  const landTaskOnce = async (task: OfficeTask, worktreeId: string, mode?: OfficeLandMode): Promise<void> => {
     if (task.landed !== undefined) throw new Error(`Task ${task.id} was already landed: ${task.landed.message}`)
     // D105: the person may want to read the changes before anything reaches the base branch.
     if (readSettings().workflow.reviewBeforeLand && task.reviewed === undefined) {
       throw new Error('Mark the changes reviewed before merging.')
     }
-    // D120: 'pr' mode replaces the local merge with a pushed branch and a pull request.
-    if (landMode() === 'pr') {
+    // D120: 'pr' mode replaces the local merge with a pushed branch and a pull request. D121: a flow's land step wins.
+    if ((mode ?? landMode()) === 'pr') {
       await openPrForTask(task)
       return
     }
@@ -2840,7 +3027,7 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     }
   }
 
-  const landTask = async (task: OfficeTask): Promise<void> => {
+  const landTask = async (task: OfficeTask, mode?: OfficeLandMode): Promise<void> => {
     const session =
       task.developerSession === undefined
         ? undefined
@@ -2854,7 +3041,7 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     const worktree = deps.store.get().worktrees?.find((candidate) => candidate.id === worktreeId)
     // One queue per repo (a worktree without a repo queues by its own folder), so parallel developers land in turn.
     const key = worktree?.repoId ?? worktree?.path ?? worktreeId
-    return serialLand(key, () => landTaskOnce(task, worktreeId))
+    return serialLand(key, () => landTaskOnce(task, worktreeId, mode))
   }
 
   /**
@@ -3203,12 +3390,15 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     }
     const plan = planIssueImport(await officeTasks.list(), parseGhIssues(stdout), repoId)
     for (const issue of plan.create) {
+      // D121: an imported issue follows the person's flow when a route matches it.
+      const flowRouteId = flowRouteIdFor({ title: issue.title, description: issue.description })
       await officeTasks.create({
         title: issue.title,
         description: issue.description,
         origin: 'user',
         backlog: true,
         repoId,
+        ...(flowRouteId !== undefined ? { flowRouteId } : {}),
         issue: issue.issue
       })
     }
@@ -3238,12 +3428,16 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     for (const ticketId of ticketIds) {
       // A task that already names this ticket is the ticket's task, whatever its status.
       if (existing.has(ticketId)) continue
+      const description = `Jira ticket ${ticketId}. Read it with the Jira guide in your brief before planning.`
+      // D121: an imported ticket follows the person's flow when a route matches it.
+      const flowRouteId = flowRouteIdFor({ title: ticketId, description })
       await officeTasks.create({
         title: ticketId,
-        description: `Jira ticket ${ticketId}. Read it with the Jira guide in your brief before planning.`,
+        description,
         origin: 'user',
         backlog: true,
         ticketId,
+        ...(flowRouteId !== undefined ? { flowRouteId } : {}),
         ...(repo !== undefined ? { repoId: repo.id } : {})
       })
       existing.add(ticketId)
@@ -4623,6 +4817,16 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
               }
             }
           )
+          // D121: the PM turns the person's plain-words flow into routes of steps; nothing is saved here.
+          ipcMain.handle(IPC.officeCompileFlow, async (_event, rawPrompt: unknown): Promise<OfficeFlowPlan> => {
+            asked = true
+            try {
+              return await compileFlow(rawPrompt)
+            } catch (error) {
+              reportError('Compile flow', error)
+              return fail(error)
+            }
+          })
           // D120: summarize first, then fresh; a failed summary leaves the conversation untouched.
           ipcMain.handle(IPC.officeSummarizeFreshAdvisor, async (_event, rawRole: unknown): Promise<OfficeSnapshot> => {
             asked = true

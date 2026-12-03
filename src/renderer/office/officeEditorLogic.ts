@@ -12,6 +12,7 @@ import type {
   OfficeDeveloperAgent,
   OfficeDeveloperConfig,
   OfficeEffort,
+  OfficeFlowPlan,
   OfficeLandMode,
   OfficeRepoCommands,
   OfficeRepoView,
@@ -1010,6 +1011,41 @@ export function autoContinueAfterRestart(settings: OfficeSettingsFile): boolean 
 export function setAutoContinueAfterRestart(settings: OfficeSettingsFile, on: boolean): OfficeSettingsFile {
   if (autoContinueAfterRestart(settings) === on) return settings
   return { ...settings, autoContinueAfterRestart: on }
+}
+
+// D121: the person's own flow. Absent in the settings = the built-in flow; these helpers keep the draft's flowPlan in
+// one place so every section round-trips it unchanged and only Compile's "Use this flow" ever sets it.
+
+/** D121: the draft's flow, or undefined while the office follows the built-in flow. */
+export function flowPlanOf(settings: OfficeSettingsFile): OfficeFlowPlan | undefined {
+  return settings.flowPlan
+}
+
+/** D121: puts a compiled flow in the draft; undefined removes the key so the office is back on the built-in flow. */
+export function setFlowPlan(
+  settings: OfficeSettingsFile,
+  plan: OfficeFlowPlan | undefined
+): OfficeSettingsFile {
+  if (plan === undefined) {
+    if (settings.flowPlan === undefined) return settings
+    const next: OfficeSettingsFile = { ...settings }
+    delete (next as { flowPlan?: OfficeFlowPlan }).flowPlan
+    return next
+  }
+  return { ...settings, flowPlan: plan }
+}
+
+/**
+ * D121: the one status line of the "Your flow" section. `formatDate` is passed in so the helper stays pure and the
+ * screen decides how a local date time reads.
+ */
+export function flowStatusText(
+  plan: OfficeFlowPlan | undefined,
+  formatDate: (at: number) => string
+): string {
+  return plan === undefined
+    ? 'Using the built-in flow'
+    : `Using your flow: ${String(plan.routes.length)} routes, compiled ${formatDate(plan.compiledAt)}`
 }
 
 /**

@@ -5,6 +5,7 @@ import type {
   OfficeConfigExport,
   OfficeCustomRole,
   OfficeEffort,
+  OfficeFlowPlan,
   OfficeRepoCommands,
   OfficeSettingsFile
 } from '../../shared/officeTypes'
@@ -53,6 +54,8 @@ import {
   discardDraft,
   editorProblems,
   effectiveTemplate,
+  flowPlanOf,
+  flowStatusText,
   jiraGuide,
   landMode,
   maxParallelDevelopers,
@@ -76,6 +79,7 @@ import {
   setBudgets,
   setCleanupDevelopers,
   setDeveloperAgent,
+  setFlowPlan,
   setIntake,
   setJiraGuide,
   setLandMode,
@@ -1345,5 +1349,63 @@ describe('D120 draft round-trips', () => {
     const reloaded = JSON.parse(JSON.stringify(draft)) as OfficeSettingsFile
     expect(sameOfficeSettings(reloaded, draft)).toBe(true)
     expect(d120State(reloaded)).toEqual(d120State(draft))
+  })
+})
+
+describe('D121 the person\u2019s flow', () => {
+  const plan: OfficeFlowPlan = {
+    prompt: 'Bugs: a developer fixes it, the Tester tests it, no review.',
+    routes: [
+      {
+        id: 'bug',
+        name: 'Bug fix',
+        match: { intent: 'build', keywords: ['bug'] },
+        steps: [{ kind: 'develop' }, { kind: 'test' }, { kind: 'report' }]
+      }
+    ],
+    defaultRouteId: 'bug',
+    compiledAt: 1_760_000_000_000
+  }
+
+  it('reads no flow as the built-in one', () => {
+    expect(flowPlanOf(makeSettings())).toBeUndefined()
+    expect(flowPlanOf(setFlowPlan(makeSettings(), plan))).toBe(plan)
+  })
+
+  it('puts a plan in the draft and removes the key again for the built-in flow', () => {
+    const base = makeSettings()
+    const withPlan = setFlowPlan(base, plan)
+    expect(withPlan.flowPlan).toBe(plan)
+    const removed = setFlowPlan(withPlan, undefined)
+    expect(flowPlanOf(removed)).toBeUndefined()
+    expect('flowPlan' in removed).toBe(false)
+    expect(removed).toEqual(base)
+    expect(setFlowPlan(base, undefined)).toBe(base)
+  })
+
+  it('writes the status line with the route count and a local date time', () => {
+    expect(flowStatusText(undefined, () => 'never')).toBe('Using the built-in flow')
+    expect(flowStatusText(plan, (at) => `date:${String(at)}`)).toBe(
+      'Using your flow: 1 routes, compiled date:1760000000000'
+    )
+  })
+
+  it('round-trips the flow plan unchanged when other fields are edited', () => {
+    const draft = setFlowPlan(makeSettings(), plan)
+    const edits: readonly OfficeSettingsFile[] = [
+      setBudgets(draft, { perTaskUsd: 5 }),
+      setRoutingKeywords(draft, 'dba', 'database, sql'),
+      setReviewer(draft, 'ba'),
+      setTestBeforeDone(draft, true),
+      setApprovePlan(draft, true),
+      toggleAdviser(draft, 'tester', false),
+      applyPreset(draft, 'full'),
+      setWorkflowPrompt(draft, 'A new prompt'),
+      setJiraGuide(draft, 'jira view ABC-1'),
+      addCustomRole(draft, 'QA Lead')
+    ]
+    for (const edited of edits) expect(flowPlanOf(edited)).toBe(plan)
+    const reloaded = JSON.parse(JSON.stringify(draft)) as OfficeSettingsFile
+    expect(flowPlanOf(reloaded)).toEqual(plan)
   })
 })

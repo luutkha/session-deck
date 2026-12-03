@@ -937,6 +937,10 @@ function getTaskTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
         `Repos: ${repoNames.length === 0 ? 'none' : repoNames.join(', ')}`,
         `Owner: ${task.ownerRole ?? 'none'}`,
         `Parent: ${task.parentId ?? 'none'}`,
+        // D121: the tool knows the route id, not its name, so the line stays short.
+        ...(task.flowRouteId !== undefined
+          ? [`Flow: ${task.flowRouteId} step ${String((task.flowStep ?? 0) + 1)}`]
+          : []),
         'Description:',
         task.description,
         `Last notes (${notes.length} of ${task.notes.length}):`,
@@ -1748,8 +1752,24 @@ function testReportTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
         }
       }
 
+      // D121: the person's flow may take a test-only PASS on itself. The verdict and the inbox write are saved by now,
+      // so a handled flow skips the Jira-go question and the no-Jira close below.
+      let flowText = ''
+      let flowHandled = false
+      if (testOnlyOwned && verdict === 'pass' && deps.flowEvent !== undefined) {
+        try {
+          const outcome = await deps.flowEvent({ kind: 'test-verdict', taskId: task.id, verdict, summary })
+          if (outcome.handled) {
+            flowHandled = true
+            flowText = outcome.text
+          }
+        } catch {
+          // A broken flow must not lose the verdict; fall back to the D114/D120 logic.
+        }
+      }
+
       let jiraHubNote = ''
-      if (askJiraGo && ticketId !== undefined) {
+      if (!flowHandled && askJiraGo && ticketId !== undefined) {
         try {
           const raised = await deps.questions.raiseBatch({
             task: task.id,
@@ -1785,7 +1805,7 @@ function testReportTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
 
       // D120: with no Jira guide a test-only PASS needs no go question, so a saved report closes the task at once.
       let closedNoJira = false
-      if (testOnlyOwned && verdict === 'pass' && !jiraOn && reportSaved) {
+      if (!flowHandled && testOnlyOwned && verdict === 'pass' && !jiraOn && reportSaved) {
         updated = await deps.tasks.update(task.id, {
           status: 'done',
           note: 'Closed: test-only PASS, report in the Reports inbox'
@@ -1795,8 +1815,6 @@ function testReportTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
 
       deps.log('office_test_report', `${caller.role} reported ${label} on ${task.id}`, task.id)
       // D120: the app's flow may send a build task's verdict on by itself; when it did, the Tech Lead is not woken.
-      let flowText = ''
-      let flowHandled = false
       if (!testOnlyOwned && deps.flowEvent !== undefined) {
         try {
           const outcome = await deps.flowEvent({ kind: 'test-verdict', taskId: task.id, verdict, summary })
@@ -1893,7 +1911,12 @@ function reviewReportTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
     run: async (args) => {
       const reviewer = deps.reviewer()
       const by = isAdvisorRole(caller.role) ? caller.role : undefined
-      if (reviewer === '' || by === undefined || by !== reviewer) {
+      // D121: the flow's review steps are listed too; absent means only the workflow reviewer may review.
+      const reviewerRoles = deps.reviewerRoles?.()
+      const mayReview =
+        by !== undefined &&
+        (reviewerRoles !== undefined ? reviewerRoles.includes(by) : reviewer !== '' && by === reviewer)
+      if (!mayReview || by === undefined) {
         throw new Error(
           `Only the workflow reviewer may record a review${reviewer === '' ? ' (none is set)' : ` (${reviewer})`}.`
         )
@@ -1906,6 +1929,11 @@ function reviewReportTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
       }
       const files = reviewFilesArg(args)
       const task = await requireTask(deps, taskId)
+      // D121: the person's flow decides which adviser reviews now; any other listed reviewer waits its turn.
+      const expected = deps.expectedReviewer?.(task) ?? (reviewer === '' ? undefined : reviewer)
+      if (expected !== undefined && by !== expected) {
+        throw new Error(`Task ${task.id} waits for ${deps.template(expected).title}'s review, not yours.`)
+      }
       if (task.developerSession === undefined) {
         throw new Error(`Task ${task.id} has no developer work to review yet.`)
       }
@@ -2256,14 +2284,17 @@ function resumeTaskTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
   }
 }
 
-/** D120: only the workflow reviewer sees office_review_report; every other role's list is unchanged. */
+/** D120: only a reviewer sees office_review_report; D121 adds every review role of the person's flow. */
 function withReviewTool(
   caller: OfficeCaller,
   deps: OfficeToolDeps,
   tools: readonly McpTool[]
 ): readonly McpTool[] {
   const reviewer = deps.reviewer()
-  return reviewer !== '' && caller.role === reviewer ? [...tools, reviewReportTool(caller, deps)] : tools
+  const roles = deps.reviewerRoles?.()
+  const mayReview =
+    roles !== undefined ? roles.includes(caller.role as OfficeAdvisorRole) : reviewer !== '' && caller.role === reviewer
+  return mayReview ? [...tools, reviewReportTool(caller, deps)] : tools
 }
 
 /**
