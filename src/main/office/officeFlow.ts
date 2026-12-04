@@ -2,7 +2,7 @@
 // compiled route. Pure: the caller passes the event, the task and the resolved switches, so the flow rules can be tested
 // without a store, a session or a clock. officeWiring acts.
 import type { OfficeAdvisorRole, OfficeFlowRoute, OfficeLandMode } from '../../shared/officeTypes'
-import { developIndex, stepAfter } from '../../shared/officeFlowPlan'
+import { currentStepIndex, developIndex, stepAfter } from '../../shared/officeFlowPlan'
 import type { OfficeFlowEvent, OfficeTask } from './officeContract'
 
 export interface FlowContext {
@@ -20,16 +20,20 @@ export interface FlowContext {
   readonly route?: OfficeFlowRoute
   /** D121: workflow.landMode (absent = 'merge'), used by a land step with no mode of its own. */
   readonly landMode?: OfficeLandMode
+  /** D122: whether the change is risky; the caller computes it only when the next step is an approve step. */
+  readonly risky?: boolean
 }
 
 export type FlowDecision =
-  | { kind: 'none' }
-  | { kind: 'request-test'; nextStep?: number }
-  | { kind: 'request-review'; role?: OfficeAdvisorRole; nextStep?: number }
+  | { kind: 'none'; note?: string }
+  | { kind: 'request-test'; nextStep?: number; note?: string }
+  | { kind: 'request-review'; role?: OfficeAdvisorRole; nextStep?: number; note?: string }
   | { kind: 'request-approval'; note: string; nextStep: number }
-  | { kind: 'back-to-developer'; reason: string; nextStep?: number }
-  | { kind: 'close'; land: boolean; landMode?: OfficeLandMode; nextStep?: number }
-  | { kind: 'ask-report' }
+  | { kind: 'back-to-developer'; reason: string; nextStep?: number; note?: string }
+  | { kind: 'close'; land: boolean; landMode?: OfficeLandMode; nextStep?: number; note?: string }
+  | { kind: 'ask-report'; note?: string }
+  /** D122: an answer for an older step or attempt: recorded as a note, nothing moves. */
+  | { kind: 'stale-approval'; note?: string }
 
 /** A task nobody is working on: the app must not move it (a hold waits for answers, a pause waits for Continue). */
 function isIdle(task: OfficeTask): boolean {
@@ -81,6 +85,11 @@ function goToStep(route: OfficeFlowRoute, index: number, task: OfficeTask, ctx: 
     case 'review':
       return { kind: 'request-review', role: step.role, nextStep: index }
     case 'approve':
+      // D122: an approve step without when 'always' asks only for a risky change; a small change skips it.
+      // Unknown risk (no worktree, a failed diff) asks: only a change known to be small skips the person.
+      if ((step.when ?? 'risky') !== 'always' && ctx.risky === false) {
+        return { ...goToStep(route, index + 1, task, ctx), note: 'Approve step skipped: not risky.' }
+      }
       return { kind: 'request-approval', note: step.note ?? '', nextStep: index }
     case 'land':
       return { kind: 'close', land: true, landMode: step.landMode ?? ctx.landMode ?? 'merge', nextStep: index }
@@ -100,7 +109,7 @@ function goToStep(route: OfficeFlowRoute, index: number, task: OfficeTask, ctx: 
 function decideRouteFlow(event: OfficeFlowEvent, task: OfficeTask, ctx: FlowContext): FlowDecision {
   const route = ctx.route
   if (route === undefined) return { kind: 'none' }
-  const current = task.flowStep ?? developIndex(route)
+  const current = currentStepIndex(route, task.flowStep)
   const goTo = (index: number): FlowDecision => goToStep(route, index, task, ctx)
   switch (event.kind) {
     case 'developer-done':
@@ -121,6 +130,13 @@ function decideRouteFlow(event: OfficeFlowEvent, task: OfficeTask, ctx: FlowCont
       }
       return goTo(stepAfter(route, current))
     case 'person-approved':
+      // D122: an answer for an older step or attempt is recorded, never applied to the step the task is on now.
+      if (
+        (event.step !== undefined && event.step !== current) ||
+        (event.attempt !== undefined && event.attempt !== (task.attempt ?? 0))
+      ) {
+        return { kind: 'stale-approval' }
+      }
       if (event.approved) return goTo(stepAfter(route, current))
       if (task.developerSession === undefined) return { kind: 'none' }
       return { kind: 'back-to-developer', reason: event.text, nextStep: developIndex(route) }

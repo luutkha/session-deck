@@ -612,7 +612,7 @@ async function main() {
     t.check('D103: the failed verdict is stored on the task', snap?.tasks.find((x) => x.id === flowTask.id)?.test?.verdict === 'fail')
     const failCard = await waitFor(() => ev(`(() => { const card = document.querySelector('[data-office-task=${js(flowTask.id)}]'); return card && card.querySelector('[data-office-task-test="fail"]') ? true : null })()`), 8000, 250)
     t.check('D103: the task card shows the failing test', !!failCard)
-    const passedReport = await call(byRole.tester, 'office_test_report', { task_id: flowTask.id, verdict: 'pass', summary: 'npm test: all 42 pass after the fix.' })
+    const passedReport = await call(byRole.tester, 'office_test_report', { task_id: flowTask.id, verdict: 'pass', summary: 'npm test: all 42 pass after the fix.', commands: [{ command: 'npm test', exitCode: 0, output: 'Tests 42 passed (42)' }] })
     t.check('D103: the Tester can report a pass', !isError(passedReport), JSON.stringify(passedReport).slice(0, 250))
     snap = await waitFor(async () => {
       const state = await ev('window.api.officeState()')
@@ -639,7 +639,7 @@ async function main() {
     const noTest = await call(byRole.techlead, 'office_set_task_status', { task_id: gateTask.id, status: 'done' })
     t.check('D103: done is refused while the developer task has no passing test',
       isError(noTest) || /office_request_test|passing test|Tester/i.test(JSON.stringify(noTest)), JSON.stringify(noTest).slice(0, 300))
-    await call(byRole.tester, 'office_test_report', { task_id: gateTask.id, verdict: 'pass', summary: 'npm test: 42 passing.' })
+    await call(byRole.tester, 'office_test_report', { task_id: gateTask.id, verdict: 'pass', summary: 'npm test: 42 passing.', commands: [{ command: 'npm test', exitCode: 0, output: 'Tests 42 passed (42)' }] })
     const withTest = await call(byRole.techlead, 'office_set_task_status', { task_id: gateTask.id, status: 'done' })
     t.check('D103: after the passing report the Tech Lead can close it', !isError(withTest), JSON.stringify(withTest).slice(0, 300))
     snap = await ev('window.api.officeState()')
@@ -1072,7 +1072,7 @@ async function main() {
     const staleTask = await waitFor(() => taskByTitle(staleTitle), 10000, 250)
     t.check('D105: the review and stale-test tasks exist', !!reviewTask && !!staleTask)
     const assignReview = await call(byRole.techlead, 'office_assign', { task_id: reviewTask.id, developer: 'Linus' })
-    const staleReport = await call(byRole.tester, 'office_test_report', { task_id: staleTask.id, verdict: 'pass', summary: 'npm test: 42 passing on the open task.' })
+    const staleReport = await call(byRole.tester, 'office_test_report', { task_id: staleTask.id, verdict: 'pass', summary: 'npm test: 42 passing on the open task.', commands: [{ command: 'npm test', exitCode: 0, output: 'Tests 42 passed (42)' }] })
     t.check('D105: the review task is assigned and the other open task has a passing test',
       !isError(assignReview) && !isError(staleReport), JSON.stringify({ assignReview, staleReport }).slice(0, 300))
     fs.writeFileSync(path.join(workTree.path, 'REVIEWED.md'), 'the reviewed change\n')
@@ -1671,7 +1671,8 @@ async function main() {
     const qaReport =qaMcp === null || qaTask === undefined ? null : await call(qaMcp, 'office_test_report', {
       task_id: qaTask.id,
       verdict: 'pass',
-      summary: 'D119: the smoke suite passed on main.'
+      summary: 'D119: the smoke suite passed on main.',
+      commands: [{ command: 'npm test', exitCode: 0, output: 'Tests 42 passed (42)' }]
     })
     const jiraHold = qaTask === undefined ? null : await waitFor(async () => {
       const state = await office()
@@ -1735,7 +1736,8 @@ async function main() {
     const subPass = subTesterMcp === null || subTask === undefined ? null : await call(subTesterMcp, 'office_test_report', {
       task_id: subTask.id,
       verdict: 'pass',
-      summary: 'D119: the toggle works; checked in the developer folder.'
+      summary: 'D119: the toggle works; checked in the developer folder.',
+      commands: [{ command: 'npm test', exitCode: 0, output: 'Tests 42 passed (42)' }]
     })
     const subClosed = subTask === undefined ? null : await call(byRole.techlead, 'office_set_task_status', { task_id: subTask.id, status: 'done' })
     const merged = subTask === undefined ? null : await waitFor(async () => {
@@ -1783,7 +1785,14 @@ async function main() {
       JSON.stringify({ ok: criteriaSent.ok, message: criteriaSent.message, acceptance: criteriaTask?.acceptance }).slice(0, 300)
     )
     const criteriaHandoff = criteriaTask === undefined ? null : await handoffToLead(criteriaTask.id, 'Deliver the invoice totals page.')
-    const criteriaInBrief = await waitFor(async () => ((await replayHas(leadSession.id, 'Shows a total')) ? true : null), 70000, 500)
+    // D119: a brief over the prompt limit goes to a file and the replay shows its path; either place counts.
+    const criteriaBriefsDir = path.join(app.userData, 'office', 'briefs')
+    const criteriaInBrief = await waitFor(async () => {
+      if (await replayHas(leadSession.id, 'Shows a total')) return true
+      if (criteriaTask === undefined || !fs.existsSync(criteriaBriefsDir)) return null
+      const files = fs.readdirSync(criteriaBriefsDir).filter((name) => name.startsWith(`${criteriaTask.id}-`) && name.endsWith('.md'))
+      return files.some((name) => fs.readFileSync(path.join(criteriaBriefsDir, name), 'utf8').includes('Shows a total')) ? true : null
+    }, 70000, 500)
     t.check('D120: the Tech Lead\'s brief carries the acceptance criteria', !!criteriaInBrief,
       isError(criteriaHandoff) ? toolText(criteriaHandoff).slice(0, 240) : '')
 
@@ -1822,7 +1831,7 @@ async function main() {
     t.check('D120: developer done goes to the Tester, not the Tech Lead',
       !isError(rinaDone) && testerSessionNow?.officeRole === 'tester' && !!testerTold && leadWoken === false,
       JSON.stringify({ report: toolText(rinaDone).slice(0, 140), tester: testerSessionNow?.name, testerTold, leadWoken }).slice(0, 400))
-    const noCriteria = testerId === null ? null : await d120Call(testerId, 'office_test_report', { task_id: flowSub.id, verdict: 'pass', summary: 'Looks fine.' })
+    const noCriteria = testerId === null ? null : await d120Call(testerId, 'office_test_report', { task_id: flowSub.id, verdict: 'pass', summary: 'Looks fine.', commands: [{ command: 'npm test', exitCode: 0, output: 'Tests 42 passed (42)' }] })
     t.check('D120: a pass without the criteria is refused',
       !!noCriteria && isError(noCriteria) && /A pass needs every acceptance criterion/i.test(toolText(noCriteria)),
       (toolText(noCriteria) || JSON.stringify(noCriteria)).slice(0, 240))
@@ -1850,7 +1859,8 @@ async function main() {
       task_id: flowSub.id,
       verdict: 'pass',
       summary: 'Both criteria pass.',
-      criteria: [{ index: 0, pass: true, note: 'ok' }]
+      criteria: [{ index: 0, pass: true, note: 'ok' }],
+      commands: [{ command: 'npm test', exitCode: 0, output: 'Tests 42 passed (42)' }]
     })
     const flowClosed = flowSub === undefined ? null : await waitFor(async () => ((await taskNow(flowSub.id))?.status === 'done' ? true : null), 15000, 300)
     t.check('D120: a passing test with every criterion closes the sub-task', !isError(passReport) && !!flowClosed,
@@ -2188,6 +2198,259 @@ async function main() {
 
     // ['D121'] the section leaves every setting as it found it for the rest of the suite.
     await ev(`window.api.officeSetSettings(${js(d121Start)})`)
+
+    // ======================================================================== D122 (Office v14)
+    // The v14 checks against the built app: a saved flow plan gets a version that a changed plan bumps, a task keeps a
+    // copy of the route and version it was submitted with, a step naming a switched-off adviser warns, review findings
+    // decide the verdict by severity, a PASS needs command output on a repo task, a handoff records the PM's size, the
+    // Metrics IPC has a real window, and both new UI controls render. The section restores the settings at its end.
+    const d122Start = (await office()).settings
+    /** A settings save through the Setup screen's IPC; a failure is returned, so one bad check does not stop the rest. */
+    const d122Set = async (patch) => {
+      try {
+        return await d120Set(patch)
+      } catch (error) {
+        return { settings: (await office()).settings, flowWarnings: [], error: String((error && error.message) || error) }
+      }
+    }
+    const d122Plan = {
+      prompt: 'D122: copy the route onto the task, and warn when a route names an adviser who is off.',
+      routes: [
+        {
+          id: 'copytest',
+          name: 'Copy test',
+          match: { intent: 'build', keywords: ['d122copy'] },
+          steps: [{ kind: 'develop' }, { kind: 'report' }]
+        },
+        {
+          id: 'warn',
+          name: 'Warn test',
+          match: { intent: 'build' },
+          steps: [{ kind: 'develop' }, { kind: 'review', role: 'sa' }, { kind: 'report' }]
+        }
+      ],
+      defaultRouteId: 'warn',
+      compiledAt: 1700000000001
+    }
+
+    // ---------- 1. a saved plan gets a version, and a changed plan bumps it
+    const d122SavedA = await d122Set({ flowPlan: d122Plan })
+    const d122VersionA = d122SavedA.settings.flowPlan?.version
+    const d122SavedB = await d122Set({ flowPlan: { ...d122Plan, prompt: `${d122Plan.prompt} (changed)` } })
+    const d122VersionB = d122SavedB.settings.flowPlan?.version
+    t.check(
+      'D122: saving a flow plan sets plan.version and a changed plan bumps it',
+      Number.isInteger(d122VersionA) && d122VersionA >= 1 && Number.isInteger(d122VersionB) && d122VersionB > d122VersionA,
+      JSON.stringify({ first: d122VersionA, changed: d122VersionB, error: d122SavedB.error }).slice(0, 260)
+    )
+
+    // ---------- 2. a task copies the route and version; a later plan change leaves its copy alone
+    const d122CopyTitle = 'D122 d122copy: the copied route'
+    await ev(`window.api.officeSubmitTask(${js(d122CopyTitle)}, 'A task whose route must stay as submitted.', ${js(officeRepo.id)}, { backlog: true })`)
+    const d122CopyTask = await waitFor(() => taskByTitle(d122CopyTitle), 10000, 250)
+    const d122CopyRoute = d122CopyTask?.flowRoute
+    const d122SavedC = await d122Set({
+      flowPlan: {
+        ...d122Plan,
+        prompt: `${d122Plan.prompt} (changed twice)`,
+        routes: [
+          { ...d122Plan.routes[0], name: 'Copy test v2', steps: [{ kind: 'develop' }, { kind: 'test' }, { kind: 'land' }] },
+          d122Plan.routes[1]
+        ]
+      }
+    })
+    const d122VersionC = d122SavedC.settings.flowPlan?.version
+    const d122CopyTaskAfter = d122CopyTask === undefined ? undefined : await taskNow(d122CopyTask.id)
+    t.check(
+      'D122: a submitted task keeps its copied flowRoute and flowVersion after the plan changes',
+      d122CopyTask !== undefined &&
+        d122CopyRoute?.id === 'copytest' &&
+        d122CopyTask.flowVersion === d122VersionB &&
+        d122CopyTaskAfter?.flowVersion === d122VersionB &&
+        JSON.stringify(d122CopyTaskAfter?.flowRoute) === JSON.stringify(d122CopyRoute) &&
+        Number.isInteger(d122VersionC) && d122VersionC > d122VersionB,
+      JSON.stringify({
+        route: d122CopyRoute,
+        version: d122CopyTask?.flowVersion,
+        after: d122CopyTaskAfter?.flowRoute,
+        afterVersion: d122CopyTaskAfter?.flowVersion,
+        versionC: d122VersionC,
+        error: d122SavedC.error
+      }).slice(0, 420)
+    )
+
+    // ---------- 3. a review step naming a switched-off adviser warns in the snapshot
+    const d122WarnSnap = await d122Set((current) => ({
+      ...current,
+      workflow: { ...current.workflow, disabledRoles: [...new Set([...current.workflow.disabledRoles, 'sa'])] }
+    }))
+    const d122Warn = (d122WarnSnap.flowWarnings ?? []).find(
+      (warning) => warning.routeId === 'warn' && /switched off/i.test(warning.text)
+    )
+    t.check(
+      'D122: a plan step naming a disabled adviser shows a flowWarnings entry',
+      d122Warn !== undefined,
+      JSON.stringify(d122WarnSnap.flowWarnings ?? []).slice(0, 320)
+    )
+    await d122Set((current) => ({
+      ...current,
+      workflow: { ...current.workflow, disabledRoles: d122Start.workflow.disabledRoles ?? [] }
+    }))
+
+    // ---------- 4. review findings decide the verdict: minor approves, blocking keeps changes
+    // No flow plan here, so the built-in reviewer is the one the workflow names; auto-flow is off, so a review never closes.
+    await d122Set((current) => {
+      const { flowPlan: _d122DroppedPlan, ...rest } = current
+      return {
+        ...rest,
+        workflow: {
+          ...current.workflow,
+          autoFlow: false,
+          reviewer: 'sa',
+          testBeforeDone: false,
+          maxParallelDevelopers: 0,
+          disabledRoles: current.workflow.disabledRoles.filter((role) => role !== 'sa')
+        }
+      }
+    })
+    const d122ReviewTitle = 'D122 review: findings decide'
+    await call(byRole.techlead, 'office_create_task', {
+      title: d122ReviewTitle,
+      description: 'A change the SA reviews by severity.',
+      repo_id: officeRepo.id
+    })
+    const d122ReviewTask = await waitFor(() => taskByTitle(d122ReviewTitle), 10000, 250)
+    const d122ReviewDev = d122ReviewTask === undefined ? null : await call(byRole.techlead, 'office_assign_developer', {
+      task_id: d122ReviewTask.id,
+      name: 'D122FindDev',
+      repo_id: officeRepo.id
+    })
+    const d122ReviewAssigned = d122ReviewTask === undefined ? null : await waitFor(async () => {
+      const view = await taskNow(d122ReviewTask.id)
+      return view?.developerSession !== undefined ? view : null
+    }, 30000, 300)
+    const d122Minor = d122ReviewTask === undefined ? null : await call(byRole.sa, 'office_review_report', {
+      task_id: d122ReviewTask.id,
+      verdict: 'changes',
+      summary: 'Read the diff; only small notes.',
+      findings: [{ path: 'src/app.ts', severity: 'minor', note: 'A small naming nit.' }]
+    })
+    const d122AfterMinor = d122ReviewTask === undefined ? undefined : await taskNow(d122ReviewTask.id)
+    const d122Blocking = d122ReviewTask === undefined ? null : await call(byRole.sa, 'office_review_report', {
+      task_id: d122ReviewTask.id,
+      verdict: 'approve',
+      summary: 'One finding loses data.',
+      findings: [{ path: 'src/app.ts', severity: 'blocking', note: 'The empty state loses the saved value.' }]
+    })
+    const d122AfterBlocking = d122ReviewTask === undefined ? undefined : await taskNow(d122ReviewTask.id)
+    t.check(
+      'D122: minor findings store an approve, a blocking finding keeps changes',
+      !isError(d122ReviewDev) && !!d122ReviewAssigned &&
+        !isError(d122Minor) && d122AfterMinor?.review?.verdict === 'approve' &&
+        !isError(d122Blocking) && d122AfterBlocking?.review?.verdict === 'changes',
+      JSON.stringify({
+        dev: toolText(d122ReviewDev).slice(0, 80),
+        minor: toolText(d122Minor).slice(0, 100),
+        minorVerdict: d122AfterMinor?.review?.verdict,
+        blocking: toolText(d122Blocking).slice(0, 100),
+        blockingVerdict: d122AfterBlocking?.review?.verdict
+      }).slice(0, 460)
+    )
+
+    // ---------- 5. a PASS on a repo task without command output is refused
+    const d122ProofTitle = 'D122 proof: a pass needs output'
+    await call(byRole.techlead, 'office_create_task', {
+      title: d122ProofTitle,
+      description: 'The Tester must show the command output.',
+      repo_id: officeRepo.id
+    })
+    const d122ProofTask = await waitFor(() => taskByTitle(d122ProofTitle), 10000, 250)
+    const d122ProofDev = d122ProofTask === undefined ? null : await call(byRole.techlead, 'office_assign_developer', {
+      task_id: d122ProofTask.id,
+      name: 'D122ProofDev',
+      repo_id: officeRepo.id
+    })
+    await (d122ProofTask === undefined ? null : waitFor(async () => {
+      const view = await taskNow(d122ProofTask.id)
+      return view?.developerSession !== undefined ? view : null
+    }, 30000, 300))
+    const d122TestRequest = d122ProofTask === undefined ? null : await call(byRole.techlead, 'office_request_test', {
+      task_id: d122ProofTask.id
+    })
+    const d122TesterId = d122ProofTask === undefined ? null : await waitFor(async () => ((await taskNow(d122ProofTask.id))?.testerSession ?? null), 20000, 300)
+    const d122NoProof = d122TesterId === null ? null : await d120Call(d122TesterId, 'office_test_report', {
+      task_id: d122ProofTask.id,
+      verdict: 'pass',
+      summary: 'Looks fine.'
+    })
+    t.check(
+      'D122: a PASS on a repo task without command output is refused with a readable error',
+      !isError(d122ProofDev) && !isError(d122TestRequest) && d122TesterId !== null &&
+        !!d122NoProof && isError(d122NoProof) && /output of at least one command|proof/i.test(toolText(d122NoProof)),
+      (toolText(d122NoProof) || JSON.stringify(d122NoProof)).slice(0, 320)
+    )
+
+    // ---------- 6. office_handoff records the PM's size on the task
+    const d122SizeTitle = 'D122 size: the PM found it small'
+    await call(byRole.techlead, 'office_create_task', {
+      title: d122SizeTitle,
+      description: 'A small task the PM sizes at handoff.',
+      repo_id: officeRepo.id
+    })
+    const d122SizeTask = await waitFor(() => taskByTitle(d122SizeTitle), 10000, 250)
+    const d122SizeHandoff = d122SizeTask === undefined ? null : await call(byRole.pm, 'office_handoff', {
+      task_id: d122SizeTask.id,
+      role: 'techlead',
+      expected: 'Deliver the small change.',
+      size: 'S'
+    })
+    const d122SizeAfter = d122SizeTask === undefined ? undefined : await taskNow(d122SizeTask.id)
+    t.check(
+      'D122: office_handoff with size S stores the size on the task',
+      !isError(d122SizeHandoff) && d122SizeAfter?.size === 'S',
+      JSON.stringify({ answer: toolText(d122SizeHandoff).slice(0, 160), size: d122SizeAfter?.size }).slice(0, 300)
+    )
+
+    // ---------- 7. officeMetrics takes a 1..365 window and refuses 0
+    const d122Metrics = await ev(`window.api.officeMetrics(7).then((m) => ({ ok: true, days: m.days, done: m.tasksDone, rate: m.firstPassRate }), (e) => ({ ok: false, message: String((e && e.message) || e) }))`)
+    const d122MetricsZero = await refused(`window.api.officeMetrics(0)`)
+    t.check(
+      'D122: officeMetrics(7) reports its window and officeMetrics(0) is refused',
+      d122Metrics.ok === true && d122Metrics.days === 7 && typeof d122Metrics.done === 'number' &&
+        /whole number from 1 to 365/i.test(d122MetricsZero),
+      JSON.stringify({ metrics: d122Metrics, zero: String(d122MetricsZero).slice(0, 160) }).slice(0, 360)
+    )
+
+    // ---------- 8. the two new UI controls render: the Metrics tab and Your flow's Edit / Dry run
+    await d122Set({ flowPlan: d122Plan })
+    const d122MetricsTab = await waitFor(() => ev(`(() => {
+      const tab = document.querySelector('[data-office-report-tab="metrics"]')
+      return tab && /Metrics/.test(tab.innerText) ? true : null
+    })()`), 8000, 200)
+    if (d122MetricsTab) await click(`document.querySelector('[data-office-report-tab="metrics"]')`, 'Reports Metrics tab')
+    const d122MetricsShown = d122MetricsTab ? await waitFor(() => ev(`(() => {
+      const view = document.querySelector('[data-office-metrics]')
+      return view && /First-pass/i.test(view.innerText) ? true : null
+    })()`), 8000, 300) : null
+    await click(`document.querySelector('[data-office-tab="setup"]')`, 'Setup tab')
+    const d122EditDry = await waitFor(() => ev(`(() => {
+      const section = document.querySelector('section[aria-labelledby="office-flow-title"]')
+      if (!section) return null
+      const edit = section.querySelector('[data-office-flow-edit]')
+      const dry = section.querySelector('[data-office-flow-dry]')
+      const summary = dry && dry.querySelector('summary')
+      return edit && /Edit/i.test(edit.innerText) && summary && /Dry run/i.test(summary.innerText) &&
+        /First-pass|Dry run|Edit your flow/.test(section.innerText) ? true : null
+    })()`), 8000, 250)
+    t.check(
+      'D122: Office Reports shows a Metrics tab and Your flow has Edit and Dry run',
+      !!d122MetricsShown && !!d122EditDry,
+      JSON.stringify({ tab: d122MetricsTab, metrics: d122MetricsShown, editDry: d122EditDry }).slice(0, 300)
+    )
+    await click(`document.querySelector('[data-office-tab="team"]')`, 'Team tab')
+
+    // ['D122'] the section leaves every setting as it found it for the rest of the suite.
+    await ev(`window.api.officeSetSettings(${js(d122Start)})`)
 
     // ---------- screenshot
     if (process.env.E2E_SHOT_DIR) {

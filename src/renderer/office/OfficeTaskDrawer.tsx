@@ -10,7 +10,6 @@ import type {
   OfficeTaskStatus,
   OfficeTaskView
 } from '../../shared/officeTypes'
-import { describeStep } from '../../shared/officeFlowPlan'
 import { errorMessage } from '../../shared/guards'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -24,6 +23,16 @@ import {
 import { cn } from '@/lib/utils'
 import { OfficeActivity } from './OfficeActivity'
 import { OfficePlanBlock } from './OfficePlanBlock'
+import {
+  baseMovedLine,
+  commandOutput,
+  drawerFlowLine,
+  groupReviewFindings,
+  riskReasons,
+  scopePaths,
+  scopeWaitLine,
+  sizeLabel
+} from './officeDrawerLogic'
 import {
   consultedLabel,
   formatCost,
@@ -138,17 +147,23 @@ export function OfficeTaskDrawer(props: OfficeTaskDrawerProps): ReactElement {
   const commands = task?.test?.commands ?? []
   const briefPath =
     task?.briefPath !== undefined && task.briefPath.trim().length > 0 ? task.briefPath.trim() : null
-  // D121: the route and step this task follows, when the office runs the person's own flow.
-  const flowRoute =
-    task?.flowRouteId !== undefined && flowPlan !== undefined
-      ? flowPlan.routes.find((route) => route.id === task.flowRouteId)
-      : undefined
-  const flowStep = task?.flowStep ?? 0
-  const flowCurrent = flowRoute?.steps[flowStep]
+  // D122: the route and step this task follows, from the snapshot it was submitted with (or the plan by id); the
+  // develop step of an advise-first route is where a task starts, not step 1. The version note appears when they differ.
   const flowLine =
-    flowRoute !== undefined && flowCurrent !== undefined
-      ? `Flow: ${flowRoute.name} · step ${String(flowStep + 1)} of ${String(flowRoute.steps.length)}: ${describeStep(flowCurrent, (role) => advisorTitles?.[role] ?? role.toUpperCase())}`
+    task !== null
+      ? drawerFlowLine(
+          flowPlan,
+          task,
+          (role): string => advisorTitles?.[role] ?? role.toUpperCase()
+        )
       : null
+  // D122: size, scope, risk and base details, shown only when the task has them.
+  const size = task !== null ? sizeLabel(task.size) : null
+  const scope = task !== null ? scopePaths(task.scope) : null
+  const waiting = task !== null ? scopeWaitLine(task.scopeWait, tasks) : null
+  const risk = task !== null ? riskReasons(task.risk) : []
+  const baseMoved = task !== null ? baseMovedLine(task.syncBase) : null
+  const findings = task !== null ? groupReviewFindings(task.review?.findings) : []
 
   return (
     <Dialog open={task !== null} onOpenChange={onOpenChange}>
@@ -325,6 +340,28 @@ export function OfficeTaskDrawer(props: OfficeTaskDrawerProps): ReactElement {
                 ) : null}
               </Section>
 
+              {/* D122: the PM's size and a sub-task's declared files, only when the task has them. */}
+              <Section title="Size">
+                {size !== null ? (
+                  <p data-office-drawer-size="" className="text-[11px] text-foreground">
+                    {size}
+                  </p>
+                ) : null}
+              </Section>
+
+              <Section title="Scope">
+                {scope !== null || waiting !== null ? (
+                  <div data-office-drawer-scope="" className="flex flex-col gap-0.5">
+                    {scope !== null ? (
+                      <p className="break-all font-mono text-[10px] leading-snug text-muted-foreground">{scope}</p>
+                    ) : null}
+                    {waiting !== null ? (
+                      <p className="text-[11px] leading-snug text-[var(--attn-permission)]">{waiting}</p>
+                    ) : null}
+                  </div>
+                ) : null}
+              </Section>
+
               <Section title="Acceptance criteria">
                 {acceptance.length > 0 ? (
                   <ul data-office-drawer-acceptance="" className="flex flex-col gap-1">
@@ -408,28 +445,75 @@ export function OfficeTaskDrawer(props: OfficeTaskDrawerProps): ReactElement {
                     ) : null}
                     {commands.length > 0 ? (
                       <ul data-office-drawer-commands="" className="mt-1 flex flex-col gap-0.5">
-                        {commands.map((run, index): ReactElement => (
-                          <li
-                            key={`${String(index)}-${run.command}`}
-                            className="flex items-start gap-1.5 text-[11px] leading-snug"
-                          >
-                            <span className="min-w-0 flex-1 break-all font-mono text-[10px]">
-                              {run.command}
-                            </span>
-                            <span
-                              className={cn(
-                                'shrink-0 tabular-nums',
-                                run.exitCode === 0 ? 'text-[var(--attn-done)]' : 'text-destructive'
+                        {commands.map((run, index): ReactElement => {
+                          // D122: the output is the proof a pass rests on; keep the row small until it is opened.
+                          const output = commandOutput(run)
+                          const head = (
+                            <>
+                              <span className="min-w-0 flex-1 break-all font-mono text-[10px]">
+                                {run.command}
+                              </span>
+                              <span
+                                className={cn(
+                                  'shrink-0 tabular-nums',
+                                  run.exitCode === 0 ? 'text-[var(--attn-done)]' : 'text-destructive'
+                                )}
+                                title="Exit code"
+                              >
+                                exit {run.exitCode}
+                              </span>
+                            </>
+                          )
+                          return (
+                            <li key={`${String(index)}-${run.command}`} className="text-[11px] leading-snug">
+                              {output === null ? (
+                                <div className="flex items-start gap-1.5">{head}</div>
+                              ) : (
+                                <details data-office-drawer-command-details="" className="group">
+                                  <summary className="flex cursor-pointer list-none items-start gap-1.5 rounded outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">
+                                    {head}
+                                  </summary>
+                                  <pre
+                                    data-office-drawer-command-output=""
+                                    className="mt-0.5 max-h-40 overflow-auto whitespace-pre-wrap break-all rounded border border-border/60 bg-background/60 p-1.5 font-mono text-[10px] leading-snug text-muted-foreground"
+                                  >
+                                    {output}
+                                  </pre>
+                                </details>
                               )}
-                              title="Exit code"
-                            >
-                              exit {run.exitCode}
-                            </span>
-                          </li>
-                        ))}
+                            </li>
+                          )
+                        })}
                       </ul>
                     ) : null}
                   </div>
+                ) : null}
+              </Section>
+
+              {/* D122: why a change was risky and whether its base branch moved, only when there is something to say. */}
+              <Section title="Risk">
+                {risk.length > 0 ? (
+                  <ul data-office-drawer-risk="" className="flex flex-col gap-0.5">
+                    {risk.map((reason, index): ReactElement => (
+                      <li
+                        key={`${String(index)}-${reason}`}
+                        className="flex items-start gap-1.5 text-[11px] leading-snug text-[var(--attn-permission)]"
+                      >
+                        <span aria-hidden="true" className="shrink-0">
+                          •
+                        </span>
+                        <span className="min-w-0 break-words">{reason}</span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+              </Section>
+
+              <Section title="Base">
+                {baseMoved !== null ? (
+                  <p data-office-drawer-base-moved="" className="text-[11px] leading-snug text-foreground">
+                    {baseMoved}
+                  </p>
                 ) : null}
               </Section>
 
@@ -491,6 +575,42 @@ export function OfficeTaskDrawer(props: OfficeTaskDrawerProps): ReactElement {
                           </li>
                         ))}
                       </ul>
+                    ) : null}
+                    {/* D122: findings grouped by severity, blocking first, so the person sees what sends work back. */}
+                    {findings.length > 0 ? (
+                      <div data-office-drawer-findings="" className="flex flex-col gap-1.5">
+                        {findings.map((group): ReactElement => (
+                          <div
+                            key={group.severity}
+                            data-office-drawer-findings-group={group.severity}
+                            className="flex flex-col gap-0.5"
+                          >
+                            <span
+                              className={cn(
+                                'text-[10px] font-semibold uppercase tracking-wide',
+                                group.severity === 'blocking' ? 'text-destructive' : 'text-muted-foreground'
+                              )}
+                            >
+                              {group.label}
+                            </span>
+                            <ul className="flex flex-col gap-0.5">
+                              {group.findings.map((finding, index): ReactElement => (
+                                <li
+                                  key={`${group.severity}-${String(index)}-${finding.path}`}
+                                  className="flex items-start gap-1.5 text-[11px] leading-snug"
+                                >
+                                  <span className="min-w-0 flex-1 break-all font-mono text-[10px]">
+                                    {finding.path}
+                                    {finding.note.trim().length > 0 ? (
+                                      <span className="ml-1 font-sans text-muted-foreground">{finding.note}</span>
+                                    ) : null}
+                                  </span>
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        ))}
+                      </div>
                     ) : null}
                   </div>
                 ) : null}

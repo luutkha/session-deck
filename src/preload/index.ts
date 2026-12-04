@@ -14,7 +14,8 @@ import type {
   OfficeTaskAction,
   OfficeTaskPriority,
   OfficeActivityEntry,
-  OfficeFlowPlan
+  OfficeFlowPlan,
+  OfficeMetrics
 } from '../shared/officeTypes'
 import type {
   BranchStatus,
@@ -365,6 +366,9 @@ const api: Api = {
   },
   officeCompileFlow(prompt: string): Promise<OfficeFlowPlan> {
     return ipcRenderer.invoke(IPC.officeCompileFlow, prompt)
+  },
+  officeMetrics(days: number): Promise<OfficeMetrics> {
+    return ipcRenderer.invoke(IPC.officeMetrics, days)
   },
 
   onOfficeChanged(cb: (snapshot: OfficeSnapshot) => void): () => void {

@@ -128,7 +128,10 @@ function setup(role: OfficeRole, options: SetupOptions = {}) {
         ...(input.dependsOn !== undefined ? { dependsOn: input.dependsOn } : {}),
         ...(input.priority !== undefined ? { priority: input.priority } : {}),
         ...(input.issue !== undefined ? { issue: input.issue } : {}),
-        ...(input.acceptance !== undefined ? { acceptance: input.acceptance } : {})
+        ...(input.acceptance !== undefined ? { acceptance: input.acceptance } : {}),
+        ...(input.flowRoute !== undefined ? { flowRoute: input.flowRoute } : {}),
+        ...(input.flowVersion !== undefined ? { flowVersion: input.flowVersion } : {}),
+        ...(input.scope !== undefined ? { scope: input.scope } : {})
       }
       tasks.push(task)
       return task
@@ -180,6 +183,16 @@ function setup(role: OfficeRole, options: SetupOptions = {}) {
           : {}),
         ...(patch.briefPath !== undefined && patch.briefPath !== null ? { briefPath: patch.briefPath } : {}),
         ...(patch.budgetWarned !== undefined ? { budgetWarned: patch.budgetWarned } : {}),
+        ...(patch.flowRouteId !== undefined && patch.flowRouteId !== null ? { flowRouteId: patch.flowRouteId } : {}),
+        ...(patch.flowStep !== undefined ? { flowStep: patch.flowStep } : {}),
+        ...(patch.flowRoute !== undefined && patch.flowRoute !== null ? { flowRoute: patch.flowRoute } : {}),
+        ...(patch.flowVersion !== undefined && patch.flowVersion !== null ? { flowVersion: patch.flowVersion } : {}),
+        ...(patch.size !== undefined ? { size: patch.size } : {}),
+        ...(patch.scope !== undefined ? { scope: patch.scope } : {}),
+        ...(patch.scopeWait !== undefined && patch.scopeWait !== null ? { scopeWait: patch.scopeWait } : {}),
+        ...(patch.risk !== undefined && patch.risk !== null ? { risk: patch.risk } : {}),
+        ...(patch.syncBase !== undefined && patch.syncBase !== null ? { syncBase: patch.syncBase } : {}),
+        ...(patch.adviserCostUsd !== undefined ? { adviserCostUsd: patch.adviserCostUsd } : {}),
         updatedAt: ++clock
       }
       if (patch.ownerRole === null) {
@@ -213,6 +226,8 @@ function setup(role: OfficeRole, options: SetupOptions = {}) {
     readonly recommended?: string
     readonly allowOther?: boolean
     readonly batchId?: string
+    readonly flow?: OfficeQuestion['flow']
+    readonly expiresAt?: number
   }): OfficeQuestion => {
     const question: OfficeQuestion = {
       id: `q${++questionCounter}`,
@@ -226,7 +241,9 @@ function setup(role: OfficeRole, options: SetupOptions = {}) {
       ...(input.options !== undefined ? { options: input.options } : {}),
       ...(input.recommended !== undefined ? { recommended: input.recommended } : {}),
       ...(input.allowOther !== undefined ? { allowOther: input.allowOther } : {}),
-      ...(input.batchId !== undefined ? { batchId: input.batchId } : {})
+      ...(input.batchId !== undefined ? { batchId: input.batchId } : {}),
+      ...(input.flow !== undefined ? { flow: input.flow } : {}),
+      ...(input.expiresAt !== undefined ? { expiresAt: input.expiresAt } : {})
     }
     questions.push(question)
     return question
@@ -240,12 +257,16 @@ function setup(role: OfficeRole, options: SetupOptions = {}) {
       readonly askedBy: OfficeRole
       readonly text: string
       readonly context?: string
+      readonly flow?: OfficeQuestion['flow']
+      readonly expiresAt?: number
     }): Promise<OfficeQuestion> => addQuestionRecord(input),
     raiseBatch: async (input: {
       readonly task: string
       readonly askedBy: OfficeRole
       readonly context?: string
       readonly questions: readonly OfficeQuestionDraft[]
+      readonly flow?: OfficeQuestion['flow']
+      readonly expiresAt?: number
     }): Promise<readonly OfficeQuestion[]> => {
       const batchId = `b${++batchCounter}`
       return input.questions.map((draft) =>
@@ -258,6 +279,8 @@ function setup(role: OfficeRole, options: SetupOptions = {}) {
           ...(draft.options !== undefined ? { options: draft.options } : {}),
           ...(draft.recommended !== undefined ? { recommended: draft.recommended } : {}),
           ...(draft.allowOther !== undefined ? { allowOther: draft.allowOther } : {}),
+          ...(input.flow !== undefined ? { flow: input.flow } : {}),
+          ...(input.expiresAt !== undefined ? { expiresAt: input.expiresAt } : {}),
           batchId
         })
       )
@@ -399,6 +422,10 @@ function setup(role: OfficeRole, options: SetupOptions = {}) {
     readonly budgetWarned?: boolean
     readonly flowRouteId?: string
     readonly flowStep?: number
+    readonly flowRoute?: OfficeTask['flowRoute']
+    readonly flowVersion?: number
+    readonly size?: OfficeTask['size']
+    readonly scope?: readonly string[]
   }): OfficeTask => {
     const task: OfficeTask = {
       id: input.id,
@@ -435,7 +462,11 @@ function setup(role: OfficeRole, options: SetupOptions = {}) {
       ...(input.briefPath !== undefined ? { briefPath: input.briefPath } : {}),
       ...(input.budgetWarned !== undefined ? { budgetWarned: input.budgetWarned } : {}),
       ...(input.flowRouteId !== undefined ? { flowRouteId: input.flowRouteId } : {}),
-      ...(input.flowStep !== undefined ? { flowStep: input.flowStep } : {})
+      ...(input.flowStep !== undefined ? { flowStep: input.flowStep } : {}),
+      ...(input.flowRoute !== undefined ? { flowRoute: input.flowRoute } : {}),
+      ...(input.flowVersion !== undefined ? { flowVersion: input.flowVersion } : {}),
+      ...(input.size !== undefined ? { size: input.size } : {}),
+      ...(input.scope !== undefined ? { scope: input.scope } : {})
     }
     tasks.push(task)
     return task
@@ -1753,7 +1784,7 @@ describe('office_assign_developer', () => {
 
     expect(answer).toContain('Developer Bob · t1 created (session dev-1).')
     expect(answer).toContain('Assigned task t1 to Bob · t1.')
-    expect(createdDevelopers).toEqual([{ name: 'Bob · t1' }])
+    expect(createdDevelopers).toEqual([{ name: 'Bob · t1', taskId: 't1' }])
     expect(developers.map((developer) => developer.name)).toEqual(['Bob · t1'])
     expect(tasks[0].status).toBe('assigned')
     expect(tasks[0].developerSession).toBe('dev-1')
@@ -1822,7 +1853,7 @@ describe('office_assign_developer', () => {
 
     await run('office_assign_developer', { task_id: 't1', name: 'Bob', repo_id: 'repo-b', agent: 'opencode' })
 
-    expect(createdDevelopers).toEqual([{ name: 'Bob · t1', repoId: 'repo-b', agent: 'opencode' }])
+    expect(createdDevelopers).toEqual([{ name: 'Bob · t1', repoId: 'repo-b', agent: 'opencode', taskId: 't1' }])
   })
 
   it('rejects an unknown agent before creating anything', async () => {
@@ -2748,7 +2779,7 @@ describe('tech lead task and developer tools', () => {
 
     await run('office_create_developer', { name: 'Bob', task_id: 't1' })
 
-    expect(createdDevelopers[0]).toEqual({ name: 'Bob · t1', repoId: 'repo-b' })
+    expect(createdDevelopers[0]).toEqual({ name: 'Bob · t1', repoId: 'repo-b', taskId: 't1' })
   })
 
   it('uses the only repo of a task saved with repoIds', async () => {
@@ -2762,7 +2793,7 @@ describe('tech lead task and developer tools', () => {
 
     await run('office_create_developer', { name: 'Bob', task_id: 't1' })
 
-    expect(createdDevelopers[0]).toEqual({ name: 'Bob · t1', repoId: 'repo-b' })
+    expect(createdDevelopers[0]).toEqual({ name: 'Bob · t1', repoId: 'repo-b', taskId: 't1' })
   })
 
   it('refuses a developer for a task across several repos until repo_id says which one', async () => {
@@ -2781,7 +2812,7 @@ describe('tech lead task and developer tools', () => {
 
     await run('office_create_developer', { name: 'Bob', task_id: 't1', repo_id: 'repo-b' })
 
-    expect(createdDevelopers[0]).toEqual({ name: 'Bob · t1', repoId: 'repo-b' })
+    expect(createdDevelopers[0]).toEqual({ name: 'Bob · t1', repoId: 'repo-b', taskId: 't1' })
   })
 
   it("refuses a repo_id that is not one of the task's repositories", async () => {
@@ -3493,5 +3524,153 @@ describe('office_raise_question and office_resume_task', () => {
     expect(await run('office_list_questions')).toBe(
       '- q1: answered, task t1, "Which currency?", answer: use 8080\n- q2: open, task t2, "Which port?"'
     )
+  })
+})
+
+describe('D122: findings, command proof, size, scope and flow approvals', () => {
+  it('office_review_report: a blocking finding makes the verdict changes whatever was passed', async () => {
+    const events: OfficeFlowEvent[] = []
+    const { run, addTask, tasks, steps } = setup('sa', {
+      reviewer: 'sa',
+      flowEvent: async (event) => {
+        events.push(event)
+        return { handled: true, text: 'The app sent the changes back.' }
+      }
+    })
+    addTask({ id: 't1', status: 'review', developerSession: 'dev-1' })
+
+    const answer = await run('office_review_report', {
+      task_id: 't1',
+      verdict: 'approve',
+      summary: 'One blocker.',
+      findings: [
+        { path: 'src/a.ts', severity: 'blocking', note: 'Fix the error path.' },
+        { path: 'src/b.ts', severity: 'minor', note: 'Rename this.' }
+      ]
+    })
+
+    expect(tasks[0].review).toMatchObject({
+      verdict: 'changes',
+      findings: [
+        { path: 'src/a.ts', severity: 'blocking', note: 'Fix the error path.' },
+        { path: 'src/b.ts', severity: 'minor', note: 'Rename this.' }
+      ]
+    })
+    expect(events).toEqual([{ kind: 'review-verdict', taskId: 't1', verdict: 'changes', summary: 'One blocker.' }])
+    expect(answer).toContain('CHANGES')
+    expect(answer).toContain('because a finding is blocking')
+    expect(steps).toEqual([])
+  })
+
+  it('office_review_report: with findings but none blocking the verdict is approve, and old reviews still work', async () => {
+    const { run, addTask, tasks } = setup('sa', { reviewer: 'sa' })
+    addTask({ id: 't1', status: 'review', developerSession: 'dev-1' })
+
+    const answer = await run('office_review_report', {
+      task_id: 't1',
+      verdict: 'changes',
+      summary: 'Nits only.',
+      findings: [{ path: 'src/a.ts', severity: 'should', note: 'Could be simpler.' }]
+    })
+
+    expect(tasks[0].review?.verdict).toBe('approve')
+    expect(answer).toContain('APPROVE')
+    expect(answer).toContain('because no finding is blocking')
+
+    await run('office_review_report', { task_id: 't1', verdict: 'approve', summary: 'No findings.' })
+    expect(tasks[0].review?.verdict).toBe('approve')
+    expect(tasks[0].review?.findings).toBeUndefined()
+  })
+
+  it('office_test_report: a pass on a task with a repo needs command output as proof', async () => {
+    const { run, addTask, tasks } = setup('tester')
+    addTask({ id: 't1', status: 'review', developerSession: 'dev-1', repoId: 'repo-a' })
+
+    await expect(
+      run('office_test_report', {
+        task_id: 't1',
+        verdict: 'pass',
+        summary: 'All green.',
+        commands: [{ command: 'npm test', exitCode: 0 }]
+      })
+    ).rejects.toThrow('needs the output of at least one command')
+    await expect(
+      run('office_test_report', { task_id: 't1', verdict: 'pass', summary: 'All green.' })
+    ).rejects.toThrow('rerun the tests')
+    expect(tasks[0].test).toBeUndefined()
+
+    await run('office_test_report', {
+      task_id: 't1',
+      verdict: 'pass',
+      summary: 'All green.',
+      commands: [{ command: 'npm test', exitCode: 0, output: `old-${'x'.repeat(2100)}` }]
+    })
+    expect(tasks[0].test?.commands?.[0]?.output).toHaveLength(2000)
+    expect(tasks[0].test?.commands?.[0]?.output?.endsWith('x')).toBe(true)
+  })
+
+  it('office_test_report: a task with no repo keeps the old rule', async () => {
+    const { run, addTask, tasks } = setup('tester')
+    addTask({ id: 't1', status: 'review', developerSession: 'dev-1' })
+
+    await run('office_test_report', { task_id: 't1', verdict: 'pass', summary: 'All green.' })
+    expect(tasks[0].test).toMatchObject({ verdict: 'pass' })
+  })
+
+  it('office_handoff records the PM size and mentions it in the handoff', async () => {
+    const { run, addTask, tasks } = setup('pm', { advisorRoles: ['pm', 'techlead'] })
+    addTask({ id: 't1' })
+
+    const answer = await run('office_handoff', {
+      task_id: 't1',
+      role: 'techlead',
+      expected: 'Ship it',
+      size: 'M'
+    })
+
+    expect(tasks[0].size).toBe('M')
+    expect(answer).toContain('Size: M')
+    await expect(
+      run('office_handoff', { task_id: 't1', role: 'techlead', expected: 'Ship it', size: 'XL' })
+    ).rejects.toThrow('"size" must be one of S, M, L.')
+  })
+
+  it('office_create_task stores the declared scope', async () => {
+    const { run, tasks } = setup('techlead')
+
+    await run('office_create_task', {
+      title: 'Sub',
+      description: 'Do it.',
+      scope: [' src/a.ts ', 'src/a.ts', 'src/b.ts']
+    })
+    expect(tasks[0].scope).toEqual(['src/a.ts', 'src/b.ts'])
+
+    await expect(
+      run('office_create_task', {
+        title: 'Sub',
+        description: 'Do it.',
+        scope: Array.from({ length: 21 }, (_, index) => `src/${String(index)}.ts`)
+      })
+    ).rejects.toThrow('A scope needs 1 to 20 file paths or globs.')
+    await expect(
+      run('office_create_task', { title: 'Sub', description: 'Do it.', scope: ['x'.repeat(201)] })
+    ).rejects.toThrow('Scope item 1 is longer than 200 characters.')
+  })
+
+  it('office_raise_question passes a flow approval and its expiry to the hub', async () => {
+    const { run, addTask, questions } = setup('techlead')
+    addTask({ id: 't1' })
+
+    await run('office_raise_question', {
+      task_id: 't1',
+      context: 'The flow asks for your OK.',
+      questions: [{ text: 'Go on?', kind: 'confirm', recommended: 'yes' }],
+      flow: { task_id: 't1', step: 2, attempt: 1 },
+      expires_at: 500
+    })
+    expect(questions[0]).toMatchObject({
+      flow: { taskId: 't1', step: 2, attempt: 1 },
+      expiresAt: 500
+    })
   })
 })

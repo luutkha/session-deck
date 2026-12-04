@@ -227,6 +227,7 @@ export function OfficeView({ onOpenSession, worktrees }: OfficeViewProps): React
                 repos={snapshot.repos}
                 templates={snapshot.templates}
                 jiraGuide={snapshot.settings.jiraGuide ?? ''}
+                {...(snapshot.settings.flowPlan !== undefined ? { flowPlan: snapshot.settings.flowPlan } : {})}
                 busy={busy}
                 onSubmit={submitTask}
                 onDeleteTemplate={deleteTemplate}

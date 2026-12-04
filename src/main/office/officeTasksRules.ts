@@ -15,7 +15,10 @@ import type {
   OfficeAdvisorRole,
   OfficeCommandRun,
   OfficeCriterionResult,
+  OfficeFlowRoute,
+  OfficeFlowStep,
   OfficeQueuedDeveloper,
+  OfficeReviewFinding,
   OfficeReviewResult,
   OfficeTaskEvent,
   OfficeTaskIssue,
@@ -27,6 +30,8 @@ import type {
   OfficeTaskPr,
   OfficeTaskPriority,
   OfficeTaskReport,
+  OfficeTaskRisk,
+  OfficeTaskSize,
   OfficeTaskStep,
   OfficeTaskStatus,
   OfficeTaskStuck,
@@ -35,8 +40,17 @@ import type {
 import {
   isAdvisorRole,
   OFFICE_ACCEPTANCE_MAX,
+  OFFICE_COMMAND_OUTPUT_MAX,
   OFFICE_CRITERION_MAX,
-  OFFICE_DEVELOPER_AGENTS
+  OFFICE_DEVELOPER_AGENTS,
+  OFFICE_EFFORTS,
+  OFFICE_FLOW_NOTE_MAX,
+  OFFICE_FLOW_STEPS_MAX,
+  OFFICE_FLOW_STEP_KINDS,
+  OFFICE_REVIEW_SEVERITIES,
+  OFFICE_SCOPE_ITEM_MAX,
+  OFFICE_SCOPE_MAX,
+  OFFICE_TASK_SIZES
 } from '../../shared/officeTypes'
 
 export const TASK_TITLE_MAX = 120
@@ -62,6 +76,12 @@ export const TASK_REVIEW_SUMMARY_MAX = 4000
 export const TASK_REVIEW_FILE_PATH_MAX = 260
 export const TASK_REVIEW_FILE_NOTE_MAX = 300
 export const TASK_REVIEW_FILES_MAX = 50
+/** D122: findings with a severity; the note is one line, the path is a file path. */
+export const TASK_REVIEW_FINDINGS_MAX = 50
+export const TASK_REVIEW_FINDING_NOTE_MAX = 500
+/** D122: a stored risk check keeps a short list of plain reasons. */
+export const TASK_RISK_REASONS_MAX = 20
+export const TASK_RISK_REASON_MAX = 300
 /** D120: one acceptance result or command run per criterion/command, with short evidence. */
 export const TASK_CRITERION_NOTE_MAX = 300
 export const TASK_COMMAND_MAX = 500
@@ -218,7 +238,12 @@ function parseCommandRuns(value: unknown): readonly OfficeCommandRun[] | undefin
     const command = entry.command.trim().slice(0, TASK_COMMAND_MAX)
     if (command.length === 0) continue
     if (typeof entry.exitCode !== 'number' || !Number.isInteger(entry.exitCode)) continue
-    commands.push({ command, exitCode: entry.exitCode })
+    // D122: the output is the proof a pass rests on; a broken one is dropped, the command run stays.
+    const output =
+      typeof entry.output === 'string' && entry.output.length > 0
+        ? entry.output.slice(-OFFICE_COMMAND_OUTPUT_MAX)
+        : undefined
+    commands.push({ command, exitCode: entry.exitCode, ...(output !== undefined ? { output } : {}) })
     if (commands.length >= TASK_TEST_EVIDENCE_MAX) break
   }
   return commands.length > 0 ? commands : undefined
@@ -277,6 +302,24 @@ function parseReviewFiles(
   return files.length > 0 ? files : undefined
 }
 
+/** D122: the reviewer's findings with their severity; broken entries are dropped one by one. */
+function parseReviewFindings(value: unknown): readonly OfficeReviewFinding[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const findings: OfficeReviewFinding[] = []
+  for (const entry of value) {
+    if (!isRecord(entry)) continue
+    if (typeof entry.path !== 'string') continue
+    const path = entry.path.trim().slice(0, TASK_REVIEW_FILE_PATH_MAX)
+    if (path.length === 0) continue
+    if (!(OFFICE_REVIEW_SEVERITIES as readonly unknown[]).includes(entry.severity)) continue
+    if (typeof entry.note !== 'string') continue
+    const note = entry.note.trim().slice(0, TASK_REVIEW_FINDING_NOTE_MAX)
+    findings.push({ path, severity: entry.severity as OfficeReviewFinding['severity'], note })
+    if (findings.length >= TASK_REVIEW_FINDINGS_MAX) break
+  }
+  return findings.length > 0 ? findings : undefined
+}
+
 /** D120: the reviewer's stored verdict, or undefined when any part is broken (the task itself stays). */
 function parseReview(value: unknown): OfficeReviewResult | undefined {
   if (!isRecord(value)) return undefined
@@ -287,12 +330,14 @@ function parseReview(value: unknown): OfficeReviewResult | undefined {
   if (typeof value.at !== 'number' || !Number.isFinite(value.at)) return undefined
   if (!isAdvisorRole(value.by)) return undefined
   const files = parseReviewFiles(value.files)
+  const findings = parseReviewFindings(value.findings)
   return {
     verdict: value.verdict,
     summary,
     at: value.at,
     by: value.by,
-    ...(files !== undefined ? { files } : {})
+    ...(files !== undefined ? { files } : {}),
+    ...(findings !== undefined ? { findings } : {})
   }
 }
 
@@ -368,6 +413,142 @@ function parseFlowRouteId(value: unknown): string | undefined {
 function parseFlowStep(value: unknown): number | undefined {
   if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) return undefined
   return value
+}
+
+/** D122: the plan version a copied route came from; absent in older tasks = 1. */
+function parseFlowVersion(value: unknown): number | undefined {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1) return undefined
+  return value
+}
+
+/** D122: a route step from a copied route; broken parts are dropped where they are optional. */
+function parseFlowRouteStep(value: unknown): OfficeFlowStep | undefined {
+  if (!isRecord(value)) return undefined
+  if (!(OFFICE_FLOW_STEP_KINDS as readonly unknown[]).includes(value.kind)) return undefined
+  if (value.role !== undefined && !isAdvisorRole(value.role)) return undefined
+  if (value.landMode !== undefined && value.landMode !== 'merge' && value.landMode !== 'pr') return undefined
+  if (value.when !== undefined && value.when !== 'always' && value.when !== 'risky') return undefined
+  if (
+    value.timeoutMinutes !== undefined &&
+    (typeof value.timeoutMinutes !== 'number' ||
+      !Number.isInteger(value.timeoutMinutes) ||
+      value.timeoutMinutes < 1 ||
+      value.timeoutMinutes > 10080)
+  ) {
+    return undefined
+  }
+  if (value.effort !== undefined && !(OFFICE_EFFORTS as readonly unknown[]).includes(value.effort)) return undefined
+  if (value.model !== undefined && typeof value.model !== 'string') return undefined
+  if (value.note !== undefined && typeof value.note !== 'string') return undefined
+  const note = typeof value.note === 'string' ? value.note.trim().slice(0, OFFICE_FLOW_NOTE_MAX) : ''
+  return {
+    kind: value.kind as OfficeFlowStep['kind'],
+    ...(value.role !== undefined ? { role: value.role } : {}),
+    ...(value.landMode !== undefined ? { landMode: value.landMode } : {}),
+    ...(note.length > 0 ? { note } : {}),
+    ...(value.when !== undefined ? { when: value.when } : {}),
+    ...(value.timeoutMinutes !== undefined ? { timeoutMinutes: value.timeoutMinutes } : {}),
+    ...(value.model !== undefined ? { model: value.model } : {}),
+    ...(value.effort !== undefined ? { effort: value.effort } : {})
+  } as OfficeFlowStep
+}
+
+/** D122: the route copied onto a task at submit, or undefined when it is broken (the task keeps flowRouteId). */
+function parseFlowRoute(value: unknown): OfficeFlowRoute | undefined {
+  if (!isRecord(value)) return undefined
+  const id = parseFlowRouteId(value.id)
+  if (id === undefined || typeof value.name !== 'string' || value.name.trim().length === 0) return undefined
+  if (!isRecord(value.match)) return undefined
+  const intent = value.match.intent === undefined ? undefined : parseIntent(value.match.intent)
+  if (value.match.intent !== undefined && intent === undefined) return undefined
+  let keywords: string[] | undefined
+  if (value.match.keywords !== undefined) {
+    if (!Array.isArray(value.match.keywords) || value.match.keywords.length > 20) return undefined
+    keywords = []
+    for (const entry of value.match.keywords) {
+      if (typeof entry !== 'string') return undefined
+      const keyword = entry.trim().toLowerCase()
+      if (keyword.length === 0 || keyword.length > 40) return undefined
+      keywords.push(keyword)
+    }
+  }
+  if (!Array.isArray(value.steps) || value.steps.length === 0 || value.steps.length > OFFICE_FLOW_STEPS_MAX) {
+    return undefined
+  }
+  const steps: OfficeFlowStep[] = []
+  for (const entry of value.steps) {
+    const step = parseFlowRouteStep(entry)
+    if (step === undefined) return undefined
+    steps.push(step)
+  }
+  return {
+    id,
+    name: value.name.trim().slice(0, 60),
+    match: {
+      ...(intent !== undefined ? { intent } : {}),
+      ...(keywords !== undefined && keywords.length > 0 ? { keywords } : {})
+    },
+    steps
+  }
+}
+
+/** D122: the PM's size, or undefined when it is not one of S, M, L. */
+function parseSize(value: unknown): OfficeTaskSize | undefined {
+  return typeof value === 'string' && (OFFICE_TASK_SIZES as readonly string[]).includes(value)
+    ? (value as OfficeTaskSize)
+    : undefined
+}
+
+/** D122: a sub-task's declared files, trimmed, unique and capped; broken entries are dropped one by one. */
+function parseScope(value: unknown): readonly string[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const items: string[] = []
+  for (const entry of value) {
+    if (typeof entry !== 'string') continue
+    const item = entry.trim().slice(0, OFFICE_SCOPE_ITEM_MAX)
+    if (item.length === 0 || items.includes(item)) continue
+    items.push(item)
+    if (items.length >= OFFICE_SCOPE_MAX) break
+  }
+  return items.length > 0 ? items : undefined
+}
+
+/** D122: task ids a task waits on for its scope (the same short id shape as a repo or parent). */
+function parseTaskIds(value: unknown, max: number): readonly string[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const ids: string[] = []
+  for (const entry of value) {
+    const id = parseId(entry)
+    if (id === undefined || ids.includes(id)) continue
+    ids.push(id)
+    if (ids.length >= max) break
+  }
+  return ids.length > 0 ? ids : undefined
+}
+
+/** D122: the latest risk check, or undefined when any part of it is broken. */
+function parseRisk(value: unknown): OfficeTaskRisk | undefined {
+  if (!isRecord(value)) return undefined
+  if (typeof value.risky !== 'boolean') return undefined
+  if (typeof value.at !== 'number' || !Number.isFinite(value.at)) return undefined
+  if (!Array.isArray(value.reasons)) return undefined
+  const reasons: string[] = []
+  for (const entry of value.reasons) {
+    if (typeof entry !== 'string') continue
+    const reason = entry.trim().slice(0, TASK_RISK_REASON_MAX)
+    if (reason.length === 0) continue
+    reasons.push(reason)
+    if (reasons.length >= TASK_RISK_REASONS_MAX) break
+  }
+  return { risky: value.risky, reasons, at: value.at }
+}
+
+/** D122: the base branch moved and the developer was told to merge it in, or undefined when broken. */
+function parseSyncBase(value: unknown): { readonly at: number; readonly base: string } | undefined {
+  if (!isRecord(value)) return undefined
+  if (typeof value.at !== 'number' || !Number.isFinite(value.at)) return undefined
+  if (typeof value.base !== 'string' || value.base.trim().length === 0) return undefined
+  return { at: value.at, base: value.base.trim().slice(0, TASK_ID_MAX) }
 }
 
 /** D120: the newest brief file path, or undefined when empty. */
@@ -563,6 +744,15 @@ function parseTask(raw: unknown): OfficeTask | null {
   // D121: the person's flow route the task follows and the step in progress are optional too.
   const flowRouteId = parseFlowRouteId(raw.flowRouteId)
   const flowStep = parseFlowStep(raw.flowStep)
+  // D122: the copied route, size, scope, risk and cost fields are optional; a broken one is dropped alone.
+  const flowRoute = parseFlowRoute(raw.flowRoute)
+  const flowVersion = parseFlowVersion(raw.flowVersion)
+  const size = parseSize(raw.size)
+  const scope = parseScope(raw.scope)
+  const scopeWait = parseTaskIds(raw.scopeWait, TASK_DEPENDS_MAX)
+  const risk = parseRisk(raw.risk)
+  const syncBase = parseSyncBase(raw.syncBase)
+  const adviserCostUsd = parseBudgetUsd(raw.adviserCostUsd)
 
   return {
     id: taskId,
@@ -606,7 +796,15 @@ function parseTask(raw: unknown): OfficeTask | null {
     ...(briefPath !== undefined ? { briefPath } : {}),
     ...(budgetWarned ? { budgetWarned } : {}),
     ...(flowRouteId !== undefined ? { flowRouteId } : {}),
-    ...(flowStep !== undefined ? { flowStep } : {})
+    ...(flowStep !== undefined ? { flowStep } : {}),
+    ...(flowRoute !== undefined ? { flowRoute } : {}),
+    ...(flowVersion !== undefined ? { flowVersion } : {}),
+    ...(size !== undefined ? { size } : {}),
+    ...(scope !== undefined ? { scope } : {}),
+    ...(scopeWait !== undefined ? { scopeWait } : {}),
+    ...(risk !== undefined ? { risk } : {}),
+    ...(syncBase !== undefined ? { syncBase } : {}),
+    ...(adviserCostUsd !== undefined ? { adviserCostUsd } : {})
   }
 }
 
@@ -669,6 +867,16 @@ export function addTask(
   const acceptance = parseAcceptance(input.acceptance)
   // D121: the person's route for this task (absent = the built-in flow).
   const flowRouteId = parseFlowRouteId(input.flowRouteId)
+  // D122: the route copy, its plan version and a sub-task's scope are kept with the task.
+  const flowRoute = input.flowRoute === undefined ? undefined : parseFlowRoute(input.flowRoute)
+  if (input.flowRoute !== undefined && flowRoute === undefined) {
+    throw new Error('A flow route needs an id, a name, a match and its steps.')
+  }
+  const flowVersion = input.flowVersion === undefined ? undefined : parseFlowVersion(input.flowVersion)
+  if (input.flowVersion !== undefined && flowVersion === undefined) {
+    throw new Error('A flow version must be a whole number of 1 or more.')
+  }
+  const scope = parseScope(input.scope)
   // The tool path makes sub-tasks; the person's New task form passes 'user'.
   const origin: OfficeTaskOrigin = input.origin === 'user' ? 'user' : 'techlead'
   // D105: a saved-for-later task waits in the backlog, where nobody works on it until the person starts it.
@@ -708,7 +916,10 @@ export function addTask(
     ...(testRef !== undefined ? { testRef } : {}),
     ...(intent !== undefined ? { intent } : {}),
     ...(acceptance !== undefined ? { acceptance } : {}),
-    ...(flowRouteId !== undefined ? { flowRouteId } : {})
+    ...(flowRouteId !== undefined ? { flowRouteId } : {}),
+    ...(flowRoute !== undefined ? { flowRoute } : {}),
+    ...(flowVersion !== undefined ? { flowVersion } : {}),
+    ...(scope !== undefined ? { scope } : {})
   }
 
   const next = [...list, task]
@@ -975,6 +1186,58 @@ export function patchTask(
   }
   let flowStep = current.flowStep
   if (patch.flowStep !== undefined) flowStep = parseFlowStep(patch.flowStep)
+  // D122: the copied route, its plan version, size, scope, scope waits, risk, base sync and adviser cost are patched
+  // by the flow wiring and the PM's tools; null clears each field whose patch type allows it.
+  let flowRoute = current.flowRoute
+  if (patch.flowRoute !== undefined) {
+    if (patch.flowRoute === null) {
+      flowRoute = undefined
+    } else {
+      flowRoute = parseFlowRoute(patch.flowRoute)
+      if (flowRoute === undefined) throw new Error('A flow route needs an id, a name, a match and its steps.')
+    }
+  }
+  let flowVersion = current.flowVersion
+  if (patch.flowVersion !== undefined) {
+    if (patch.flowVersion === null) {
+      flowVersion = undefined
+    } else {
+      flowVersion = parseFlowVersion(patch.flowVersion)
+      if (flowVersion === undefined) throw new Error('A flow version must be a whole number of 1 or more.')
+    }
+  }
+  let size = current.size
+  if (patch.size !== undefined) {
+    size = parseSize(patch.size)
+    if (size === undefined) throw new Error('A task size must be S, M or L.')
+  }
+  let scope = current.scope
+  if (patch.scope !== undefined) scope = parseScope(patch.scope)
+  let scopeWait = current.scopeWait
+  if (patch.scopeWait !== undefined) {
+    scopeWait = patch.scopeWait === null ? undefined : parseTaskIds(patch.scopeWait, TASK_DEPENDS_MAX)
+  }
+  let risk = current.risk
+  if (patch.risk !== undefined) {
+    if (patch.risk === null) {
+      risk = undefined
+    } else {
+      risk = parseRisk(patch.risk)
+      if (risk === undefined) throw new Error('A risk check needs whether it is risky, its reasons and a time.')
+    }
+  }
+  let syncBase = current.syncBase
+  if (patch.syncBase !== undefined) {
+    syncBase = patch.syncBase === null ? undefined : parseSyncBase(patch.syncBase)
+    if (patch.syncBase !== null && syncBase === undefined) {
+      throw new Error('A base sync needs a time and the base branch.')
+    }
+  }
+  let adviserCostUsd = current.adviserCostUsd
+  if (patch.adviserCostUsd !== undefined) {
+    adviserCostUsd = parseBudgetUsd(patch.adviserCostUsd)
+    if (adviserCostUsd === undefined) throw new Error('The adviser cost must be a number of USD, 0 or more.')
+  }
   if (status === 'done' || status === 'cancelled') queuedDeveloper = undefined
 
   // D104: the timeline records every status change and every note, so the drawer can tell the task's story.
@@ -1032,7 +1295,15 @@ export function patchTask(
     ...(briefPath !== undefined ? { briefPath } : {}),
     ...(budgetWarned ? { budgetWarned } : {}),
     ...(flowRouteId !== undefined ? { flowRouteId } : {}),
-    ...(flowStep !== undefined ? { flowStep } : {})
+    ...(flowStep !== undefined ? { flowStep } : {}),
+    ...(flowRoute !== undefined ? { flowRoute } : {}),
+    ...(flowVersion !== undefined ? { flowVersion } : {}),
+    ...(size !== undefined ? { size } : {}),
+    ...(scope !== undefined ? { scope } : {}),
+    ...(scopeWait !== undefined ? { scopeWait } : {}),
+    ...(risk !== undefined ? { risk } : {}),
+    ...(syncBase !== undefined ? { syncBase } : {}),
+    ...(adviserCostUsd !== undefined ? { adviserCostUsd } : {})
   }
   return { list: list.map((item) => (item.id === current.id ? task : item)), task }
 }

@@ -7,6 +7,7 @@ import {
   isOfficeRole,
   type OfficeAnswerData,
   type OfficeAnswerInput,
+  type OfficeFlowApprovalRef,
   type OfficeQuestion,
   type OfficeQuestionKind,
   type OfficeQuestionOption,
@@ -42,6 +43,10 @@ export interface QuestionBatchInput {
   readonly askedBy: OfficeRole
   readonly context?: string
   readonly questions: readonly QuestionBatchDraft[]
+  /** D122: an 'approve' step of the person's flow these questions belong to. */
+  readonly flow?: OfficeFlowApprovalRef
+  /** D122: when the unanswered approval counts as a yes (ms epoch). */
+  readonly expiresAt?: number
 }
 
 export function isQuestionKind(value: unknown): value is OfficeQuestionKind {
@@ -93,6 +98,22 @@ function parseBatchId(raw: unknown): string | undefined {
   return batchId.length > 0 ? batchId : undefined
 }
 
+/** D122: a stored flow approval reference, or undefined when any part is broken (the question itself stays). */
+/** step -1 = the built-in auto-land (no flow step); attempt 0 = never dispatched yet. */
+function parseFlowRef(raw: unknown): OfficeFlowApprovalRef | undefined {
+  if (!isRecord(raw)) return undefined
+  if (typeof raw.taskId !== 'string' || raw.taskId.trim().length === 0) return undefined
+  if (typeof raw.step !== 'number' || !Number.isInteger(raw.step) || raw.step < -1) return undefined
+  if (typeof raw.attempt !== 'number' || !Number.isInteger(raw.attempt) || raw.attempt < 0) return undefined
+  return { taskId: raw.taskId.trim().slice(0, QUESTION_TASK_MAX), step: raw.step, attempt: raw.attempt }
+}
+
+/** D122: when an unanswered flow approval counts as a yes (ms epoch); a broken time is dropped. */
+function parseExpiresAt(raw: unknown): number | undefined {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return undefined
+  return raw
+}
+
 /** The structured answer of an answered entry; undefined when absent or broken (the readable `answer` stays). */
 function parseAnswerData(raw: unknown): OfficeAnswerData | undefined {
   if (!isRecord(raw)) return undefined
@@ -127,6 +148,9 @@ function parseQuestion(raw: unknown): OfficeQuestion | null {
   const recommended = parseRecommended(raw.recommended, kind, options)
   const batchId = parseBatchId(raw.batchId)
   const allowOther = typeof raw.allowOther === 'boolean' ? raw.allowOther : undefined
+  // D122: a flow approval's task/step/attempt and its expiry are optional too.
+  const flow = parseFlowRef(raw.flow)
+  const expiresAt = parseExpiresAt(raw.expiresAt)
 
   const base = {
     id: id.trim(),
@@ -139,7 +163,9 @@ function parseQuestion(raw: unknown): OfficeQuestion | null {
     ...(options !== undefined ? { options } : {}),
     ...(recommended !== undefined ? { recommended } : {}),
     ...(allowOther !== undefined ? { allowOther } : {}),
-    ...(batchId !== undefined ? { batchId } : {})
+    ...(batchId !== undefined ? { batchId } : {}),
+    ...(flow !== undefined ? { flow } : {}),
+    ...(expiresAt !== undefined ? { expiresAt } : {})
   }
 
   if (status === 'open') {
@@ -213,7 +239,14 @@ export function serializeQuestions(questions: readonly OfficeQuestion[]): string
 /** Adds one question at the end (newest) after validating and normalising what the caller gave. */
 export function addQuestion(
   list: readonly OfficeQuestion[],
-  input: { readonly task: string; readonly askedBy: OfficeRole; readonly text: string; readonly context?: string },
+  input: {
+    readonly task: string
+    readonly askedBy: OfficeRole
+    readonly text: string
+    readonly context?: string
+    readonly flow?: OfficeFlowApprovalRef
+    readonly expiresAt?: number
+  },
   id: string,
   now: number
 ): { readonly list: readonly OfficeQuestion[]; readonly question: OfficeQuestion } {
@@ -222,6 +255,14 @@ export function addQuestion(
   const text = input.text.trim()
   if (text.length === 0) throw new Error('A question needs its text.')
   if (!isOfficeRole(input.askedBy)) throw new Error('A question needs a valid asking role.')
+  // D122: a flow approval is tied to its task, step and attempt; a broken one is refused, not silently dropped.
+  const flow = input.flow === undefined ? undefined : parseFlowRef(input.flow)
+  if (input.flow !== undefined && flow === undefined) {
+    throw new Error('A flow approval needs its task, its step and its attempt.')
+  }
+  if (input.expiresAt !== undefined && parseExpiresAt(input.expiresAt) === undefined) {
+    throw new Error('A flow approval expiry must be a time in milliseconds.')
+  }
 
   const question: OfficeQuestion = {
     id,
@@ -230,7 +271,9 @@ export function addQuestion(
     text: text.slice(0, QUESTION_TEXT_MAX),
     context: (input.context ?? '').trim().slice(0, QUESTION_CONTEXT_MAX),
     status: 'open',
-    createdAt: now
+    createdAt: now,
+    ...(flow !== undefined ? { flow } : {}),
+    ...(input.expiresAt !== undefined ? { expiresAt: input.expiresAt } : {})
   }
   return { list: capQuestions([...list, question]), question }
 }
@@ -324,6 +367,14 @@ export function addQuestionBatch(
   if (batch.length === 0) throw new Error('A question batch needs its batch id.')
   const context = (input.context ?? '').trim().slice(0, QUESTION_CONTEXT_MAX)
   const taskId = task.slice(0, QUESTION_TASK_MAX)
+  // D122: every question of the card shares the same flow approval and expiry.
+  const flow = input.flow === undefined ? undefined : parseFlowRef(input.flow)
+  if (input.flow !== undefined && flow === undefined) {
+    throw new Error('A flow approval needs its task, its step and its attempt.')
+  }
+  if (input.expiresAt !== undefined && parseExpiresAt(input.expiresAt) === undefined) {
+    throw new Error('A flow approval expiry must be a time in milliseconds.')
+  }
 
   const questions: OfficeQuestion[] = []
   input.questions.forEach((draft, index) => {
@@ -356,7 +407,9 @@ export function addQuestionBatch(
       ...(options.length > 0 ? { options } : {}),
       ...(recommended !== undefined && recommended.length > 0 ? { recommended } : {}),
       ...(draft.allowOther === true ? { allowOther: true } : {}),
-      batchId: batch
+      batchId: batch,
+      ...(flow !== undefined ? { flow } : {}),
+      ...(input.expiresAt !== undefined ? { expiresAt: input.expiresAt } : {})
     })
   })
 
@@ -496,6 +549,15 @@ export function withdrawForTask(
 
 export function openQuestions(list: readonly OfficeQuestion[]): readonly OfficeQuestion[] {
   return list.filter((question) => question.status === 'open')
+}
+
+/** D122: open flow approvals whose answer-by time has come (expiresAt <= now), in stored order. */
+export function expiredQuestions(list: readonly OfficeQuestion[], now: number): readonly OfficeQuestion[] {
+  if (typeof now !== 'number' || !Number.isFinite(now)) return []
+  return list.filter(
+    (question) =>
+      question.status === 'open' && question.expiresAt !== undefined && question.expiresAt <= now
+  )
 }
 
 /** Open questions for one task; the match ignores case and surrounding spaces so "Build API" finds " build api ". */

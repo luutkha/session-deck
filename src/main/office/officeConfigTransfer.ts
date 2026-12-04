@@ -205,6 +205,27 @@ function newWorkflowChanges(current: OfficeWorkflow, next: OfficeWorkflow): stri
 }
 
 /**
+ * D122: the plain lines for the risk and small-task fields. An absent value reads as its built-in default (risk gate
+ * and reviewer code on, no extra paths, no small-task model/effort), so an old file produces no line.
+ */
+function d122WorkflowChanges(current: OfficeWorkflow, next: OfficeWorkflow): string[] {
+  const lines: string[] = []
+  const riskGate = next.riskGate ?? true
+  if ((current.riskGate ?? true) !== riskGate) lines.push(`Risk gate turned ${riskGate ? 'on' : 'off'}`)
+  if (!sameValue(current.riskPatterns ?? [], next.riskPatterns ?? [])) lines.push('Extra risky paths changed')
+  const reviewerRunsCode = next.reviewerRunsCode ?? true
+  if ((current.reviewerRunsCode ?? true) !== reviewerRunsCode) {
+    lines.push(`Reviewer runs code turned ${reviewerRunsCode ? 'on' : 'off'}`)
+  }
+  if ((current.smallTaskModel ?? '') !== (next.smallTaskModel ?? '')) lines.push('Small-task model changed')
+  const smallTaskEffort = next.smallTaskEffort ?? ''
+  if ((current.smallTaskEffort ?? '') !== smallTaskEffort) {
+    lines.push(`Small-task effort: ${effortText(smallTaskEffort)}`)
+  }
+  return lines
+}
+
+/**
  * The plain lines Import shows before applying anything: one per changed area, empty when the file changes nothing.
  * `titleOf` names a role the way the Office screen does (its template title).
  */
@@ -245,6 +266,7 @@ export function describeConfigChanges(
 
   lines.push(...workflowChanges(current.workflow, imported.workflow, titleOf))
   lines.push(...newWorkflowChanges(current.workflow, imported.workflow))
+  lines.push(...d122WorkflowChanges(current.workflow, imported.workflow))
 
   if (current.workflowPrompt !== imported.workflowPrompt) {
     lines.push(imported.workflowPrompt === '' ? 'Workflow prompt reset to the built-in one' : 'Workflow prompt replaced')

@@ -1,8 +1,9 @@
 // Office mode (D102): the Reports inbox. Completion reports the team wrote for the tasks the person submitted; a
 // row opens the markdown viewer and the unread dot stays until main marks the report read (officeReadReport).
 // D105: the header also offers release notes for the last 7 / 30 / 90 days.
+// D122: a Metrics tab next to the list shows Office's own numbers over finished tasks (OfficeMetricsView).
 
-import { useMemo, type ReactElement } from 'react'
+import { useMemo, useState, type ReactElement } from 'react'
 import { FileDown, FileText, Loader2 } from 'lucide-react'
 import type { OfficeTaskView } from '../../shared/officeTypes'
 import { Badge } from '@/components/ui/badge'
@@ -15,6 +16,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { useSharedNow } from '../state/useClock'
 import { cn } from '@/lib/utils'
+import { OfficeMetricsView } from './OfficeMetricsView'
 import { formatAgo, reportsList, unreadReports } from './officeLogic'
 
 /** Refresh the relative labels on the same 30 s cadence as the rest of the app. */
@@ -23,6 +25,14 @@ const NOW_REFRESH_MS = 30_000
 const SUMMARY_CLIP = 160
 /** D105: the ranges the Release notes button offers, in days. */
 const RELEASE_NOTE_DAYS: readonly number[] = [7, 30, 90]
+
+/** D122: the two things the Reports card holds: the inbox itself, and Office's own metrics. */
+type OfficeReportsTab = 'reports' | 'metrics'
+
+const REPORT_TABS: readonly { readonly id: OfficeReportsTab; readonly label: string }[] = [
+  { id: 'reports', label: 'Reports' },
+  { id: 'metrics', label: 'Metrics' }
+]
 
 function clipSummary(summary: string): string {
   const oneLine = summary.replace(/\s+/g, ' ').trim()
@@ -47,6 +57,7 @@ export function OfficeReports({
   const now = useSharedNow(NOW_REFRESH_MS)
   const reports = useMemo(() => reportsList(tasks), [tasks])
   const unread = useMemo(() => unreadReports(tasks).length, [tasks])
+  const [tab, setTab] = useState<OfficeReportsTab>('reports')
 
   return (
     <section
@@ -56,49 +67,77 @@ export function OfficeReports({
     >
       <div className="flex items-center gap-2 border-b border-border/60 px-3 py-2">
         <FileText className="size-4 text-muted-foreground" aria-hidden="true" />
-        <h2 id="office-reports-title" className="text-[13px] font-semibold tracking-tight">
+        <h2 id="office-reports-title" className="sr-only">
           Reports
         </h2>
+        <div
+          role="tablist"
+          aria-label="Reports and metrics"
+          className="flex items-center gap-0.5 rounded-md border border-border/60 bg-background/60 p-0.5"
+        >
+          {REPORT_TABS.map((item): ReactElement => (
+            <button
+              key={item.id}
+              type="button"
+              role="tab"
+              aria-selected={tab === item.id}
+              data-office-report-tab={item.id}
+              onClick={(): void => setTab(item.id)}
+              className={cn(
+                'cursor-pointer rounded px-2 py-0.5 text-[12px] font-medium outline-none transition-colors focus-visible:ring-[3px] focus-visible:ring-ring/50',
+                tab === item.id
+                  ? 'bg-accent text-foreground'
+                  : 'text-muted-foreground hover:bg-accent/50 hover:text-foreground'
+              )}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
         <Badge
           variant={unread > 0 ? 'default' : 'secondary'}
           className="h-4 min-w-[1rem] rounded-full px-1 text-[10px] font-medium leading-none"
         >
           {unread} unread
         </Badge>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button
-              type="button"
-              variant="outline"
-              size="xs"
-              data-office-release-notes-button=""
-              className="ml-auto shrink-0"
-              disabled={releaseNotesBusy}
-            >
-              {releaseNotesBusy ? (
-                <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
-              ) : (
-                <FileDown aria-hidden="true" />
-              )}
-              Release notes
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="min-w-[9rem]">
-            {RELEASE_NOTE_DAYS.map((days): ReactElement => (
-              <DropdownMenuItem
-                key={days}
-                data-office-release-notes-days={days}
-                onSelect={(): void => onReleaseNotes(days)}
+        {tab === 'reports' ? (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                data-office-release-notes-button=""
+                className="ml-auto shrink-0"
+                disabled={releaseNotesBusy}
               >
-                Last {days} days
-              </DropdownMenuItem>
-            ))}
-          </DropdownMenuContent>
-        </DropdownMenu>
+                {releaseNotesBusy ? (
+                  <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                ) : (
+                  <FileDown aria-hidden="true" />
+                )}
+                Release notes
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="min-w-[9rem]">
+              {RELEASE_NOTE_DAYS.map((days): ReactElement => (
+                <DropdownMenuItem
+                  key={days}
+                  data-office-release-notes-days={days}
+                  onSelect={(): void => onReleaseNotes(days)}
+                >
+                  Last {days} days
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : null}
       </div>
 
       <div className="p-3">
-        {reports.length === 0 ? (
+        {tab === 'metrics' ? (
+          <OfficeMetricsView />
+        ) : reports.length === 0 ? (
           <p className="rounded-lg border border-dashed border-border px-2 py-4 text-center text-[11px] italic text-muted-foreground/60">
             No reports yet. The team writes one when a task is done.
           </p>

@@ -2,12 +2,17 @@ import { describe, expect, it } from 'vitest'
 import type { OfficeAdvisorRole, OfficeFlowPlan, OfficeFlowRoute } from './officeTypes'
 import {
   asFlowPlan,
+  asFlowPlanLenient,
+  currentStepIndex,
   describeRoute,
   describeStep,
   developIndex,
   flowCompilePrompt,
+  flowWarnings,
+  nextPlanVersion,
   parseFlowAnswer,
   pickRoute,
+  simulateRoute,
   stepAfter
 } from './officeFlowPlan'
 
@@ -126,6 +131,285 @@ describe('asFlowPlan: normalization', () => {
     )
     expect(plan.routes[0]?.steps[0]).toEqual({ kind: 'develop' })
     expect(plan.routes[0]?.match).toEqual({})
+  })
+})
+
+describe('asFlowPlan: D122 step fields and version', () => {
+  const withSteps = (steps: unknown[], version?: unknown): Record<string, unknown> => ({
+    routes: [{ id: 'feature', name: 'Feature', steps }],
+    ...(version === undefined ? {} : { version })
+  })
+
+  it('keeps an approve step’s when and timeout, and a develop/test step’s model and effort', () => {
+    const plan = asFlowPlan(
+      withSteps(
+        [
+          { kind: 'develop', model: '  claude-small  ', effort: 'high' },
+          { kind: 'test', model: '', effort: '' },
+          { kind: 'approve', when: 'always', timeoutMinutes: 30 },
+          { kind: 'report' }
+        ],
+        3
+      ),
+      ROLES,
+      NOW
+    )
+    expect(plan.routes[0]?.steps).toEqual([
+      { kind: 'develop', model: 'claude-small', effort: 'high' },
+      { kind: 'test', effort: '' },
+      { kind: 'approve', when: 'always', timeoutMinutes: 30 },
+      { kind: 'report' }
+    ])
+    expect(plan.version).toBe(3)
+  })
+
+  it('leaves the version absent when the file has none', () => {
+    const plan = asFlowPlan(withSteps(buildSteps()), ROLES, NOW)
+    expect('version' in plan).toBe(false)
+  })
+
+  it('refuses the new fields on the wrong step kind', () => {
+    expect(errorOf(withSteps([{ kind: 'develop', when: 'always' }, { kind: 'report' }]))).toMatch(
+      /when is only for an approve step/
+    )
+    expect(errorOf(withSteps([{ kind: 'test', timeoutMinutes: 5 }, { kind: 'report' }]))).toMatch(
+      /timeoutMinutes is only for an approve step/
+    )
+    expect(errorOf(withSteps([{ kind: 'approve', model: 'x' }, { kind: 'report' }]))).toMatch(
+      /model is only for a develop or test step/
+    )
+    expect(errorOf(withSteps([{ kind: 'develop' }, { kind: 'review', role: 'sa', effort: 'low' }]))).toMatch(
+      /effort is only for a develop or test step/
+    )
+  })
+
+  it('validates when, timeoutMinutes, model, effort and version', () => {
+    expect(errorOf(withSteps([{ kind: 'approve', when: 'sometimes' }, { kind: 'report' }]))).toMatch(
+      /when must be "always" or "risky"/
+    )
+    for (const timeoutMinutes of [0, 10_081, 1.5, '30']) {
+      expect(errorOf(withSteps([{ kind: 'approve', timeoutMinutes }, { kind: 'report' }]))).toMatch(
+        /timeoutMinutes must be a whole number from 1 to 10080/
+      )
+    }
+    expect(errorOf(withSteps([{ kind: 'develop', model: 3 }, { kind: 'report' }]))).toMatch(/model must be text/)
+    expect(errorOf(withSteps([{ kind: 'develop', model: 'x'.repeat(101) }, { kind: 'report' }]))).toMatch(
+      /model is longer than 100/
+    )
+    expect(errorOf(withSteps([{ kind: 'develop', effort: 'turbo' }, { kind: 'report' }]))).toMatch(
+      /effort must be one of low, medium, high, xhigh, max/
+    )
+    for (const version of [0, 1.5, '2']) {
+      expect(errorOf(withSteps(buildSteps(), version))).toMatch(/version must be a whole number of 1 or more/)
+    }
+  })
+})
+
+describe('asFlowPlanLenient', () => {
+  it('drops one bad route with a warning and keeps the rest', () => {
+    const result = asFlowPlanLenient(
+      {
+        prompt: ' Bugs first ',
+        routes: [
+          { id: 'good', name: 'Good', steps: buildSteps() },
+          { id: 'bad', name: 'Bad', steps: [{ kind: 'deploy' }] },
+          { id: 'other', name: 'Other', steps: buildSteps() }
+        ],
+        defaultRouteId: 'gone',
+        compiledAt: 5,
+        version: 2
+      },
+      ROLES,
+      NOW
+    )
+    expect(result.plan?.prompt).toBe('Bugs first')
+    expect(result.plan?.routes.map((entry) => entry.id)).toEqual(['good', 'other'])
+    expect(result.plan?.defaultRouteId).toBe('')
+    expect(result.plan?.version).toBe(2)
+    expect(result.warnings).toHaveLength(2)
+    expect(result.warnings[0]).toEqual({
+      routeId: 'bad',
+      text: 'Route "bad" was dropped: Step 1 of route "bad": kind must be one of advise, develop, test, review, approve, land, report.'
+    })
+    expect(result.warnings[1]?.text).toMatch(/default route "gone" does not exist/)
+  })
+
+  it('does not let a dropped route block a later route with the same id', () => {
+    const result = asFlowPlanLenient(
+      {
+        routes: [
+          { id: 'same', name: 'Bad', steps: [{ kind: 'deploy' }] },
+          { id: 'same', name: 'Good', steps: buildSteps() }
+        ]
+      },
+      ROLES,
+      NOW
+    )
+    expect(result.plan?.routes.map((entry) => entry.id)).toEqual(['same'])
+    expect(result.warnings).toHaveLength(1)
+    expect(result.warnings[0]?.routeId).toBe('same')
+  })
+
+  it('gives no plan and one warning when the top level is broken', () => {
+    for (const raw of [null, {}, { routes: [] }, { prompt: 'x'.repeat(4001), routes: [] }]) {
+      const result = asFlowPlanLenient(raw, ROLES, NOW)
+      expect(result.plan).toBeUndefined()
+      expect(result.warnings).toHaveLength(1)
+      expect(result.warnings[0]?.text.length).toBeGreaterThan(0)
+    }
+  })
+
+  it('gives no plan when every route was dropped', () => {
+    const result = asFlowPlanLenient({ routes: [{ id: 'bad', name: 'Bad', steps: [{ kind: 'deploy' }] }] }, ROLES, NOW)
+    expect(result.plan).toBeUndefined()
+    expect(result.warnings.map((warning) => warning.text)).toEqual([
+      'Route "bad" was dropped: Step 1 of route "bad": kind must be one of advise, develop, test, review, approve, land, report.',
+      'No route could be used; tasks fall back to the built-in flow.'
+    ])
+  })
+})
+
+describe('flowWarnings', () => {
+  const plan: OfficeFlowPlan = asFlowPlan(
+    {
+      routes: [
+        {
+          id: 'bug',
+          name: 'Bug fix',
+          steps: [{ kind: 'advise', role: 'ba' }, { kind: 'develop' }, { kind: 'review', role: 'sa' }]
+        }
+      ]
+    },
+    ROLES,
+    NOW
+  )
+
+  it('warns once per advise/review step whose adviser is off, with the title when known', () => {
+    expect(flowWarnings(plan, ['ba'], { sa: 'Security reviewer' })).toEqual([
+      { routeId: 'bug', text: 'Route "Bug fix" step 3: the Security reviewer is switched off.' }
+    ])
+    expect(flowWarnings(plan, ['ba', 'sa'])).toEqual([])
+    expect(flowWarnings(plan, ['ba'])).toEqual([
+      { routeId: 'bug', text: 'Route "Bug fix" step 3: the sa is switched off.' }
+    ])
+  })
+})
+
+describe('nextPlanVersion', () => {
+  const base = asFlowPlan(rawPlan(), ROLES, NOW)
+
+  it('starts at 1 with no previous plan', () => {
+    expect(nextPlanVersion(undefined, base)).toBe(1)
+  })
+
+  it('keeps the number when nothing changed, whatever the key order', () => {
+    expect(nextPlanVersion(base, base)).toBe(1)
+    expect(nextPlanVersion({ ...base, version: 4 }, base)).toBe(4)
+    const reordered: OfficeFlowPlan = {
+      ...base,
+      routes: base.routes.map((entry) => ({
+        steps: entry.steps,
+        match: entry.match,
+        name: entry.name,
+        id: entry.id
+      }))
+    }
+    expect(nextPlanVersion(base, reordered)).toBe(1)
+  })
+
+  it('adds one when the prompt, routes or default route changed', () => {
+    expect(nextPlanVersion({ ...base, version: 4 }, { ...base, prompt: 'Other' })).toBe(5)
+    expect(nextPlanVersion(base, { ...base, defaultRouteId: '' })).toBe(2)
+    expect(
+      nextPlanVersion(base, {
+        ...base,
+        routes: base.routes.map((entry, index) => (index === 0 ? { ...entry, name: 'Renamed' } : entry))
+      })
+    ).toBe(2)
+  })
+})
+
+describe('currentStepIndex', () => {
+  const build = route({ steps: [{ kind: 'advise', role: 'ba' }, { kind: 'develop' }, { kind: 'report' }] })
+
+  it('uses the task step when set, else the develop step, never below 0', () => {
+    expect(currentStepIndex(build)).toBe(1)
+    expect(currentStepIndex(build, 2)).toBe(2)
+    expect(currentStepIndex(build, -3)).toBe(0)
+    expect(currentStepIndex(route({ steps: [{ kind: 'test' }, { kind: 'report' }] }))).toBe(0)
+  })
+})
+
+describe('simulateRoute', () => {
+  const flow = route({
+    steps: [{ kind: 'develop' }, { kind: 'test' }, { kind: 'land', landMode: 'pr' }, { kind: 'report' }]
+  })
+
+  it('walks the happy path from develop to done', () => {
+    expect(simulateRoute(flow)).toEqual([
+      'Developer finishes → the Tester tests it',
+      'Test passes → it opens a PR',
+      'Land by PR',
+      'Report → done'
+    ])
+  })
+
+  it('shows a failing test going back to the developer once', () => {
+    expect(simulateRoute(flow, { test: 'fail' })).toEqual([
+      'Developer finishes → the Tester tests it',
+      'Test fails → back to the developer (then it continues as below)',
+      'Developer fixes it → the Tester tests it',
+      'Test passes → it opens a PR',
+      'Land by PR',
+      'Report → done'
+    ])
+  })
+
+  it('skips an approve step when the change is not risky, and asks when it is', () => {
+    const gated = route({
+      steps: [
+        { kind: 'develop' },
+        { kind: 'approve', when: 'risky', timeoutMinutes: 60 },
+        { kind: 'land', landMode: 'pr' },
+        { kind: 'report' }
+      ]
+    })
+    expect(simulateRoute(gated)).toEqual([
+      'Developer finishes → you approve it',
+      'Approve step: not risky → skipped',
+      'Land by PR',
+      'Report → done'
+    ])
+    expect(simulateRoute(gated, { risky: true })).toEqual([
+      'Developer finishes → you approve it',
+      'You approve (auto-yes after 60 min) → it opens a PR',
+      'Land by PR',
+      'Report → done'
+    ])
+    const always = route({
+      steps: [{ kind: 'develop' }, { kind: 'approve', when: 'always' }, { kind: 'report' }]
+    })
+    expect(simulateRoute(always)).toContain('You approve → the report is written')
+  })
+
+  it('shows a “no” and requested changes as loops, at most two', () => {
+    const strict = route({
+      steps: [
+        { kind: 'develop' },
+        { kind: 'test' },
+        { kind: 'review', role: 'sa' },
+        { kind: 'approve', when: 'always' },
+        { kind: 'report' }
+      ]
+    })
+    const lines = simulateRoute(strict, { test: 'fail', review: 'changes', approve: 'no', risky: true })
+    expect(lines.filter((line) => line.includes('back to the developer'))).toHaveLength(2)
+    expect(lines[lines.length - 1]).toBe('Report → done')
+  })
+
+  it('walks a test route with no developer', () => {
+    const testOnly = route({ steps: [{ kind: 'test' }, { kind: 'report' }] })
+    expect(simulateRoute(testOnly)).toEqual(['Test passes → the report is written', 'Report → done'])
   })
 })
 
@@ -312,6 +596,11 @@ describe('flowCompilePrompt', () => {
     expect(prompt).toContain('"id": "feature"')
     expect(prompt).toContain('"id": "qa"')
     expect(prompt).toContain('"intent": "test"')
+    expect(prompt).toContain('"when": "risky"')
+    expect(prompt).toContain('"timeoutMinutes": 60')
+    expect(prompt).toContain('"effort": "high"')
+    expect(prompt).toContain('"timeoutMinutes" is 1 to 10080')
+    expect(prompt).toContain('"effort" (one of low, medium, high, xhigh, max)')
     expect(prompt).toContain('- ba: Business Analyst')
     expect(prompt).toContain('- sa: Solution Architect')
     for (const kind of ['advise', 'develop', 'test', 'review', 'approve', 'land', 'report']) {
@@ -370,7 +659,14 @@ describe('describeStep and describeRoute', () => {
     expect(describeStep({ kind: 'develop' }, titleOf)).toBe('Developer builds')
     expect(describeStep({ kind: 'test' }, titleOf)).toBe('Tester tests')
     expect(describeStep({ kind: 'review', role: 'sa' }, titleOf)).toBe('SA reviews')
-    expect(describeStep({ kind: 'approve' }, titleOf)).toBe('You approve')
+    expect(describeStep({ kind: 'approve' }, titleOf)).toBe('You approve (only if risky)')
+    expect(describeStep({ kind: 'approve', when: 'always' }, titleOf)).toBe('You approve')
+    expect(describeStep({ kind: 'approve', when: 'always', timeoutMinutes: 30 }, titleOf)).toBe(
+      'You approve (auto-yes after 30 min)'
+    )
+    expect(describeStep({ kind: 'approve', when: 'risky', timeoutMinutes: 60 }, titleOf)).toBe(
+      'You approve (only if risky, auto-yes after 60 min)'
+    )
     expect(describeStep({ kind: 'land' }, titleOf)).toBe('Merge')
     expect(describeStep({ kind: 'land', landMode: 'pr' }, titleOf)).toBe('Open a PR')
     expect(describeStep({ kind: 'report' }, titleOf)).toBe('Report')
@@ -383,7 +679,7 @@ describe('describeStep and describeRoute', () => {
         { kind: 'develop' },
         { kind: 'test' },
         { kind: 'review', role: 'sa' },
-        { kind: 'approve' },
+        { kind: 'approve', when: 'always' },
         { kind: 'land', landMode: 'pr' },
         { kind: 'report' }
       ]

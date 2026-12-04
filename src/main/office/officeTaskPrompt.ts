@@ -4,7 +4,8 @@
 // report) is checked by a test instead of by watching a real session. D106: the text is a template the person edits
 // (settings.workflowPrompt); this file supplies the values behind its {{PLACEHOLDERS}}. Kept compact: it is one message
 // in a model's turn.
-import type { OfficeAdvisorRole, OfficeRepoView } from '../../shared/officeTypes'
+import type { OfficeAdvisorRole, OfficeRepoCommands, OfficeRepoView, OfficeTaskRisk, OfficeTaskSize } from '../../shared/officeTypes'
+import { OFFICE_COMMAND_OUTPUT_MAX } from '../../shared/officeTypes'
 import { effectiveWorkflowPrompt, renderWorkflowPrompt } from '../../shared/officeWorkflowPrompt'
 
 /** One adviser the Tech Lead consults, as the workflow names it. */
@@ -55,6 +56,8 @@ export interface OfficeTaskPromptContext {
   readonly flowText?: string
   /** D121: the route's name, so the PM brief can quote it. */
   readonly flowName?: string
+  /** D122: the PM's size for the task; S skips the advisers and one developer does it, L consults the whole team. */
+  readonly size?: OfficeTaskSize
 }
 
 /** D121: the person's flow text, or '' when the task follows the built-in flow. */
@@ -110,12 +113,14 @@ export function buildPmTaskPrompt(
     '',
     'PM handoff contract (strict):',
     '1. Choose exactly one first target role.',
-    '2. Call office_handoff once with:',
+    '2. Size the task in the same handoff: size=S for one small change in one place with no design questions, size=M for normal work, size=L when it is cross-cutting, needs a new design, spans several repos or touches risky areas.',
+    '3. Call office_handoff once with:',
     `   task_id=${task.id}`,
     '   role=<techlead|tester|ba|sa|dba|custom-...>',
+    '   size=<S|M|L>',
     '   expected="<outcome>"',
     '   constraints="<constraints>"',
-    '3. Do not produce multi-role tours. One task starts with one owner.',
+    '4. Do not produce multi-role tours. One task starts with one owner.',
     '',
     `Delivery guard: if any part looked cut off, ask for a resend and include "CUT_OFF task_id=${task.id}" in your reply.`
   ]
@@ -202,17 +207,23 @@ function workflowSteps(task: { id: string }, ctx: OfficeTaskPromptContext): read
   }
   const lines: string[] = []
   let step = 1
-  if (ctx.advisers.length === 0) {
+  const size = ctx.size
+  if (size === 'S') {
+    // D122: a small task needs no adviser tour; one developer makes the change.
+    lines.push(`${step++}. This is a small task (S): do not consult the advisers; keep the work short and in one place.`)
+  } else if (ctx.advisers.length === 0) {
     lines.push(`${step++}. ${advisersText(ctx)}`)
   } else {
     lines.push(`${step++}. Read the task text with office_get_task ${task.id} and decide which advisers it needs:`)
     for (const adviser of ctx.advisers) lines.push(adviserLine(adviser))
     lines.push(
-      '   Consult only those; a small, clear task may need none. Pass task_id to office_ask so the person sees who was consulted.'
+      size === 'L'
+        ? '   This is a large task (L): consult every active adviser above with office_ask before you plan.'
+        : '   Consult only those; a small, clear task may need none. Pass task_id to office_ask so the person sees who was consulted.'
     )
   }
 
-  if (ctx.alwaysConsult.length > 0) {
+  if (ctx.alwaysConsult.length > 0 && size !== 'S') {
     const names = consultNames(ctx.alwaysConsult).join(', ')
     lines.push(`${step++}. Always consult first, in this order, with office_ask and task_id ${task.id}: ${names}.`)
   }
@@ -225,7 +236,11 @@ function workflowSteps(task: { id: string }, ctx: OfficeTaskPromptContext): read
   }
 
   lines.push(
-    `${step++}. Write the solution, then split it into small developer tasks with office_create_task, parent_id ${task.id}; staff each sub-task with office_assign_developer (create + assign in one call).`
+    `${step++}. ${
+      size === 'S'
+        ? 'Write the small solution, then create one developer task with office_create_task'
+        : 'Write the solution, then split it into small developer tasks with office_create_task'
+    }, parent_id ${task.id}; staff each sub-task with office_assign_developer (create + assign in one call). Declare each sub-task's files with scope (paths or globs) so overlapping work runs one after another.`
   )
   // D120: criteria are what the Tester checks, so every sub-task must carry the ones it covers.
   const criteria = acceptanceBullets(ctx.acceptance)
@@ -393,7 +408,8 @@ export function testerBrief(input: TesterBriefInput): string {
     '',
     'Report progress with office_report and finish with office_test_report (pass/fail):',
     '- criteria: one { index, pass, note } per acceptance criterion (0-based).',
-    '- commands: every command you ran with its exit code, [{ command, exitCode }].',
+    `- commands: every command you ran with its exit code and the last lines it printed in output, [{ command, exitCode, output }]; at most ${OFFICE_COMMAND_OUTPUT_MAX} characters of output each.`,
+    '- No output means no PASS: a command without its last lines is not evidence.',
     '- A pass needs every criterion passing; a failing criterion is a fail, with the failure and how to reproduce it.',
     `Read the whole task with office_get_task ${task.id} when the brief is not enough. Never edit code or commit; the developer makes every change.`
   )
@@ -414,19 +430,47 @@ export interface ReviewBriefInput {
   /** D121: what the person asked this review step to check. */
   readonly stepNote?: string
   readonly attempt?: number
+  /** D122: the developer's worktree; with runsCode the reviewer reads it and runs the repo commands. */
+  readonly worktreePath?: string
+  /** D122: the repo's build and test commands (workflow.reviewerRunsCode). */
+  readonly commands?: OfficeRepoCommands
+  /** D122: true when the reviewer may run code; otherwise it reviews the diff file only. */
+  readonly runsCode?: boolean
+}
+
+/** D122: the commands a reviewer runs in the worktree, in the order they matter. */
+function reviewerCommands(commands: OfficeRepoCommands | undefined): readonly string[] {
+  if (commands === undefined) return []
+  return [commands.build, commands.test]
+    .map((command) => command.trim())
+    .filter((command) => command.length > 0)
 }
 
 /** D120: the message typed into the reviewer's session when the app asks it to review a diff. */
 export function reviewBrief(input: ReviewBriefInput): string {
-  const lines: string[] = [
-    `[Office] Review task ${input.task.id}: ${input.task.title}`,
-    '',
-    `Read the diff at ${input.diffPath.trim()} and the worktree around it.`,
-    `Read the task and its notes with office_get_task ${input.task.id}.`
-  ]
+  const lines: string[] = [`[Office] Review task ${input.task.id}: ${input.task.title}`, '']
+  const worktree = input.worktreePath?.trim() ?? ''
+  // D122: running code is only possible inside a worktree; otherwise the diff file is the whole review.
+  const runsCode = input.runsCode === true && worktree.length > 0
+  lines.push(
+    runsCode
+      ? `Read the diff at ${input.diffPath.trim()}, then work in ${worktree}: cd there, read the whole repo as needed and run the build and test commands given.`
+      : `Read the diff at ${input.diffPath.trim()} and review only the diff file.`
+  )
+  lines.push(`Read the task and its notes with office_get_task ${input.task.id}.`)
   // D121: the person's own words for this review step, when the flow names a note.
   const stepNote = input.stepNote?.trim() ?? ''
   if (stepNote.length > 0) lines.push(`The person asked this review to check: ${stepNote}`)
+  // D122: the reviewer runs the repo's own commands in the worktree, so it checks more than the diff.
+  if (runsCode) {
+    const commands = reviewerCommands(input.commands)
+    if (commands.length > 0) {
+      lines.push('', 'Run these commands in that folder and read the output:')
+      for (const command of commands) lines.push(`- ${command}`)
+    } else {
+      lines.push('', 'The repo has no build or test command set; say what you could not run.')
+    }
+  }
   const criteria = acceptanceBullets(input.acceptance)
   if (criteria.length > 0) lines.push('', 'Acceptance criteria to check:', criteria)
   const summary = input.testSummary?.trim() ?? ''
@@ -440,6 +484,12 @@ export function reviewBrief(input: ReviewBriefInput): string {
     "- verdict: 'approve' or 'changes'",
     '- summary: what you checked and what you found',
     "- files: [{ path, verdict: 'ok' | 'change', note }] for the files you examined",
+    '- findings: [{ path, severity, note }] for each problem, severity one of:',
+    '  - blocking: must be fixed before landing (a bug, a broken test, a security hole, a missing acceptance criterion).',
+    '  - should: worth fixing, but the work can still land.',
+    '  - minor: style and nits.',
+    'Only blocking findings send the work back to the developer; should and minor findings do not change the verdict.',
+    'Report only what you are confident about: precision over volume.',
     'Never edit code; the developer makes every change.'
   )
   return lines.join('\n')
@@ -582,4 +632,41 @@ export function assignmentBrief(input: AssignmentBriefInput | AssignmentBriefTas
     'If the office pauses this task (budget, usage limit or an app restart), stop and wait for the person.'
   )
   return lines.join('\n')
+}
+
+/**
+ * D122: the developer is told that the base branch moved, so its work merges cleanly before landing. Kept short: it
+ * arrives while the developer is working.
+ */
+export function syncBaseBrief(
+  task: { readonly id: string; readonly title: string },
+  base: string,
+  landedTitle: string
+): string {
+  const branch = base.trim()
+  return [
+    `[Office] ${landedTitle.trim()} was merged into ${branch}.`,
+    `Task ${task.id}: ${task.title}`,
+    `Merge ${branch} into your branch now (git merge ${branch}), resolve conflicts keeping both changes' intent, run the tests, then report done with office_report.`
+  ].join('\n')
+}
+
+/** D122: what the Question hub asks before a risky task lands, and the reasons behind it. */
+export interface RiskApprovalText {
+  readonly text: string
+  readonly context: string
+}
+
+/** D122: the person's go/no-go for a risky landing, raised as a Question-hub confirm. */
+export function riskApprovalText(
+  task: { readonly id: string; readonly title: string },
+  risk: OfficeTaskRisk
+): RiskApprovalText {
+  const reasons = risk.reasons.map((reason) => reason.trim()).filter((reason) => reason.length > 0)
+  const context = [
+    `[risk approval] ${task.id}: ${task.title}`,
+    reasons.length > 0 ? 'It looks risky because:' : 'It looks risky, but no reason was recorded.',
+    ...reasons.map((reason) => `- ${reason}`)
+  ].join('\n')
+  return { text: `Land "${task.title}"? It looks risky.`, context }
 }

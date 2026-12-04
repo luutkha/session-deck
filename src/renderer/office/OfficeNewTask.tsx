@@ -7,6 +7,7 @@
 import { useEffect, useState, type FormEvent, type ReactElement } from 'react'
 import { Check, ClipboardList, Loader2, SendHorizontal, X } from 'lucide-react'
 import type {
+  OfficeFlowPlan,
   OfficeRepoView,
   OfficeSubmitOptions,
   OfficeTaskPriority,
@@ -40,6 +41,7 @@ import {
   validateTestRef
 } from './officeLogic'
 import { OfficeJiraImport } from './OfficeJiraImport'
+import { newTaskFlowLine } from './officeDrawerLogic'
 
 /** Main caps the IPC payload at the same limits, so these fields never send a text main would reject after the wait. */
 const TITLE_MAX = 120
@@ -55,6 +57,8 @@ export interface OfficeNewTaskProps {
   readonly templates: readonly OfficeTaskTemplate[]
   /** D120: the person's Jira guide; empty hides the Jira import (Jira is off). */
   readonly jiraGuide: string
+  /** D122: the office's flow, so the form previews the route a task takes (absent = the built-in flow). */
+  readonly flowPlan?: OfficeFlowPlan
   readonly busy: boolean
   readonly onSubmit: (
     title: string,
@@ -69,6 +73,7 @@ export function OfficeNewTask({
   repos,
   templates,
   jiraGuide,
+  flowPlan,
   busy,
   onSubmit,
   onDeleteTemplate
@@ -85,6 +90,12 @@ export function OfficeNewTask({
   const [priority, setPriority] = useState<OfficeTaskPriority>(0)
   const [templateChoice, setTemplateChoice] = useState<string>(NO_TEMPLATE)
   const detectedIntent = detectTaskIntent(title, description)
+  // D122: the route this task takes, from the form as typed; an absent or unmatched plan means the built-in flow.
+  const flowLine = newTaskFlowLine(
+    flowPlan,
+    { title, description, intent },
+    (role): string => role.toUpperCase()
+  )
 
   // Follow a changed repo list (a repo added or removed elsewhere) without resetting a choice on every snapshot push.
   const repoSig = repos.map((repo) => repo.id).join('|')
@@ -518,6 +529,13 @@ export function OfficeNewTask({
           ) : null}
         </div>
       </form>
+      {/* D122: under the form, the route the typed task takes (built-in when the plan does not match). */}
+      <p
+        data-office-new-task-flow=""
+        className="px-3 pb-3 text-[11px] leading-snug text-muted-foreground"
+      >
+        {flowLine}
+      </p>
     </section>
   )
 }

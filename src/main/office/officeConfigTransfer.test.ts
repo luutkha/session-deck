@@ -185,6 +185,28 @@ describe('buildConfigExport / parseConfigImport', () => {
       parseConfigImport({ ...exported, flowPlan: { ...FLOW, routes: [{ ...FLOW.routes[0], steps: customSteps }] } })
     ).toThrow(/flow part is broken: .*role must be an adviser of this office/)
   })
+
+  it('D122: carries the risk and small-task fields and the flow version', () => {
+    const workflow = {
+      ...DEFAULT_WORKFLOW,
+      riskGate: false,
+      riskPatterns: ['db/migrations/**'],
+      reviewerRunsCode: false,
+      smallTaskModel: 'claude-haiku',
+      smallTaskEffort: 'low' as const
+    }
+    const settings: OfficeSettingsFile = { ...base, workflow, flowPlan: { ...FLOW, version: 4 } }
+    const exported = exportOf(settings)
+    expect(exported.workflow).toEqual(workflow)
+    expect(exported.flowPlan?.version).toBe(4)
+
+    const parsed = parseConfigImport(JSON.parse(JSON.stringify(exported)))
+    expect(parsed.workflow).toEqual(workflow)
+    expect(parsed.flowPlan?.version).toBe(4)
+
+    // An old file without them imports as the defaults, unchanged.
+    expect(parseConfigImport(JSON.parse(JSON.stringify(exportOf(base)))).workflow).toEqual(DEFAULT_WORKFLOW)
+  })
 })
 
 describe('describeConfigChanges', () => {
@@ -358,6 +380,61 @@ describe('describeConfigChanges', () => {
       'Auto-land turned off',
       'No limit on parallel developers'
     ])
+  })
+
+  it('D122: spells out each new workflow field that differs, and says nothing when it is the default', () => {
+    const current: OfficeSettingsFile = { ...base, workflow: { ...DEFAULT_WORKFLOW } }
+    const changed = exportOf({
+      ...base,
+      workflow: {
+        ...DEFAULT_WORKFLOW,
+        riskGate: false,
+        riskPatterns: ['db/migrations/**'],
+        reviewerRunsCode: false,
+        smallTaskModel: 'claude-haiku',
+        smallTaskEffort: 'low'
+      }
+    })
+    expect(describeConfigChanges(current, changed, titleOf)).toEqual([
+      'Risk gate turned off',
+      'Extra risky paths changed',
+      'Reviewer runs code turned off',
+      'Small-task model changed',
+      'Small-task effort: low'
+    ])
+
+    const chosen: OfficeSettingsFile = {
+      ...base,
+      workflow: {
+        ...DEFAULT_WORKFLOW,
+        riskGate: false,
+        riskPatterns: ['db/migrations/**'],
+        reviewerRunsCode: false,
+        smallTaskModel: 'claude-haiku',
+        smallTaskEffort: 'low'
+      }
+    }
+    expect(describeConfigChanges(chosen, exportOf(base), titleOf)).toEqual([
+      'Risk gate turned on',
+      'Extra risky paths changed',
+      'Reviewer runs code turned on',
+      'Small-task model changed',
+      'Small-task effort: default'
+    ])
+
+    // An explicit default on one side is the same as absent: no line at all.
+    const explicitDefaults: OfficeSettingsFile = {
+      ...base,
+      workflow: {
+        ...DEFAULT_WORKFLOW,
+        riskGate: true,
+        riskPatterns: [],
+        reviewerRunsCode: true,
+        smallTaskModel: '',
+        smallTaskEffort: ''
+      }
+    }
+    expect(describeConfigChanges(explicitDefaults, exportOf(base), titleOf)).toEqual([])
   })
 
   it('D121: says your own flow, back to the built-in flow, or a changed flow with its route count', () => {

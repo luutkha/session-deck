@@ -18,7 +18,8 @@ import type {
   OfficeTaskAction,
   OfficeTaskPriority,
   OfficeActivityEntry,
-  OfficeFlowPlan
+  OfficeFlowPlan,
+  OfficeMetrics
 } from './officeTypes'
 
 export const IPC = {
@@ -69,6 +70,7 @@ export const IPC = {
   officeSummarizeFreshAdvisor: 'office:summarizeFreshAdvisor', // (role) -> OfficeSnapshot: the adviser writes a summary into its knowledge hub, then starts a fresh conversation (D120)
   officeImportJira: 'office:importJira', // (ticketIds string[] 1..50, repoId | null) -> OfficeSnapshot: backlog tasks for Jira tickets (refused while the Jira guide is empty; never duplicates) (D120)
   officeCompileFlow: 'office:compileFlow', // (prompt 1..4000) -> OfficeFlowPlan: the PM turns the person's plain-words flow into routes of steps; nothing is saved (Save goes through officeSetSettings flowPlan) (D121)
+  officeMetrics: 'office:metrics', // (days 1..365) -> OfficeMetrics: first-pass rate, rework, cost, time per step over finished user tasks (D122)
   officeOpenTaskLink: 'office:openTaskLink', // (taskId, 'brief' | 'pr') -> void: opens the task's brief file or PR page (main resolves it, never a renderer path) (D120)
   jarvisUiReply: 'jarvis:uiReply', // (commandId, ok boolean, text <= 20000): the window's answer to an evJarvisUi (D55)
   sessionRename: 'session:rename',
@@ -289,6 +291,7 @@ export interface Api {
   officeOpenTaskLink(taskId: string, kind: 'brief' | 'pr'): Promise<void>
   /** D121 */
   officeCompileFlow(prompt: string): Promise<OfficeFlowPlan>
+  officeMetrics(days: number): Promise<OfficeMetrics>
   onOfficeChanged(cb: (snapshot: OfficeSnapshot) => void): () => void
   /** D52: finds text in the saved Claude conversations of SessionDeck's sessions (read-only). */
   searchConversations(query: string): Promise<ConversationSearchResult>

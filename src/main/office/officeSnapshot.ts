@@ -5,6 +5,7 @@ import type {
   OfficeDeveloperAgent,
   OfficeDeveloperConfig,
   OfficeErrorEntry,
+  OfficeFlowWarning,
   OfficeKnowledgeEntry,
   OfficeQuestion,
   OfficeRemoteView,
@@ -80,6 +81,8 @@ export interface OfficeSnapshotInput {
   readonly dayCapUsd?: number
   /** D120: the developer slots in force; absent omits `developerSlots` from the snapshot. */
   readonly developerSlots?: OfficeDeveloperSlotsInput
+  /** D122: what is wrong with the saved flow (load warnings, then steps naming a switched-off adviser). */
+  readonly flowWarnings?: readonly OfficeFlowWarning[]
 }
 
 /**
@@ -156,7 +159,11 @@ function taskView(task: OfficeTask, ctx: TaskViewContext): OfficeTaskView {
       ? undefined
       : ctx.sessions.find((session) => session.id === task.developerSession)?.worktreeId
   // D105: one cost rule for the card, the budget check and Jarvis (officeBudget.taskSpend).
-  const costUsd = taskSpend(task, ctx.tasks, ctx.turnsOf, ctx.now)
+  const developerCost = taskSpend(task, ctx.tasks, ctx.turnsOf, ctx.now)
+  // D122: what the advisers spent on this task is part of its cost (the Tester and developer are already in taskSpend).
+  const adviserCost = task.adviserCostUsd ?? 0
+  const costUsd =
+    developerCost === undefined ? (adviserCost > 0 ? adviserCost : undefined) : developerCost + adviserCost
   const capUsd = budgetCap(task, ctx)
   return {
     id: task.id,
@@ -215,6 +222,15 @@ function taskView(task: OfficeTask, ctx: TaskViewContext): OfficeTaskView {
     // D121: the route of the person's flow and the step in progress.
     ...(task.flowRouteId !== undefined ? { flowRouteId: task.flowRouteId } : {}),
     ...(task.flowStep !== undefined ? { flowStep: task.flowStep } : {}),
+    // D122: the route copied at submit, the plan version, the size, the scope, the risk and the sync mark.
+    ...(task.flowRoute !== undefined ? { flowRoute: task.flowRoute } : {}),
+    ...(task.flowVersion !== undefined ? { flowVersion: task.flowVersion } : {}),
+    ...(task.size !== undefined ? { size: task.size } : {}),
+    ...(task.scope !== undefined && task.scope.length > 0 ? { scope: task.scope } : {}),
+    ...(task.scopeWait !== undefined && task.scopeWait.length > 0 ? { scopeWait: task.scopeWait } : {}),
+    ...(task.risk !== undefined ? { risk: task.risk } : {}),
+    ...(task.syncBase !== undefined ? { syncBase: task.syncBase } : {}),
+    ...(task.adviserCostUsd !== undefined ? { adviserCostUsd: task.adviserCostUsd } : {}),
     // D120: the 80% warning; a task already over its cap is a budget breach, not a warning (budgetWarn says so).
     ...(budgetWarn(costUsd ?? 0, capUsd) ? { budgetWarn: true } : {})
   }
@@ -308,6 +324,10 @@ export function buildOfficeSnapshot(input: OfficeSnapshotInput): OfficeSnapshot 
               input.tasks.filter((task) => task.queuedDeveloper !== undefined).length
           }
         }
+      : {}),
+    // D122: what is wrong with the saved flow (empty or absent = none), so the screen can show a banner.
+    ...(input.flowWarnings !== undefined && input.flowWarnings.length > 0
+      ? { flowWarnings: input.flowWarnings }
       : {})
   }
 }

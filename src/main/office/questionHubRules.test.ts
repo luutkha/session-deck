@@ -5,6 +5,7 @@ import {
   addQuestionBatch,
   answerQuestion,
   answerQuestions,
+  expiredQuestions,
   formatAnswer,
   isTaskPending,
   openForTask,
@@ -595,5 +596,51 @@ describe('withdrawForTask', () => {
     const { list: next, withdrawn } = withdrawForTask(list, 'task 1', 'released', 5)
     expect(withdrawn).toEqual([])
     expect(next).toEqual(list)
+  })
+})
+
+describe('D122: flow approvals and expiry', () => {
+  const flow = { taskId: 't1', step: 2, attempt: 1 }
+
+  it('keeps a flow reference and an expiry when reading a stored file, and drops a broken one alone', () => {
+    const stored = question({ flow, expiresAt: 500 })
+    expect(parseQuestions(file([stored]))[0]).toMatchObject({ flow, expiresAt: 500 })
+    expect(parseQuestions(file([question({ flow, expiresAt: Number.NaN })]))[0]?.expiresAt).toBeUndefined()
+
+    const brokenFlow = question({ flow: { taskId: '', step: -1, attempt: 0 } as never })
+    expect(parseQuestions(file([brokenFlow]))[0]?.flow).toBeUndefined()
+    expect(parseQuestions(file([brokenFlow]))[0]?.id).toBe('q1')
+  })
+
+  it('adds a raised question with its flow reference and expiry', () => {
+    const { question: added } = addQuestion([], { task: 't1', askedBy: 'pm', text: 'Go?', flow, expiresAt: 500 }, 'q1', 1)
+    expect(added).toMatchObject({ flow, expiresAt: 500 })
+    expect(() =>
+      addQuestion([], { task: 't1', askedBy: 'pm', text: 'Go?', flow: { taskId: '', step: 0, attempt: 1 } }, 'q2', 1)
+    ).toThrow('flow approval')
+  })
+
+  it('gives every question of a batch the same flow reference and expiry', () => {
+    const { questions } = addQuestionBatch(
+      [],
+      { task: 't1', askedBy: 'pm', questions: [draft(), { text: 'Why?', kind: 'text' }], flow, expiresAt: 500 },
+      ['q1', 'q2'],
+      'b1',
+      1
+    )
+    expect(questions.every((item) => item.flow?.taskId === 't1' && item.expiresAt === 500)).toBe(true)
+  })
+
+  it('lists only open questions whose answer-by time has come', () => {
+    const list = [
+      question({ id: 'q1', expiresAt: 100 }),
+      question({ id: 'q2', expiresAt: 300 }),
+      question({ id: 'q3' }),
+      question({ id: 'q4', expiresAt: 50, status: 'answered', answer: 'yes', answeredAt: 60 })
+    ]
+    expect(expiredQuestions(list, 200).map((item) => item.id)).toEqual(['q1'])
+    expect(expiredQuestions(list, 100).map((item) => item.id)).toEqual(['q1'])
+    expect(expiredQuestions(list, 49)).toEqual([])
+    expect(expiredQuestions(list, Number.NaN)).toEqual([])
   })
 })

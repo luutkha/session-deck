@@ -136,6 +136,68 @@ export interface OfficeWorkflow {
   readonly autoLand?: boolean
   /** D120: most developers working at once (0 or absent = no cap); more work waits in a queue. */
   readonly maxParallelDevelopers?: number
+  /**
+   * D122: before a risky task lands by itself (auto-land, or a flow 'land' step), the person approves it in the Question
+   * hub. Risky = assessRisk (officeRisk.ts). Absent = on.
+   */
+  readonly riskGate?: boolean
+  /** D122: extra path patterns that make a change risky (globs like "db/migrations/**"), added to the built-in ones. */
+  readonly riskPatterns?: readonly string[]
+  /** D122: the reviewer works in the task's worktree and may run the repo's build/test commands. Absent = on. */
+  readonly reviewerRunsCode?: boolean
+  /** D122: the model and effort for the developer and Tester of a task the PM sized 'S' ('' = as usual). */
+  readonly smallTaskModel?: string
+  readonly smallTaskEffort?: OfficeEffort
+}
+
+/** D122: how big the PM judged a task: S skips the advisers and uses smallTaskModel, L consults the whole team. */
+export type OfficeTaskSize = 'S' | 'M' | 'L'
+export const OFFICE_TASK_SIZES: readonly OfficeTaskSize[] = ['S', 'M', 'L']
+
+/** D122: what made a change risky (empty reasons = not risky). */
+export interface OfficeTaskRisk {
+  readonly risky: boolean
+  /** Plain reasons ("touches db/migrations/001.sql", "612 lines changed", "third attempt"). */
+  readonly reasons: readonly string[]
+  readonly at: number
+}
+
+/** D122: a sub-task's declared files: paths or globs relative to the repo root (max OFFICE_SCOPE_MAX of 200 chars). */
+export const OFFICE_SCOPE_MAX = 20
+export const OFFICE_SCOPE_ITEM_MAX = 200
+
+/** D122: how much one review finding matters; only 'blocking' sends the work back. */
+export type OfficeReviewSeverity = 'blocking' | 'should' | 'minor'
+export const OFFICE_REVIEW_SEVERITIES: readonly OfficeReviewSeverity[] = ['blocking', 'should', 'minor']
+
+export interface OfficeReviewFinding {
+  readonly path: string
+  readonly severity: OfficeReviewSeverity
+  readonly note: string
+}
+
+/** D122: Office's own numbers over finished tasks (officeMetrics.ts). */
+export interface OfficeMetrics {
+  readonly days: number
+  readonly from: number
+  readonly to: number
+  /** User tasks done or cancelled in the window. */
+  readonly tasksFinished: number
+  readonly tasksDone: number
+  /** Share (0..1) of tested tasks whose first Tester verdict was a pass; absent = no tested task. */
+  readonly firstPassRate?: number
+  /** Average extra dispatches per task (attempt - 1); absent = no data. */
+  readonly avgRework?: number
+  /** Average USD per done user task (developers + advisers); absent = no cost data. */
+  readonly avgCostUsd?: number
+  /** Average minutes from submit to done; absent = none done. */
+  readonly avgMinutesToDone?: number
+  /** Average minutes spent per kind of step, from the activity log ("develop", "test", "review", "approve", "land"). */
+  readonly minutesPerStep: Readonly<Record<string, number>>
+  /** Review findings by severity, and how many blocking ones were followed by a new attempt. */
+  readonly findings: { readonly blocking: number; readonly should: number; readonly minor: number; readonly blockingActedOn: number }
+  /** Tasks that needed the person (approvals + questions). */
+  readonly personTouches: number
 }
 
 /** D120 */
@@ -234,6 +296,20 @@ export interface OfficeQuestion {
   /** D102: questions raised together share it (one card in the Question hub). */
   readonly batchId?: string
   readonly answerData?: OfficeAnswerData
+  /**
+   * D122: an 'approve' step of the person's flow: which task, step and attempt it was raised for (an answer for an
+   * older step or attempt is recorded but moves nothing). Absent = not a flow approval.
+   */
+  readonly flow?: OfficeFlowApprovalRef
+  /** D122: when an unanswered flow approval counts as a yes (ms epoch; absent = waits for the person). */
+  readonly expiresAt?: number
+}
+
+/** D122 */
+export interface OfficeFlowApprovalRef {
+  readonly taskId: string
+  readonly step: number
+  readonly attempt: number
 }
 
 /** D102: one answer the person submits from the Question hub. */
@@ -329,7 +405,12 @@ export interface OfficeCriterionResult {
 export interface OfficeCommandRun {
   readonly command: string
   readonly exitCode: number
+  /** D122: the last lines the command printed (max OFFICE_COMMAND_OUTPUT_MAX), the proof a pass rests on. */
+  readonly output?: string
 }
+
+/** D122 */
+export const OFFICE_COMMAND_OUTPUT_MAX = 2000
 
 /** D120: the reviewer's verdict on the developer's diff (office_review_report). */
 export interface OfficeReviewResult {
@@ -338,6 +419,8 @@ export interface OfficeReviewResult {
   readonly at: number
   readonly by: OfficeAdvisorRole
   readonly files?: readonly { readonly path: string; readonly verdict: 'ok' | 'change'; readonly note: string }[]
+  /** D122: findings with a severity; with findings, only a 'blocking' one makes the verdict 'changes'. */
+  readonly findings?: readonly OfficeReviewFinding[]
 }
 
 /** D120: the pull request Office opened for a task (landMode 'pr'), polled with gh. */
@@ -563,6 +646,22 @@ export interface OfficeTaskView {
   readonly flowRouteId?: string
   /** D121: index into that route's steps of the step in progress. */
   readonly flowStep?: number
+  /** D122: the route as it was when the task was submitted (recompiling the flow never changes a running task). */
+  readonly flowRoute?: OfficeFlowRoute
+  /** D122: the plan version the route came from. */
+  readonly flowVersion?: number
+  /** D122: the PM's size. */
+  readonly size?: OfficeTaskSize
+  /** D122: a sub-task's declared files (paths or globs). */
+  readonly scope?: readonly string[]
+  /** D122: waiting for these running tasks whose scope overlaps (ids). */
+  readonly scopeWait?: readonly string[]
+  /** D122: the latest risk check (before landing). */
+  readonly risk?: OfficeTaskRisk
+  /** D122: the base branch moved while it was being worked on; the developer was asked to merge it in. */
+  readonly syncBase?: { readonly at: number; readonly base: string }
+  /** D122: what the advisers spent on asks about this task, USD (included in costUsd). */
+  readonly adviserCostUsd?: number
 }
 
 export interface OfficeSessionView {
@@ -646,6 +745,13 @@ export interface OfficeFlowStep {
   readonly landMode?: OfficeLandMode
   /** What this step should pay attention to, in the person's words (max OFFICE_FLOW_NOTE_MAX). */
   readonly note?: string
+  /** D122, approve: 'risky' (absent = 'risky') asks only when the change is risky; 'always' asks every time. */
+  readonly when?: 'always' | 'risky'
+  /** D122, approve: minutes after which an unanswered approval counts as a yes (1..10080; absent = waits). */
+  readonly timeoutMinutes?: number
+  /** D122, develop and test: the model ('' or absent = as usual) and effort for that session. */
+  readonly model?: string
+  readonly effort?: OfficeEffort
 }
 
 /** D121: the steps for one kind of task. A task takes the first route whose match fits; none = the default route. */
@@ -673,6 +779,14 @@ export interface OfficeFlowPlan {
   /** The route a task takes when none matches ('' = the built-in flow for those tasks). */
   readonly defaultRouteId: string
   readonly compiledAt: number
+  /** D122: bumped each time a changed plan is saved (absent in older files = 1). */
+  readonly version?: number
+}
+
+/** D122: what is wrong with the saved flow, in plain words (a dropped route, a step naming an adviser who is off). */
+export interface OfficeFlowWarning {
+  readonly routeId?: string
+  readonly text: string
 }
 
 export const OFFICE_FLOW_PROMPT_MAX = 4000
@@ -786,6 +900,8 @@ export interface OfficeSnapshot {
   readonly todayCostUsd: number
   /** D120: the day cap in force today (settings or the raised override; absent = no cap). */
   readonly todayCapUsd?: number
+  /** D122: problems with the saved flow (empty or absent = none). */
+  readonly flowWarnings?: readonly OfficeFlowWarning[]
   /** D120: developers working now / the cap (0 = no cap), and tasks waiting for a slot. */
   readonly developerSlots?: { readonly running: number; readonly max: number; readonly queued: number }
 }

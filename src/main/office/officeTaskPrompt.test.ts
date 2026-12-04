@@ -11,6 +11,8 @@ import {
   buildTechLeadTaskPrompt,
   jiraPostBrief,
   reviewBrief,
+  riskApprovalText,
+  syncBaseBrief,
   testerBrief,
   type OfficeTaskPromptContext
 } from './officeTaskPrompt'
@@ -90,7 +92,7 @@ You own this task and the team. Steps:
    Solution Architect (sa): Owns architecture, infrastructure and the non-functional needs. [hints: deploy, docker]
    Tester (tester): Owns quality: test scenarios, running the tests and the verdict. [hints: test, qa, regression]
    Consult only those; a small, clear task may need none. Pass task_id to office_ask so the person sees who was consulted.
-2. Write the solution, then split it into small developer tasks with office_create_task, parent_id t-42; staff each sub-task with office_assign_developer (create + assign in one call).
+2. Write the solution, then split it into small developer tasks with office_create_task, parent_id t-42; staff each sub-task with office_assign_developer (create + assign in one call). Declare each sub-task's files with scope (paths or globs) so overlapping work runs one after another.
 3. When a sub-task needs another one finished first, pass depends_on in office_create_task.
 4. If no role can answer a question, raise ALL the task's questions at once with office_raise_question (single, multi, confirm or text, with options and a recommendation). The task is then on hold: do not work on it until the office says the answers are in.
 5. When a developer reports done, call office_request_test so the Tester runs the work. Send any failure back to the developer.
@@ -380,6 +382,32 @@ A task can be paused by the person (restart, quota, budget); stop when the offic
     expect(capped).toContain('office_assign_developer queues work when all 3 slots are busy')
     expect(buildTechLeadTaskPrompt(TASK, context())).not.toContain('queues work when all')
   })
+
+  it('D122: size S skips the advisers and asks for one short developer task', () => {
+    const prompt = buildTechLeadTaskPrompt(
+      TASK,
+      context({ size: 'S', alwaysConsult: [{ role: 'ba', title: 'Business Analyst' }] })
+    )
+    expect(prompt).toContain('This is a small task (S): do not consult the advisers')
+    expect(prompt).not.toContain('decide which advisers it needs')
+    expect(prompt).not.toContain('Business Analyst (ba): Turns the task')
+    expect(prompt).not.toContain('Always consult first')
+    expect(prompt).toContain('create one developer task with office_create_task')
+    expect(prompt).not.toContain('split it into small developer tasks')
+  })
+
+  it('D122: size L consults every active adviser before planning', () => {
+    const prompt = buildTechLeadTaskPrompt(TASK, context({ size: 'L' }))
+    expect(prompt).toContain('This is a large task (L): consult every active adviser above with office_ask before you plan.')
+    expect(prompt).toContain('Solution Architect (sa):')
+    expect(buildTechLeadTaskPrompt(TASK, context())).not.toContain('This is a large task (L)')
+  })
+
+  it('D122: asks for every sub-task scope so overlapping work runs one after another', () => {
+    const prompt = buildTechLeadTaskPrompt(TASK, context())
+    expect(prompt).toContain("Declare each sub-task's files with scope (paths or globs)")
+    expect(prompt).toContain('so overlapping work runs one after another')
+  })
 })
 
 describe('D120 brief builders', () => {
@@ -404,6 +432,10 @@ describe('D120 brief builders', () => {
     expect(brief).toContain('criteria')
     expect(brief).toContain('commands')
     expect(brief).toContain('A pass needs every criterion passing')
+    // D122: a pass rests on the last lines each command printed, not only its exit code.
+    expect(brief).toContain('[{ command, exitCode, output }]')
+    expect(brief).toContain('at most 2000 characters of output each')
+    expect(brief).toContain('No output means no PASS')
     expect(brief).toContain('Run: npm test')
     expect(brief).toContain('Run: npm run build')
     expect(brief).toContain('This is attempt 2; pass attempt 2 to office_report.')
@@ -429,6 +461,41 @@ describe('D120 brief builders', () => {
     expect(brief).toContain("verdict: 'approve' or 'changes'")
     expect(brief).toContain("verdict: 'ok' | 'change'")
     expect(brief).toContain('Never edit code')
+    // D122: findings carry a severity, and only a blocking one holds the work back.
+    expect(brief).toContain('blocking: must be fixed before landing')
+    expect(brief).toContain('a bug, a broken test, a security hole, a missing acceptance criterion')
+    expect(brief).toContain('should: worth fixing')
+    expect(brief).toContain('minor: style and nits')
+    expect(brief).toContain('Only blocking findings send the work back')
+    expect(brief).toContain('precision over volume')
+    expect(brief).toContain('review only the diff file')
+    expect(brief).not.toContain('cd there')
+  })
+
+  it('D122: reviewBrief sends the reviewer into the worktree and its commands when it may run code', () => {
+    const brief = reviewBrief({
+      task: { id: 't-42', title: 'Add dark mode' },
+      diffPath: 'C:\\office\\diffs\\t-42.diff',
+      worktreePath: 'C:\\work\\dark',
+      runsCode: true,
+      commands: { test: 'npm test', build: 'npm run build', setup: 'npm ci', copyFiles: [] }
+    })
+    expect(brief).toContain('cd there')
+    expect(brief).toContain('C:\\work\\dark')
+    expect(brief).toContain('read the whole repo as needed')
+    expect(brief).toContain('Run these commands in that folder')
+    expect(brief).toContain('- npm run build')
+    expect(brief).toContain('- npm test')
+    expect(brief).not.toContain('review only the diff file')
+
+    // Without a worktree there is nothing to run in, so the diff file stays the review.
+    const noWorktree = reviewBrief({
+      task: { id: 't-42', title: 'Add dark mode' },
+      diffPath: 'C:\\office\\diffs\\t-42.diff',
+      runsCode: true
+    })
+    expect(noWorktree).toContain('review only the diff file')
+    expect(noWorktree).not.toContain('cd there')
   })
 
   it('D121: reviewBrief carries the note the person attached to the review step', () => {
@@ -512,6 +579,31 @@ describe('D120 brief builders', () => {
     expect(flat).toContain('This is attempt 4; pass attempt 4 to office_report.')
     expect(flat).toContain('Use the settings store.')
   })
+
+  it('D122: syncBaseBrief tells the developer to merge the moved base and report', () => {
+    const brief = syncBaseBrief({ id: 't-42', title: 'Add dark mode' }, 'main', 'Theme switch')
+    expect(brief).toContain('Theme switch was merged into main.')
+    expect(brief).toContain('Task t-42: Add dark mode')
+    expect(brief).toContain('git merge main')
+    expect(brief).toContain("resolve conflicts keeping both changes' intent")
+    expect(brief).toContain('run the tests')
+    expect(brief).toContain('report done with office_report')
+  })
+
+  it('D122: riskApprovalText asks to land a risky task and lists the reasons', () => {
+    const approval = riskApprovalText(
+      { id: 't-42', title: 'Add dark mode' },
+      { risky: true, reasons: ['touches db/migrations/001.sql', '612 lines changed'], at: 1 }
+    )
+    expect(approval.text).toBe('Land "Add dark mode"? It looks risky.')
+    expect(approval.context.startsWith('[risk approval]')).toBe(true)
+    expect(approval.context).toContain('t-42: Add dark mode')
+    expect(approval.context).toContain('- touches db/migrations/001.sql')
+    expect(approval.context).toContain('- 612 lines changed')
+
+    const noReasons = riskApprovalText({ id: 't-43', title: 'X' }, { risky: true, reasons: [], at: 1 })
+    expect(noReasons.context).toContain('no reason was recorded')
+  })
 })
 
 describe('buildPmTaskPrompt', () => {
@@ -532,6 +624,14 @@ describe('buildPmTaskPrompt', () => {
     expect(prompt).toContain('task_id=t-1')
     expect(prompt).toContain('role=<techlead|tester|ba|sa|dba|custom-...>')
     expect(prompt).toContain('Do not produce multi-role tours. One task starts with one owner.')
+  })
+
+  it('D122: sizes the task in the handoff, from one small change to cross-cutting work', () => {
+    const prompt = buildPmTaskPrompt({ id: 't-1', title: 'X', description: 'Y' }, context())
+    expect(prompt).toContain('size=<S|M|L>')
+    expect(prompt).toContain('size=S for one small change in one place with no design questions')
+    expect(prompt).toContain('size=M for normal work')
+    expect(prompt).toContain('size=L when it is cross-cutting')
   })
 
   it('sends the whole PM description (D120: no clip) and keeps task id in the contract', () => {

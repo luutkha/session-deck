@@ -25,7 +25,10 @@ import type {
   OfficeReviewResult,
   OfficeTaskPr,
   OfficeQueuedDeveloper,
-  OfficeRepoCommands
+  OfficeRepoCommands,
+  OfficeFlowRoute,
+  OfficeTaskSize,
+  OfficeTaskRisk
 } from '../../shared/officeTypes'
 import type { QuestionHub } from './questionHub'
 
@@ -108,6 +111,16 @@ export interface OfficeTask {
   readonly flowRouteId?: string
   /** D121: index into the route's steps of the step in progress. */
   readonly flowStep?: number
+  /** D122: the route copied at submit (the engine follows this copy; absent = look flowRouteId up, older tasks). */
+  readonly flowRoute?: OfficeFlowRoute
+  readonly flowVersion?: number
+  /** D122 */
+  readonly size?: OfficeTaskSize
+  readonly scope?: readonly string[]
+  readonly scopeWait?: readonly string[]
+  readonly risk?: OfficeTaskRisk
+  readonly syncBase?: { readonly at: number; readonly base: string }
+  readonly adviserCostUsd?: number
 }
 
 export interface OfficeTaskCreateInput {
@@ -135,6 +148,10 @@ export interface OfficeTaskCreateInput {
   readonly acceptance?: readonly string[]
   /** D121 */
   readonly flowRouteId?: string
+  /** D122 */
+  readonly flowRoute?: OfficeFlowRoute
+  readonly flowVersion?: number
+  readonly scope?: readonly string[]
 }
 
 export interface OfficeTaskPatch {
@@ -187,6 +204,15 @@ export interface OfficeTaskPatch {
   /** D121: null clears it. */
   readonly flowRouteId?: string | null
   readonly flowStep?: number
+  /** D122: null clears each. */
+  readonly flowRoute?: OfficeFlowRoute | null
+  readonly flowVersion?: number | null
+  readonly size?: OfficeTaskSize
+  readonly scope?: readonly string[]
+  readonly scopeWait?: readonly string[] | null
+  readonly risk?: OfficeTaskRisk | null
+  readonly syncBase?: { readonly at: number; readonly base: string } | null
+  readonly adviserCostUsd?: number
 }
 
 export interface OfficeTaskStore {
@@ -328,6 +354,8 @@ export interface OfficeToolDeps {
    * follows no flow (then reviewer() is expected).
    */
   readonly expectedReviewer?: (task: OfficeTask) => OfficeAdvisorRole | undefined
+  /** D122: workflow.reviewerRunsCode (absent = true). */
+  readonly reviewerRunsCode?: () => boolean
 }
 
 /** D120: what happened that the app may act on by itself (officeFlow.ts decides, officeWiring.ts acts). */
@@ -346,7 +374,15 @@ export type OfficeFlowEvent =
       readonly summary: string
     }
   /** D121: the person answered an 'approve' step of their flow in the Question hub. */
-  | { readonly kind: 'person-approved'; readonly taskId: string; readonly approved: boolean; readonly text: string }
+  | {
+      readonly kind: 'person-approved'
+      readonly taskId: string
+      readonly approved: boolean
+      readonly text: string
+      /** D122: the step and attempt the approval was raised for (absent = older question: matched to the current step). */
+      readonly step?: number
+      readonly attempt?: number
+    }
 
 export interface OfficeFlowOutcome {
   readonly handled: boolean
@@ -456,6 +492,8 @@ export interface OfficeCreateDeveloperInput {
   readonly cwd?: string
   /** D106: the agent (absent = the Developer settings' agent). */
   readonly agent?: import('../../shared/officeTypes').OfficeDeveloperAgent
+  /** D122: the task the developer is created for, so its size or route can pick the model and effort. */
+  readonly taskId?: string
 }
 
 /** The shared Office MCP server and the per-session launch files (officeMcpHost.ts). */

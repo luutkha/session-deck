@@ -10,6 +10,9 @@ import type {
 } from '../../shared/officeTypes'
 import {
   ADVISOR_TURNS_HINT_AT,
+  METRIC_UNKNOWN,
+  OFFICE_RISK_PATTERN_MAX,
+  OFFICE_RISK_PATTERNS_MAX,
   PLAN_FEEDBACK_MAX,
   PRIORITY_LABELS,
   RELEASE_HOLD_CONFIRM,
@@ -31,7 +34,10 @@ import {
   developerSlotsText,
   formatAgo,
   formatCost,
+  formatMinutes,
+  formatPercent,
   formatTime,
+  formatUsd,
   groupTasks,
   jiraImportTooLarge,
   knowledgeFor,
@@ -41,12 +47,14 @@ import {
   openQuestionCount,
   parseAcceptance,
   parseJiraTicketIds,
+  parseRiskPatterns,
   pausedLabel,
   prBadge,
   prChecksLabel,
   priorityLabel,
   restartPausedCount,
   reportsList,
+  riskPatternsProblem,
   splitQuestions,
   stateTone,
   taskBadges,
@@ -1484,5 +1492,56 @@ describe('D120: board header counts', () => {
     expect(dayCapWarningText(9, undefined)).toBeNull()
     expect(dayCapWarningText(7.9, 10)).toBeNull()
     expect(dayCapWarningText(8, 10)).toContain('80% of today')
+  })
+})
+
+describe('D122: metrics formatting', () => {
+  it('shows a share as a whole percent, and an unknown one as a dash', () => {
+    expect(formatPercent(0)).toBe('0%')
+    expect(formatPercent(0.726)).toBe('73%')
+    expect(formatPercent(1)).toBe('100%')
+    expect(formatPercent(undefined)).toBe(METRIC_UNKNOWN)
+    expect(formatPercent(Number.NaN)).toBe(METRIC_UNKNOWN)
+  })
+
+  it('shows minutes under an hour, then hours and minutes', () => {
+    expect(formatMinutes(0)).toBe('<1 min')
+    expect(formatMinutes(0.4)).toBe('<1 min')
+    expect(formatMinutes(12.4)).toBe('12 min')
+    expect(formatMinutes(59.6)).toBe('1 h')
+    expect(formatMinutes(90)).toBe('1 h 30 min')
+    expect(formatMinutes(120)).toBe('2 h')
+  })
+
+  it('blanks an absent or unusable length', () => {
+    expect(formatMinutes(undefined)).toBe(METRIC_UNKNOWN)
+    expect(formatMinutes(-1)).toBe(METRIC_UNKNOWN)
+    expect(formatMinutes(Number.NaN)).toBe(METRIC_UNKNOWN)
+  })
+
+  it('shows USD with two decimals, and an absent cost as a dash', () => {
+    expect(formatUsd(0)).toBe('$0.00')
+    expect(formatUsd(1.206)).toBe('$1.21')
+    expect(formatUsd(undefined)).toBe(METRIC_UNKNOWN)
+    expect(formatUsd(Number.NaN)).toBe(METRIC_UNKNOWN)
+  })
+})
+
+describe('D122: extra risky paths', () => {
+  it('reads one glob per line, trimmed, blanks dropped and duplicates collapsed', () => {
+    expect(parseRiskPatterns('db/**\r\n\r\n  infra/**  \ndb/**\n')).toEqual(['db/**', 'infra/**'])
+    expect(parseRiskPatterns('')).toEqual([])
+  })
+
+  it('accepts up to the limits and names the first one broken', () => {
+    expect(riskPatternsProblem('a/**\nb/**')).toBeNull()
+    const thirty = Array.from({ length: OFFICE_RISK_PATTERNS_MAX }, (_value, index) => `p${String(index)}/**`)
+    expect(riskPatternsProblem(thirty.join('\n'))).toBeNull()
+    expect(riskPatternsProblem([...thirty, 'one-too-many/**'].join('\n'))).toContain(
+      `${String(OFFICE_RISK_PATTERNS_MAX)} extra paths`
+    )
+    expect(riskPatternsProblem('x'.repeat(OFFICE_RISK_PATTERN_MAX + 1))).toContain(
+      `${String(OFFICE_RISK_PATTERN_MAX)} characters`
+    )
   })
 })

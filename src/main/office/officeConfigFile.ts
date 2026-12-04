@@ -11,6 +11,7 @@ import type {
   OfficeDeveloperConfig,
   OfficeEffort,
   OfficeFlowPlan,
+  OfficeFlowWarning,
   OfficeLandMode,
   OfficeRemoteAnswersSettings,
   OfficeRepoCommands,
@@ -36,7 +37,7 @@ import {
   isOfficeRole
 } from '../../shared/officeTypes'
 import { hubFolderName } from '../../shared/officeTemplates'
-import { asFlowPlan } from '../../shared/officeFlowPlan'
+import { asFlowPlan, asFlowPlanLenient } from '../../shared/officeFlowPlan'
 import {
   DEFAULT_DEVELOPER_CONFIG,
   DEFAULT_ROUTING,
@@ -76,6 +77,11 @@ export const REPO_COMMAND_MAX = 1000
 /** D120: a repo's copyFiles list and each relative path in it. */
 const COPY_FILES_MAX = 20
 export const COPY_FILE_PATH_MAX = 260
+/** D122: the extra risky path globs and the longest one (a glob, not a document). */
+const RISK_PATTERNS_MAX = 30
+const RISK_PATTERN_MAX = 200
+/** D122: the model a small task may use; a paste longer than this is not a model id. */
+const SMALL_TASK_MODEL_MAX = 100
 
 /** D120: the settings a renderer may leave out (an old caller or an old file): they default instead of failing. */
 const OPTIONAL_SETTINGS_KEYS = ['repoCommands', 'jiraGuide', 'autoContinueAfterRestart', 'flowPlan'] as const
@@ -243,6 +249,29 @@ function parseRoutingRule(value: unknown): OfficeRoutingRule | null {
   return keywords.length > 0 ? { role: value.role, keywords } : null
 }
 
+/**
+ * D122: the extra path globs that make a change risky. Absent or not a list stays absent (the built-in patterns
+ * only); a bad entry is dropped alone, duplicates go, and the list is capped.
+ */
+function parseRiskPatterns(value: unknown): readonly string[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  return [
+    ...new Set(
+      value
+        .filter((pattern): pattern is string => typeof pattern === 'string')
+        .map((pattern) => pattern.trim())
+        .filter((pattern) => pattern.length > 0 && pattern.length <= RISK_PATTERN_MAX)
+    )
+  ].slice(0, RISK_PATTERNS_MAX)
+}
+
+/** D122: the model a small task may use ('' = as usual); absent or a paste over the cap stays absent. */
+function parseSmallTaskModel(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const model = value.trim()
+  return model.length <= SMALL_TASK_MODEL_MAX ? model : undefined
+}
+
 export function parseWorkflow(value: unknown): OfficeWorkflow {
   if (!isRecord(value)) return DEFAULT_WORKFLOW
   const intake = Array.isArray(value.intake)
@@ -280,6 +309,13 @@ export function parseWorkflow(value: unknown): OfficeWorkflow {
   const maxParallelDevelopers = isMaxParallelDevelopers(value.maxParallelDevelopers)
     ? value.maxParallelDevelopers
     : 0
+  // D122: each new field is separate (a bad one is dropped alone) and an absent one stays absent, so the built-in
+  // default applies without the file having to repeat it.
+  const riskGate = typeof value.riskGate === 'boolean' ? value.riskGate : undefined
+  const riskPatterns = parseRiskPatterns(value.riskPatterns)
+  const reviewerRunsCode = typeof value.reviewerRunsCode === 'boolean' ? value.reviewerRunsCode : undefined
+  const smallTaskModel = parseSmallTaskModel(value.smallTaskModel)
+  const smallTaskEffort = parseEffort(value.smallTaskEffort)
   return {
     intake,
     testBeforeDone,
@@ -291,7 +327,12 @@ export function parseWorkflow(value: unknown): OfficeWorkflow {
     autoFlow,
     landMode,
     autoLand,
-    maxParallelDevelopers
+    maxParallelDevelopers,
+    ...(riskGate === undefined ? {} : { riskGate }),
+    ...(riskPatterns === undefined ? {} : { riskPatterns }),
+    ...(reviewerRunsCode === undefined ? {} : { reviewerRunsCode }),
+    ...(smallTaskModel === undefined ? {} : { smallTaskModel }),
+    ...(smallTaskEffort === undefined ? {} : { smallTaskEffort })
   }
 }
 
@@ -396,20 +437,35 @@ export function flowRoles(customRoles: readonly OfficeCustomRole[]): readonly Of
 }
 
 /**
- * D121: a stored flow plan. A plan asFlowPlan refuses is DROPPED, so the built-in flow applies (the same spirit as D108
- * dropping a bad value instead of breaking the file); an absent plan stays absent.
+ * D122: the stored flow read leniently: a bad route is dropped alone rather than losing the whole plan (the same
+ * spirit as D108 dropping a bad value instead of breaking the file), and the warnings say what was dropped.
  */
+function readFlow(
+  value: unknown,
+  customRoles: readonly OfficeCustomRole[],
+  now: number
+): { plan?: OfficeFlowPlan; warnings: OfficeFlowWarning[] } {
+  if (value === undefined || value === null) return { warnings: [] }
+  return asFlowPlanLenient(value, flowRoles(customRoles), now)
+}
+
+/** D122: a stored flow plan, read leniently; a plan with no usable route is absent, so the built-in flow applies. */
 export function parseFlowPlan(
   value: unknown,
   customRoles: readonly OfficeCustomRole[],
   now: number
 ): OfficeFlowPlan | undefined {
-  if (value === undefined || value === null) return undefined
-  try {
-    return asFlowPlan(value, flowRoles(customRoles), now)
-  } catch {
-    return undefined
-  }
+  return readFlow(value, customRoles, now).plan
+}
+
+/**
+ * D122: what is wrong with the flow in a stored settings object (the raw JSON read from the file), in plain words: a
+ * route that was dropped, a default route that no longer exists. Empty when there is no flow or it is all usable.
+ * `now` fills a plan without a compile time, exactly as parseOfficeSettings does.
+ */
+export function flowLoadWarnings(raw: unknown, now: number = Date.now()): OfficeFlowWarning[] {
+  if (!isRecord(raw)) return []
+  return readFlow(raw.flowPlan, parseCustomRoles(raw.customRoles), now).warnings
 }
 
 /** D104: the phone page settings; absent or broken means off on the default port. */
@@ -458,7 +514,13 @@ export function filterWorkflowRoles(
     autoFlow: workflow.autoFlow ?? true,
     landMode: workflow.landMode ?? 'merge',
     autoLand: workflow.autoLand ?? false,
-    maxParallelDevelopers: workflow.maxParallelDevelopers ?? 0
+    maxParallelDevelopers: workflow.maxParallelDevelopers ?? 0,
+    // D122: none of these name a role; their presence and value pass through untouched (absent stays absent).
+    ...(workflow.riskGate === undefined ? {} : { riskGate: workflow.riskGate }),
+    ...(workflow.riskPatterns === undefined ? {} : { riskPatterns: workflow.riskPatterns }),
+    ...(workflow.reviewerRunsCode === undefined ? {} : { reviewerRunsCode: workflow.reviewerRunsCode }),
+    ...(workflow.smallTaskModel === undefined ? {} : { smallTaskModel: workflow.smallTaskModel }),
+    ...(workflow.smallTaskEffort === undefined ? {} : { smallTaskEffort: workflow.smallTaskEffort })
   }
 }
 
@@ -473,7 +535,7 @@ export function parseOfficeSettings(
   const parsedWorkflow = parseWorkflow(raw.workflow)
   const workflow = options.migrate ? migrateWorkflow(parsedWorkflow, raw.version) : parsedWorkflow
   const developer = parseDeveloperConfig(raw.developer)
-  // D121: a plan this build cannot run is dropped here, so the built-in flow applies; absent stays absent.
+  // D122: a plan with a bad route keeps its other routes (what was dropped is in flowLoadWarnings); absent stays absent.
   const flowPlan = parseFlowPlan(raw.flowPlan, customRoles, options.now ?? Date.now())
   return {
     hubRoot: parsePath(raw.hubRoot),
@@ -715,6 +777,44 @@ export function validateOfficeSettings(raw: unknown): OfficeSettingsFile {
     !isMaxParallelDevelopers(raw.workflow.maxParallelDevelopers)
   ) {
     throw new Error('maxParallelDevelopers must be a whole number from 0 to 20.')
+  }
+  // D122: the risk and small-task fields: absent means the built-in default; a present bad value is refused, not dropped.
+  if (
+    raw.workflow.riskGate !== undefined &&
+    raw.workflow.riskGate !== null &&
+    typeof raw.workflow.riskGate !== 'boolean'
+  ) {
+    throw new Error('riskGate must be true or false.')
+  }
+  if (
+    raw.workflow.reviewerRunsCode !== undefined &&
+    raw.workflow.reviewerRunsCode !== null &&
+    typeof raw.workflow.reviewerRunsCode !== 'boolean'
+  ) {
+    throw new Error('reviewerRunsCode must be true or false.')
+  }
+  if (raw.workflow.riskPatterns !== undefined && raw.workflow.riskPatterns !== null) {
+    if (!Array.isArray(raw.workflow.riskPatterns)) {
+      throw new Error('The extra risky paths must be a list of patterns.')
+    }
+    if (raw.workflow.riskPatterns.length > RISK_PATTERNS_MAX) {
+      throw new Error(`The extra risky paths must hold at most ${RISK_PATTERNS_MAX} patterns.`)
+    }
+    for (const pattern of raw.workflow.riskPatterns) {
+      const trimmed = typeof pattern === 'string' ? pattern.trim() : ''
+      if (trimmed.length === 0 || trimmed.length > RISK_PATTERN_MAX) {
+        throw new Error(`Every extra risky path must be text of 1 to ${RISK_PATTERN_MAX} characters.`)
+      }
+    }
+  }
+  if (raw.workflow.smallTaskModel !== undefined && raw.workflow.smallTaskModel !== null) {
+    if (typeof raw.workflow.smallTaskModel !== 'string' || raw.workflow.smallTaskModel.trim().length > SMALL_TASK_MODEL_MAX) {
+      throw new Error(`The small-task model must be text of at most ${SMALL_TASK_MODEL_MAX} characters.`)
+    }
+  }
+  const smallTaskEffortProblem = effortProblem(raw.workflow.smallTaskEffort)
+  if (smallTaskEffortProblem !== null) {
+    throw new Error(`Invalid small-task effort: it ${smallTaskEffortProblem}.`)
   }
   if (!Array.isArray(raw.repoIds)) throw new Error('Repos must be a list of repo ids.')
   if (typeof raw.reportSound !== 'boolean') throw new Error('reportSound must be true or false.')

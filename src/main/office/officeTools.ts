@@ -9,19 +9,29 @@ import type {
   OfficeCommandRun,
   OfficeCriterionResult,
   OfficeDeveloperAgent,
+  OfficeFlowApprovalRef,
   OfficeQuestion,
   OfficeQuestionKind,
   OfficeQuestionOption,
+  OfficeReviewFinding,
   OfficeReviewResult,
-  OfficeRole
+  OfficeReviewSeverity,
+  OfficeRole,
+  OfficeTaskSize
 } from '../../shared/officeTypes'
 import {
   isAdvisorRole,
   OFFICE_ACCEPTANCE_MAX,
+  OFFICE_COMMAND_OUTPUT_MAX,
   OFFICE_CRITERION_MAX,
   OFFICE_DEVELOPER_AGENTS,
-  OFFICE_QUESTION_KINDS
+  OFFICE_QUESTION_KINDS,
+  OFFICE_REVIEW_SEVERITIES,
+  OFFICE_SCOPE_ITEM_MAX,
+  OFFICE_SCOPE_MAX,
+  OFFICE_TASK_SIZES
 } from '../../shared/officeTypes'
+import { validateScope } from '../../shared/officeScope'
 import type { McpTool } from '../jarvis/mcpProtocol'
 import { clip, optionalText, schema, text } from '../jarvis/toolArgs'
 import type { OfficeCaller, OfficeQuestionDraft, OfficeTask, OfficeTaskStatus, OfficeToolDeps } from './officeContract'
@@ -87,6 +97,9 @@ const REVIEW_SUMMARY_MAX = 4000
 const REVIEW_FILE_PATH_MAX = 260
 const REVIEW_FILE_NOTE_MAX = 300
 const REVIEW_FILES_MAX = 50
+/** D122: findings carry a severity; only a blocking one sends the work back. */
+const REVIEW_FINDINGS_MAX = 50
+const REVIEW_FINDING_NOTE_MAX = 500
 /** D120: the Tester's evidence per criterion and per command. */
 const CRITERION_NOTE_MAX = 300
 const COMMAND_MAX = 500
@@ -180,6 +193,88 @@ function acceptanceArg(args: Readonly<Record<string, unknown>>): readonly string
   return criteria.length > 0 ? criteria : undefined
 }
 
+/** D122: the PM's size at handoff; absent leaves the task's current size alone. */
+function sizeArg(args: Readonly<Record<string, unknown>>): OfficeTaskSize | undefined {
+  const raw = optionalText(args, 'size')?.trim()
+  if (raw === undefined || raw.length === 0) return undefined
+  if (!(OFFICE_TASK_SIZES as readonly string[]).includes(raw)) {
+    throw new Error(`"size" must be one of ${OFFICE_TASK_SIZES.join(', ')}.`)
+  }
+  return raw as OfficeTaskSize
+}
+
+/** D122: a sub-task's declared files (paths or globs), validated by officeScope.validateScope. */
+function scopeArg(args: Readonly<Record<string, unknown>>): readonly string[] | undefined {
+  const raw = args.scope
+  if (raw === undefined || raw === null) return undefined
+  // An empty list means "not given" (the same as leaving it out), not a one-item error.
+  if (Array.isArray(raw) && raw.length === 0) return undefined
+  const items: string[] = []
+  for (const path of validateScope(raw)) {
+    if (!items.includes(path)) items.push(path)
+  }
+  return items.length > 0 ? items : undefined
+}
+
+/** D122: the reviewer's findings with their severity; only a blocking one makes the verdict "changes". */
+function reviewFindingsArg(args: Readonly<Record<string, unknown>>): readonly OfficeReviewFinding[] | undefined {
+  const raw = args.findings
+  if (raw === undefined || raw === null) return undefined
+  if (!Array.isArray(raw)) throw new Error('"findings" must be a list of findings.')
+  if (raw.length > REVIEW_FINDINGS_MAX) {
+    throw new Error(`"findings" must have at most ${REVIEW_FINDINGS_MAX} entries.`)
+  }
+  const findings: OfficeReviewFinding[] = []
+  for (const item of raw) {
+    if (!isRecord(item)) throw new Error('Each finding needs a "path", a "severity" and a "note".')
+    if (typeof item.path !== 'string' || item.path.trim().length === 0) {
+      throw new Error('Each finding needs its "path".')
+    }
+    const path = item.path.trim()
+    if (path.length > REVIEW_FILE_PATH_MAX) {
+      throw new Error(`Each finding path must be at most ${REVIEW_FILE_PATH_MAX} characters.`)
+    }
+    if (typeof item.severity !== 'string' || !(OFFICE_REVIEW_SEVERITIES as readonly string[]).includes(item.severity)) {
+      throw new Error(`Finding "${path}": "severity" must be one of ${OFFICE_REVIEW_SEVERITIES.join(', ')}.`)
+    }
+    if (typeof item.note !== 'string') throw new Error(`Finding "${path}": "note" must be text.`)
+    const note = item.note.trim()
+    if (note.length > REVIEW_FINDING_NOTE_MAX) {
+      throw new Error(`Finding "${path}": "note" must be at most ${REVIEW_FINDING_NOTE_MAX} characters.`)
+    }
+    findings.push({ path, severity: item.severity as OfficeReviewSeverity, note })
+  }
+  return findings.length > 0 ? findings : undefined
+}
+
+/** D122: a flow approval reference from a question tool (task, step, attempt), or undefined when not given. */
+function flowRefArg(args: Readonly<Record<string, unknown>>): OfficeFlowApprovalRef | undefined {
+  const raw = args.flow
+  if (raw === undefined || raw === null) return undefined
+  if (!isRecord(raw)) throw new Error('"flow" must be an object with task_id, step and attempt.')
+  const taskId = typeof raw.task_id === 'string' ? raw.task_id.trim() : ''
+  if (taskId.length === 0) throw new Error('"flow.task_id" is required.')
+  const step = raw.step
+  if (typeof step !== 'number' || !Number.isInteger(step) || step < 0) {
+    throw new Error('"flow.step" must be a whole number of 0 or more.')
+  }
+  const attempt = raw.attempt
+  if (typeof attempt !== 'number' || !Number.isInteger(attempt) || attempt < 1) {
+    throw new Error('"flow.attempt" must be a whole number of 1 or more.')
+  }
+  return { taskId, step, attempt }
+}
+
+/** D122: when the unanswered flow approval counts as a yes (ms epoch), or undefined when not given. */
+function expiresAtArg(args: Readonly<Record<string, unknown>>): number | undefined {
+  const raw = args.expires_at
+  if (raw === undefined || raw === null) return undefined
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) {
+    throw new Error('"expires_at" must be a time in milliseconds.')
+  }
+  return raw
+}
+
 /** D120: a report names the dispatch it answers; absent = the caller did not know it. */
 function attemptArg(args: Readonly<Record<string, unknown>>): number | undefined {
   const raw = args.attempt
@@ -247,7 +342,15 @@ function commandRunsArg(args: Readonly<Record<string, unknown>>): readonly Offic
     if (typeof item.exitCode !== 'number' || !Number.isInteger(item.exitCode)) {
       throw new Error(`Command "${clip(command, LOG_TEXT_MAX)}": "exitCode" must be a whole number.`)
     }
-    commands.push({ command, exitCode: item.exitCode })
+    if (item.output !== undefined && item.output !== null && typeof item.output !== 'string') {
+      throw new Error(`Command "${clip(command, LOG_TEXT_MAX)}": "output" must be text.`)
+    }
+    // D122: the last lines are the proof; keep the tail so the newest failure stays readable.
+    const output =
+      typeof item.output === 'string' && item.output.length > 0
+        ? item.output.slice(-OFFICE_COMMAND_OUTPUT_MAX)
+        : undefined
+    commands.push({ command, exitCode: item.exitCode, ...(output !== undefined ? { output } : {}) })
   }
   return commands.length > 0 ? commands : undefined
 }
@@ -593,13 +696,18 @@ function handoffTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
   const titled = advisorTitledList(advisors, deps)
   return {
     name: 'office_handoff',
-    description: `Hands a task to exactly one owner (${titled}). Use this instead of office_ask when you are transferring ownership: it records the owner, clears stuck state, and types a brief into that role's session. Prefer techlead for implementation and tester for testing-only work. One task starts with one owner.`,
+    description: `Hands a task to exactly one owner (${titled}). Use this instead of office_ask when you are transferring ownership: it records the owner, clears stuck state, and types a brief into that role's session. Prefer techlead for implementation and tester for testing-only work. One task starts with one owner. Optional "size" (S, M or L) records how big you judged the task and is named in the handoff text.`,
     inputSchema: schema(
       {
         task_id: { type: 'string', description: 'The task to hand off.' },
         role: { type: 'string', enum: [...advisors], description: 'The first owner role.' },
         expected: { type: 'string', description: 'The outcome this owner must produce.' },
-        constraints: { type: 'string', description: 'Limits, ticket context, and what not to do (optional).' }
+        constraints: { type: 'string', description: 'Limits, ticket context, and what not to do (optional).' },
+        size: {
+          type: 'string',
+          enum: [...OFFICE_TASK_SIZES],
+          description: 'How big the task is: S, M or L (optional).'
+        }
       },
       ['task_id', 'role', 'expected']
     ),
@@ -610,6 +718,7 @@ function handoffTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
       const taskId = text(args, 'task_id').trim()
       const expected = text(args, 'expected').trim()
       const constraints = optionalText(args, 'constraints')?.trim() ?? ''
+      const size = sizeArg(args)
       const ownerRole = advisorRoleArg(args, deps)
       if (ownerRole === 'pm') {
         throw new Error('You cannot hand a task to yourself; choose techlead, tester, ba, sa, dba or another adviser.')
@@ -645,11 +754,13 @@ function handoffTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
         stuck: null,
         status: 'in-progress',
         ...(toTester ? { intent: 'test', testerSession: target.sessionId } : {}),
+        ...(size !== undefined ? { size } : {}),
         note: `Handed to ${deps.template(ownerRole).title}${toTester ? ' for testing' : ''}: ${clip(expected, CONSULT_NOTE_MAX)}`
       })
       await deps.sendStep(updated.id, target.sessionId, label, brief)
       deps.log('office_handoff', `${caller.role} → ${ownerRole} for ${updated.id}`, updated.id)
-      return `Handed task ${updated.id} to ${deps.template(ownerRole).title} (session ${target.sessionId}).`
+      const sizeNote = size !== undefined ? ` Size: ${size}.` : ''
+      return `Handed task ${updated.id} to ${deps.template(ownerRole).title} (session ${target.sessionId}).${sizeNote}`
     }
   }
 }
@@ -1151,7 +1262,7 @@ function createTaskTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
   return {
     name: 'office_create_task',
     description:
-      'Creates a developer task with a title and a description (goal, acceptance criteria, files or area it touches). It starts in "planning"; assign it with office_assign when a developer is ready. Optionally name the parent task this sub-task belongs to, the repo it is about (repo_id; the parent\'s repo is used by default) or every repo it spans (repo_ids; repo_id, when given, must be one of them and comes first), the tasks it depends on, and the acceptance criteria the Tester must check (acceptance); a sub-task without a repo_id or repo_ids inherits its parent\'s repos, and the task cannot be assigned until its dependencies are done. Returns the new task id.',
+      'Creates a developer task with a title and a description (goal, acceptance criteria, files or area it touches). It starts in "planning"; assign it with office_assign when a developer is ready. Optionally name the parent task this sub-task belongs to, the repo it is about (repo_id; the parent\'s repo is used by default) or every repo it spans (repo_ids; repo_id, when given, must be one of them and comes first), the tasks it depends on, the acceptance criteria the Tester must check (acceptance), and the files the sub-task will touch (scope: paths or globs, up to 20); a sub-task without a repo_id or repo_ids inherits its parent\'s repos, and the task cannot be assigned until its dependencies are done. Returns the new task id.',
     inputSchema: schema(
       {
         title: { type: 'string', description: 'Short task title.' },
@@ -1174,6 +1285,12 @@ function createTaskTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
           maxItems: OFFICE_ACCEPTANCE_MAX,
           description: `The acceptance criteria the Tester checks (optional; up to ${OFFICE_ACCEPTANCE_MAX}, ${OFFICE_CRITERION_MAX} characters each).`,
           items: { type: 'string' }
+        },
+        scope: {
+          type: 'array',
+          maxItems: OFFICE_SCOPE_MAX,
+          description: `The files this sub-task will touch (optional; up to ${OFFICE_SCOPE_MAX} paths or globs, ${OFFICE_SCOPE_ITEM_MAX} characters each).`,
+          items: { type: 'string' }
         }
       },
       ['title', 'description']
@@ -1185,6 +1302,7 @@ function createTaskTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
       const requestedRepoId = optionalText(args, 'repo_id')?.trim()
       const dependsOn = await dependsOnArg(args, deps)
       const acceptance = acceptanceArg(args)
+      const scope = scopeArg(args)
       const parent = parentId === undefined ? undefined : await requireTask(deps, parentId)
       const repos = deps.repos()
       const requestedRepoIds = repoIdsArg(args, repos)
@@ -1216,7 +1334,8 @@ function createTaskTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
         ...(repoId !== undefined ? { repoId } : {}),
         ...(repoIds !== undefined ? { repoIds } : {}),
         ...(dependsOn !== undefined ? { dependsOn } : {}),
-        ...(acceptance !== undefined ? { acceptance } : {})
+        ...(acceptance !== undefined ? { acceptance } : {}),
+        ...(scope !== undefined ? { scope } : {})
       })
       deps.log('office_create_task', `${caller.role} created ${task.id}: ${clip(title, LOG_TEXT_MAX)}`, task.id)
       const blocked = blockedBy(task, await deps.tasks.list())
@@ -1326,7 +1445,8 @@ async function createDeveloperFromTarget(
     ...(target.worktreeId !== undefined ? { worktreeId: target.worktreeId } : {}),
     ...(target.repoId !== undefined ? { repoId: target.repoId } : {}),
     ...(target.cwd !== undefined ? { cwd: target.cwd } : {}),
-    ...(target.agent !== undefined ? { agent: target.agent } : {})
+    ...(target.agent !== undefined ? { agent: target.agent } : {}),
+    ...(target.task !== undefined ? { taskId: target.task.id } : {})
   })
   deps.log(tool, `${caller.role} created ${developer.name} (${developer.sessionId})`, target.task?.id)
   const repo = target.repoId === undefined ? undefined : repos.find((candidate) => candidate.id === target.repoId)
@@ -1639,7 +1759,7 @@ function testReportTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
   return {
     name: 'office_test_report',
     description:
-      'Reports the Tester\'s verdict on a task: "pass" or "fail" plus the evidence (what you ran and what happened). The verdict is saved on the task and the Tech Lead (or PM for test-only) is told what to do next. For a test-only task you own, the summary is also written to the Reports inbox; a PASS with a ticket id auto-raises a Question-hub confirm asking whether to post the Jira QA comment (never ask that in your session). A failed verdict means the developer should fix it and the task be tested again. Use the exact commands you ran and the real failures; never edit code or commit.',
+      'Reports the Tester\'s verdict on a task: "pass" or "fail" plus the evidence (what you ran and what happened). Each command may carry its output (the last lines it printed, kept to the last 2000 characters); a PASS on a task with a repo needs at least one command with a non-empty output as proof. The verdict is saved on the task and the Tech Lead (or PM for test-only) is told what to do next. For a test-only task you own, the summary is also written to the Reports inbox; a PASS with a ticket id auto-raises a Question-hub confirm asking whether to post the Jira QA comment (never ask that in your session). A failed verdict means the developer should fix it and the task be tested again. Use the exact commands you ran and the real failures; never edit code or commit.',
     inputSchema: schema(
       {
         task_id: { type: 'string', description: 'The task you tested.' },
@@ -1671,12 +1791,16 @@ function testReportTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
         commands: {
           type: 'array',
           maxItems: TEST_EVIDENCE_MAX,
-          description: `The commands you ran and their exit codes (optional; up to ${TEST_EVIDENCE_MAX}).`,
+          description: `The commands you ran and their exit codes (optional; up to ${TEST_EVIDENCE_MAX}). A pass on a task with a repo needs at least one command output.`,
           items: {
             type: 'object',
             properties: {
               command: { type: 'string', description: `The exact command (up to ${COMMAND_MAX} characters).` },
-              exitCode: { type: 'integer', description: 'Its exit code.' }
+              exitCode: { type: 'integer', description: 'Its exit code.' },
+              output: {
+                type: 'string',
+                description: `The last lines the command printed (optional; kept to the last ${OFFICE_COMMAND_OUTPUT_MAX} characters).`
+              }
             },
             required: ['command', 'exitCode'],
             additionalProperties: false
@@ -1701,6 +1825,15 @@ function testReportTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
         throw new Error(`Task ${task.id} is bound to another Tester session.`)
       }
       requireCurrentAttempt(task, attempt)
+      // D122: a pass on a task with a repo must rest on real command output, not only a summary.
+      if (verdict === 'pass' && task.repoId !== undefined) {
+        const withOutput = (commands ?? []).some((run) => run.output !== undefined && run.output.trim().length > 0)
+        if (!withOutput) {
+          throw new Error(
+            'A pass on a task with a repo needs the output of at least one command as proof: rerun the tests and call office_test_report again with commands[].output filled in.'
+          )
+        }
+      }
       // D120: a pass must cover every criterion the task named; a missing or failing one is not a pass.
       const acceptance = task.acceptance ?? []
       if (verdict === 'pass' && acceptance.length > 0) {
@@ -1884,7 +2017,7 @@ function reviewReportTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
   return {
     name: 'office_review_report',
     description:
-      'Records your review of the developer\'s diff for a task: verdict "approve" or "changes", a summary of what you checked, and optionally a verdict and note per file. Use it only when your role is the workflow reviewer; the task must have a developer, must not be done/cancelled and must not be on hold. An approve satisfies the reviewer requirement for office_set_task_status. The app may act on the verdict by itself (send changes back to the developer); otherwise the Tech Lead is told. Click the diff in your session first; never edit the code.',
+      'Records your review of the developer\'s diff for a task: verdict "approve" or "changes", a summary of what you checked, and optionally a verdict and note per file. You may also list "findings" (path, severity blocking/should/minor, note): with findings, the effective verdict is "changes" only when at least one finding is blocking, whatever verdict you passed. Use it only when your role is the workflow reviewer; the task must have a developer, must not be done/cancelled and must not be on hold. An approve satisfies the reviewer requirement for office_set_task_status. The app may act on the verdict by itself (send changes back to the developer); otherwise the Tech Lead is told. Click the diff in your session first; never edit the code.',
     inputSchema: schema(
       {
         task_id: { type: 'string', description: 'The task whose developer diff you reviewed.' },
@@ -1902,6 +2035,25 @@ function reviewReportTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
               note: { type: 'string', description: `One line on the file (up to ${REVIEW_FILE_NOTE_MAX} characters).` }
             },
             required: ['path', 'verdict', 'note'],
+            additionalProperties: false
+          }
+        },
+        findings: {
+          type: 'array',
+          maxItems: REVIEW_FINDINGS_MAX,
+          description: `Findings with a severity (optional; up to ${REVIEW_FINDINGS_MAX}). Only a blocking one makes the verdict "changes".`,
+          items: {
+            type: 'object',
+            properties: {
+              path: { type: 'string', description: `The file path (up to ${REVIEW_FILE_PATH_MAX} characters).` },
+              severity: {
+                type: 'string',
+                enum: [...OFFICE_REVIEW_SEVERITIES],
+                description: 'blocking sends the work back; should and minor are notes.'
+              },
+              note: { type: 'string', description: `One line on the finding (up to ${REVIEW_FINDING_NOTE_MAX} characters).` }
+            },
+            required: ['path', 'severity', 'note'],
             additionalProperties: false
           }
         }
@@ -1928,6 +2080,14 @@ function reviewReportTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
         throw new Error(`"summary" must be at most ${REVIEW_SUMMARY_MAX} characters.`)
       }
       const files = reviewFilesArg(args)
+      const findings = reviewFindingsArg(args)
+      // D122: with findings, only a blocking one sends the work back; without them the passed verdict stands.
+      const effective: ReviewVerdict =
+        findings === undefined
+          ? verdict
+          : findings.some((finding) => finding.severity === 'blocking')
+            ? 'changes'
+            : 'approve'
       const task = await requireTask(deps, taskId)
       // D121: the person's flow decides which adviser reviews now; any other listed reviewer waits its turn.
       const expected = deps.expectedReviewer?.(task) ?? (reviewer === '' ? undefined : reviewer)
@@ -1943,9 +2103,16 @@ function reviewReportTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
       if (await taskIsOnHold(deps, task)) {
         throw new Error(`Task ${task.id} is on hold until the real person answers; review it after the answers.`)
       }
-      const label = verdict === 'approve' ? 'APPROVE' : 'CHANGES'
+      const label = effective === 'approve' ? 'APPROVE' : 'CHANGES'
       const updated = await deps.tasks.update(task.id, {
-        review: { verdict, summary, at: Date.now(), by, ...(files !== undefined ? { files } : {}) },
+        review: {
+          verdict: effective,
+          summary,
+          at: Date.now(),
+          by,
+          ...(files !== undefined ? { files } : {}),
+          ...(findings !== undefined ? { findings } : {})
+        },
         note: `Reviewed by ${deps.template(by).title}: ${label} — ${clip(summary, TEST_NOTE_MAX)}`
       })
       // D120: the app's flow may send a "changes" verdict straight back to the developer.
@@ -1953,7 +2120,7 @@ function reviewReportTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
       let flowHandled = false
       if (deps.flowEvent !== undefined) {
         try {
-          const outcome = await deps.flowEvent({ kind: 'review-verdict', taskId: task.id, verdict, summary })
+          const outcome = await deps.flowEvent({ kind: 'review-verdict', taskId: task.id, verdict: effective, summary })
           if (outcome.handled) {
             flowHandled = true
             flowText = outcome.text
@@ -1980,12 +2147,19 @@ function reviewReportTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
         }
       }
       deps.log('office_review_report', `${caller.role} ${label} ${task.id}`, task.id)
+      // D122: say when the findings decided the verdict instead of the passed one.
+      const verdictNote =
+        effective === verdict
+          ? ''
+          : effective === 'changes'
+            ? ' The verdict is CHANGES because a finding is blocking.'
+            : ' The verdict is APPROVE because no finding is blocking.'
       if (flowHandled) {
-        return `Recorded review of task ${updated.id}: ${label}.${flowText.length > 0 ? ` ${flowText}` : ''}`
+        return `Recorded review of task ${updated.id}: ${label}.${verdictNote}${flowText.length > 0 ? ` ${flowText}` : ''}`
       }
       return told
-        ? `Recorded review of task ${updated.id}: ${label}. The Tech Lead was told.`
-        : `Recorded review of task ${updated.id}: ${label}.`
+        ? `Recorded review of task ${updated.id}: ${label}.${verdictNote} The Tech Lead was told.`
+        : `Recorded review of task ${updated.id}: ${label}.${verdictNote}`
     }
   }
 }
@@ -2104,7 +2278,7 @@ function raiseQuestionTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool 
   return {
     name: 'office_raise_question',
     description:
-      'Raises the questions for a task to the Question hub for the real person in ONE call, and puts the task in "Waiting for you" (pending-question) until every one is answered. This is the ONLY way to ask the real person — never ask in your session/terminal. Prefer structured kinds when the answer is a choice: "single" (one option) or "multi" (several), each with options and a recommended option id, and "confirm" for yes/no. Use "text" only for an open question with no sensible choices. Send ALL of a task\'s questions in this one call (max 10). Tech Lead / Tester: ask the relevant roles with office_ask first (Tester: ba then techlead) and put in context which roles you asked and why they could not answer; use the hub immediately only for true person-only decisions (outward go such as Jira QA comment, personal credentials/secrets, final close-as-not-testable after advisers). BA: raise when the task text lacks goal/users/constraints — do not invent answers and do not ask in chat; context must say what was missing from the task. Never guess the real person\'s business answers. The office resumes the task automatically once all answers are in.',
+      'Raises the questions for a task to the Question hub for the real person in ONE call, and puts the task in "Waiting for you" (pending-question) until every one is answered. This is the ONLY way to ask the real person — never ask in your session/terminal. Prefer structured kinds when the answer is a choice: "single" (one option) or "multi" (several), each with options and a recommended option id, and "confirm" for yes/no. Use "text" only for an open question with no sensible choices. Send ALL of a task\'s questions in this one call (max 10). For a flow "approve" step pass "flow" (task_id, step, attempt) and optionally "expires_at" (a time in milliseconds; an unanswered one then counts as yes). Tech Lead / Tester: ask the relevant roles with office_ask first (Tester: ba then techlead) and put in context which roles you asked and why they could not answer; use the hub immediately only for true person-only decisions (outward go such as Jira QA comment, personal credentials/secrets, final close-as-not-testable after advisers). BA: raise when the task text lacks goal/users/constraints — do not invent answers and do not ask in chat; context must say what was missing from the task. Never guess the real person\'s business answers. The office resumes the task automatically once all answers are in.',
     inputSchema: schema(
       {
         task_id: { type: 'string', description: 'The task that cannot continue without the answers.' },
@@ -2140,6 +2314,21 @@ function raiseQuestionTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool 
             additionalProperties: false
           }
         },
+        flow: {
+          type: 'object',
+          description: 'For an "approve" step of the person\'s flow: the task, step and attempt it was raised for (optional).',
+          properties: {
+            task_id: { type: 'string', description: 'The task the approval is for.' },
+            step: { type: 'integer', minimum: 0, description: '0-based index of the approve step.' },
+            attempt: { type: 'integer', minimum: 1, description: 'The attempt the approval was raised for.' }
+          },
+          required: ['task_id', 'step', 'attempt'],
+          additionalProperties: false
+        },
+        expires_at: {
+          type: 'integer',
+          description: 'When an unanswered approval counts as yes, as a time in milliseconds (optional; absent = waits).'
+        },
         question: { type: 'string', description: 'The older single-question shape; still accepted as one "text" question.' }
       },
       ['task_id', 'context']
@@ -2150,7 +2339,16 @@ function raiseQuestionTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool 
       const drafts = questionDraftsArg(args)
       // Check the task exists before raising: an orphan question would block nothing and confuse the person.
       const task = await requireTask(deps, taskId)
-      const raised = await deps.questions.raiseBatch({ task: task.id, askedBy: caller.role, context, questions: drafts })
+      const flow = flowRefArg(args)
+      const expiresAt = expiresAtArg(args)
+      const raised = await deps.questions.raiseBatch({
+        task: task.id,
+        askedBy: caller.role,
+        context,
+        questions: drafts,
+        ...(flow !== undefined ? { flow } : {}),
+        ...(expiresAt !== undefined ? { expiresAt } : {})
+      })
       const ids = raised.map((question) => question.id)
       const what = ids.length === 1 ? `Question ${ids[0]}` : `Questions ${ids.join(', ')}`
 

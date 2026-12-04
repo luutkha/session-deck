@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import type { OfficeFlowRoute } from '../../shared/officeTypes'
 import type { OfficeTask, OfficeTaskStatus } from './officeContract'
 import {
   activeTasks,
@@ -864,5 +865,154 @@ describe('D119: the ref a test-only task tests', () => {
     expect(addTask([], { title: 'x', description: '', testRef: 'two words' }, 't2', 1).task.testRef).toBeUndefined()
     expect(parseTasks({ version: 1, tasks: [{ ...task, testRef: 'a'.repeat(201) }] })[0]?.testRef).toBeUndefined()
     expect(parseTasks({ version: 1, tasks: [task] })[0]?.testRef).toBe('feature/login')
+  })
+})
+
+describe('D122: the copied route, size, scope, risk and adviser cost', () => {
+  const route: OfficeFlowRoute = {
+    id: 'bug',
+    name: 'Bug fix',
+    match: { keywords: ['bug'] },
+    steps: [{ kind: 'develop' }, { kind: 'test' }]
+  }
+
+  it('stores the route copy, its plan version and a sub-task scope on create', () => {
+    const { task } = addTask(
+      [],
+      {
+        title: 'Fix it',
+        description: 'A bug.',
+        origin: 'techlead',
+        flowRoute: route,
+        flowVersion: 2,
+        scope: [' src/a.ts ', 'src/a.ts', '', 'src/b.ts']
+      },
+      't1',
+      1
+    )
+    expect(task.flowRoute).toEqual(route)
+    expect(task.flowVersion).toBe(2)
+    expect(task.scope).toEqual(['src/a.ts', 'src/b.ts'])
+    expect(() => addTask([], { title: 'x', description: '', flowVersion: 0 }, 't2', 1)).toThrow('flow version')
+  })
+
+  it('reads the D122 fields from an old file, and drops a broken one without losing the task', () => {
+    const stored = {
+      ...task({
+        id: 't1',
+        flowRoute: route,
+        flowVersion: 3,
+        size: 'M',
+        scope: ['src/a.ts'],
+        scopeWait: ['t2'],
+        risk: { risky: true, reasons: ['touches auth'], at: 5 },
+        syncBase: { at: 6, base: 'main' },
+        adviserCostUsd: 1.25
+      })
+    }
+    expect(parseTasks(file([stored]))[0]).toMatchObject({
+      flowRoute: route,
+      flowVersion: 3,
+      size: 'M',
+      scope: ['src/a.ts'],
+      scopeWait: ['t2'],
+      risk: { risky: true, reasons: ['touches auth'], at: 5 },
+      syncBase: { at: 6, base: 'main' },
+      adviserCostUsd: 1.25
+    })
+
+    const broken = {
+      ...task({ id: 't2' }),
+      flowRoute: { id: 'bad id' },
+      flowVersion: 0,
+      size: 'XL',
+      scope: 'src/a.ts',
+      scopeWait: [1],
+      risk: { risky: 'yes', reasons: [], at: 1 },
+      syncBase: { at: 'now', base: '' },
+      adviserCostUsd: -1
+    }
+    expect(parseTasks(file([broken]))[0]).toEqual(task({ id: 't2' }))
+  })
+
+  it('patches each D122 field and clears the ones whose patch type allows null', () => {
+    const created = addTask([], { title: 'Fix it', description: '' }, 't1', 1).task
+    const patched = patchTask(
+      [created],
+      't1',
+      {
+        flowRoute: route,
+        flowVersion: 4,
+        size: 'L',
+        scope: ['src/a.ts'],
+        scopeWait: ['t2'],
+        risk: { risky: true, reasons: ['large diff'], at: 7 },
+        syncBase: { at: 8, base: 'main' },
+        adviserCostUsd: 0.5
+      },
+      9
+    ).task
+    expect(patched).toMatchObject({
+      flowRoute: route,
+      flowVersion: 4,
+      size: 'L',
+      scope: ['src/a.ts'],
+      scopeWait: ['t2'],
+      risk: { risky: true, reasons: ['large diff'], at: 7 },
+      syncBase: { at: 8, base: 'main' },
+      adviserCostUsd: 0.5
+    })
+
+    const cleared = patchTask(
+      [patched],
+      't1',
+      {
+        flowRoute: null,
+        flowVersion: null,
+        scopeWait: null,
+        risk: null,
+        syncBase: null,
+        scope: []
+      },
+      10
+    ).task
+    expect(cleared.flowRoute).toBeUndefined()
+    expect(cleared.flowVersion).toBeUndefined()
+    expect(cleared.scopeWait).toBeUndefined()
+    expect(cleared.risk).toBeUndefined()
+    expect(cleared.syncBase).toBeUndefined()
+    expect(cleared.scope).toBeUndefined()
+    expect(cleared.size).toBe('L')
+    expect(cleared.adviserCostUsd).toBe(0.5)
+
+    expect(() => patchTask([created], 't1', { size: 'XL' as never }, 2)).toThrow('size')
+    expect(() => patchTask([created], 't1', { adviserCostUsd: -2 }, 2)).toThrow('adviser cost')
+  })
+
+  it('keeps a D120 review’s findings by severity', () => {
+    const review = {
+      verdict: 'changes' as const,
+      summary: 'Two things.',
+      at: 3,
+      by: 'sa' as const,
+      findings: [
+        { path: 'src/a.ts', severity: 'blocking' as const, note: 'Fix the error path.' },
+        { path: 'src/b.ts', severity: 'minor' as const, note: 'Rename this.' }
+      ]
+    }
+    expect(parseTasks(file([task({ review })]))[0]?.review?.findings).toEqual(review.findings)
+    const broken = { ...review, findings: [{ path: 'src/a.ts', severity: 'huge', note: 'x' }] }
+    expect(parseTasks(file([task({ review: broken as never })]))[0]?.review?.findings).toBeUndefined()
+  })
+
+  it('keeps the last OFFICE_COMMAND_OUTPUT_MAX characters of each command output', () => {
+    const test = {
+      verdict: 'pass' as const,
+      summary: 'ok',
+      at: 1,
+      commands: [{ command: 'npm test', exitCode: 0, output: `old-${'x'.repeat(2100)}` }]
+    }
+    expect(parseTasks(file([task({ test })]))[0]?.test?.commands?.[0]?.output).toHaveLength(2000)
+    expect(parseTasks(file([task({ test })]))[0]?.test?.commands?.[0]?.output?.startsWith('old-')).toBe(false)
   })
 })

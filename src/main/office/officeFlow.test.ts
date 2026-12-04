@@ -231,7 +231,7 @@ const FEATURE_STEPS: readonly OfficeFlowStep[] = [
   { kind: 'develop' },
   { kind: 'test' },
   { kind: 'review', role: 'sa' },
-  { kind: 'approve', note: 'Ship it?' },
+  { kind: 'approve', when: 'always', note: 'Ship it?' },
   { kind: 'land', landMode: 'pr' },
   { kind: 'report' }
 ]
@@ -328,7 +328,7 @@ describe('decideFlow with a route: test and review verdicts', () => {
       { kind: 'develop' },
       { kind: 'review', role: 'sa' },
       { kind: 'review', role: 'dba' },
-      { kind: 'approve' },
+      { kind: 'approve', when: 'always' },
       { kind: 'report' }
     ])
     const afterFirst = task({ developerSession: 'dev-1', flowStep: 1 })
@@ -360,7 +360,7 @@ describe('decideFlow with a route: the person approves', () => {
   it('uses the workflow land mode when the step names none', () => {
     const route = flowRoute([
       { kind: 'develop' },
-      { kind: 'approve' },
+      { kind: 'approve', when: 'always' },
       { kind: 'land' },
       { kind: 'report' }
     ])
@@ -398,7 +398,7 @@ describe('decideFlow with a route: the person approves', () => {
   it('finishes at a report step without landing', () => {
     const route = flowRoute([
       { kind: 'develop' },
-      { kind: 'approve' },
+      { kind: 'approve', when: 'always' },
       { kind: 'report' }
     ])
     const approved = task({ developerSession: 'dev-1', flowStep: 1 })
@@ -412,8 +412,74 @@ describe('decideFlow with a route: the person approves', () => {
   })
 })
 
+// ---- D122: risk-gated approvals and a stale answer ----------------------------------------------------------------
+
+describe('decideFlow with a route: D122 approve steps and stale answers', () => {
+  const riskyShip = flowRoute([{ kind: 'develop' }, { kind: 'review', role: 'sa' }, { kind: 'approve' }, { kind: 'report' }])
+
+  it('skips an approve step without when for a change known to be small', () => {
+    const reviewed = task({ developerSession: 'dev-1', flowStep: 1 })
+    expect(decideFlow(reviewApprove, reviewed, ctx({ route: riskyShip, risky: false }))).toEqual({
+      kind: 'ask-report',
+      note: 'Approve step skipped: not risky.'
+    })
+  })
+
+  it('asks for a risky change and for an unknown one', () => {
+    const reviewed = task({ developerSession: 'dev-1', flowStep: 1 })
+    expect(decideFlow(reviewApprove, reviewed, ctx({ route: riskyShip, risky: true }))).toEqual({
+      kind: 'request-approval',
+      note: '',
+      nextStep: 2
+    })
+    expect(decideFlow(reviewApprove, reviewed, ctx({ route: riskyShip }))).toEqual({
+      kind: 'request-approval',
+      note: '',
+      nextStep: 2
+    })
+  })
+
+  it('always asks when the step says when always, even for a small change', () => {
+    const reviewed = task({ developerSession: 'dev-1', flowStep: 3 })
+    expect(decideFlow(reviewApprove, reviewed, ctx({ route: featureRoute, risky: false }))).toEqual({
+      kind: 'request-approval',
+      note: 'Ship it?',
+      nextStep: 4
+    })
+  })
+
+  it('records an answer for another step or attempt as stale and moves nothing', () => {
+    const approved = task({ developerSession: 'dev-1', flowStep: 4, attempt: 2 })
+    expect(
+      decideFlow(
+        { kind: 'person-approved', taskId: 't1', approved: true, text: 'Go.', step: 3, attempt: 2 },
+        approved,
+        ctx({ route: featureRoute })
+      )
+    ).toEqual({ kind: 'stale-approval' })
+    expect(
+      decideFlow(
+        { kind: 'person-approved', taskId: 't1', approved: true, text: 'Go.', step: 4, attempt: 1 },
+        approved,
+        ctx({ route: featureRoute })
+      )
+    ).toEqual({ kind: 'stale-approval' })
+  })
+
+  it('applies an answer that names the current step and attempt', () => {
+    const approved = task({ developerSession: 'dev-1', flowStep: 4, attempt: 2 })
+    expect(
+      decideFlow(
+        { kind: 'person-approved', taskId: 't1', approved: true, text: 'Go.', step: 4, attempt: 2 },
+        approved,
+        ctx({ route: featureRoute })
+      )
+    ).toEqual({ kind: 'close', land: true, landMode: 'pr', nextStep: 5 })
+  })
+})
+
 describe('decideFlow with a route: test routes and guards', () => {
-  const testOnlyRoute = flowRoute([{ kind: 'test' }, { kind: 'approve' }, { kind: 'report' }], 'qa')
+  const testOnlyRoute = flowRoute([{ kind: 'test' }, { kind: 'approve', when: 'always' }, { kind: 'report' }], 'qa')
 
   it('asks the person to approve after a test pass', () => {
     expect(decideFlow(testPass, task({ flowStep: 0 }), ctx({ route: testOnlyRoute }))).toEqual({

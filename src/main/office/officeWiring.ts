@@ -28,20 +28,27 @@ import type {
   OfficeTaskAction,
   OfficeTaskIntent,
   OfficeTaskPriority,
+  OfficeTaskRisk,
+  OfficeTaskSize,
   OfficeTaskStatus,
-  OfficeTaskTemplate
+  OfficeTaskTemplate,
+  OfficeWorkflow
 } from '../../shared/officeTypes'
 import { activeAdvisorRoles, routeByWorkflow } from '../../shared/officeWorkflow'
 import { isAdvisorRole, isCustomRole, isOfficeRole } from '../../shared/officeTypes'
 import {
   asFlowPlan,
+  currentStepIndex,
   describeRoute,
   describeStep,
-  developIndex,
   flowCompilePrompt,
+  flowWarnings,
+  nextPlanVersion,
   parseFlowAnswer,
   pickRoute
 } from '../../shared/officeFlowPlan'
+import { assessRisk } from '../../shared/officeRisk'
+import { scopesOverlap } from '../../shared/officeScope'
 import type { MergeResult, RuntimeState, Session, TimelineTurn } from '../../shared/types'
 import { IPC } from '../../shared/ipc'
 import { errorMessage, isRecord } from '../../shared/guards'
@@ -50,7 +57,7 @@ import { assertNonEmptyString, MAX_PATH_LENGTH } from '../app/ipcValidation'
 import type { LaunchExtras } from '../app/startOptions'
 import type { SessionController } from '../app/sessionController'
 import type { SessionStore } from '../store/SessionStore'
-import { validateOfficeSettings } from './officeConfigFile'
+import { flowLoadWarnings, validateOfficeSettings } from './officeConfigFile'
 import { applyConfigImport, buildConfigExport, describeConfigChanges, parseConfigImport } from './officeConfigTransfer'
 import type {
   OfficeCaller,
@@ -98,6 +105,8 @@ import {
   buildTechLeadTaskPrompt,
   jiraPostBrief,
   reviewBrief,
+  riskApprovalText,
+  syncBaseBrief,
   testerBrief,
   type OfficeTaskAdviser,
   type OfficeTaskAdviserHint,
@@ -108,6 +117,7 @@ import { OFFICE_FLOW_PROMPT_MAX } from '../../shared/officeTypes'
 import { prepareWorktree, setupNote, type RepoSetupIo } from './officeRepoSetup'
 import { createOfficeTasks } from './officeTasks'
 import { createOfficeTools } from './officeTools'
+import { computeMetrics } from './officeMetrics'
 import { createOfficeRemote, newRemoteToken, type OfficeRemote } from './officeRemote'
 import { createQuestionHub } from './questionHub'
 import {
@@ -176,6 +186,8 @@ const ERRORS_MAX = 20
 const REMOTE_TOKEN_MIN = 32
 /** A task in one of these states is owned by its developer, so a nudge goes to the person doing the work. */
 const DEVELOPER_OWNED_STATUSES: readonly OfficeTaskStatus[] = ['assigned', 'in-progress', 'review']
+/** D122: a task in one of these is still being worked on, so a moved base must be merged into its branch. */
+const SYNC_BASE_STATUSES: readonly OfficeTaskStatus[] = ['assigned', 'in-progress', 'review']
 /** D120: a task still being worked on (a queued developer waits for one of these to finish). */
 const ACTIVE_TASK_STATUSES: readonly OfficeTaskStatus[] = [
   'planning',
@@ -195,8 +207,81 @@ function sameFolder(a: string, b: string): boolean {
   return key(a) === key(b)
 }
 
+function taskRepos(task: OfficeTask): readonly string[] {
+  return task.repoIds ?? (task.repoId === undefined ? [] : [task.repoId])
+}
+
+/** D122: tasks in several repos collide when they share one; two repo-less tasks share the Office workspace. */
+function sameTaskRepo(first: OfficeTask, second: OfficeTask): boolean {
+  const left = taskRepos(first)
+  const right = taskRepos(second)
+  if (left.length === 0 || right.length === 0) return left.length === right.length
+  return left.some((id) => right.includes(id))
+}
+
+/**
+ * D122: the running tasks that must finish before this scoped task may start. Only the new task needs a declared
+ * scope; on the other side an absent scope means unknown files and therefore overlaps everything (officeScope).
+ */
+export function scopeBlockersFor(task: OfficeTask, tasks: readonly OfficeTask[]): readonly OfficeTask[] {
+  if (task.scope === undefined || task.scope.length === 0) return []
+  return tasks.filter(
+    (other) =>
+      other.id !== task.id &&
+      other.status !== 'done' &&
+      other.status !== 'cancelled' &&
+      other.status !== 'backlog' &&
+      other.developerSession !== undefined &&
+      other.landed === undefined &&
+      // A task that is itself waiting is not working yet: two waiting tasks must not block each other forever.
+      (other.scopeWait?.length ?? 0) === 0 &&
+      sameTaskRepo(task, other) &&
+      scopesOverlap(task.scope, other.scope)
+  )
+}
+
+function scopeWaitNote(blockers: readonly OfficeTask[]): string {
+  return `Waits for ${blockers.map((task) => task.title).join(', ')}: their files overlap.`
+}
+
+/** D122: the model and effort one new developer or Tester session gets (absent = its usual launch options). */
+export interface OfficeSessionOverride {
+  readonly model?: string
+  readonly effort?: OfficeEffort
+}
+
+/**
+ * D122: the launch override for a session created for `task`. A route's develop/test step wins over the size rule: its
+ * model/effort is used when the step names it; otherwise a task (or its parent) the PM sized 'S' takes the workflow's
+ * small-task model/effort. M and L change nothing.
+ */
+export function sessionOverrideFor(
+  task: { readonly size?: OfficeTaskSize },
+  parent: { readonly size?: OfficeTaskSize } | undefined,
+  route: OfficeFlowRoute | undefined,
+  workflow: Pick<OfficeWorkflow, 'smallTaskModel' | 'smallTaskEffort'>,
+  role: 'developer' | 'tester'
+): OfficeSessionOverride {
+  const step = route?.steps.find((candidate) => candidate.kind === (role === 'developer' ? 'develop' : 'test'))
+  const small = (task.size ?? parent?.size) === 'S'
+  // D122: a step that names a model (even '') makes that choice; only a step without one falls back to the size rule.
+  const model =
+    step?.model !== undefined
+      ? step.model.trim()
+      : small
+        ? (workflow.smallTaskModel?.trim() ?? '')
+        : ''
+  const effort = step?.effort !== undefined ? step.effort : small ? workflow.smallTaskEffort : undefined
+  return {
+    ...(model.length > 0 ? { model } : {}),
+    ...(effort !== undefined ? { effort } : {})
+  }
+}
+
 /** D105: how often the Office checks the spend against its caps (the person sees a pause within half a minute). */
 const BUDGET_CHECK_MS = 30_000
+/** D122: the answer text an unanswered flow approval leaves when its timeout counts as a yes. */
+const EXPIRED_APPROVAL_ANSWER = 'No answer within the timeout: Office went on.'
 /** D120: how often an open pull request's checks and state are read. */
 const PR_POLL_MS = 120_000
 /** D120: a push or PR open that hangs must not hold its task; the Changes panel uses the same limit. */
@@ -414,6 +499,9 @@ export interface OfficeSubmitTaskInput {
   readonly options?: OfficeSubmitOptions
   /** D121: the route of the person's flow for this task (absent = none picked, the built-in flow). */
   readonly flowRouteId?: string
+  /** D122: the route object copied onto the task, and the plan version it came from. */
+  readonly flowRoute?: OfficeFlowRoute
+  readonly flowVersion?: number
 }
 
 /** What handing a task to PM needs; injected so the body is testable without Electron or a real store. */
@@ -476,7 +564,9 @@ export async function submitTaskToPm(
     ...(input.acceptance !== undefined ? { acceptance: input.acceptance } : {}),
     ...(first !== undefined ? { repoId: first } : {}),
     ...(repoIds.length > 1 ? { repoIds } : {}),
-    ...(input.flowRouteId !== undefined ? { flowRouteId: input.flowRouteId } : {})
+    ...(input.flowRouteId !== undefined ? { flowRouteId: input.flowRouteId } : {}),
+    ...(input.flowRoute !== undefined ? { flowRoute: input.flowRoute } : {}),
+    ...(input.flowVersion !== undefined ? { flowVersion: input.flowVersion } : {})
   })
   await sendBriefToPm(deps, task)
   return task
@@ -559,6 +649,11 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
   const remotePath = io.join(officeDir, 'remote.json')
   /** D120: the day-cap override the person gave with Continue, so a restart keeps today's raise. */
   const budgetStatePath = io.join(officeDir, 'budget-state.json')
+
+  /** D122: the model/effort chosen when a developer or Tester was created; an existing session keeps its own. */
+  const sessionOverrides = new Map<string, OfficeSessionOverride>()
+  /** D122: the override of the session being created now (its id does not exist until createSession returns). */
+  let pendingLaunchOverride: { readonly name: string; readonly override: OfficeSessionOverride } | undefined
 
   const settingsStore = createOfficeSettingsStore({
     officeDir,
@@ -700,7 +795,8 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
   /**
    * D102: how one session starts. A developer gets its own model and extra instructions (its own override, then the
    * Developer settings, then the Office model); an adviser gets its template's model (D108) and may read the office
-   * repos. D120: an adviser's template effort rides along too (only Claude takes it).
+   * repos. D120: an adviser's template effort rides along too (only Claude takes it). D122: a developer or Tester
+   * created for a task may get its route's or its size's model/effort instead.
    */
   const launchOptionsFor = (
     session: { readonly id: string; readonly role: OfficeRole }
@@ -708,25 +804,32 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     const settings = readSettings()
     const stored = deps.store.get().sessions.find((candidate) => candidate.id === session.id)
     const agent = stored === undefined ? 'claude' : officeAgentOf(stored)
+    // D122: the choice made when this session was created; a session that already existed keeps its launch options.
+    const creating =
+      pendingLaunchOverride !== undefined && stored?.name === pendingLaunchOverride.name
+        ? pendingLaunchOverride.override
+        : undefined
+    const override = creating ?? sessionOverrides.get(session.id)
     if (session.role === 'developer') {
       const own = readDeveloperConfigs().get(session.id)
       // D107: a model name belongs to one agent. The Developer settings' model applies only to developers on that
       // settings' agent, and the Office (Claude) model only to Claude developers; others use their agent's default.
       const defaultAgent = settings.developer.agent ?? 'claude'
       const sharedModel = agent === defaultAgent ? settings.developer.model : ''
+      const usual = own?.model || sharedModel || (agent === 'claude' ? settings.model : '')
       return {
-        model: own?.model || sharedModel || (agent === 'claude' ? settings.model : ''),
+        model: override?.model ?? usual,
         extraInstructions: own?.extraInstructions || settings.developer.extraInstructions,
         addDirs: [],
-        effort: ''
+        effort: override?.effort ?? ''
       }
     }
     // D108: the adviser's own model wins; '' means the Office model on Claude and its agent's own default otherwise.
     return {
-      model: template(session.role).model || (agent === 'claude' ? settings.model : ''),
+      model: override?.model ?? (template(session.role).model || (agent === 'claude' ? settings.model : '')),
       extraInstructions: '',
       addDirs: officeRepos().map((repo) => repo.path),
-      effort: template(session.role).effort ?? ''
+      effort: override?.effort ?? template(session.role).effort ?? ''
     }
   }
 
@@ -777,6 +880,30 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     pushNow()
   }
 
+  /**
+   * D122: what is wrong with the saved flow: the warnings from reading config.json leniently (a route that was dropped)
+   * followed by one per step naming a switched-off adviser, with the role titles the person sees.
+   */
+  function flowWarningsFor(settings: OfficeSettingsFile): ReturnType<typeof flowWarnings> {
+    let load: ReturnType<typeof flowLoadWarnings> = []
+    try {
+      const text = io.readFileSync(io.join(officeDir, 'config.json'))
+      if (text !== null) load = flowLoadWarnings(JSON.parse(text) as unknown, io.now())
+    } catch (error) {
+      deps.onError('office flow warnings', error)
+    }
+    if (settings.flowPlan === undefined) return load
+    const titles: Record<string, string> = {}
+    const named = [
+      ...advisorRoles(),
+      ...settings.flowPlan.routes.flatMap((route) =>
+        route.steps.flatMap((step) => (step.role === undefined ? [] : [step.role]))
+      )
+    ]
+    for (const role of named) titles[role] = template(role).title
+    return [...load, ...flowWarnings(settings.flowPlan, advisorRoles(), titles)]
+  }
+
   async function buildSnapshot(): Promise<OfficeSnapshot> {
     const settings = readSettings()
     const tasks = await officeTasks.list()
@@ -812,7 +939,9 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
         running: runningDevelopers(),
         max: maxDevelopers(),
         queued: tasks.filter((task) => task.queuedDeveloper !== undefined).length
-      }
+      },
+      // D122: a dropped route or a step naming a switched-off adviser is shown, never silently lost.
+      flowWarnings: flowWarningsFor(settings)
     })
   }
 
@@ -891,6 +1020,8 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
       const before = new Map(knownTasks.map((task) => [task.id, task]))
       // D120: a finished task frees a developer slot; drain only after knownTasks sees the new status.
       let freedSlot = false
+      // D122: a land releases scope waits too, even when the landed task stays open for its report.
+      let landed = false
       for (const task of tasks) {
         const prev = before.get(task.id)
         const isTerminal = task.status === 'done' || task.status === 'cancelled'
@@ -903,6 +1034,7 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
           )
           freedSlot = true
         }
+        if (prev?.landed === undefined && task.landed !== undefined) landed = true
         // D119: done work that still sits in a developer worktree needs a merge; say it once, at the transition.
         if (task.status === 'done' && prev?.status !== 'done' && task.landed === undefined) {
           const session = deps.store
@@ -913,7 +1045,7 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
       }
       knownTasks = tasks
       pushNow()
-      if (freedSlot) {
+      if (freedSlot || landed) {
         void drainDeveloperQueue().catch((error: unknown) => deps.onError('office developer queue', error))
       }
     }
@@ -970,6 +1102,31 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     }
   })
 
+  /** D122: a developer created from the queue has no task id in its name; keep its task until its session starts. */
+  const pendingCreateTasks = new Map<string, OfficeTask>()
+
+  /** D122: the task a new developer or Tester session is created for (its name carries the task or the queue recorded it). */
+  const taskForNewSession = (role: OfficeRole, name: string): OfficeTask | undefined => {
+    const key = name.trim()
+    const queued = pendingCreateTasks.get(key)
+    if (queued !== undefined) {
+      pendingCreateTasks.delete(key)
+      return queued
+    }
+    if (role === 'tester') return knownTasks.find((task) => isTesterSessionForTask(name, task))
+    if (role !== 'developer') return undefined
+    return knownTasks.find((task) => key.endsWith(`· ${task.id}`))
+  }
+
+  /** D122: the model/effort a new session for this task should start with (undefined when its usual ones apply). */
+  const overrideForNewSession = (role: OfficeRole, name: string): OfficeSessionOverride | undefined => {
+    if (role !== 'developer' && role !== 'tester') return undefined
+    const task = taskForNewSession(role, name)
+    if (task === undefined) return undefined
+    const parent = task.parentId === undefined ? undefined : knownTasks.find((candidate) => candidate.id === task.parentId)
+    return sessionOverrideFor(task, parent, flowRouteFor(task, knownTasks), readSettings().workflow, role)
+  }
+
   const sessionsApi: OfficeSessionsApi = {
     findAdvisor(role: OfficeAdvisorRole) {
       const matches = deps.store.get().sessions.filter((session) => session.officeRole === role)
@@ -990,17 +1147,28 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
           `Office refuses a bare Tester session name "${input.name}"; use ${officeTesterSessionName('<ticket>')}.`
         )
       }
-      const created = deps.controller.createSession({
-        cwd: input.cwd,
-        name: input.name,
-        // D106: a developer runs on the agent it was asked for, else the Developer settings' agent; D108: an adviser
-        // runs on the agent its template asks for.
-        agent:
-          input.agent ??
-          (input.role === 'developer' ? readSettings().developer.agent ?? 'claude' : template(input.role).agent),
-        officeRole: input.role,
-        ...(input.worktreeId !== undefined ? { worktreeId: input.worktreeId } : {})
-      })
+      const newOverride = overrideForNewSession(input.role, input.name)
+      const previousLaunchOverride = pendingLaunchOverride
+      pendingLaunchOverride =
+        newOverride === undefined ? undefined : { name: input.name, override: newOverride }
+      let created: Session
+      try {
+        created = deps.controller.createSession({
+          cwd: input.cwd,
+          name: input.name,
+          // D106: a developer runs on the agent it was asked for, else the Developer settings' agent; D108: an adviser
+          // runs on the agent its template asks for.
+          agent:
+            input.agent ??
+            (input.role === 'developer' ? readSettings().developer.agent ?? 'claude' : template(input.role).agent),
+          officeRole: input.role,
+          ...(input.worktreeId !== undefined ? { worktreeId: input.worktreeId } : {})
+        })
+      } finally {
+        pendingLaunchOverride = previousLaunchOverride
+      }
+      // D122: remember the choice for this session (a later wake/resume keeps the model it was created with).
+      if (newOverride !== undefined) sessionOverrides.set(created.id, newOverride)
       return {
         id: created.id,
         name: created.name,
@@ -1093,8 +1261,39 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
    */
   const pendingSetupNotes = new Map<string, string>()
 
+  /** D122: an assignment held for overlapping files keeps its instructions until the scope clears. */
+  const pendingScopeAssignments = new Map<
+    string,
+    { readonly sessionId: string; readonly label: string; readonly text: string }
+  >()
+
+  const markScopeWait = async (task: OfficeTask, blockers: readonly OfficeTask[]): Promise<void> => {
+    const ids = blockers.map((blocker) => blocker.id)
+    const current = task.scopeWait ?? []
+    if (current.length === ids.length && current.every((id, index) => id === ids[index])) return
+    const note = scopeWaitNote(blockers)
+    await officeTasks.update(task.id, { scopeWait: ids, note })
+    addFlow(task.id, note)
+  }
+
   /** D102: the one path for "send a prompt for a task"; what it typed becomes the task's last step (Retry). */
   const sendStep = async (taskId: string, sessionId: string, label: string, text: string): Promise<void> => {
+    if (label.startsWith('Assignment to ')) {
+      const task = await officeTasks.get(taskId)
+      if (task?.scope !== undefined && task.scope.length > 0) {
+        const blockers = scopeBlockersFor(task, await officeTasks.list())
+        if (blockers.length > 0) {
+          // D122: office_assign has already recorded its session here. Keep it idle and resume this exact brief later.
+          pendingScopeAssignments.set(taskId, { sessionId, label, text })
+          await markScopeWait(task, blockers)
+          return
+        }
+      }
+      pendingScopeAssignments.delete(taskId)
+      if (task !== undefined && (task.scopeWait?.length ?? 0) > 0) {
+        await officeTasks.update(taskId, { scopeWait: null })
+      }
+    }
     // D120: a worktree setup finished before this first prompt: record it on the task before the work starts.
     const pendingSetup = pendingSetupNotes.get(sessionId)
     if (pendingSetup !== undefined) {
@@ -1370,14 +1569,24 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
   /**
    * D120: creates a developer and, when Office made a new worktree for it, runs the repo's setup before any prompt is
    * sent. The note waits for the task (assign_developer creates the developer before it knows the task).
+   * D122: `task` is the work the developer is being created for, so its size or route can pick the model and effort.
    */
-  const createDeveloperWithSetup = async (input: OfficeCreateDeveloperInput): Promise<OfficeSessionInfo> => {
-    const created = await service.createDeveloper(input)
-    if (input.repoId !== undefined) {
-      const session = deps.store.get().sessions.find((candidate) => candidate.id === created.id)
-      await runWorktreeSetup(input.repoId, session?.cwd, created.id)
+  const createDeveloperWithSetup = async (
+    input: OfficeCreateDeveloperInput,
+    task?: OfficeTask
+  ): Promise<OfficeSessionInfo> => {
+    const key = input.name.trim()
+    if (task !== undefined) pendingCreateTasks.set(key, task)
+    try {
+      const created = await service.createDeveloper(input)
+      if (input.repoId !== undefined) {
+        const session = deps.store.get().sessions.find((candidate) => candidate.id === created.id)
+        await runWorktreeSetup(input.repoId, session?.cwd, created.id)
+      }
+      return created
+    } finally {
+      pendingCreateTasks.delete(key)
     }
-    return created
   }
 
   /**
@@ -1387,25 +1596,32 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
   const flowPlan = (): OfficeFlowPlan | undefined => readSettings().flowPlan
 
   const flowRouteFor = (task: OfficeTask, tasks: readonly OfficeTask[]): OfficeFlowRoute | undefined => {
+    // D122: the route copied at submit wins (recompiling the flow never changes a running task); an older task without
+    // a copy falls back to looking its id up in the current plan (its parent's id when it has none).
+    if (task.flowRoute !== undefined) return task.flowRoute
+    const parent = task.parentId === undefined ? undefined : tasks.find((candidate) => candidate.id === task.parentId)
+    if (parent?.flowRoute !== undefined) return parent.flowRoute
     const plan = flowPlan()
     if (plan === undefined) return undefined
-    const own = task.flowRouteId
-    const parentId =
-      own === undefined && task.parentId !== undefined
-        ? tasks.find((candidate) => candidate.id === task.parentId)?.flowRouteId
-        : undefined
-    const id = own ?? parentId
+    const id = task.flowRouteId ?? parent?.flowRouteId
     return id === undefined ? undefined : plan.routes.find((route) => route.id === id)
   }
 
-  const flowStepOf = (route: OfficeFlowRoute, task: OfficeTask): number => task.flowStep ?? developIndex(route)
+  // D122: the engine and the drawer share one rule for the current step (officeFlowPlan.currentStepIndex).
+  const flowStepOf = (route: OfficeFlowRoute, task: OfficeTask): number => currentStepIndex(route, task.flowStep)
 
-  /** D121: the route id a task gets at submit (undefined = the built-in flow for it). */
-  const flowRouteIdFor = (task: {
+  /** D121: the route a new task gets at submit (absent = the built-in flow for it). */
+  const flowRouteForNewTask = (task: {
     readonly title: string
     readonly description: string
     readonly intent?: OfficeTaskIntent
-  }): string | undefined => pickRoute(flowPlan(), task)?.id
+  }): OfficeFlowRoute | undefined => pickRoute(flowPlan(), task)
+
+  /** D122: the plan version a new task's route came from (1 for an older plan without one). */
+  const flowVersionForNewTask = (): number | undefined => {
+    const plan = flowPlan()
+    return plan === undefined ? undefined : plan.version ?? 1
+  }
 
   /** D121: the route written into the PM/Tech Lead briefs ("Feature: BA advises → ... → Report" + its notes). */
   const flowBriefFields = (
@@ -1459,6 +1675,9 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
         }))
       )
     )
+    // D122: the PM may have sized the task itself or its parent; the Tech Lead's brief carries it (S skips advisers).
+    const parent = task.parentId === undefined ? undefined : knownTasks.find((candidate) => candidate.id === task.parentId)
+    const size = task.size ?? parent?.size
     return {
       ...(task.intent !== undefined ? { intent: task.intent } : {}),
       advisers,
@@ -1478,6 +1697,8 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
       // D120: absent = on, so an old config keeps the app's own moves.
       autoFlow: settings.workflow.autoFlow !== false,
       maxParallelDevelopers: settings.workflow.maxParallelDevelopers ?? 0,
+      // D122: the PM's size for this task (or its parent).
+      ...(size !== undefined ? { size } : {}),
       // D121: the person's route of this task (its own or its parent's), when one applies.
       ...flowBriefFields(task)
     }
@@ -1615,8 +1836,11 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     const testRef = options.testRef ?? input.testRef
     // D120: acceptance criteria come from the form's options (validated) or the API input; a bad one is refused here.
     const acceptance = input.acceptance === undefined ? options.acceptance : asAcceptance(input.acceptance)
-    // D121: the person's own flow picks a route for this task (absent = the built-in flow for it).
-    const flowRouteId = flowRouteIdFor({ title: input.title, description: input.description, intent })
+    // D121/D122: the person's own flow picks a route for this task; the route is copied onto the task with the plan
+    // version, so a later recompile never changes this task (absent = the built-in flow for it).
+    const flowRoute = flowRouteForNewTask({ title: input.title, description: input.description, intent })
+    const flowRouteId = flowRoute?.id
+    const flowVersion = flowRoute === undefined ? undefined : flowVersionForNewTask()
     if (options.backlog === true) {
       // A backlog task must not start the team or spend anything: it waits for the person's Start.
       const task = await officeTasks.create({
@@ -1631,6 +1855,8 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
         ...(firstRepoId !== undefined ? { repoId: firstRepoId } : {}),
         ...(repoIds.length > 1 ? { repoIds } : {}),
         ...(flowRouteId !== undefined ? { flowRouteId } : {}),
+        ...(flowRoute !== undefined ? { flowRoute } : {}),
+        ...(flowVersion !== undefined ? { flowVersion } : {}),
         ...(options.priority !== undefined ? { priority: options.priority } : {})
       })
       return { task, snapshot: await buildSnapshot() }
@@ -1648,6 +1874,8 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
         ...(firstRepoId !== undefined ? { repoId: firstRepoId } : {}),
         ...(repoIds.length > 1 ? { repoIds } : {}),
         ...(flowRouteId !== undefined ? { flowRouteId } : {}),
+        ...(flowRoute !== undefined ? { flowRoute } : {}),
+        ...(flowVersion !== undefined ? { flowVersion } : {}),
         ...(options.priority !== undefined ? { priority: options.priority } : {})
       })
       await handoffTestTask(task)
@@ -1666,6 +1894,8 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
         ...(firstRepoId !== undefined ? { repoId: firstRepoId } : {}),
         ...(repoIds.length > 1 ? { repoIds } : {}),
         ...(flowRouteId !== undefined ? { flowRouteId } : {}),
+        ...(flowRoute !== undefined ? { flowRoute } : {}),
+        ...(flowVersion !== undefined ? { flowVersion } : {}),
         ...(options.priority !== undefined ? { priority: options.priority } : {})
       }
     )
@@ -1747,14 +1977,32 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
         // D120: a task's activity records the answers that moved it forward.
         const answeredTask = options?.taskId?.trim() ?? ''
         if (answeredTask.length > 0) {
-          // D120: the adviser's turns inside the ask belong to the task's spend.
+          const answeredAt = io.now()
+          const window = { sessionId: session.id, from: askedFrom, to: answeredAt }
           const windows = adviserWindows.get(answeredTask) ?? []
-          adviserWindows.set(answeredTask, [
-            ...windows,
-            { sessionId: session.id, from: askedFrom, to: io.now() }
-          ])
+          // D122: the ask's cost is the same measured delta the D120 budget sees, so it is added to adviserCostUsd
+          // without counting a Tester/developer turn twice (taskSpend already owns those sessions).
+          const tasks = await officeTasks.list()
+          const askedTask = await officeTasks.get(answeredTask)
+          if (askedTask !== undefined) {
+            const before = taskSpend(askedTask, tasks, deps.turnsOf, answeredAt, windows)
+            const withAsk = taskSpend(askedTask, tasks, deps.turnsOf, answeredAt, [...windows, window])
+            const delta = withAsk === undefined ? undefined : withAsk - (before ?? 0)
+            if (delta !== undefined && delta > 0) {
+              try {
+                await officeTasks.update(answeredTask, {
+                  adviserCostUsd: (askedTask.adviserCostUsd ?? 0) + delta
+                })
+              } catch (error) {
+                // The answer stands even when its cost cannot be written.
+                deps.onError('office adviser cost', error)
+              }
+            }
+          }
+          // D120: the adviser's turns inside the ask belong to the task's spend.
+          adviserWindows.set(answeredTask, [...windows, window])
           addActivity({
-            at: io.now(),
+            at: answeredAt,
             taskId: answeredTask,
             actor: template(role).title,
             kind: 'answer',
@@ -1839,13 +2087,20 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     }
     // D120: a Tester's own new worktree gets the repo's setup before its first brief (a developer's worktree already did).
     if (worktreeId !== undefined) await runWorktreeSetup(task.repoId, cwd, undefined, task.id)
-    const created = sessionsApi.createSession({
-      role: 'tester',
-      name,
-      cwd,
-      ...(worktreeId !== undefined ? { worktreeId } : {}),
-      agent: template('tester').agent
-    })
+    // D122: the new Tester's size or test-step model/effort is chosen for this task.
+    pendingCreateTasks.set(name.trim(), task)
+    let created: OfficeSessionInfo
+    try {
+      created = sessionsApi.createSession({
+        role: 'tester',
+        name,
+        cwd,
+        ...(worktreeId !== undefined ? { worktreeId } : {}),
+        agent: template('tester').agent
+      })
+    } finally {
+      pendingCreateTasks.delete(name.trim())
+    }
     await officeTasks.update(task.id, { testerSession: created.id })
     return { sessionId: created.id, name: created.name, created: true }
   }
@@ -1961,11 +2216,15 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     const adviser = await service.ensureAdvisor(reviewer)
     const title = template(reviewer).title
     const note = stepNote?.trim() ?? ''
-    // D121: TODO when officeTaskPrompt's reviewBrief gains `stepNote` (another session), this reaches the reviewer.
+    // D122: the reviewer works in the task's worktree and may run the repo's build/test commands (absent = on).
+    const commands = task.repoId === undefined ? undefined : readSettings().repoCommands?.[task.repoId]
     const briefInput = {
       task,
       ...(task.acceptance !== undefined ? { acceptance: task.acceptance } : {}),
       diffPath,
+      worktreePath: session.cwd,
+      ...(commands !== undefined ? { commands } : {}),
+      runsCode: readSettings().workflow.reviewerRunsCode !== false,
       ...(task.test?.summary !== undefined ? { testSummary: task.test.summary } : {}),
       ...(task.attempt !== undefined ? { attempt: task.attempt } : {}),
       ...(note.length > 0 ? { stepNote: note } : {})
@@ -2011,12 +2270,47 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     addFlow(task.id, `Asked the Tech Lead for the report of ${task.id}`)
   }
 
+  /**
+   * D122: before a risky change lands by itself, ONE Question-hub confirm asks the person. `landStep` is the flow's land
+   * step index, or -1 for the built-in auto-land.
+   */
+  const requestRiskApproval = async (
+    task: OfficeTask,
+    risk: OfficeTaskRisk,
+    landStep: number
+  ): Promise<void> => {
+    const { text, context } = riskApprovalText(task, risk)
+    await questionHub.raiseBatch({
+      task: task.id,
+      askedBy: task.ownerRole ?? 'techlead',
+      context,
+      questions: [{ text, kind: 'confirm', recommended: 'yes' }],
+      flow: { taskId: task.id, step: landStep, attempt: task.attempt ?? 0 }
+    })
+    await officeTasks.update(task.id, {
+      status: 'pending-question',
+      note: `Landing ${task.id} needs your OK: ${text}`
+    })
+    addFlow(task.id, `Waiting for your approval to land ${task.id}`)
+  }
+
   /** Tested/reviewed work closes; a parent whose last sub-task just closed gets its report request; auto-land runs behind. */
   const closeByFlow = async (
     task: OfficeTask,
     land: boolean,
-    mode?: OfficeLandMode
+    mode?: OfficeLandMode,
+    landStep = -1,
+    gateRisk = true
   ): Promise<OfficeFlowOutcome> => {
+    // D122: a risky change is held for the person before auto-land or a flow 'land' step lands it (workflow.riskGate,
+    // absent = on). A manual Land click never passes here.
+    if (land && gateRisk && readSettings().workflow.riskGate !== false) {
+      const risk = await riskForTask(task)
+      if (risk?.risky === true) {
+        await requestRiskApproval(task, risk, landStep)
+        return { handled: true, text: 'The app asked you to approve landing it.' }
+      }
+    }
     const closed = await officeTasks.update(task.id, { status: 'done', note: 'Closed by Office: tested/reviewed' })
     addFlow(task.id, `Closed ${task.id} as done`)
     const tasks = await officeTasks.list()
@@ -2034,6 +2328,33 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
       })
     }
     return { handled: true, text: 'The app closed the task.' }
+  }
+
+  /**
+   * D122: the person's answer to a "[risk approval]" question. A yes lands the task with the mode its flow land step
+   * names (or the workflow's land mode for the built-in auto-land) and does NOT ask the risk gate again; a no sends the
+   * developer the reasons, so the work goes on instead of landing.
+   */
+  const answerRiskApproval = async (
+    task: OfficeTask,
+    question: OfficeQuestion,
+    approved: boolean
+  ): Promise<OfficeFlowOutcome> => {
+    const landStep = question.flow?.step ?? -1
+    const route = flowRouteFor(task, await officeTasks.list())
+    const step = landStep < 0 ? undefined : route?.steps[landStep]
+    const mode =
+      step?.kind === 'land' && step.landMode !== undefined
+        ? step.landMode
+        : readSettings().workflow.landMode ?? 'merge'
+    if (approved) {
+      addFlow(task.id, `You approved landing ${task.id}`)
+      return await closeByFlow(task, true, mode, landStep, false)
+    }
+    const reason = question.context.replace(/^\[risk approval\][^\n]*\n?/, '').trim() || question.text
+    await officeTasks.update(task.id, { note: `Landing ${task.id} was not approved: ${reason}` })
+    addFlow(task.id, `You did not approve landing ${task.id}: ${reason}`)
+    return await sendToDeveloper(task, 'review', reason)
   }
 
   /**
@@ -2070,14 +2391,29 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     }
   }
 
-  const requestApprovalForTask = async (task: OfficeTask, note: string): Promise<OfficeFlowOutcome> => {
+  const requestApprovalForTask = async (
+    task: OfficeTask,
+    note: string,
+    risk?: OfficeTaskRisk
+  ): Promise<OfficeFlowOutcome> => {
     const trimmed = note.trim()
-    const text = `Approve "${task.title}" to go on?${trimmed.length > 0 ? ` ${trimmed}` : ''}`
+    // D122: the confirm is tied to its task, step and attempt, is asked by the task's owner, and times out when the
+    // step says so. A risky change carries its reasons, so the person sees why the flow is asking.
+    const route = flowRouteFor(task, await officeTasks.list())
+    const stepIndex = route === undefined ? (task.flowStep ?? 0) : currentStepIndex(route, task.flowStep)
+    const step = route?.steps[stepIndex]
+    const reasons = risk?.risky === true ? ` It looks risky because: ${risk.reasons.join('; ')}.` : ''
+    const text = `Approve "${task.title}" to go on?${trimmed.length > 0 ? ` ${trimmed}` : ''}${reasons}`
+    const context = `[flow approval] Your flow asks for your OK at this step.${reasons}`
     const raised = await questionHub.raiseBatch({
       task: task.id,
-      askedBy: 'pm',
-      context: '[flow approval] Your flow asks for your OK at this step.',
-      questions: [{ text, kind: 'confirm', recommended: 'yes' }]
+      askedBy: task.ownerRole ?? 'techlead',
+      context,
+      questions: [{ text, kind: 'confirm', recommended: 'yes' }],
+      flow: { taskId: task.id, step: stepIndex, attempt: task.attempt ?? 0 },
+      ...(step?.timeoutMinutes !== undefined
+        ? { expiresAt: io.now() + step.timeoutMinutes * 60_000 }
+        : {})
     })
     await officeTasks.update(task.id, {
       status: 'pending-question',
@@ -2100,6 +2436,28 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     if (event.kind === 'test-verdict' && task.intent === 'test' && route === undefined) {
       return { handled: false, text: '' }
     }
+    // D122: a developer reporting done after a base sync has merged it, so the mark is no longer needed.
+    if (event.kind === 'developer-done' && task.syncBase !== undefined) {
+      try {
+        task = await officeTasks.update(task.id, { syncBase: null })
+      } catch (error) {
+        deps.onError('office sync base', error)
+      }
+    }
+    // D122: the risk of the change is computed only when the step the flow is about to reach is an approve step.
+    let risk: OfficeTaskRisk | undefined
+    // An 'always' approve step needs no risk check, and a failed check counts as unknown (the step then asks, since
+    // officeFlow skips only a step known to be not risky).
+    if (route !== undefined) {
+      const next = route.steps[currentStepIndex(route, task.flowStep) + 1]
+      if (next?.kind === 'approve' && next.when !== 'always') {
+        try {
+          risk = await riskForTask(task)
+        } catch (error) {
+          deps.onError('office risk check', error)
+        }
+      }
+    }
     const decision = decideFlow(event, task, {
       autoFlow: settings.workflow.autoFlow !== false,
       testBeforeDone: testGate(),
@@ -2107,23 +2465,39 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
       autoLand: settings.workflow.autoLand === true,
       reviewBeforeLand: settings.workflow.reviewBeforeLand,
       ...(route !== undefined ? { route } : {}),
-      landMode: settings.workflow.landMode ?? 'merge'
+      landMode: settings.workflow.landMode ?? 'merge',
+      ...(risk !== undefined ? { risky: risk.risky } : {})
     })
     try {
       if (decision.kind === 'none') return { handled: false, text: '' }
+      // D122: an answer for an older step or attempt is noted, and nothing moves.
+      if (decision.kind === 'stale-approval') {
+        const text = 'An answer for an older step was recorded; nothing moved.'
+        await officeTasks.update(task.id, { note: text })
+        addFlow(task.id, text)
+        return { handled: true, text }
+      }
       // D121: every move records the step it moved to, so the task's current step is the route's own index.
       const nextStep = 'nextStep' in decision ? decision.nextStep : undefined
       if (nextStep !== undefined) task = await officeTasks.update(task.id, { flowStep: nextStep })
+      // D122: a skipped approve step leaves its own line in the story.
+      if (decision.note !== undefined && decision.kind !== 'request-approval') {
+        task = await officeTasks.update(task.id, { note: decision.note })
+        addFlow(task.id, decision.note)
+      }
       if (decision.kind === 'request-test') return await requestTestForTask(task)
       if (decision.kind === 'request-review') {
         const step = route === undefined || decision.nextStep === undefined ? undefined : route.steps[decision.nextStep]
         return await requestReviewForTask(task, decision.role, step?.note)
       }
-      if (decision.kind === 'request-approval') return await requestApprovalForTask(task, decision.note)
+      if (decision.kind === 'request-approval') return await requestApprovalForTask(task, decision.note, risk)
       if (decision.kind === 'back-to-developer') {
         return await sendToDeveloper(task, event.kind === 'test-verdict' ? 'test' : 'review', decision.reason)
       }
-      if (decision.kind === 'close') return await closeByFlow(task, decision.land, decision.landMode)
+      if (decision.kind === 'close') {
+        // D122: a flow 'land' step passes its index for the risk confirm; the built-in auto-land uses -1.
+        return await closeByFlow(task, decision.land, decision.landMode, decision.nextStep ?? -1)
+      }
       await askTechLeadForReport(task, await officeTasks.list())
       return { handled: true, text: 'The app asked the Tech Lead for the report.' }
     } catch (error) {
@@ -2144,7 +2518,12 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
   const runningDevelopers = (): number => {
     const busy = new Set(
       knownTasks
-        .filter((task) => ACTIVE_TASK_STATUSES.includes(task.status) && task.developerSession !== undefined)
+        .filter(
+          (task) =>
+            ACTIVE_TASK_STATUSES.includes(task.status) &&
+            task.developerSession !== undefined &&
+            (task.scopeWait?.length ?? 0) === 0
+        )
         .map((task) => task.developerSession)
     )
     return deps.store
@@ -2159,6 +2538,56 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     return max === 0 || runningDevelopers() < max
   }
 
+  /** D122: starts direct office_assign work whose blockers have finished, oldest task first. */
+  const startReadyScopedAssignments = async (): Promise<void> => {
+    for (;;) {
+      if (!developerSlotFree()) return
+      const tasks = await officeTasks.list()
+      const waiting = tasks.flatMap((task) =>
+        task.developerSession === undefined ||
+        task.queuedDeveloper !== undefined ||
+        task.scopeWait === undefined ||
+        task.scopeWait.length === 0 ||
+        !ACTIVE_TASK_STATUSES.includes(task.status)
+          ? []
+          : [{ task, sessionId: task.developerSession, wait: task.scopeWait }]
+      )
+      let started = false
+      for (const candidate of waiting) {
+        const blockers = scopeBlockersFor(candidate.task, tasks)
+        if (blockers.length > 0) {
+          await markScopeWait(candidate.task, blockers)
+          continue
+        }
+        const pending = pendingScopeAssignments.get(candidate.task.id)
+        pendingScopeAssignments.delete(candidate.task.id)
+        try {
+          const released = await officeTasks.update(candidate.task.id, { scopeWait: null })
+          await sendStep(
+            candidate.task.id,
+            candidate.sessionId,
+            pending?.label ?? `Assignment to ${sessionNameOf(candidate.sessionId)}`,
+            pending?.text ?? assignmentBrief(released)
+          )
+          addFlow(candidate.task.id, `Started ${candidate.task.id} after its scope cleared`)
+        } catch (error) {
+          // Keep the wait and its exact instructions so the next periodic check can retry a failed send.
+          if (pending !== undefined) pendingScopeAssignments.set(candidate.task.id, pending)
+          try {
+            await officeTasks.update(candidate.task.id, { scopeWait: candidate.wait })
+          } catch (noteError) {
+            deps.onError('office scope wait restore', noteError)
+          }
+          reportError('Office scope wait', error)
+          return
+        }
+        started = true
+        break
+      }
+      if (!started) return
+    }
+  }
+
   let draining = false
   /** Starts queued work, oldest first, while a slot is free; one developer at a time so a burst cannot overfill. */
   const drainDeveloperQueue = async (): Promise<void> => {
@@ -2166,27 +2595,42 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     draining = true
     try {
       for (;;) {
+        await startReadyScopedAssignments()
         if (!developerSlotFree()) return
         const tasks = await officeTasks.list()
         const waiting = tasks
           .flatMap((task) => (task.queuedDeveloper === undefined ? [] : [{ task, queued: task.queuedDeveloper }]))
           .filter((entry) => ACTIVE_TASK_STATUSES.includes(entry.task.status))
           .sort((left, right) => left.queued.at - right.queued.at)
-        const next = waiting[0]
+        let next: (typeof waiting)[number] | undefined
+        for (const candidate of waiting) {
+          const blockers = scopeBlockersFor(candidate.task, tasks)
+          if (blockers.length > 0) {
+            // D122: a queued task with no session does not block other, independent scopes.
+            await markScopeWait(candidate.task, blockers)
+            continue
+          }
+          next = candidate
+          break
+        }
         if (next === undefined) return
         try {
           // The same path office_assign_developer uses: a real developer with its repo/agent, then its brief.
-          const created = await createDeveloperWithSetup({
-            name: next.queued.name,
-            ...(next.queued.repoId !== undefined ? { repoId: next.queued.repoId } : {}),
-            ...(next.queued.agent !== undefined ? { agent: next.queued.agent } : {})
-          })
+          const created = await createDeveloperWithSetup(
+            {
+              name: next.queued.name,
+              ...(next.queued.repoId !== undefined ? { repoId: next.queued.repoId } : {}),
+              ...(next.queued.agent !== undefined ? { agent: next.queued.agent } : {})
+            },
+            next.task
+          )
           const attempt = (next.task.attempt ?? 0) + 1
           const updated = await officeTasks.update(next.task.id, {
             status: 'assigned',
             developerSession: created.id,
             attempt,
             queuedDeveloper: null,
+            scopeWait: null,
             note: `Started from the queue for ${created.name}`
           })
           await sendStep(next.task.id, created.id, `Assignment to ${created.name}`, assignmentBrief(updated))
@@ -2228,7 +2672,9 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     },
     saveLessons,
     createDeveloper: async (input) => {
-      const created = await createDeveloperWithSetup(input)
+      // D122: the assigned task lets its size or route pick the new developer's model and effort.
+      const forTask = input.taskId === undefined ? undefined : await officeTasks.get(input.taskId)
+      const created = await createDeveloperWithSetup(input, forTask)
       return { sessionId: created.id, name: created.name }
     },
     listDevelopers: () => sessionsApi.developers(),
@@ -2304,6 +2750,8 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     flowEvent,
     developerSlotFree,
     repoCommands: (repoId) => readSettings().repoCommands?.[repoId],
+    // D122: the reviewer works in the task's worktree and may run the repo's commands (absent = on).
+    reviewerRunsCode: () => readSettings().workflow.reviewerRunsCode !== false,
     // D120: with no Jira guide the tools must not raise the "post the QA comment?" confirm.
     jiraEnabled
   }
@@ -2420,20 +2868,28 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
       const jiraGoAnswered = answered.some(
         (question) => questionsForTask([question], task).length > 0 && isJiraGoQuestion(question, task)
       )
-      // D121: the answer to an 'approve' step of the person's flow moves the flow on (or back to the developer).
-      const flowApproval = answered.find(
+      // D121/D122: the answer to an 'approve' step of the person's flow (or a risky land) moves the flow on. An
+      // older question without the flow ref still counts by its context marker.
+      const flowAnswer = answered.find(
         (question) =>
-          questionsForTask([question], task).length > 0 && question.context.startsWith('[flow approval]')
+          questionsForTask([question], task).length > 0 &&
+          (question.flow !== undefined || question.context.startsWith('[flow approval]'))
       )
       const released = await releaseTask(task, questions)
-      if (flowApproval !== undefined) {
-        const approved = (flowApproval.answerData?.selected ?? []).includes('yes')
-        const outcome = await flowEvent({
-          kind: 'person-approved',
-          taskId: released.id,
-          approved,
-          text: flowApproval.answerData?.text.trim() || (approved ? 'Approved.' : 'Not approved.')
-        })
+      if (flowAnswer !== undefined) {
+        const approved = (flowAnswer.answerData?.selected ?? []).includes('yes')
+        const outcome = flowAnswer.context.startsWith('[risk approval]')
+          ? await answerRiskApproval(released, flowAnswer, approved)
+          : await flowEvent({
+              kind: 'person-approved',
+              taskId: released.id,
+              approved,
+              text: flowAnswer.answerData?.text.trim() || (approved ? 'Approved.' : 'Not approved.'),
+              // D122: the step and attempt the question was raised for, so an older answer never moves the flow.
+              ...(flowAnswer.flow !== undefined
+                ? { step: flowAnswer.flow.step, attempt: flowAnswer.flow.attempt }
+                : {})
+            })
         // Handled: the app already sent the next step; telling the owner "continue now" as well would double it.
         if (outcome.handled) continue
       }
@@ -2907,6 +3363,41 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
   /** D120: what Land, Land all and auto-land do now; absent = 'merge', so an old config keeps merging. */
   const landMode = (): 'merge' | 'pr' => readSettings().workflow.landMode ?? 'merge'
 
+  /**
+   * D122: the latest risk check of a task, from the developer worktree's diff against its base. assessRisk adds the
+   * built-in patterns itself; workflow.riskPatterns only add to them. Absent when the task has no developer worktree.
+   */
+  const riskForTask = async (task: OfficeTask): Promise<OfficeTaskRisk | undefined> => {
+    const found = developerWorktreeOf(task)
+    if (found === undefined) return undefined
+    const git = deps.runGit ?? runGitSync
+    const stdout = git(found.session.cwd, ['diff', '--numstat', `${found.worktree.baseBranch}...HEAD`])
+    if (stdout === null) return undefined
+    let linesChanged = 0
+    const files: string[] = []
+    for (const line of stdout.split(/\r?\n/)) {
+      const parts = line.split('\t')
+      if (parts.length < 3) continue
+      const [added, removed] = parts
+      if (/^\d+$/.test(added)) linesChanged += Number(added)
+      if (/^\d+$/.test(removed)) linesChanged += Number(removed)
+      const file = parts.slice(2).join('\t').trim()
+      if (file.length > 0) files.push(file)
+    }
+    const patterns = readSettings().workflow.riskPatterns
+    const risk = assessRisk(
+      {
+        files,
+        linesChanged,
+        ...(task.attempt !== undefined ? { attempt: task.attempt } : {}),
+        ...(patterns !== undefined ? { patterns } : {})
+      },
+      io.now()
+    )
+    await officeTasks.update(task.id, { risk })
+    return risk
+  }
+
   /** D120: officePr's async git, fed by the test fake when there is one, else a real `git` (no shell). */
   const gitRunForPr: GitRun = async (args, cwd) => {
     if (deps.runGit !== undefined) {
@@ -3023,6 +3514,31 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
         })
       } catch (error) {
         deps.onError('office stale test', error)
+      }
+    }
+
+    // D122: every other task of this repo still being worked on now builds on an older base; ask its developer to
+    // merge the base in. A send failure is reported and never stops the land.
+    const base =
+      deps.store.get().worktrees?.find((candidate) => candidate.id === worktreeId)?.baseBranch.trim() ??
+      'the base branch'
+    const sessions = deps.store.get().sessions
+    for (const other of tasks) {
+      if (other.id === landed.id) continue
+      if (!SYNC_BASE_STATUSES.includes(other.status)) continue
+      if (other.landed !== undefined) continue
+      if (other.developerSession === undefined) continue
+      if (!sameTaskRepo(other, landed)) continue
+      if (!sessions.some((session) => session.id === other.developerSession)) continue
+      try {
+        await sendStep(other.id, other.developerSession, 'Merge the base', syncBaseBrief(other, base, landed.title))
+        await officeTasks.update(other.id, {
+          syncBase: { at: io.now(), base },
+          note: `Merge ${base}: ${landed.title} was merged into it`
+        })
+        addFlow(other.id, `Asked ${sessionNameOf(other.developerSession)} to merge ${base} into its branch`)
+      } catch (error) {
+        deps.onError('office sync base', error)
       }
     }
   }
@@ -3390,15 +3906,17 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     }
     const plan = planIssueImport(await officeTasks.list(), parseGhIssues(stdout), repoId)
     for (const issue of plan.create) {
-      // D121: an imported issue follows the person's flow when a route matches it.
-      const flowRouteId = flowRouteIdFor({ title: issue.title, description: issue.description })
+      // D121/D122: an imported issue follows the person's flow when a route matches it, copied onto the task.
+      const flowRoute = flowRouteForNewTask({ title: issue.title, description: issue.description })
+      const flowVersion = flowRoute === undefined ? undefined : flowVersionForNewTask()
       await officeTasks.create({
         title: issue.title,
         description: issue.description,
         origin: 'user',
         backlog: true,
         repoId,
-        ...(flowRouteId !== undefined ? { flowRouteId } : {}),
+        ...(flowRoute !== undefined ? { flowRouteId: flowRoute.id, flowRoute } : {}),
+        ...(flowVersion !== undefined ? { flowVersion } : {}),
         issue: issue.issue
       })
     }
@@ -3429,15 +3947,17 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
       // A task that already names this ticket is the ticket's task, whatever its status.
       if (existing.has(ticketId)) continue
       const description = `Jira ticket ${ticketId}. Read it with the Jira guide in your brief before planning.`
-      // D121: an imported ticket follows the person's flow when a route matches it.
-      const flowRouteId = flowRouteIdFor({ title: ticketId, description })
+      // D121/D122: an imported ticket follows the person's flow when a route matches it, copied onto the task.
+      const flowRoute = flowRouteForNewTask({ title: ticketId, description })
+      const flowVersion = flowRoute === undefined ? undefined : flowVersionForNewTask()
       await officeTasks.create({
         title: ticketId,
         description,
         origin: 'user',
         backlog: true,
         ticketId,
-        ...(flowRouteId !== undefined ? { flowRouteId } : {}),
+        ...(flowRoute !== undefined ? { flowRouteId: flowRoute.id, flowRoute } : {}),
+        ...(flowVersion !== undefined ? { flowVersion } : {}),
         ...(repo !== undefined ? { repoId: repo.id } : {})
       })
       existing.add(ticketId)
@@ -3666,8 +4186,34 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     }
   }
 
+  /**
+   * D122: an unanswered flow approval whose timeout came counts as a yes, through the same path a person's answer
+   * takes. Only flow approvals expire (a risk approval has no expiresAt), so the risk gate is never bypassed here.
+   */
+  async function answerExpiredApprovals(): Promise<void> {
+    const expired = await questionHub.expired(io.now())
+    const flowApprovals = expired.filter(
+      (question) => question.flow !== undefined && question.context.startsWith('[flow approval]')
+    )
+    if (flowApprovals.length === 0) return
+    try {
+      await applyAnswers(
+        flowApprovals.map((question) => ({
+          questionId: question.id,
+          selected: ['yes'],
+          text: EXPIRED_APPROVAL_ANSWER
+        }))
+      )
+    } catch (error) {
+      // A question answered by the person between the read and the write must not stop the budget check.
+      deps.onError('office expired approval', error)
+    }
+  }
+
   /** D105: one budget check, on its timer; a task paused by it is never paused twice (the helper skips paused tasks). */
   async function checkBudget(): Promise<void> {
+    // D122: an approval that timed out moves its flow on before the spend is checked.
+    await answerExpiredApprovals()
     // D120: the periodic check also lets queued work start if a slot has freed (a crash or a manual close).
     await drainDeveloperQueue()
     const now = io.now()
@@ -4425,8 +4971,9 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
           'Office MCP server',
           `${session.name} started without the Office tools: the Office MCP server is not running.`
         )
-      } else if (session.officeRole !== 'developer') {
-        // D120: the adviser's effort (only Claude takes it); developers keep the agent's default.
+      } else {
+        // D120: the adviser's template effort rides along; D122: a developer or Tester created for a small/flow task
+        // may have one too (only Claude takes --effort).
         const effort = launchOptionsFor({ id: session.id, role: session.officeRole }).effort
         if (effort !== '' && !claudeArgs.includes('--effort')) claudeArgs.push('--effort', effort)
       }
@@ -4567,7 +5114,16 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
           ipcMain.handle(IPC.officeSetSettings, async (_event, raw: unknown): Promise<OfficeSnapshot> => {
             asked = true
             try {
-              await saveSettings(raw)
+              // D122: the window sends its plan without a version (or with the old one); a changed save bumps it so a
+              // task's copied route can be told apart, while an identical save keeps the number.
+              const next = validateOfficeSettings(raw)
+              const previous = readSettings().flowPlan
+              if (next.flowPlan !== undefined) {
+                const version = nextPlanVersion(previous, next.flowPlan)
+                await saveSettings({ ...next, flowPlan: { ...next.flowPlan, version } })
+              } else {
+                await saveSettings(next)
+              }
               return await buildSnapshot()
             } catch (error) {
               return fail(error)
@@ -4824,6 +5380,27 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
               return await compileFlow(rawPrompt)
             } catch (error) {
               reportError('Compile flow', error)
+              return fail(error)
+            }
+          })
+          // D122: Office's own numbers over the finished tasks of the last `days` days.
+          ipcMain.handle(IPC.officeMetrics, async (_event, rawDays: unknown) => {
+            asked = true
+            try {
+              const days = Number(rawDays)
+              if (!Number.isInteger(days)) throw new Error('days must be a whole number from 1 to 365.')
+              const tasks = await officeTasks.list()
+              const questions = await questionHub.list()
+              const entries = (await Promise.all(tasks.map((task) => activity.list(task.id)))).flat()
+              const now = io.now()
+              const costByTask = new Map<string, number>()
+              for (const task of tasks) {
+                // D122: the same developer/Tester spend the task card shows; the adviser cost is added by computeMetrics.
+                const spent = taskSpend(task, tasks, deps.turnsOf, now)
+                if (spent !== undefined) costByTask.set(task.id, spent)
+              }
+              return computeMetrics({ tasks, questions, activity: entries, costByTask, days, now })
+            } catch (error) {
               return fail(error)
             }
           })

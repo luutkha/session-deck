@@ -2,7 +2,12 @@
 // <userData> (or the configured path); every change is read-modify-write and serialized so concurrent raises do not
 // lose one. D105: a broken file is copied aside and reported before the hub starts empty; a file that cannot be read
 // stops the change instead, so a transient read error never writes an empty list over open questions.
-import type { OfficeAnswerInput, OfficeQuestion, OfficeRole } from '../../shared/officeTypes'
+import type {
+  OfficeAnswerInput,
+  OfficeFlowApprovalRef,
+  OfficeQuestion,
+  OfficeRole
+} from '../../shared/officeTypes'
 import type { OfficeQuestionDraft } from './officeContract'
 import { errorMessage, isRecord } from '../../shared/guards'
 import {
@@ -10,6 +15,7 @@ import {
   addQuestionBatch,
   answerQuestion,
   answerQuestions,
+  expiredQuestions,
   isTaskPending as hasOpenForTask,
   parseQuestions,
   serializeQuestions,
@@ -40,13 +46,26 @@ interface LoadedQuestions {
 
 export interface QuestionHub {
   list(): Promise<readonly OfficeQuestion[]>
-  raise(input: { readonly task: string; readonly askedBy: OfficeRole; readonly text: string; readonly context?: string }): Promise<OfficeQuestion>
+  raise(input: {
+    readonly task: string
+    readonly askedBy: OfficeRole
+    readonly text: string
+    readonly context?: string
+    /** D122: the 'approve' step of the person's flow this question belongs to. */
+    readonly flow?: OfficeFlowApprovalRef
+    /** D122: when the unanswered approval counts as a yes (ms epoch). */
+    readonly expiresAt?: number
+  }): Promise<OfficeQuestion>
   /** D102: several structured questions for one task in one write; they share a new batchId. */
   raiseBatch(input: {
     readonly task: string
     readonly askedBy: OfficeRole
     readonly context?: string
     readonly questions: readonly OfficeQuestionDraft[]
+    /** D122: the 'approve' step of the person's flow these questions belong to. */
+    readonly flow?: OfficeFlowApprovalRef
+    /** D122: when the unanswered approval counts as a yes (ms epoch). */
+    readonly expiresAt?: number
   }): Promise<readonly OfficeQuestion[]>
   answer(id: string, answer: string): Promise<OfficeQuestion>
   /** D102: structured answers in one write (all or nothing); returns the answered questions. */
@@ -57,6 +76,8 @@ export interface QuestionHub {
    */
   withdrawForTask(taskId: string, reason: string): Promise<readonly OfficeQuestion[]>
   isTaskPending(task: string): Promise<boolean>
+  /** D122: open flow approvals whose answer-by time has come (expiresAt <= now). */
+  expired(now: number): Promise<readonly OfficeQuestion[]>
 }
 
 export function createQuestionHub(deps: QuestionHubDeps): QuestionHub {
@@ -165,6 +186,8 @@ export function createQuestionHub(deps: QuestionHubDeps): QuestionHub {
         return { list: next, result: withdrawn, write: withdrawn.length > 0 }
       }),
 
-    isTaskPending: async (task) => hasOpenForTask((await load(deps.getPath())).questions, task)
+    isTaskPending: async (task) => hasOpenForTask((await load(deps.getPath())).questions, task),
+
+    expired: async (now) => expiredQuestions((await load(deps.getPath())).questions, now)
   }
 }

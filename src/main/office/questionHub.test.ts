@@ -310,4 +310,28 @@ describe('createQuestionHub', () => {
     expect(errors).toEqual([])
     expect((await svc.list())[0].status).toBe('answered')
   })
+
+  it('D122: persists a flow approval and its expiry, and lists it once expired', async () => {
+    const { svc, files } = hub()
+    const flow = { taskId: 't1', step: 1, attempt: 2 }
+    const single = await svc.raise({ task: 't1', askedBy: 'pm', text: 'Go?', flow, expiresAt: 1500 })
+    const [batch] = await svc.raiseBatch({
+      task: 't1',
+      askedBy: 'pm',
+      questions: [{ text: 'Still go?', kind: 'confirm' }],
+      flow,
+      expiresAt: 2500
+    })
+    expect(single).toMatchObject({ flow, expiresAt: 1500 })
+    expect(batch).toMatchObject({ flow, expiresAt: 2500 })
+
+    // A fresh hub reading the file keeps both fields: an old file without them still loads.
+    const stored = parseQuestions(JSON.parse(files.get(FILE_A) ?? 'null'))
+    expect(stored.map((question) => question.expiresAt)).toEqual([1500, 2500])
+    expect(stored[0].flow).toEqual(flow)
+
+    expect((await svc.expired(1400)).map((question) => question.id)).toEqual([])
+    expect((await svc.expired(1500)).map((question) => question.id)).toEqual([single.id])
+    expect((await svc.expired(3000)).map((question) => question.id)).toEqual([single.id, batch.id])
+  })
 })

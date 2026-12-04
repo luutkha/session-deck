@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   defaultOfficeSettings,
+  flowLoadWarnings,
   parseOfficeSettings,
   serializeOfficeSettings,
   validateOfficeSettings
@@ -675,5 +676,141 @@ describe('officeConfigFile', () => {
     expect(text).toContain('"flowPlan"')
     expect(parseOfficeSettings(JSON.parse(text))).toEqual({ ...base, flowPlan: FLOW })
     expect(serializeOfficeSettings(base)).not.toContain('"flowPlan"')
+  })
+
+  it('D122: reads the flow leniently, so one bad route is dropped alone and the warnings say which', () => {
+    const duplicateRoute = { ...FLOW.routes[0] }
+    const raw = { flowPlan: { ...FLOW, version: 4, routes: [FLOW.routes[0], duplicateRoute] } }
+    const parsed = parseOfficeSettings(raw)
+    expect(parsed.flowPlan?.routes.map((route) => route.id)).toEqual(['feature'])
+    expect(parsed.flowPlan?.version).toBe(4)
+    expect(flowLoadWarnings(raw)).toEqual([
+      { routeId: 'feature', text: 'Route "feature" was dropped: Route "feature": another route already uses this id.' }
+    ])
+
+    // A default route that was dropped becomes '' with a warning; the other routes stay.
+    const missingDefault = { flowPlan: { ...FLOW, defaultRouteId: 'gone' } }
+    expect(parseOfficeSettings(missingDefault).flowPlan?.defaultRouteId).toBe('')
+    expect(flowLoadWarnings(missingDefault)).toEqual([
+      { text: 'The default route "gone" does not exist; tasks that match no route use the built-in flow.' }
+    ])
+
+    // No usable route at all is no plan, with its own warning; no flow means no warning.
+    const allBad = { flowPlan: { ...FLOW, routes: [{ ...FLOW.routes[0], steps: [] }] } }
+    expect(parseOfficeSettings(allBad).flowPlan).toBeUndefined()
+    expect(flowLoadWarnings(allBad)).toEqual([
+      { routeId: 'feature', text: 'Route "feature" was dropped: Route "feature": steps must be a list of 1 to 16 steps.' },
+      { text: 'No route could be used; tasks fall back to the built-in flow.' }
+    ])
+    expect(flowLoadWarnings({})).toEqual([])
+    expect(flowLoadWarnings(null)).toEqual([])
+    expect(flowLoadWarnings('nope')).toEqual([])
+  })
+
+  it('D122: reads the risk and small-task workflow fields, dropping a bad value alone and keeping absent absent', () => {
+    const parsed = parseOfficeSettings({
+      workflow: {
+        riskGate: false,
+        riskPatterns: [' db/** ', 'auth/**', '', 'db/**', 3, 'x'.repeat(201)],
+        reviewerRunsCode: false,
+        smallTaskModel: '  claude-haiku  ',
+        smallTaskEffort: 'low'
+      }
+    })
+    expect(parsed.workflow.riskGate).toBe(false)
+    expect(parsed.workflow.riskPatterns).toEqual(['db/**', 'auth/**'])
+    expect(parsed.workflow.reviewerRunsCode).toBe(false)
+    expect(parsed.workflow.smallTaskModel).toBe('claude-haiku')
+    expect(parsed.workflow.smallTaskEffort).toBe('low')
+
+    // Each bad value falls away on its own; the rest of the workflow is untouched.
+    const broken = parseOfficeSettings({
+      workflow: {
+        riskGate: 'yes',
+        riskPatterns: 'db/**',
+        reviewerRunsCode: 1,
+        smallTaskModel: 42,
+        smallTaskEffort: 'turbo'
+      }
+    }).workflow
+    for (const key of ['riskGate', 'riskPatterns', 'reviewerRunsCode', 'smallTaskModel', 'smallTaskEffort']) {
+      expect(broken).not.toHaveProperty(key)
+    }
+    expect(broken.testBeforeDone).toBe(DEFAULT_WORKFLOW.testBeforeDone)
+
+    // An old file has none of them; at most 30 extra patterns are kept.
+    const plain = parseOfficeSettings({ workflow: {} }).workflow
+    for (const key of ['riskGate', 'riskPatterns', 'reviewerRunsCode', 'smallTaskModel', 'smallTaskEffort']) {
+      expect(plain).not.toHaveProperty(key)
+    }
+    const many = Array.from({ length: 35 }, (_, index) => `area-${index}/**`)
+    expect(parseOfficeSettings({ workflow: { riskPatterns: many } }).workflow.riskPatterns).toHaveLength(30)
+  })
+
+  it('D122: validate saves the risk and small-task fields, and refuses a bad one with a plain message', () => {
+    const saved = validateOfficeSettings(
+      full({
+        workflow: {
+          ...DEFAULT_WORKFLOW,
+          riskGate: false,
+          riskPatterns: [' db/migrations/** ', 'auth/**'],
+          reviewerRunsCode: false,
+          smallTaskModel: '  claude-haiku  ',
+          smallTaskEffort: 'low'
+        }
+      })
+    )
+    expect(saved.workflow).toMatchObject({
+      riskGate: false,
+      riskPatterns: ['db/migrations/**', 'auth/**'],
+      reviewerRunsCode: false,
+      smallTaskModel: 'claude-haiku',
+      smallTaskEffort: 'low'
+    })
+    // Absent stays absent, and '' is a real effort (the agent's default).
+    const plain = validateOfficeSettings(full()).workflow
+    for (const key of ['riskGate', 'riskPatterns', 'reviewerRunsCode', 'smallTaskModel', 'smallTaskEffort']) {
+      expect(plain).not.toHaveProperty(key)
+    }
+    expect(validateOfficeSettings(full({ workflow: { ...DEFAULT_WORKFLOW, smallTaskEffort: '' } })).workflow.smallTaskEffort).toBe(
+      ''
+    )
+
+    expect(() => validateOfficeSettings(full({ workflow: { ...DEFAULT_WORKFLOW, riskGate: 'yes' } }))).toThrow(/riskGate/)
+    expect(() => validateOfficeSettings(full({ workflow: { ...DEFAULT_WORKFLOW, reviewerRunsCode: 1 } }))).toThrow(
+      /reviewerRunsCode/
+    )
+    expect(() => validateOfficeSettings(full({ workflow: { ...DEFAULT_WORKFLOW, riskPatterns: 'db/**' } }))).toThrow(
+      /extra risky paths/
+    )
+    expect(() =>
+      validateOfficeSettings(full({ workflow: { ...DEFAULT_WORKFLOW, riskPatterns: Array(31).fill('db/**') } }))
+    ).toThrow(/at most 30 patterns/)
+    for (const pattern of ['', '   ', 'x'.repeat(201), 3]) {
+      expect(() => validateOfficeSettings(full({ workflow: { ...DEFAULT_WORKFLOW, riskPatterns: [pattern] } }))).toThrow(
+        /1 to 200 characters/
+      )
+    }
+    expect(() => validateOfficeSettings(full({ workflow: { ...DEFAULT_WORKFLOW, smallTaskModel: 42 } }))).toThrow(
+      /small-task model/
+    )
+    expect(() =>
+      validateOfficeSettings(full({ workflow: { ...DEFAULT_WORKFLOW, smallTaskModel: 'x'.repeat(101) } }))
+    ).toThrow(/small-task model/)
+    expect(() => validateOfficeSettings(full({ workflow: { ...DEFAULT_WORKFLOW, smallTaskEffort: 'turbo' } }))).toThrow(
+      /small-task effort/
+    )
+  })
+
+  it('D122: validate keeps the flow plan version on save, and still refuses a broken flow strictly', () => {
+    const saved = validateOfficeSettings(full({ flowPlan: { ...FLOW, version: 7 } }))
+    expect(saved.flowPlan?.version).toBe(7)
+    const text = serializeOfficeSettings(saved)
+    expect(JSON.parse(text).flowPlan.version).toBe(7)
+    expect(parseOfficeSettings(JSON.parse(text)).flowPlan?.version).toBe(7)
+
+    expect(() => validateOfficeSettings(full({ flowPlan: { ...FLOW, routes: [] } }))).toThrow(
+      'Your flow: The flow needs 1 to 12 routes.'
+    )
   })
 })
