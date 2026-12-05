@@ -159,8 +159,8 @@ describe('computeMetrics', () => {
       tasksDone: 2,
       // u1's first verdict is s1's fail, u2's only verdict is a pass.
       firstPassRate: 0.5,
-      // u1 attempt 3 (+2) plus s1 attempt 2 (+1), s2/u2/u3 have no rework; over 3 finished user tasks.
-      avgRework: 1,
+      // One "back to the developer" line (u1); attempts do not count (a Tester dispatch bumps them too); over 3 tasks.
+      avgRework: 1 / 3,
       // u1: 10 developer + 2 adviser. u2 has no cost, u3 is cancelled.
       avgCostUsd: 12,
       // u1: 8 days from createdAt to the done event; u2: 5 days from createdAt to updatedAt.

@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest'
 import { assessRisk } from '../../shared/officeRisk'
 import { scopesOverlap } from '../../shared/officeScope'
-import type { OfficeFlowRoute, OfficeFlowStep } from '../../shared/officeTypes'
+import type { OfficeActivityEntry, OfficeFlowRoute, OfficeFlowStep } from '../../shared/officeTypes'
 import type { OfficeFlowEvent, OfficeTask } from './officeContract'
 import { decideFlow, type FlowContext, type FlowDecision } from './officeFlow'
 import { computeMetrics } from './officeMetrics'
@@ -59,6 +59,8 @@ function reviewVerdict(taskId: string, verdict: 'approve' | 'changes', summary: 
 interface PracticeRun {
   readonly decisions: readonly FlowDecision[]
   readonly task: OfficeTask
+  /** The app's flow lines for the moves that the metrics read (a send back to the developer). */
+  readonly activity: readonly OfficeActivityEntry[]
 }
 
 /**
@@ -74,6 +76,7 @@ function runPractice(
 ): PracticeRun {
   const context: FlowContext = { ...flowCtx, ...(route === undefined ? {} : { route }) }
   const decisions: FlowDecision[] = []
+  const activity: OfficeActivityEntry[] = []
   let task = initial
   let clock = initial.updatedAt
   for (const event of reports) {
@@ -103,7 +106,15 @@ function runPractice(
       next = { ...next, flowStep: decision.nextStep }
     }
     if (decision.kind === 'back-to-developer') {
-      next = { ...next, attempt: (next.attempt ?? 0) + 1 }
+      const attempt = (next.attempt ?? 0) + 1
+      next = { ...next, attempt }
+      activity.push({
+        at: clock,
+        taskId: task.id,
+        actor: 'Office',
+        kind: 'flow',
+        text: `Sent ${task.id} back to the developer (${event.kind === 'test-verdict' ? 'test' : 'review'}, attempt ${attempt})`
+      })
     }
     if (decision.kind === 'close') {
       next = {
@@ -117,7 +128,7 @@ function runPractice(
     }
     task = next
   }
-  return { decisions, task }
+  return { decisions, task, activity }
 }
 
 /** Practice 1: the built-in flow with both gates on and auto-land, closing and landing. */
@@ -268,7 +279,7 @@ describe('practice tasks through the flow rules', () => {
     const metrics = computeMetrics({
       tasks: runs.map((run) => run.task),
       questions: [],
-      activity: [],
+      activity: runs.flatMap((run) => run.activity),
       costByTask: new Map(),
       days: 7,
       now: NOW
@@ -277,7 +288,7 @@ describe('practice tasks through the flow rules', () => {
     expect(metrics.tasksDone).toBe(3)
     // p1 passed first, p2 failed first, p3 passed first: two of three.
     expect(metrics.firstPassRate).toBe(2 / 3)
-    // p1 0 extra dispatches, p2 attempt 1 (0 extra), p3 attempt 2 (1 extra): one over three tasks.
-    expect(metrics.avgRework).toBe(1 / 3)
+    // p1 never went back, p2 went back once after its failed test, p3 once after the review's changes: 2 over 3.
+    expect(metrics.avgRework).toBe(2 / 3)
   })
 })

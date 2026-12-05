@@ -79,6 +79,8 @@ export interface OfficeWiringIo {
   now(): number
   setTimeout(callback: () => void, ms: number): ReturnType<typeof setTimeout>
   clearTimeout(timer: ReturnType<typeof setTimeout>): void
+  /** D122: a real pause (an adviser's first turn can take a moment to start); tests pass one that returns at once. */
+  sleep(ms: number): Promise<void>
   startServer: StartServer
   /** D104: the phone page's link token; injected so a test can make a token it can predict. */
   randomBytes(count: number): Buffer
@@ -168,6 +170,7 @@ export function createDefaultIo(appVersion: string): OfficeWiringIo {
     newId: () => randomUUID(),
     now: () => Date.now(),
     setTimeout: (callback, ms) => setTimeout(callback, ms),
+    sleep: (ms) => new Promise((done) => setTimeout(done, ms)),
     clearTimeout: (timer) => clearTimeout(timer),
     startServer: async (options) => {
       const server = createMcpHttpServer({ ...options, version: appVersion })

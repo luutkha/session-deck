@@ -32,6 +32,40 @@ export function isTrustPrompt(text: string): boolean {
   return TRUST_YES_PATTERN.test(plain) && TRUST_NO_PATTERN.test(plain)
 }
 
+/**
+ * D122: Claude Code 2.1.337 also asks before it uses a folder given with --add-dir that it has not worked in ("Adding a
+ * new directory ... No, start without it / Yes, add it"). Office advisers get the Office repos that way, so a repo the
+ * person just added to Office hung every adviser at start. "No, start without it" starts selected, so the answer is
+ * the same Down then Enter.
+ */
+const ADD_DIR_YES_PATTERN = /Yes,\s*add\s*it/i
+const ADD_DIR_NO_PATTERN = /No,\s*start\s*without\s*it/i
+/** At most this many folders are accepted per process (Office passes one per Office repo). */
+export const ADD_DIR_ANSWERS_MAX = 20
+
+export function isAddDirPrompt(text: string): boolean {
+  const plain = stripAnsi(text)
+  return ADD_DIR_YES_PATTERN.test(plain) && ADD_DIR_NO_PATTERN.test(plain)
+}
+
+/**
+ * D122: only an Office Claude session started fresh is answered: its extra folders are the repos the person added to
+ * Office, so adding them is what the person already asked for. Any other session keeps the question for the person.
+ */
+export function shouldAnswerAddDirPrompt(context: {
+  readonly agent: AgentKind | undefined
+  readonly office: boolean
+  readonly firstStart: boolean
+  readonly answers: number
+}): boolean {
+  return (
+    context.office &&
+    (context.agent === undefined || context.agent === 'claude') &&
+    context.firstStart &&
+    context.answers < ADD_DIR_ANSWERS_MAX
+  )
+}
+
 export interface TrustPromptContext {
   /** Settings > Code: off by default. */
   readonly enabled: boolean

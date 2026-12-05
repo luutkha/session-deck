@@ -943,6 +943,42 @@ describe('sessionController', () => {
       }
     })
 
+    // D122: Claude Code 2.1.337 asks for every --add-dir folder it has not worked in; Office passes its repos that way.
+    const ADD_DIR =
+      'Adding a new directory:\r\nC:\\repo\r\nThis session hasn\'t worked here before.\r\n❯ No, start without it\r\n  Yes, add it\r\n'
+
+    it('accepts each new --add-dir folder of an Office session (trust first, then every folder question)', () => {
+      vi.useFakeTimers()
+      try {
+        const session = makeSession({ id: 'office-pm', name: 'Project Manager', cwd: tempDir(), officeRole: 'pm' })
+        const { controller, pty } = setupController([session], { settings: trustSettings(false) })
+        controller.initializeRestoredSessions()
+        controller.setActiveSession('office-pm')
+        pty.fireData('office-pm', MENU)
+        vi.advanceTimersByTime(1000)
+        pty.fireData('office-pm', ADD_DIR)
+        vi.advanceTimersByTime(1000)
+        // A second repo asks again with fresh output; the first question's text is never answered twice.
+        pty.fireData('office-pm', ADD_DIR)
+        vi.advanceTimersByTime(1000)
+        expect(pty.writesOf('office-pm')).toEqual(['\x1b[B', '\r', '\x1b[B', '\r', '\x1b[B', '\r'])
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('never answers the --add-dir question of a plain session', () => {
+      vi.useFakeTimers()
+      try {
+        const { pty, session } = codeSessionSetup(true)
+        pty.fireData(session.id, ADD_DIR)
+        vi.advanceTimersByTime(1000)
+        expect(pty.writesOf(session.id)).toEqual([])
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
     it('still never answers a resumed plain session', () => {
       vi.useFakeTimers()
       try {

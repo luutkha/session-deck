@@ -57,9 +57,13 @@ function finishedAt(task: OfficeTask): number | undefined {
   return at ?? task.updatedAt
 }
 
-/** How far past the first dispatch a task went: attempt 1 is no rework, attempt 3 is two extra dispatches. */
-function reworkOf(task: OfficeTask): number {
-  return Math.max(0, (task.attempt ?? 1) - 1)
+/**
+ * How many times the work went back to the developer: the app's "Sent <id> back to the developer" flow lines. Not
+ * task.attempt: every Tester dispatch bumps it too, so a sub-task that passed its first test would count as rework
+ * (seen in a real run, D122).
+ */
+function reworkOf(entries: readonly OfficeActivityEntry[] | undefined): number {
+  return (entries ?? []).filter((entry) => entry.kind === 'flow' && /back to the developer/i.test(entry.text)).length
 }
 
 /**
@@ -233,11 +237,11 @@ export function computeMetrics(input: OfficeMetricsInput): OfficeMetrics {
     if (first.verdict === 'pass') firstPass += 1
   }
 
-  // avgRework: the user task's own extra dispatches plus every sub-task's, then the mean over finished user tasks.
+  // avgRework: the user task's own returns to the developer plus every sub-task's, then the mean over finished user tasks.
   let rework = 0
   for (const parent of finished) {
-    rework += reworkOf(parent)
-    for (const child of childrenOf.get(parent.id) ?? []) rework += reworkOf(child)
+    rework += reworkOf(activityByTask.get(parent.id))
+    for (const child of childrenOf.get(parent.id) ?? []) rework += reworkOf(activityByTask.get(child.id))
   }
 
   // avgCostUsd: developer cost from the map plus what the advisers spent; only done tasks with at least one number.

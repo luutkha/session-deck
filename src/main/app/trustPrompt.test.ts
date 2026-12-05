@@ -1,7 +1,10 @@
 import { describe, it, expect } from 'vitest'
 import {
+  ADD_DIR_ANSWERS_MAX,
   appendTrustBuffer,
+  isAddDirPrompt,
   isTrustPrompt,
+  shouldAnswerAddDirPrompt,
   shouldAnswerTrustPrompt,
   TRUST_ANSWER_KEYS,
   TRUST_BUFFER_MAX
@@ -106,5 +109,21 @@ describe('appendTrustBuffer', () => {
 describe('TRUST_ANSWER_KEYS', () => {
   it('is Down, then Enter as a separate key (the real TUI drops an Enter sent with the arrow)', () => {
     expect(TRUST_ANSWER_KEYS).toEqual(['\x1b[B', '\r'])
+  })
+})
+
+describe('isAddDirPrompt / shouldAnswerAddDirPrompt (D122)', () => {
+  it('recognises the --add-dir question even with cursor moves between words', () => {
+    expect(isAddDirPrompt('Adding a new directory:\n❯ No,\x1b[1Cstart without it\n  Yes, add\x1b[1Cit')).toBe(true)
+    expect(isAddDirPrompt('Yes, I trust this folder\nNo, exit')).toBe(false)
+  })
+
+  it('answers only a fresh Office Claude session, up to the cap', () => {
+    const office = { agent: 'claude' as const, office: true, firstStart: true, answers: 0 }
+    expect(shouldAnswerAddDirPrompt(office)).toBe(true)
+    expect(shouldAnswerAddDirPrompt({ ...office, office: false })).toBe(false)
+    expect(shouldAnswerAddDirPrompt({ ...office, agent: 'opencode' })).toBe(false)
+    expect(shouldAnswerAddDirPrompt({ ...office, firstStart: false })).toBe(false)
+    expect(shouldAnswerAddDirPrompt({ ...office, answers: ADD_DIR_ANSWERS_MAX })).toBe(false)
   })
 })

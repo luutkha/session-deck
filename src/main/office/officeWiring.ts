@@ -35,7 +35,7 @@ import type {
   OfficeWorkflow
 } from '../../shared/officeTypes'
 import { activeAdvisorRoles, routeByWorkflow } from '../../shared/officeWorkflow'
-import { isAdvisorRole, isCustomRole, isOfficeRole } from '../../shared/officeTypes'
+import { OFFICE_EFFORTS, isAdvisorRole, isCustomRole, isOfficeRole } from '../../shared/officeTypes'
 import {
   asFlowPlan,
   currentStepIndex,
@@ -260,7 +260,8 @@ export function sessionOverrideFor(
   parent: { readonly size?: OfficeTaskSize } | undefined,
   route: OfficeFlowRoute | undefined,
   workflow: Pick<OfficeWorkflow, 'smallTaskModel' | 'smallTaskEffort'>,
-  role: 'developer' | 'tester'
+  role: 'developer' | 'tester',
+  agent: OfficeDeveloperAgent = 'claude'
 ): OfficeSessionOverride {
   const step = route?.steps.find((candidate) => candidate.kind === (role === 'developer' ? 'develop' : 'test'))
   const small = (task.size ?? parent?.size) === 'S'
@@ -268,7 +269,7 @@ export function sessionOverrideFor(
   const model =
     step?.model !== undefined
       ? step.model.trim()
-      : small
+      : small && agent === 'claude'
         ? (workflow.smallTaskModel?.trim() ?? '')
         : ''
   const effort = step?.effort !== undefined ? step.effort : small ? workflow.smallTaskEffort : undefined
@@ -277,6 +278,10 @@ export function sessionOverrideFor(
     ...(effort !== undefined ? { effort } : {})
   }
 }
+
+/** D122: how many times, and how far apart, an ask re-reads an adviser whose first turn had not started yet. */
+const ASK_START_RETRIES = 6
+const ASK_START_RETRY_MS = 5_000
 
 /** D105: how often the Office checks the spend against its caps (the person sees a pause within half a minute). */
 const BUDGET_CHECK_MS = 30_000
@@ -650,8 +655,41 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
   /** D120: the day-cap override the person gave with Continue, so a restart keeps today's raise. */
   const budgetStatePath = io.join(officeDir, 'budget-state.json')
 
-  /** D122: the model/effort chosen when a developer or Tester was created; an existing session keeps its own. */
-  const sessionOverrides = new Map<string, OfficeSessionOverride>()
+  /**
+   * D122: the model/effort chosen when a developer or Tester was created; an existing session keeps its own. Kept in
+   * session-overrides.json so a session resumed after an app restart starts on the same model.
+   */
+  const sessionOverridesPath = io.join(officeDir, 'session-overrides.json')
+  const sessionOverrides = ((): Map<string, OfficeSessionOverride> => {
+    const loaded = new Map<string, OfficeSessionOverride>()
+    try {
+      const text = io.readFileSync(sessionOverridesPath)
+      const parsed: unknown = text === null ? null : JSON.parse(text)
+      if (!isRecord(parsed)) return loaded
+      for (const [id, value] of Object.entries(parsed)) {
+        if (!isRecord(value)) continue
+        const model = typeof value.model === 'string' && value.model.trim().length > 0 ? value.model.trim() : undefined
+        const effort =
+          value.effort !== '' && (OFFICE_EFFORTS as readonly unknown[]).includes(value.effort)
+            ? (value.effort as OfficeEffort)
+            : undefined
+        if (model === undefined && effort === undefined) continue
+        loaded.set(id, { ...(model !== undefined ? { model } : {}), ...(effort !== undefined ? { effort } : {}) })
+      }
+    } catch {
+      // A broken file only loses the remembered choices: those sessions start on their usual model.
+    }
+    return loaded
+  })()
+  const rememberSessionOverride = (sessionId: string, override: OfficeSessionOverride): void => {
+    sessionOverrides.set(sessionId, override)
+    try {
+      io.mkdirSync(officeDir)
+      io.writeFileSync(sessionOverridesPath, `${JSON.stringify(Object.fromEntries(sessionOverrides), null, 2)}\n`)
+    } catch (error) {
+      deps.onError('office session overrides', error)
+    }
+  }
   /** D122: the override of the session being created now (its id does not exist until createSession returns). */
   let pendingLaunchOverride: { readonly name: string; readonly override: OfficeSessionOverride } | undefined
 
@@ -1119,12 +1157,16 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
   }
 
   /** D122: the model/effort a new session for this task should start with (undefined when its usual ones apply). */
-  const overrideForNewSession = (role: OfficeRole, name: string): OfficeSessionOverride | undefined => {
+  const overrideForNewSession = (
+    role: OfficeRole,
+    name: string,
+    agent: OfficeDeveloperAgent
+  ): OfficeSessionOverride | undefined => {
     if (role !== 'developer' && role !== 'tester') return undefined
     const task = taskForNewSession(role, name)
     if (task === undefined) return undefined
     const parent = task.parentId === undefined ? undefined : knownTasks.find((candidate) => candidate.id === task.parentId)
-    return sessionOverrideFor(task, parent, flowRouteFor(task, knownTasks), readSettings().workflow, role)
+    return sessionOverrideFor(task, parent, flowRouteFor(task, knownTasks), readSettings().workflow, role, agent)
   }
 
   const sessionsApi: OfficeSessionsApi = {
@@ -1147,7 +1189,10 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
           `Office refuses a bare Tester session name "${input.name}"; use ${officeTesterSessionName('<ticket>')}.`
         )
       }
-      const newOverride = overrideForNewSession(input.role, input.name)
+      // D107: the small-task model is a Claude model name, so only a Claude session takes it.
+      const newAgent =
+        input.agent ?? (input.role === 'developer' ? readSettings().developer.agent ?? 'claude' : template(input.role).agent)
+      const newOverride = overrideForNewSession(input.role, input.name, newAgent ?? 'claude')
       const previousLaunchOverride = pendingLaunchOverride
       pendingLaunchOverride =
         newOverride === undefined ? undefined : { name: input.name, override: newOverride }
@@ -1168,7 +1213,7 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
         pendingLaunchOverride = previousLaunchOverride
       }
       // D122: remember the choice for this session (a later wake/resume keeps the model it was created with).
-      if (newOverride !== undefined) sessionOverrides.set(created.id, newOverride)
+      if (newOverride !== undefined) rememberSessionOverride(created.id, newOverride)
       return {
         id: created.id,
         name: created.name,
@@ -1970,7 +2015,20 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
         if (/still working/i.test(waited)) {
           throw new Error(`the adviser did not finish within ${ASK_TIMEOUT_SECONDS} s`)
         }
-        const answer = await deps.runJarvisTool('get_last_answer', { session: session.id })
+        let answer = await deps.runJarvisTool('get_last_answer', { session: session.id })
+        // D122: a session that has just started can look idle before its first turn begins (Claude Code 2.1.33x shows
+        // its trust notice with no menu), so "no conversation yet" is read again a few times before it counts.
+        for (let retry = 0; retry < ASK_START_RETRIES && isUnreadableAnswer(answer); retry += 1) {
+          await io.sleep(ASK_START_RETRY_MS)
+          const again = await deps.runJarvisTool('wait_for_session', {
+            session: session.id,
+            timeout_seconds: ASK_TIMEOUT_SECONDS
+          })
+          if (/still working/i.test(again)) {
+            throw new Error(`the adviser did not finish within ${ASK_TIMEOUT_SECONDS} s`)
+          }
+          answer = await deps.runJarvisTool('get_last_answer', { session: session.id })
+        }
         // D119: get_last_answer's "no conversation"/"no reply yet" texts carry a screen dump, not an answer.
         if (isUnreadableAnswer(answer)) throw new Error('the adviser gave no readable answer')
         if (answer.trim() === '') throw new Error('the adviser gave no answer')
@@ -2435,6 +2493,19 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     // D121: a test-only task with no route keeps the D114/D120 tool logic (the report and the Jira-go question).
     if (event.kind === 'test-verdict' && task.intent === 'test' && route === undefined) {
       return { handled: false, text: '' }
+    }
+    // D122: a worker that reports again after a usage-limit pause has evidently got past the limit (an OpenCode developer
+    // printed a quota line, then carried on and finished; seen in a real run). Keeping the pause froze the flow forever.
+    if (event.kind !== 'person-approved' && task.paused?.reason === 'quota') {
+      try {
+        task = await officeTasks.update(task.id, {
+          paused: null,
+          note: 'Continued: its worker reported again after the usage limit'
+        })
+        addFlow(task.id, `Lifted the usage-limit pause of ${task.id}: its worker reported again`)
+      } catch (error) {
+        deps.onError('office quota pause', error)
+      }
     }
     // D122: a developer reporting done after a base sync has merged it, so the mark is no longer needed.
     if (event.kind === 'developer-done' && task.syncBase !== undefined) {

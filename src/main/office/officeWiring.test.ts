@@ -204,6 +204,8 @@ interface SetupOptions {
   readonly waitResult?: string
   /** When set, get_last_answer returns this text (e.g. its "no reply yet" screen dump). */
   readonly lastAnswer?: string
+  /** D122: get_last_answer returns these in order (the last one repeats), e.g. "no conversation" then the reply. */
+  readonly lastAnswers?: readonly string[]
   /** When set, the first wait_for_session blocks until the test calls releaseWait(). */
   readonly holdFirstWait?: boolean
   /** The merge Code mode would report; a plain success when absent. */
@@ -288,6 +290,7 @@ function setup(options: SetupOptions = {}) {
   let remoteStops = 0
   let hostTools: ((headers?: IncomingHttpHeaders) => readonly McpTool[]) | null = null
   let held = false
+  let lastAnswerReads = 0
   let releaseWait: (() => void) | null = null
 
   const io: Partial<OfficeWiringIo> = {
@@ -322,6 +325,8 @@ function setup(options: SetupOptions = {}) {
       return timers.length as unknown as ReturnType<typeof setTimeout>
     },
     clearTimeout: () => {},
+    // D122: the ask re-reads at once in tests (no real pause).
+    sleep: async () => {},
     startServer: async (serverOptions) => {
       hostTools = serverOptions.tools
       return {
@@ -416,6 +421,11 @@ function setup(options: SetupOptions = {}) {
           })
         }
         if (options.waitResult !== undefined) return options.waitResult
+      }
+      if (name === 'get_last_answer' && options.lastAnswers !== undefined && options.lastAnswers.length > 0) {
+        const index = Math.min(lastAnswerReads, options.lastAnswers.length - 1)
+        lastAnswerReads += 1
+        return options.lastAnswers[index] ?? ''
       }
       if (name === 'get_last_answer' && options.lastAnswer !== undefined) return options.lastAnswer
       return 'the answer'
@@ -3835,6 +3845,19 @@ describe('createOfficeWiring D119 asks never return a wrong answer', () => {
     ).rejects.toThrow(/gave no readable answer/)
     expect(harness.toolCalls.some((call) => call.name === 'get_last_answer')).toBe(true)
   })
+
+  it('reads again when a just-started adviser has no conversation yet (D122)', async () => {
+    const harness = setup({
+      sessions: [techLead, architect],
+      lastAnswers: ['No saved conversation to read for "Solution Architect". Its screen:', 'Use Postgres.']
+    })
+    await harness.wiring.start()
+
+    const text = await harness.callTool('techlead', 'tl-1', 'office_ask', { role: 'sa', question: 'Which stack?' })
+
+    expect(text).toContain('Use Postgres.')
+    expect(harness.toolCalls.filter((call) => call.name === 'get_last_answer')).toHaveLength(2)
+  })
 })
 
 describe('createOfficeWiring D119 one cancel path', () => {
@@ -6027,6 +6050,10 @@ describe('createOfficeWiring D122 parallel work and sizes', () => {
     expect(sessionOverrideFor({ size: 'M' }, undefined, undefined, workflow, 'developer')).toEqual({})
     expect(sessionOverrideFor({ size: 'L' }, undefined, undefined, workflow, 'developer')).toEqual({})
     expect(sessionOverrideFor({ size: 'S' }, undefined, undefined, {}, 'developer')).toEqual({})
+    // D107: the small-task model is a Claude model name; an OpenCode developer keeps its own model (effort only).
+    expect(sessionOverrideFor({ size: 'S' }, undefined, undefined, workflow, 'developer', 'opencode')).toEqual({
+      effort: 'low'
+    })
     const route: OfficeFlowRoute = {
       id: 'r',
       name: 'R',
@@ -6067,6 +6094,54 @@ describe('createOfficeWiring D122 parallel work and sizes', () => {
     const adaArgs = (harness.wiring.launchExtrasFor(ada).claudeArgs ?? []).join(' ')
     expect(adaArgs).not.toContain('--effort low')
     expect(adaArgs).not.toContain('haiku')
+  })
+
+  it('lifts a usage-limit pause when the worker reports again and moves the flow on', async () => {
+    const harness = setup({ sessions: [techLead, ada], worktrees: [worktree('wt-1', 'r1', 'C:\wt\ada')] })
+    harness.files.set(CONFIG_PATH, settingsText({ workflow: plainWorkflow({ autoLand: true }) }))
+    writeTasks(harness.files, [
+      storedTask({ id: 'p-1', title: 'Checkout', status: 'in-progress', origin: 'user' }),
+      storedTask({
+        id: 't-1',
+        title: 'Cart totals',
+        status: 'in-progress',
+        origin: 'techlead',
+        parentId: 'p-1',
+        repoId: 'r1',
+        developerSession: 'dev-1',
+        paused: { reason: 'quota', at: 2 }
+      })
+    ])
+    await harness.wiring.start()
+
+    await harness.callTool('developer', 'dev-1', 'office_report', { task_id: 't-1', status: 'done', message: 'Done.' })
+    await tick(30)
+
+    const task = readTasks(harness.files).find((candidate) => candidate.id === 't-1')
+    expect(task?.paused).toBeUndefined()
+    expect(task?.notes).toContain('Continued: its worker reported again after the usage limit')
+    expect(task?.status).toBe('done')
+    expect(harness.mergedWorktrees).toEqual(['wt-1'])
+  })
+
+  it("keeps a created session's small-task model after an app restart", async () => {
+    const harness = setup({ sessions: [techLead], repos: [repo('r1', 'shop', 'C:\\src\\shop')] })
+    harness.files.set(
+      CONFIG_PATH,
+      settingsText({ repoIds: ['r1'], workflow: plainWorkflow({ smallTaskModel: 'haiku', smallTaskEffort: 'low' }) })
+    )
+    writeTasks(harness.files, [storedTask({ id: 't-1', title: 'Typo in footer', status: 'planning', repoId: 'r1', size: 'S' })])
+    await harness.wiring.start()
+    await harness.callTool('techlead', 'tl-1', 'office_assign_developer', { task_id: 't-1', name: 'Bob' })
+    await tick(20)
+
+    // A new wiring over the same files is the app after a restart: the session resumes on the model it was made with.
+    const restarted = setup({ sessions: [techLead], initialFiles: [...harness.files.entries()] })
+    await restarted.wiring.start()
+    const created = session({ id: 'created-1', name: 'Bob · t-1', officeRole: 'developer', cwd: 'C:\\wt\\new' })
+    const args = (restarted.wiring.launchExtrasFor(created).claudeArgs ?? []).join(' ')
+    expect(args).toContain('--model haiku')
+    expect(args).toContain('--effort low')
   })
 
   it("adds an adviser's measured ask cost to the task it was asked for, and nothing without a task", async () => {
