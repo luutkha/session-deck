@@ -2415,10 +2415,12 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     return await sendToDeveloper(task, 'review', reason)
   }
 
-  /**
-   * D121: a flow's 'approve' step raises ONE Question-hub confirm and holds the task until the person answers. The hub's
-   * own change hook sends the notice and plays the question sound; applyAnswers moves the task on.
-   */
+  /** D121: one plain sentence for the window, whatever the PM's answer or the plan's rules got wrong. */
+  const invalidFlowError = (error: unknown): Error => {
+    const reason = errorMessage(error).trim().replace(/\.$/, '')
+    return new Error(`The PM's flow is not valid: ${reason}. Write it more plainly and compile again.`)
+  }
+
   /** D121: asks the PM to compile the person's flow, then validates it; the window previews it before any Save. */
   const compileFlow = async (rawPrompt: unknown): Promise<OfficeFlowPlan> => {
     const prompt = typeof rawPrompt === 'string' ? rawPrompt.trim() : ''
@@ -2440,12 +2442,12 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     try {
       parsed = parseFlowAnswer(answer)
     } catch (error) {
-      throw new Error(`${errorMessage(error)} Write it more plainly and compile again.`)
+      throw invalidFlowError(error)
     }
     try {
       return asFlowPlan(isRecord(parsed) ? { ...parsed, prompt } : parsed, roles, io.now())
     } catch (error) {
-      throw new Error(`The PM's flow is not valid: ${errorMessage(error)} Write it more plainly and compile again.`)
+      throw invalidFlowError(error)
     }
   }
 
@@ -2455,6 +2457,10 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     risk?: OfficeTaskRisk
   ): Promise<OfficeFlowOutcome> => {
     const trimmed = note.trim()
+  /**
+   * D121: a flow's 'approve' step raises ONE Question-hub confirm and holds the task until the person answers. The hub's
+   * own change hook sends the notice and plays the question sound; applyAnswers moves the task on.
+   */
     // D122: the confirm is tied to its task, step and attempt, is asked by the task's owner, and times out when the
     // step says so. A risky change carries its reasons, so the person sees why the flow is asking.
     const route = flowRouteFor(task, await officeTasks.list())

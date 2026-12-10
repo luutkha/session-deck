@@ -4980,6 +4980,20 @@ describe('createOfficeWiring D120 submit, brief cleanup, continue and setup', ()
         status: 'in-progress',
         ownerRole: 'pm',
         lastStep: { sessionId: 'pm-1', label: 'Hand-off', prompt: 'Do it.', at: -1_200_000 },
+  it('refuses acceptance criteria that are not a list of text', async () => {
+    const harness = setup({ sessions: [techLead] })
+    await harness.wiring.start()
+
+    await expect(
+      invoke(IPC.officeSubmitTask, 'Dark mode', 'Follow the theme.', null, { acceptance: 'The toggle works' })
+    ).rejects.toThrow(/acceptance criteria must be a list of text/)
+    await expect(
+      invoke(IPC.officeSubmitTask, 'Dark mode', 'Follow the theme.', null, { acceptance: ['ok', 3] })
+    ).rejects.toThrow(/Every acceptance criterion must be text/)
+    // Nothing was stored by either refused submit.
+    expect(readTasks(harness.files)).toEqual([])
+  })
+
         stuck: { role: 'pm', message: 'No progress; nudged PM again', at: 1, count: 2 }
       })
     ])
@@ -5158,7 +5172,7 @@ describe("createOfficeWiring D121 the person's own flow", () => {
 
     await expect(invoke(IPC.officeCompileFlow, '   ')).rejects.toThrow('Write the flow first.')
     await expect(invoke(IPC.officeCompileFlow, 'bugs: just a developer')).rejects.toThrow(
-      /Write it more plainly and compile again/
+      /The PM's flow is not valid: .*Write it more plainly and compile again/
     )
   })
 

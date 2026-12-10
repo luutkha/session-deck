@@ -23,7 +23,9 @@ const os = require('node:os')
 const path = require('node:path')
 const { sleep, waitFor, makeChecker, launchApp } = require('./e2e-lib.cjs')
 
-const PORT = 9471
+// The CDP port; overridable so two runs on one machine (another agent's suite, a parallel check) never attach to each
+// other's window: a shared port is exactly how one run's app.kill() kills the other run's test.
+const PORT = Number(process.env.E2E_CDP_PORT ?? 9471)
 const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=e2e', '-c', 'user.email=e2e@example.com', ...args], { cwd, encoding: 'utf8' }).trim()
 
 /** A request to the phone page as a phone makes it: no redirect followed, so the page's own status is what is read. */
@@ -145,13 +147,37 @@ function cursorLaunches(logFile) {
   }
 }
 
+// A fresh socket per call (`agent: false`): the Office MCP server closes idle keep-alive sockets after a few seconds,
+// and a reused one makes the next POST fail with ECONNRESET. That is a transport detail, not an Office answer, so the
+// suite must not see it as one.
 async function rpcServer(server, method, params) {
-  const response = await fetch(server.url, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...server.headers },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params })
+  const url = new URL(server.url)
+  const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method, params })
+  const text = await new Promise((resolve, reject) => {
+    const request = http.request(
+      {
+        hostname: url.hostname,
+        port: url.port,
+        path: `${url.pathname}${url.search}`,
+        method: 'POST',
+        agent: false,
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          'content-length': Buffer.byteLength(body),
+          ...server.headers
+        }
+      },
+      (response) => {
+        let answer = ''
+        response.setEncoding('utf8')
+        response.on('data', (chunk) => { answer += chunk })
+        response.on('end', () => resolve(answer))
+      }
+    )
+    request.on('error', reject)
+    request.end(body)
   })
-  const text = await response.text()
   return text.length > 0 ? JSON.parse(text) : null
 }
 
@@ -165,6 +191,22 @@ function toolText(response) {
   const content = response?.result?.content
   if (!Array.isArray(content)) return ''
   return content.map((part) => (typeof part.text === 'string' ? part.text : '')).join('\n')
+}
+
+/** A port nothing already answers on: the asked one, else the next free one (a stale listener must not block a run). */
+function pickPort(preferred) {
+  return new Promise((resolve) => {
+    const attempt = (port) => {
+      if (port >= preferred + 40) {
+        resolve(preferred)
+        return
+      }
+      const server = net.createServer()
+      server.once('error', () => attempt(port + 1))
+      server.listen(port, '127.0.0.1', () => server.close(() => resolve(port)))
+    }
+    attempt(preferred)
+  })
 }
 
 async function main() {
@@ -209,7 +251,7 @@ async function main() {
   const js = (value) => JSON.stringify(value)
 
   try {
-    app = await launchApp({ port: PORT })
+    app = await launchApp({ port: await pickPort(PORT) })
     await sleep(1500)
     const ev = (expression) => app.evaluate(expression)
     const click = async (expr, label) => {

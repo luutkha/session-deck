@@ -21,6 +21,7 @@ function setup() {
       readonly backlog?: boolean
       readonly intent?: 'build' | 'test'
       readonly ticketId?: string
+      readonly acceptance?: readonly string[]
     }): Promise<string> => `Sent "${input.title}" to PM.`
   )
   const listTasks = vi.fn(async (includeFinished: boolean): Promise<string> => (includeFinished ? 'all tasks' : 'open tasks'))
@@ -252,6 +253,32 @@ describe('office_submit_task', () => {
     await tool('office_submit_task').run({ title: 'Add health check', description: 'Add /health.' })
 
     expect(submitTask.mock.calls[0]?.[0]).toEqual({ title: 'Add health check', description: 'Add /health.' })
+  })
+
+  it('passes acceptance criteria trimmed and without blanks (D120)', async () => {
+    const { tool, submitTask } = setup()
+    await tool('office_submit_task').run({
+      title: 'Dark mode',
+      description: 'Add the theme toggle.',
+      acceptance: ['  The toggle works ', '', 'It survives a restart']
+    })
+
+    expect(submitTask.mock.calls[0]?.[0]).toEqual({
+      title: 'Dark mode',
+      description: 'Add the theme toggle.',
+      acceptance: ['The toggle works', 'It survives a restart']
+    })
+  })
+
+  it('refuses acceptance criteria that are not a list of text (D120)', async () => {
+    const { tool, submitTask } = setup()
+    await expect(
+      tool('office_submit_task').run({ title: 'Dark mode', description: 'Add it.', acceptance: 'The toggle works' })
+    ).rejects.toThrow(/acceptance criteria must be a list of text/)
+    await expect(
+      tool('office_submit_task').run({ title: 'Dark mode', description: 'Add it.', acceptance: ['ok', 3] })
+    ).rejects.toThrow(/Every acceptance criterion must be text/)
+    expect(submitTask).not.toHaveBeenCalled()
   })
 
   it('needs a title and a description', async () => {
