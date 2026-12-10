@@ -290,6 +290,11 @@ export interface OfficeToolDeps {
   /** Types a prompt into a session without waiting for the answer. */
   readonly sendPrompt: (sessionId: string, text: string) => Promise<void>
   /**
+   * D123: sends a status check to the current owner of a task (the PM's office_nudge) and records it as the task's last
+   * step; a message, when given, is appended to the nudge text. Rejects with a clear message when nobody owns it.
+   */
+  readonly nudgeTask: (taskId: string, message?: string) => Promise<void>
+  /**
    * D102: sends a prompt for a task and records it as the task's last step (Retry sends it again). Same errors as
    * sendPrompt.
    */

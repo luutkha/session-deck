@@ -75,6 +75,8 @@ interface SetupOptions {
   readonly reviewerRoles?: readonly OfficeAdvisorRole[]
   /** D121: the adviser expected to review a task now. */
   readonly expectedReviewer?: (task: OfficeTask) => OfficeAdvisorRole | undefined
+  /** D123: simulates a task with nobody to nudge (the wiring's own error text). */
+  readonly nudgeFails?: string
 }
 
 function setup(role: OfficeRole, options: SetupOptions = {}) {
@@ -96,6 +98,7 @@ function setup(role: OfficeRole, options: SetupOptions = {}) {
   const planNotices: string[] = []
   const savedLessons: { readonly taskId: string; readonly lessons: readonly string[] }[] = []
   const cancelled: { readonly taskId: string; readonly byRole: OfficeRole }[] = []
+  const nudges: { readonly taskId: string; readonly message?: string }[] = []
   const sessionId = options.sessionId ?? (role === 'developer' ? 'dev-1' : `${role}-1`)
   let techLead = options.techLeadSession === undefined ? 'lead-1' : options.techLeadSession ?? undefined
   const repos = options.repos ?? []
@@ -331,6 +334,11 @@ function setup(role: OfficeRole, options: SetupOptions = {}) {
       if (options.sendPromptFails === true) throw new Error('session is closed')
       prompts.push({ sessionId: target, text: prompt })
     },
+    // D123: the PM's office_nudge reaches the wiring's own nudge for the task's current owner.
+    nudgeTask: async (taskId, message) => {
+      if (options.nudgeFails !== undefined) throw new Error(options.nudgeFails)
+      nudges.push({ taskId, ...(message !== undefined ? { message } : {}) })
+    },
     sendStep: async (taskId, target, label, prompt) => {
       if (options.sendStepFails === true) throw new Error('session is closed')
       steps.push({ taskId, sessionId: target, label, text: prompt })
@@ -487,6 +495,7 @@ function setup(role: OfficeRole, options: SetupOptions = {}) {
     planNotices,
     savedLessons,
     cancelled,
+    nudges,
     sessionId,
     addTask,
     testerRequests: () => testerRequests,
@@ -576,9 +585,17 @@ describe('createOfficeTools tool lists', () => {
     }
   })
 
-  it('gives PM ask, list_tasks, handoff, set_task_status and get_task', () => {
+  it('gives PM ask, list_tasks, handoff, nudge, raise_question, set_task_status and get_task', () => {
     expect(names('pm')).toEqual(
-      ['office_ask', 'office_get_task', 'office_handoff', 'office_list_tasks', 'office_set_task_status'].sort()
+      [
+        'office_ask',
+        'office_get_task',
+        'office_handoff',
+        'office_list_tasks',
+        'office_nudge',
+        'office_raise_question',
+        'office_set_task_status'
+      ].sort()
     )
   })
 
@@ -711,6 +728,56 @@ describe('office_handoff', () => {
     ).rejects.toThrow('Task p2 is paused (budget): the person must press Continue first.')
     expect(tasks.every((task) => task.ownerRole === undefined)).toBe(true)
     expect(steps).toEqual([])
+  })
+})
+
+describe('office_nudge (D123)', () => {
+  it('lets the PM nudge the task owner and carries its message', async () => {
+    const { run, addTask, nudges, logs } = setup('pm', { advisorRoles: ['pm', 'techlead'] })
+    addTask({ id: 't1', title: 'Dark mode', status: 'in-progress', ownerRole: 'techlead' })
+
+    const result = await run('office_nudge', { task_id: 't1', message: ' Any news on the theme?' })
+
+    expect(nudges).toEqual([{ taskId: 't1', message: 'Any news on the theme?' }])
+    expect(result).toContain('task t1')
+    expect(result).toContain('techlead')
+    expect(logs.filter((entry) => entry.tool === 'office_nudge')).toHaveLength(1)
+  })
+
+  it('sends no message when the PM gives none', async () => {
+    const { run, addTask, nudges } = setup('pm', { advisorRoles: ['pm'] })
+    addTask({ id: 't1', status: 'in-progress' })
+
+    await run('office_nudge', { task_id: 't1' })
+
+    expect(nudges).toEqual([{ taskId: 't1' }])
+  })
+
+  it('is PM-only', async () => {
+    const { run, addTask } = setup('techlead', { advisorRoles: ['pm', 'techlead'] })
+    addTask({ id: 't1', status: 'in-progress' })
+
+    await expect(run('office_nudge', { task_id: 't1' })).rejects.toThrow('No tool office_nudge')
+  })
+
+  it('refuses an unknown task and a finished one', async () => {
+    const { run, addTask, nudges } = setup('pm', { advisorRoles: ['pm'] })
+
+    await expect(run('office_nudge', { task_id: 'gone' })).rejects.toThrow('No task with id gone.')
+
+    addTask({ id: 'done-1', status: 'done' })
+    await expect(run('office_nudge', { task_id: 'done-1' })).rejects.toThrow('Task done-1 is done')
+    expect(nudges).toEqual([])
+  })
+
+  it('surfaces the wiring error when there is no owner to nudge', async () => {
+    const { run, addTask } = setup('pm', {
+      advisorRoles: ['pm'],
+      nudgeFails: 'There is no one to nudge for this task yet.'
+    })
+    addTask({ id: 't1', status: 'planning' })
+
+    await expect(run('office_nudge', { task_id: 't1' })).rejects.toThrow('There is no one to nudge')
   })
 })
 

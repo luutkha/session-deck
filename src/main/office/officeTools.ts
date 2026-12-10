@@ -54,6 +54,8 @@ const PARENT_HOLD_SKIP: readonly OfficeTaskStatus[] = ['done', 'cancelled', 'pen
 
 /** D104: the plan is markdown; the cap keeps a runaway model from filling the task file. */
 const PLAN_MARKDOWN_MAX = 20000
+/** D123: the PM's extra line on a nudge is a sentence, not a second brief. */
+const NUDGE_MESSAGE_MAX = 500
 /** D104: durable lessons are short lines, a few of them, not a second report. */
 const LESSON_MAX = 300
 const LESSONS_MAX = 10
@@ -761,6 +763,41 @@ function handoffTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
       deps.log('office_handoff', `${caller.role} → ${ownerRole} for ${updated.id}`, updated.id)
       const sizeNote = size !== undefined ? ` Size: ${size}.` : ''
       return `Handed task ${updated.id} to ${deps.template(ownerRole).title} (session ${target.sessionId}).${sizeNote}`
+    }
+  }
+}
+
+/**
+ * D123: the PM's nudge: one status check to the task's current owner (the developer reports, an adviser continues or
+ * names its blocker). Refuses a finished task; a task with nobody to nudge gets the wiring's own clear error.
+ */
+function nudgeTool(caller: OfficeCaller, deps: OfficeToolDeps): McpTool {
+  return {
+    name: 'office_nudge',
+    description:
+      'Sends the current owner of one task a status check (a nudge): a developer reports where it is, an adviser continues or names what blocks it. PM only. Use it on a task that has no progress or is stuck. "message" adds one line about what the owner should look at (optional).',
+    inputSchema: schema(
+      {
+        task_id: { type: 'string', description: 'The task to nudge.' },
+        message: { type: 'string', description: 'One line for the owner about what to look at (optional).' }
+      },
+      ['task_id']
+    ),
+    run: async (args) => {
+      if (caller.role !== 'pm') throw new Error('Only the Project Manager may use office_nudge.')
+      const taskId = text(args, 'task_id').trim()
+      const rawMessage = optionalText(args, 'message')?.trim() ?? ''
+      if (rawMessage.length > NUDGE_MESSAGE_MAX) {
+        throw new Error(`"message" must be at most ${NUDGE_MESSAGE_MAX} characters.`)
+      }
+      const task = await requireTask(deps, taskId)
+      if (task.status === 'done' || task.status === 'cancelled') {
+        throw new Error(`Task ${task.id} is ${task.status}; there is nothing to nudge.`)
+      }
+      await deps.nudgeTask(task.id, rawMessage.length > 0 ? rawMessage : undefined)
+      deps.log('office_nudge', `${caller.role} nudged the owner of ${task.id}`, task.id)
+      const owner = task.ownerRole ?? 'pm'
+      return `Nudged the owner (${owner}) of task ${task.id}: ${clip(task.title, LIST_TITLE_MAX)}`
     }
   }
 }
@@ -2547,6 +2584,9 @@ export function createOfficeTools(caller: OfficeCaller, deps: OfficeToolDeps): r
       askTool(caller, deps),
       listTasksTool(caller, deps),
       handoffTool(caller, deps),
+      // D123: the 15-minute round nudges stuck work and may ask the person.
+      nudgeTool(caller, deps),
+      raiseQuestionTool(caller, deps),
       setTaskStatusTool(caller, deps),
       getTaskTool(caller, deps)
     ])

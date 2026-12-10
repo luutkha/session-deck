@@ -140,8 +140,10 @@ import {
   expectsJiraConfirm,
   findDeveloper,
   guessOfficeTaskIntent,
+  idleOfficeSessionsToRemove,
   isBareOfficeTesterName,
   isJiraGoQuestion,
+  isOpenOfficeTask,
   isQueuedSend,
   isTesterSessionForTask,
   isTrustRefusal,
@@ -158,6 +160,8 @@ import {
   parseLessons,
   parseTaskTemplates,
   plainError,
+  pmRoundPrompt,
+  PM_ROUND_MS,
   questionsNotice,
   questionsForTask,
   reportSummary,
@@ -182,6 +186,8 @@ const ASK_TIMEOUT_SECONDS = 300
 const OFFICE_REPOS_MAX = 50
 /** D104: the banner shows the recent failures; older ones are noise once the person may have read them. */
 const ERRORS_MAX = 20
+/** D123: a board-wide move (a PM round, an idle removal) belongs to no task; this is the activity file it goes to. */
+const OFFICE_BOARD_LOG_ID = 'office'
 /** D104: a token shorter than this is hand-edited or broken, so it is replaced like a missing one. */
 const REMOTE_TOKEN_MIN = 32
 /** A task in one of these states is owned by its developer, so a nudge goes to the person doing the work. */
@@ -2451,16 +2457,16 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     }
   }
 
+  /**
+   * D121: a flow's 'approve' step raises ONE Question-hub confirm and holds the task until the person answers. The hub's
+   * own change hook sends the notice and plays the question sound; applyAnswers moves the task on.
+   */
   const requestApprovalForTask = async (
     task: OfficeTask,
     note: string,
     risk?: OfficeTaskRisk
   ): Promise<OfficeFlowOutcome> => {
     const trimmed = note.trim()
-  /**
-   * D121: a flow's 'approve' step raises ONE Question-hub confirm and holds the task until the person answers. The hub's
-   * own change hook sends the notice and plays the question sound; applyAnswers moves the task on.
-   */
     // D122: the confirm is tied to its task, step and attempt, is asked by the task's owner, and times out when the
     // step says so. A risky change carries its reasons, so the person sees why the flow is asking.
     const route = flowRouteFor(task, await officeTasks.list())
@@ -2758,6 +2764,12 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     sendPrompt: async (sessionId, text) => {
       // D119: a long prompt goes to briefs/ too; send_prompt refuses anything over 4000 characters.
       await sendOfficeText(sessionId, sessionId, text)
+    },
+    // D123: the PM's office_nudge; the task lookup keeps the tool's error plain, and the message rides along.
+    nudgeTask: async (taskId, message) => {
+      const task = await officeTasks.get(taskId)
+      if (task === undefined) throw new Error(`No task with id ${taskId}.`)
+      await nudgeTask(task, message)
     },
     // D119: the ONE cancel path: the window's Cancel, Jarvis and every tool's "cancelled" call this.
     cancelTask: async (taskId, byRole) => cancelTaskForRole(taskId, byRole),
@@ -3173,17 +3185,21 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
   /** D119: the PM owns a task while ownerRole is absent ("still with PM") or PM. Such a task is never auto-rerouted. */
   const isPmOwned = (task: OfficeTask): boolean => task.ownerRole === undefined || task.ownerRole === 'pm'
 
-  /** A nudge asks the current owner how far it is (developer, ownerRole adviser or ticket Tester, else PM). */
-  const nudgeTask = async (task: OfficeTask): Promise<void> => {
+  /**
+   * A nudge asks the current owner how far it is (developer, ownerRole adviser or ticket Tester, else PM). D123: the
+   * PM's office_nudge may add one line to it.
+   */
+  const nudgeTask = async (task: OfficeTask, message?: string): Promise<void> => {
     const target = ownerSessionId(task)
     if (target === undefined) throw new Error('There is no one to nudge for this task yet.')
+    const extra = message === undefined || message.trim().length === 0 ? '' : `\n${message.trim()}`
     // The developer's own wording: it reports with office_report; an adviser continues or explains the block.
     if (target === task.developerSession) {
       await sendStep(
         task.id,
         target,
         'Nudge',
-        `[Office] Status check on task ${task.id}: report where you are with office_report and continue.`
+        `[Office] Status check on task ${task.id}: report where you are with office_report and continue.${extra}`
       )
       return
     }
@@ -3191,7 +3207,7 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
       task.id,
       target,
       'Nudge',
-      `[Office] Status check on task ${task.id} (${task.status}): continue it or tell me what blocks it.`
+      `[Office] Status check on task ${task.id} (${task.status}): continue it or tell me what blocks it.${extra}`
     )
   }
 
@@ -4484,6 +4500,77 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     }, STUCK_WATCH_MS)
   }
 
+  // ---- D123: the PM's 15-minute round and the idle Office sessions -------------------------------------------------
+  let pmRoundTimer: ReturnType<typeof setTimeout> | null = null
+  let pmRoundRunning = false
+
+  /** D123: removes Office sessions idle 4h+ with nothing unfinished; one failure never stops the others. */
+  const removeIdleOfficeSessions = async (tasks: readonly OfficeTask[]): Promise<void> => {
+    const ids = idleOfficeSessionsToRemove({
+      sessions: deps.store.get().sessions,
+      tasks,
+      cleanableDeveloperIds: cleanableDevelopers(tasks, developerSessions()),
+      activeOf: (sessionId) => deps.getRuntime(sessionId)?.activity,
+      now: io.now()
+    })
+    for (const sessionId of ids) {
+      const session = deps.store.get().sessions.find((candidate) => candidate.id === sessionId)
+      if (session === undefined || session.officeRole === undefined) continue
+      try {
+        if (session.officeRole === 'developer') await cleanupDeveloperNow(sessionId)
+        else if (session.officeRole === 'tester') removeSessionForGood(sessionId)
+        else deps.removeSession(sessionId)
+        addActivity({
+          at: io.now(),
+          taskId: OFFICE_BOARD_LOG_ID,
+          actor: 'Office',
+          kind: 'flow',
+          text: `Removed ${session.name}: no activity for 4h+`
+        })
+      } catch (error) {
+        deps.onError('office idle remove', error)
+      }
+    }
+  }
+
+  /**
+   * D123: one PM round. Idle sessions go first (also with no work on the board), then the PM gets ONE board summary when
+   * any task is open and it is not already working; a running turn is never interrupted (the next round tries again).
+   */
+  const checkPmRound = async (): Promise<void> => {
+    const tasks = await officeTasks.list()
+    await removeIdleOfficeSessions(tasks)
+    const open = tasks.filter(isOpenOfficeTask)
+    if (open.length === 0) return
+    if (!advisorRoles().includes('pm')) return
+    const pm = sessionsApi.findAdvisor('pm')?.id
+    if (pm === undefined) return
+    if (deps.getRuntime(pm)?.activity === 'working') return
+    try {
+      await sendOfficeText('pm-round', pm, pmRoundPrompt(tasks, io.now()))
+      addActivity({
+        at: io.now(),
+        taskId: OFFICE_BOARD_LOG_ID,
+        actor: 'Office',
+        kind: 'flow',
+        text: `PM round: ${String(open.length)} open ${open.length === 1 ? 'task' : 'tasks'}`
+      })
+    } catch (error) {
+      deps.onError('office pm round', error)
+    }
+  }
+
+  const schedulePmRound = (): void => {
+    pmRoundTimer = io.setTimeout(() => {
+      pmRoundTimer = null
+      void checkPmRound()
+        .catch((error: unknown) => deps.onError('office pm round', error))
+        .finally(() => {
+          if (pmRoundRunning) schedulePmRound()
+        })
+    }, PM_ROUND_MS)
+  }
+
   /** The task a developer session works on now, paused because Claude's usage limit cut its turn. */
   const pauseForQuota = async (sessionId: string): Promise<void> => {
     const task = activeTaskOfSession(await officeTasks.list(), sessionId)
@@ -5011,6 +5098,11 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
         if (!stuckRunning) {
           stuckRunning = true
           scheduleStuckWatch()
+        }
+        // D123: the PM reads the board every 15 minutes while work is open; idle sessions are checked on the same tick.
+        if (!pmRoundRunning) {
+          pmRoundRunning = true
+          schedulePmRound()
         }
         // D120: an open PR is polled from now on (the first timer is only made when one is open).
         if (!prPollRunning) {
@@ -5588,6 +5680,12 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
       if (stuckTimer !== null) {
         io.clearTimeout(stuckTimer)
         stuckTimer = null
+      }
+      // D123: no PM round (and no idle removal) runs after the Office stops.
+      pmRoundRunning = false
+      if (pmRoundTimer !== null) {
+        io.clearTimeout(pmRoundTimer)
+        pmRoundTimer = null
       }
       // D120: no PR poll runs after the Office stops (the next start makes a new one if a PR is open).
       prPollRunning = false

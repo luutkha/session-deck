@@ -23,6 +23,7 @@ import {
   sessionOverrideFor
 } from './officeWiring'
 import type { OfficeTask } from './officeContract'
+import { PM_ROUND_MS } from './officeWiringLogic'
 import { createOfficeTasks } from './officeTasks'
 import { buildConfigExport } from './officeConfigTransfer'
 import { OFFICE_ROLE_HEADER, OFFICE_SESSION_HEADER } from './officeContract'
@@ -566,6 +567,8 @@ function setup(options: SetupOptions = {}) {
       }
       await tick(10)
     },
+    /** D123: how many timers of one length were scheduled (a stopped timer reschedules none). */
+    timerCount: (ms: number): number => timers.filter((timer) => timer.ms === ms).length,
     /** One Office tool as the session that owns `role`/+`sessionId` would call it (through the host's own headers). */
     async callTool(
       role: string,
@@ -4288,6 +4291,113 @@ describe('createOfficeWiring D119 stuck watchdog', () => {
   })
 })
 
+describe('createOfficeWiring D123 PM round and idle Office sessions', () => {
+  const pm = session({ id: 'pm-1', name: 'Project Manager', officeRole: 'pm' })
+  const techLead = session({ id: 'tl-1', name: 'Tech Lead', officeRole: 'techlead' })
+
+  it('sends the PM one board prompt after 15 minutes while a task is open', async () => {
+    const harness = setup({ sessions: [pm] })
+    writeTasks(harness.files, [
+      storedTask({ id: 't-1', title: 'Dark mode', status: 'in-progress', ownerRole: 'techlead' })
+    ])
+    await harness.wiring.start()
+
+    await harness.fireTimers(PM_ROUND_MS)
+
+    const sends = harness.toolCalls.filter((call) => call.name === 'send_prompt')
+    expect(sends).toHaveLength(1)
+    expect(sends[0]?.args.session).toBe('pm-1')
+    expect(String(sends[0]?.args.text)).toContain('[Office] PM round (every 15 min):')
+    expect(String(sends[0]?.args.text)).toContain('t-1')
+    expect(String(sends[0]?.args.text)).toContain('owner techlead')
+  })
+
+  it('sends nothing when no task is open', async () => {
+    const harness = setup({ sessions: [pm] })
+    writeTasks(harness.files, [
+      storedTask({ id: 't-done', title: 'Done', status: 'done' }),
+      storedTask({ id: 't-backlog', title: 'Later', status: 'backlog' })
+    ])
+    await harness.wiring.start()
+
+    await harness.fireTimers(PM_ROUND_MS)
+
+    expect(harness.toolCalls.filter((call) => call.name === 'send_prompt')).toEqual([])
+  })
+
+  it('never interrupts a working PM: that round is skipped', async () => {
+    const harness = setup({ sessions: [pm] })
+    writeTasks(harness.files, [storedTask({ id: 't-1', title: 'Dark mode', status: 'in-progress' })])
+    harness.setRuntime('pm-1', { ...runtime('pm-1'), activity: 'working' })
+    await harness.wiring.start()
+
+    await harness.fireTimers(PM_ROUND_MS)
+
+    expect(harness.toolCalls.filter((call) => call.name === 'send_prompt')).toEqual([])
+  })
+
+  it('removes an Office developer whose last activity is 4h+ old and logs it', async () => {
+    const developer = session({
+      id: 'dev-1',
+      name: 'Ada',
+      officeRole: 'developer',
+      createdAt: -20 * 60 * 60_000
+    })
+    const harness = setup({ sessions: [developer] })
+    writeTasks(harness.files, [
+      storedTask({
+        id: 't-1',
+        title: 'Dark mode',
+        status: 'done',
+        developerSession: 'dev-1',
+        landed: { at: 1, message: 'Merged into main.' }
+      })
+    ])
+    await harness.wiring.start()
+
+    await harness.fireTimers(PM_ROUND_MS)
+    await tick(5)
+
+    expect(harness.removedSessions).toEqual(['dev-1'])
+    expect(harness.files.get(join(USER_DATA, 'office', 'activity', 'office.jsonl'))).toContain(
+      'Removed Ada: no activity for 4h+'
+    )
+  })
+
+  it('lets the PM nudge a task owner and appends its message', async () => {
+    const harness = setup({ sessions: [pm, techLead] })
+    writeTasks(harness.files, [
+      storedTask({ id: 't-1', title: 'Dark mode', status: 'in-progress', ownerRole: 'techlead' })
+    ])
+    await harness.wiring.start()
+
+    const result = await harness.callTool('pm', 'pm-1', 'office_nudge', {
+      task_id: 't-1',
+      message: 'Any news on the theme?'
+    })
+
+    expect(result).toContain('t-1')
+    const sends = harness.toolCalls.filter((call) => call.name === 'send_prompt')
+    expect(sends).toHaveLength(1)
+    expect(sends[0]?.args.session).toBe('tl-1')
+    expect(String(sends[0]?.args.text)).toContain('Any news on the theme?')
+    expect(readTasks(harness.files)[0]?.lastStep).toMatchObject({ label: 'Nudge', sessionId: 'tl-1' })
+  })
+
+  it('stops the 15-minute round with the Office', async () => {
+    const harness = setup({ sessions: [pm] })
+    writeTasks(harness.files, [storedTask({ id: 't-1', title: 'Dark mode', status: 'in-progress' })])
+    await harness.wiring.start()
+    expect(harness.timerCount(PM_ROUND_MS)).toBe(1)
+
+    await harness.wiring.stop()
+    await harness.fireTimers(PM_ROUND_MS)
+
+    // The stopped round never schedules itself again.
+    expect(harness.timerCount(PM_ROUND_MS)).toBe(1)
+  })
+})
+
 
 describe('createOfficeWiring D120 flow, slots and activity', () => {
   const techLead = session({ id: 'tl-1', name: 'Tech Lead', officeRole: 'techlead' })
@@ -4870,6 +4980,20 @@ describe('createOfficeWiring D120 submit, brief cleanup, continue and setup', ()
     expect(readTasks(harness.files)[0]?.acceptance).toEqual(['The toggle works', 'It survives a restart'])
   })
 
+  it('refuses acceptance criteria that are not a list of text', async () => {
+    const harness = setup({ sessions: [techLead] })
+    await harness.wiring.start()
+
+    await expect(
+      invoke(IPC.officeSubmitTask, 'Dark mode', 'Follow the theme.', null, { acceptance: 'The toggle works' })
+    ).rejects.toThrow(/acceptance criteria must be a list of text/)
+    await expect(
+      invoke(IPC.officeSubmitTask, 'Dark mode', 'Follow the theme.', null, { acceptance: ['ok', 3] })
+    ).rejects.toThrow(/Every acceptance criterion must be text/)
+    // Nothing was stored by either refused submit.
+    expect(readTasks(harness.files)).toEqual([])
+  })
+
   it('deletes a done task brief file and clears its briefPath', async () => {
     const removed: string[] = []
     const BRIEF_PATH = join(USER_DATA, 'office', 'briefs', 't-1-1000.md')
@@ -4980,20 +5104,6 @@ describe('createOfficeWiring D120 submit, brief cleanup, continue and setup', ()
         status: 'in-progress',
         ownerRole: 'pm',
         lastStep: { sessionId: 'pm-1', label: 'Hand-off', prompt: 'Do it.', at: -1_200_000 },
-  it('refuses acceptance criteria that are not a list of text', async () => {
-    const harness = setup({ sessions: [techLead] })
-    await harness.wiring.start()
-
-    await expect(
-      invoke(IPC.officeSubmitTask, 'Dark mode', 'Follow the theme.', null, { acceptance: 'The toggle works' })
-    ).rejects.toThrow(/acceptance criteria must be a list of text/)
-    await expect(
-      invoke(IPC.officeSubmitTask, 'Dark mode', 'Follow the theme.', null, { acceptance: ['ok', 3] })
-    ).rejects.toThrow(/Every acceptance criterion must be text/)
-    // Nothing was stored by either refused submit.
-    expect(readTasks(harness.files)).toEqual([])
-  })
-
         stuck: { role: 'pm', message: 'No progress; nudged PM again', at: 1, count: 2 }
       })
     ])
