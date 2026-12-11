@@ -444,16 +444,33 @@ export function registerIpcHandlers(deps: IpcHandlersDeps): void {
 
   /** Opens a file dialog parented to the sender's window (no parent when that window is gone). */
   const showOpenDialog = async (senderId: number, options: OpenDialogOptions): Promise<string | null> => {
+    const paths = await showOpenDialogPaths(senderId, options)
+    return paths === null ? null : paths[0] ?? null
+  }
+
+  const showOpenDialogPaths = async (senderId: number, options: OpenDialogOptions): Promise<readonly string[] | null> => {
     const parent = windowForSender(senderId)
     const result = parent === null ? await dialog.showOpenDialog(options) : await dialog.showOpenDialog(parent, options)
     if (result.canceled || result.filePaths.length === 0) {
       return null
     }
-    return result.filePaths[0]
+    return result.filePaths
   }
 
   ipcMain.handle(IPC.pickFolder, async (event): Promise<string | null> => {
     return showOpenDialog(event.sender.id, { properties: ['openDirectory'] })
+  })
+
+  // D130: terminal "Import File…" — any file(s); paths are pasted into the session like a drop.
+  ipcMain.handle(IPC.pickAttachFiles, async (event, rawDefaultPath: unknown): Promise<readonly string[] | null> => {
+    const defaultPath =
+      typeof rawDefaultPath === 'string' && rawDefaultPath.trim().length > 0 ? rawDefaultPath.trim() : undefined
+    return showOpenDialogPaths(event.sender.id, {
+      title: 'Import file',
+      properties: ['openFile', 'multiSelections'],
+      ...(defaultPath !== undefined ? { defaultPath } : {}),
+      filters: [{ name: 'All files', extensions: ['*'] }]
+    })
   })
 
   ipcMain.handle(IPC.pickSoundFile, async (event): Promise<string | null> => {

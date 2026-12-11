@@ -111,6 +111,7 @@ export const IPC = {
   settingsSetSound: 'settings:setSound',
   // dialogs
   pickFolder: 'dialog:pickFolder',
+  pickAttachFiles: 'dialog:pickAttachFiles', // (defaultPath?) -> absolute paths[] | null; terminal "Import File…" (D130)
   settingsUpdate: 'settings:update', // SettingsPatch -> the full resolved AppSettings (also persisted in StoreData.settings)
   loginItemGet: 'app:loginItemGet',
   loginItemSet: 'app:loginItemSet', // start SessionDeck when the user signs in to Windows (packaged app only)
@@ -350,6 +351,11 @@ export interface Api {
   setActiveSession(id: Id | null): void
   setSoundEnabled(enabled: boolean): Promise<void>
   pickFolder(): Promise<string | null>
+  /**
+   * Open-file dialog for the terminal "Import File…" row (D130).
+   * Optional defaultPath is usually the session cwd. Cancel / empty → null.
+   */
+  pickAttachFiles(defaultPath?: string): Promise<readonly string[] | null>
   pickSoundFile(): Promise<string | null>
   onStoreChanged(cb: (data: StoreData) => void): () => void
   onRuntime(cb: (state: RuntimeState) => void): () => void

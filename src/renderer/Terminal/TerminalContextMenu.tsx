@@ -1,7 +1,7 @@
 // The terminal right-click menu (D59), adapted from stablyai/orca (MIT, (c) 2026 Lovecast Inc.): a Radix dropdown
 // anchored at the click point. The workspace decides which rows apply (split, close pane, fork) and does the work.
 import { useRef, type ReactElement } from 'react'
-import { Clipboard, Copy, Eraser, ExternalLink, FolderOpen, GitFork, PanelBottomClose, PanelRightClose, PanelRightOpen, RotateCcw, Search, TextSelect, X } from 'lucide-react'
+import { Clipboard, Copy, Eraser, ExternalLink, FileInput, FolderOpen, GitFork, PanelBottomClose, PanelRightClose, PanelRightOpen, RotateCcw, Search, TextSelect, X } from 'lucide-react'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -44,6 +44,8 @@ export interface TerminalContextMenuProps {
   readonly linkHeading?: string
   readonly onCopy: () => void
   readonly onPaste: () => void
+  /** D130: OS file picker → paste absolute path(s) into the session prompt. */
+  readonly onImportFile: () => void
   readonly onSelectAll: () => void
   readonly onFind: () => void
   readonly onClear: () => void
@@ -153,6 +155,10 @@ export function TerminalContextMenu(props: TerminalContextMenuProps): ReactEleme
           <Clipboard />
           Paste
           <DropdownMenuShortcut>{modChord('V')}</DropdownMenuShortcut>
+        </DropdownMenuItem>
+        <DropdownMenuItem data-testid="terminal-import-file" onSelect={props.onImportFile}>
+          <FileInput />
+          Import File…
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={props.onFind}>
           <Search />

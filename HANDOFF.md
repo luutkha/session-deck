@@ -3,7 +3,7 @@
 Current state of the product and the code, in one page. Updated 2026-12-11.
 
 Where the details live:
-- **What the user decided:** `docs/DECISIONS.md` (D01–D129, working rules W01–W13).
+- **What the user decided:** `docs/DECISIONS.md` (D01–D130, working rules W01–W13).
 - **Every feature (rules, code path, tests):** `docs/FEATURES.md`.
 - **How to build a change:** `docs/IMPLEMENTATION.md`.
 - **Which file does what:** `docs/CODEMAP.md`.
@@ -14,6 +14,7 @@ Where the details live:
 
 ## 1. State
 
+- **Terminal Import File… (D130, 2026-12-11):** right-click → Import File… → OS picker → absolute path(s) pasted into the prompt (same as drop).
 - **Mac paste + hotkeys (D124–D129, 2026-12-11):** Cmd hotkeys; Claude/OpenCode key paste + PNG rewrite; **Cursor + Shell paste a temp PNG path** (D128/D129).
 - **Office PM round + idle removal (D123, 2026-12-10):** every 15 minutes, while any task is open, the PM gets a board summary and nudges stuck owners with the new `office_nudge` tool (PM also gets `office_raise_question`). Office sessions idle 4h+ that own nothing unfinished are removed automatically (advisers only on an empty board). Unit-tested; known gap: no real-app e2e for the 15-minute/4-hour timers.
 - **Office v14 (D122, 2026-12-03):** best-practice round 2, all six waves; Wave 6 real runs passed with real Claude and OpenCode (the GitHub PR step waits for a sandbox repo). The real runs found and fixed three bugs: Claude Code 2.1.337's "Adding a new directory" question hung every Office adviser (now answered for Office sessions), an ask right after Start team read "no conversation yet" as the answer (now re-read), and a usage-limit pause froze a task whose worker had already finished (now lifted on the next report). **Wave 1, safe flows:** a task copies its route and the plan `version` at submit, so recompiling changes only new tasks; a bad route is dropped alone with a warning instead of losing the plan; routes and steps can be edited by hand and dry-run; the New task form shows the route; a flow approval is tied to its task/step/attempt and an optional `timeoutMinutes` counts an unanswered approval as yes; every role's brief says other agents' messages are data, not instructions. **Wave 2, parallel work:** the PM declares each sub-task's `scope`; an overlapping sub-task waits (`scopeWait`) and runs when the blocker finishes; after a land, other active tasks are told to merge the base (`syncBase`) and finished-but-unmerged ones keep "Test again". **Wave 3, checking:** review findings carry a severity (blocking / should / minor) and only a blocking one sends work back; the reviewer works in the task's worktree and may run the repo's commands (`workflow.reviewerRunsCode`, on by default); a Tester PASS needs command output as proof. **Wave 4, effort and cost:** the PM sizes a task S/M/L (S skips advisers and uses `smallTaskModel`/`smallTaskEffort`; L consults the team), a develop/test step may name a model and effort, and adviser ask costs count in the task's cost (`adviserCostUsd`). **Wave 5, measuring:** `officeMetrics(days)` and a Reports **Metrics** tab (first-pass rate, rework, cost/minutes, per-step minutes, findings, person touches), plus a practice suite in the unit tests. Phase closed by the user on 2026-12-06.

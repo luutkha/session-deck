@@ -68,8 +68,8 @@ async function main() {
     // ---- right-click opens Orca's menu (the default)
     t.check('right-click opens the terminal menu', !!(await openMenu(a.id)))
     const items = await menuItems()
-    const expected = ['Copy (disabled)', 'Select All', 'Paste', 'Find…', 'Split Terminal Right', 'Split Terminal Down', 'Copy Folder Path', 'Clear Screen']
-    t.check('the menu has Copy (off without a selection), Select All, Paste, Find, Split, Copy Folder Path, Clear Screen', expected.every((x) => items.includes(x)) && !items.includes('Close Pane') && !items.includes('Fork Session'), js(items))
+    const expected = ['Copy (disabled)', 'Select All', 'Paste', 'Import File…', 'Find…', 'Split Terminal Right', 'Split Terminal Down', 'Copy Folder Path', 'Clear Screen']
+    t.check('the menu has Copy (off without a selection), Select All, Paste, Import File, Find, Split, Copy Folder Path, Clear Screen', expected.every((x) => items.includes(x)) && !items.includes('Close Pane') && !items.includes('Fork Session'), js(items))
 
     // ---- Paste pastes exactly once
     await ev(`navigator.clipboard.writeText('echo MENUPASTE59')`)

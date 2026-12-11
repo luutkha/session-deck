@@ -553,6 +553,10 @@ const api: Api = {
     return ipcRenderer.invoke(IPC.pickFolder)
   },
 
+  pickAttachFiles(defaultPath?: string): Promise<readonly string[] | null> {
+    return ipcRenderer.invoke(IPC.pickAttachFiles, defaultPath)
+  },
+
   pickSoundFile(): Promise<string | null> {
     return ipcRenderer.invoke(IPC.pickSoundFile)
   },
