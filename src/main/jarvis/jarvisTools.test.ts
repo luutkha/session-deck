@@ -97,6 +97,7 @@ function setup(sessions: Session[], runtime: RuntimeState[] = [], options: { con
     setSessionNotes: vi.fn(),
     setSessionTags: vi.fn((id: string, tags: readonly string[]) => setSession(id, { tags: tags.length > 0 ? [...tags] : undefined })),
     setKeepAwake: vi.fn(),
+    setKeepCache: vi.fn(),
     createGroup: vi.fn((name: string) => ({ id: 'g2', name })),
     removeGroup: vi.fn(),
     setSessionQueue: vi.fn((id: string, items: readonly QueuedPrompt[]) => setSession(id, { queue: items }))
@@ -414,6 +415,8 @@ describe('jarvis tools', () => {
     expect(store.setSessionNotes).toHaveBeenCalledWith('a', 'old\nnew')
     await call('set_keep_awake', { session: 'API', keep_awake: true })
     expect(store.setKeepAwake).toHaveBeenCalledWith('a', true)
+    await call('set_keep_cache', { session: 'API', keep_cache: true })
+    expect(store.setKeepCache).toHaveBeenCalledWith('a', true)
     await call('rename_session', { session: 'API', name: 'Backend API' })
     expect(store.renameSession).toHaveBeenCalledWith('a', 'Backend API')
   })
@@ -657,21 +660,29 @@ describe('jarvis tools', () => {
     expect(await call('undo_last_action')).toBe('Nothing to undo.')
   })
 
-  it('undoes close (reopen), notes, keep awake and a new group; removals are not on the stack', async () => {
+  it('undoes close (reopen), notes, keep awake, keep cache and a new group; removals are not on the stack', async () => {
     const { call, controller, store } = setup([session('a', 'API', { notes: 'keep me' }), session('b', 'Web')], [running('a'), running('b')], { confirm: true })
     await call('close_session', { session: 'Web' })
     await call('set_notes', { session: 'API', notes: 'new' })
     await call('set_keep_awake', { session: 'API', keep_awake: true })
+    await call('set_keep_cache', { session: 'API', keep_cache: true })
     await call('create_group', { name: 'Tmp' })
     await call('remove_session', { session: 'Web' })
     await call('undo_last_action')
     expect(store.removeGroup).toHaveBeenCalledWith('g2')
+    await call('undo_last_action')
+    expect(store.setKeepCache).toHaveBeenLastCalledWith('a', false)
     await call('undo_last_action')
     expect(store.setKeepAwake).toHaveBeenLastCalledWith('a', false)
     await call('undo_last_action')
     expect(store.setSessionNotes).toHaveBeenLastCalledWith('a', 'keep me')
     await call('undo_last_action')
     expect(controller.reopenSession).toHaveBeenCalledWith('b')
+  })
+
+  it('refuses Keep cache on a plain shell session', async () => {
+    const { call } = setup([session('a', 'Shell', { agent: 'shell' })])
+    await expect(call('set_keep_cache', { session: 'Shell', keep_cache: true })).rejects.toThrow(/CLI agent/)
   })
 
   it('undoes a new schedule and a removed one', async () => {

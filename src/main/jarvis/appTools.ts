@@ -533,9 +533,13 @@ export function createAppTools(deps: JarvisToolDeps, ctx: ToolContext): McpTool[
     // ---------- bulk (NAV-11)
     {
       name: 'bulk_action',
-      description: 'Does one action on many sessions at once: sleep, wake, close, set_status (value = status name or null), move_to_group (value = group name or null), keep_awake (value true/false), mark_read, mark_unread. Choose the sessions by names, or by which (all/running/sleeping/stopped/needs_you/closed), optionally narrowed by group and status. Each session is reported.',
+      description:
+        'Does one action on many sessions at once: sleep, wake, close, set_status (value = status name or null), move_to_group (value = group name or null), keep_awake (value true/false), keep_cache (value true/false; agent sessions only), mark_read, mark_unread. Choose the sessions by names, or by which (all/running/sleeping/stopped/needs_you/closed), optionally narrowed by group and status. Each session is reported.',
       inputSchema: schema({
-        action: { type: 'string', enum: ['sleep', 'wake', 'close', 'set_status', 'move_to_group', 'keep_awake', 'mark_read', 'mark_unread'] },
+        action: {
+          type: 'string',
+          enum: ['sleep', 'wake', 'close', 'set_status', 'move_to_group', 'keep_awake', 'keep_cache', 'mark_read', 'mark_unread']
+        },
         value: { type: ['string', 'boolean', 'null'] },
         ...SELECT_PROPS
       }, ['action']),
@@ -548,6 +552,7 @@ export function createAppTools(deps: JarvisToolDeps, ctx: ToolContext): McpTool[
           set_status: ['set_status', (id) => ({ session: id, status: args.value ?? null })],
           move_to_group: ['move_to_group', (id) => ({ session: id, group: args.value ?? null })],
           keep_awake: ['set_keep_awake', (id) => ({ session: id, keep_awake: args.value === true || args.value === 'true' })],
+          keep_cache: ['set_keep_cache', (id) => ({ session: id, keep_cache: args.value === true || args.value === 'true' })],
           mark_read: ['set_read', (id) => ({ session: id, read: true })],
           mark_unread: ['set_read', (id) => ({ session: id, read: false })]
         }

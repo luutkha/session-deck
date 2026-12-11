@@ -3,7 +3,7 @@
 Current state of the product and the code, in one page. Updated 2026-12-12.
 
 Where the details live:
-- **What the user decided:** `docs/DECISIONS.md` (D01–D138, working rules W01–W13).
+- **What the user decided:** `docs/DECISIONS.md` (D01–D139, working rules W01–W13).
 - **Every feature (rules, code path, tests):** `docs/FEATURES.md`.
 - **How to build a change:** `docs/IMPLEMENTATION.md`.
 - **Which file does what:** `docs/CODEMAP.md`.
@@ -14,6 +14,7 @@ Where the details live:
 
 ## 1. State
 
+- **Jarvis Keep cache (D139, 2026-12-12):** `set_keep_cache` + bulk; 117 tools. Gap-fill for D137 (not full UI parity).
 - **macOS traffic-light gutter (D138, 2026-12-12):** mode title bar (and collapsed-sidebar tab bar) pads 78px on darwin so close/minimize/zoom no longer cover Ops|Code|Office.
 - **Keep cache (D137, 2026-12-12):** per-session flag warms the agent prompt cache with idle no-op pings (Claude/Cursor 55m, OpenCode 4m, Codex/CLI 25m) and never auto-sleeps; menu/palette/snowflake badge; plain shell excluded.
 - **Mac Keychain usage logins (D136, 2026-12-12):** Claude refresh and Cursor quota bars read macOS Keychain when the usual credential files are absent (Claude Code / cursor-agent on darwin).
