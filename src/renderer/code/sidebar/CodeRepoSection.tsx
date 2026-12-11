@@ -9,6 +9,7 @@ import {
   ContextMenuTrigger
 } from '../../components/ui/context-menu'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../components/ui/tooltip'
+import { modChord } from '../../shell/modLabel'
 import { SectionHeader } from '../../Sidebar/SectionHeader'
 import { CodeWorktreeRow } from './CodeWorktreeRow'
 import type { CodeRepoNode } from './codeTree'
@@ -34,7 +35,7 @@ function NewWorktreeButton({ repoName, onClick }: { readonly repoName: string; r
           <Plus className="size-3" aria-hidden="true" />
         </Button>
       </TooltipTrigger>
-      <TooltipContent side="top" sideOffset={4}>New worktree</TooltipContent>
+      <TooltipContent side="top" sideOffset={4}>New worktree ({modChord('Shift+T')})</TooltipContent>
     </Tooltip>
   )
 }

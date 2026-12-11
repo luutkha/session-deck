@@ -159,6 +159,7 @@ export function TerminalContextMenu(props: TerminalContextMenuProps): ReactEleme
         <DropdownMenuItem data-testid="terminal-import-file" onSelect={props.onImportFile}>
           <FileInput />
           Import File…
+          <DropdownMenuShortcut>{modChord('Shift+I')}</DropdownMenuShortcut>
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={props.onFind}>
           <Search />

@@ -354,10 +354,30 @@ describe('jarvis tools', () => {
     expect(allowed.controller.removeSession).toHaveBeenCalledWith('a')
   })
 
+  it('removes several sessions with one confirm (D131)', async () => {
+    const refused = setup([session('a', 'API'), session('b', 'Web')])
+    expect(await refused.call('remove_sessions', { sessions: ['API', 'Web'] })).toContain('did not allow')
+    expect(refused.controller.removeSession).not.toHaveBeenCalled()
+    expect(refused.deps.confirm).toHaveBeenCalledTimes(1)
+    expect(refused.deps.confirm).toHaveBeenCalledWith(expect.objectContaining({
+      title: 'Jarvis: remove sessions',
+      confirmLabel: 'Remove all',
+      message: expect.stringContaining('2 session')
+    }))
+
+    const allowed = setup([session('a', 'API'), session('b', 'Web'), session('c', 'Docs')], [], { confirm: true })
+    expect(await allowed.call('remove_sessions', { sessions: ['API', 'a', 'Web'] })).toContain('Removed 2 session')
+    expect(allowed.controller.removeSession).toHaveBeenCalledTimes(2)
+    expect(allowed.controller.removeSession).toHaveBeenCalledWith('a')
+    expect(allowed.controller.removeSession).toHaveBeenCalledWith('b')
+    expect(allowed.deps.confirm).toHaveBeenCalledTimes(1)
+  })
+
   it('refuses an ambiguous name instead of guessing', async () => {
     const { call, controller } = setup([session('a', 'api one'), session('b', 'api two')], [], { confirm: true })
     await expect(call('remove_session', { session: 'api' })).rejects.toThrow('Ask the user which one')
     expect(controller.removeSession).not.toHaveBeenCalled()
+    await expect(call('remove_sessions', { sessions: ['api'] })).rejects.toThrow('Ask the user which one')
   })
 
   it('creates a session from a preset, with group, Remote Control and a first prompt', async () => {

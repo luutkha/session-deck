@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Session, StoreData } from '../../shared/types'
-import { resolveGroup, resolveSession, resolveStatus, targetSessions } from './targets'
+import { resolveGroup, resolveSession, resolveSessions, resolveStatus, targetSessions } from './targets'
 
 const session = (id: string, name: string, extra: Partial<Session> = {}): Session => ({
   id, name, cwd: 'C:/p', groupId: null, statusId: null, order: 0, createdAt: 0, claudeArgs: [], ...extra
@@ -33,6 +33,17 @@ describe('resolveSession', () => {
     expect(() => resolveSession(data, 'j')).toThrow('No session matches "j".')
     expect(targetSessions(data).map((s) => s.id)).toEqual(['s1', 's2', 's3'])
     expect(() => resolveSession(data, 42)).toThrow('Say which session')
+  })
+})
+
+describe('resolveSessions (D131)', () => {
+  it('resolves unique refs and drops duplicates', () => {
+    expect(resolveSessions(data, ['s1', 'Frontend', 's1']).map((s) => s.id)).toEqual(['s1', 's3'])
+  })
+
+  it('refuses an empty list, a bad entry, or an ambiguous name', () => {
+    expect(() => resolveSessions(data, [])).toThrow('non-empty list')
+    expect(() => resolveSessions(data, ['api'])).toThrow(/matches 2 sessions/)
   })
 })
 

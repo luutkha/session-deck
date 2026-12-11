@@ -29,7 +29,7 @@ import { isTrustPrompt } from '../app/trustPrompt'
 import { isIdleReminder } from '../app/activity'
 import { stripAnsi } from '../app/outputSignals'
 import type { McpTool } from './mcpProtocol'
-import { resolveGroup, resolveRepo, resolveSession, resolveStatus, resolveWorktree, targetSessions } from './targets'
+import { resolveGroup, resolveRepo, resolveSession, resolveSessions, resolveStatus, resolveWorktree, targetSessions } from './targets'
 import { clip, optionalBool, optionalInt, optionalText, schema, SESSION_PROP, text } from './toolArgs'
 import { CLI_AGENTS, cliAgentById } from '../../shared/cliAgents'
 import { readConversation, READ_DEFAULT_CHARS, READ_DEFAULT_MESSAGES, READ_MAX_CHARS, READ_MAX_MESSAGES } from '../transcripts/conversationRead'
@@ -876,7 +876,7 @@ ${result.text}`
     },
     {
       name: 'remove_session',
-      description: 'PERMANENTLY removes a session from SessionDeck (its process is stopped). The user is asked to confirm in the app.',
+      description: 'PERMANENTLY removes one session from SessionDeck (its process is stopped). The user confirms once. For several sessions use remove_sessions so the user confirms only once.',
       inputSchema: schema({ session: SESSION_PROP }, ['session']),
       run: async (args) => {
         const session = resolveSession(deps.getData(), args.session)
@@ -885,6 +885,28 @@ ${result.text}`
         deps.controller.removeSession(session.id)
         deps.log('remove_session', session.name)
         return `"${session.name}" was removed.`
+      }
+    },
+    {
+      name: 'remove_sessions',
+      description: 'PERMANENTLY removes several sessions at once with ONE confirm dialog listing them all. Prefer this over calling remove_session repeatedly. Pass exact names or ids from list_sessions (1–50). Never includes Jarvis.',
+      inputSchema: schema({
+        sessions: { type: 'array', items: { type: 'string' }, description: 'Session names or ids (1 to 50).' }
+      }, ['sessions']),
+      run: async (args) => {
+        const sessions = resolveSessions(deps.getData(), args.sessions)
+        const listed = sessions.map((s) => `“${s.name}”`).join(', ')
+        const yes = await deps.confirm({
+          title: 'Jarvis: remove sessions',
+          message: `Jarvis wants to remove ${String(sessions.length)} session(s): ${listed}. This cannot be undone.`,
+          confirmLabel: 'Remove all'
+        })
+        if (!yes) return `The user did not allow removing those sessions. Nothing was changed.`
+        for (const session of sessions) {
+          deps.controller.removeSession(session.id)
+        }
+        deps.log('remove_sessions', sessions.map((s) => s.name).join(', '))
+        return `Removed ${String(sessions.length)} session(s): ${sessions.map((s) => `"${s.name}"`).join(', ')}.`
       }
     },
     {

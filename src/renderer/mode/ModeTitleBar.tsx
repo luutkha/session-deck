@@ -6,6 +6,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '../components/ui/toolti
 import { NeedsYouButton } from '../attention/NeedsYouButton'
 import type { NeedsYouItem } from '../attention/needsYou'
 import { TitleBarRegion } from '../shell/TitleBarRegion'
+import { modChord } from '../shell/modLabel'
 import { ModeSwitch } from './ModeSwitch'
 import type { NeedsYouCounts } from './modeLogic'
 
@@ -87,7 +88,7 @@ export function ModeTitleBar({ chrome, mode, needsYou, onOpenSession, onHideSide
             </IconAction>
           ) : null}
           <NeedsYouButton items={needsYou} onOpenSession={onOpenSession} className="app-no-drag" />
-          <IconAction label="Hide sidebar" onClick={onHideSidebar}>
+          <IconAction label={`Hide sidebar (${modChord('B')})`} onClick={onHideSidebar}>
             <PanelLeft size={14} />
           </IconAction>
         </div>

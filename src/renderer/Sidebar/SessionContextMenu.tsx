@@ -5,6 +5,7 @@ import {
   ContextMenuContent,
   ContextMenuItem,
   ContextMenuSeparator,
+  ContextMenuShortcut,
   ContextMenuSub,
   ContextMenuSubContent,
   ContextMenuSubTrigger,
@@ -12,6 +13,7 @@ import {
 } from '../components/ui/context-menu'
 import type { AttentionReason, Group, Id, StatusDef } from '../../shared/types'
 import { readToggleLabel } from '../attention/needsYou'
+import { modChord } from '../shell/modLabel'
 import { moveToCodeLabel } from './SessionCard'
 
 export interface SessionContextMenuProps {
@@ -129,11 +131,13 @@ export function SessionContextMenu(props: SessionContextMenuProps): ReactElement
           <ContextMenuItem onSelect={onWake}>
             <Sun aria-hidden="true" />
             Wake up
+            <ContextMenuShortcut>{modChord('Shift+Y')}</ContextMenuShortcut>
           </ContextMenuItem>
         ) : canSleep && onSleep !== undefined ? (
           <ContextMenuItem onSelect={onSleep}>
             <Moon aria-hidden="true" />
             Sleep
+            <ContextMenuShortcut>{modChord('Shift+S')}</ContextMenuShortcut>
           </ContextMenuItem>
         ) : null}
         {onToggleKeepAwake !== undefined ? (

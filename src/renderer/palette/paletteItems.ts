@@ -5,6 +5,7 @@ import { presetDetail } from '../presets/presetLogic'
 import { needsYouItems } from '../attention/needsYou'
 import { allTags } from '../tags/tagLogic'
 import { switchTarget } from '../mode/modeLogic'
+import { modChord } from '../shell/modLabel'
 
 export type PaletteGroup = 'Sessions' | 'Actions' | 'This session'
 export type PaletteView = 'terminal' | 'grid' | 'hub'
@@ -342,7 +343,7 @@ function switchModeItem(mode: UiMode): PaletteItem {
     id: 'action:switch-mode',
     group: 'Actions',
     label: `Switch to ${MODE_NAMES[target]} mode`,
-    detail: MODE_DETAILS[target],
+    detail: `${MODE_DETAILS[target]} · cycle with ${modChord('Shift+M')}`,
     keywords: 'mode ops code office switch',
     run: { kind: 'switch-mode', mode: target }
   }
@@ -379,7 +380,7 @@ function modeItems(input: PaletteInput): readonly PaletteItem[] {
       id: 'action:new-worktree',
       group: 'Actions',
       label: 'New worktree',
-      detail: 'A branch and folder from a repository',
+      detail: `A branch and folder from a repository (${modChord('Shift+T')})`,
       keywords: 'worktree branch repo create add git',
       run: { kind: 'new-worktree' }
     })
@@ -418,7 +419,7 @@ function actionItems(input: PaletteInput): readonly PaletteItem[] {
       id: 'action:next-attention',
       group: 'Actions',
       label: 'Next session that needs you',
-      detail: 'Jump to the next bell (Ctrl+Shift+Down)',
+      detail: `Jump to the next bell (${modChord('Shift+Down')})`,
       keywords: 'attention bell waiting needs you next triage',
       run: { kind: 'step-attention', delta: 1 }
     })
@@ -426,7 +427,7 @@ function actionItems(input: PaletteInput): readonly PaletteItem[] {
       id: 'action:previous-attention',
       group: 'Actions',
       label: 'Previous session that needs you',
-      detail: 'Jump to the previous bell (Ctrl+Shift+Up)',
+      detail: `Jump to the previous bell (${modChord('Shift+Up')})`,
       keywords: 'attention bell waiting needs you previous triage',
       run: { kind: 'step-attention', delta: -1 }
     })
@@ -436,7 +437,7 @@ function actionItems(input: PaletteInput): readonly PaletteItem[] {
       id: 'action:open-hub',
       group: 'Actions',
       label: 'Open Hub',
-      detail: 'Board of sessions by status',
+      detail: `Board of sessions by status (${modChord('Shift+U')})`,
       keywords: 'board kanban status columns',
       run: { kind: 'open-hub' }
     })
@@ -446,7 +447,7 @@ function actionItems(input: PaletteInput): readonly PaletteItem[] {
       id: 'action:open-grid',
       group: 'Actions',
       label: 'Open grid view',
-      detail: 'See several sessions at once (1x1 to 3x2)',
+      detail: `See several sessions at once (${modChord('Shift+G')})`,
       keywords: 'grid layout panes multiple',
       run: { kind: 'open-grid' }
     })
@@ -455,7 +456,7 @@ function actionItems(input: PaletteInput): readonly PaletteItem[] {
       id: 'action:exit-grid',
       group: 'Actions',
       label: 'Exit grid view',
-      detail: 'Back to one terminal (the grid is kept for next time)',
+      detail: `Back to one terminal (${modChord('Shift+G')})`,
       keywords: 'grid close leave single terminal',
       run: { kind: 'exit-grid' }
     })
@@ -465,7 +466,7 @@ function actionItems(input: PaletteInput): readonly PaletteItem[] {
     id: 'action:open-jarvis',
     group: 'Actions',
     label: 'Open Jarvis',
-    detail: 'The assistant that controls SessionDeck (Ctrl+Shift+J)',
+    detail: `The assistant that controls SessionDeck (${modChord('Shift+J')})`,
     keywords: 'jarvis assistant ai agent control hub chat',
     run: { kind: 'open-jarvis' }
   })
@@ -481,7 +482,7 @@ function actionItems(input: PaletteInput): readonly PaletteItem[] {
     id: 'action:search-conversations',
     group: 'Actions',
     label: 'Search conversations',
-    detail: 'Find text in past Claude conversations of your sessions',
+    detail: `Find text in past Claude conversations (${modChord('Shift+H')})`,
     keywords: 'search find history transcript conversation grep',
     run: { kind: 'search-conversations' }
   })
@@ -491,7 +492,7 @@ function actionItems(input: PaletteInput): readonly PaletteItem[] {
       id: 'action:preview-file',
       group: 'Actions',
       label: 'Preview file...',
-      detail: 'Open a file in the side panel viewer (Markdown, text, images, CSV, XLSX, DOCX)',
+      detail: `Open a file in the side panel viewer (${modChord('Shift+O')})`,
       keywords: 'preview view open file markdown image csv xlsx docx side panel reader',
       run: { kind: 'preview-file' }
     })
@@ -500,7 +501,7 @@ function actionItems(input: PaletteInput): readonly PaletteItem[] {
     id: 'action:show-costs',
     group: 'Actions',
     label: 'Show cost report',
-    detail: 'Cost per day and per session (last 30 days)',
+    detail: `Cost per day and per session (${modChord('Shift+R')})`,
     keywords: 'cost usage spend money dollars report chart',
     run: { kind: 'show-costs' }
   })
@@ -508,7 +509,7 @@ function actionItems(input: PaletteInput): readonly PaletteItem[] {
     id: 'action:open-settings',
     group: 'Actions',
     label: 'Open Settings',
-    detail: 'Sound, statuses, agents and more',
+    detail: `Sound, statuses, agents and more (${modChord(',')})`,
     keywords: 'preferences options config',
     run: { kind: 'open-settings' }
   })

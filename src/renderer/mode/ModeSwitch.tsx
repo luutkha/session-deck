@@ -2,6 +2,7 @@ import type { ReactElement } from 'react'
 import { Building2, ExternalLink } from 'lucide-react'
 import type { UiMode } from '../../shared/types'
 import { cn } from '../lib/utils'
+import { modChord } from '../shell/modLabel'
 import type { NeedsYouCounts } from './modeLogic'
 
 export interface ModeSwitchProps {
@@ -26,13 +27,15 @@ const SEGMENT_CLASS =
 const BADGE_CLASS =
   'inline-flex min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] leading-4 text-primary-foreground'
 
-/** Ops | Code | Office switch shown in the main window's sidebar title bar (D31, D101). No keyboard shortcut (rule 5). */
+/** Ops | Code | Office switch shown in the main window's sidebar title bar (D31, D101). Cycle: Ctrl/Cmd+Shift+M (D132). */
 export function ModeSwitch({ mode, codePoppedOut, counts, onSwitch, onFocusCodeWindow }: ModeSwitchProps): ReactElement {
+  const cycleHint = modChord('Shift+M')
   return (
     <div
       data-mode-switch=""
       role="group"
       aria-label="Mode"
+      title={`Cycle modes (${cycleHint})`}
       className="app-no-drag flex items-center gap-0.5 rounded-md border border-sidebar-border bg-worktree-sidebar-accent p-0.5"
     >
       {SEGMENTS.map((segment) => {
@@ -45,7 +48,11 @@ export function ModeSwitch({ mode, codePoppedOut, counts, onSwitch, onFocusCodeW
             type="button"
             data-mode={segment.mode}
             aria-pressed={pressed}
-            title={outOfWindow ? 'Code is in its own window. Click to show it.' : `${segment.label} mode`}
+            title={
+              outOfWindow
+                ? 'Code is in its own window. Click to show it.'
+                : `${segment.label} mode · cycle with ${cycleHint}`
+            }
             onClick={(): void => (outOfWindow ? onFocusCodeWindow() : onSwitch(segment.mode))}
             className={cn(
               SEGMENT_CLASS,

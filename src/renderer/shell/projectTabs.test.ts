@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { Id, RuntimeState, Session } from '../../shared/types'
-import { folderKey, isActiveSession, projectTabIds } from './projectTabs'
+import { folderKey, isActiveSession, MAX_VISIBLE_TABS, projectTabIds, takeRecentTabIds } from './projectTabs'
 
-const s = (id: string, cwd: string): Session => ({ id, cwd }) as Session
+const s = (id: string, cwd: string, extra: Partial<Session> = {}): Session =>
+  ({ id, cwd, createdAt: 0, ...extra }) as Session
 const rt = (sessionId: string, run: 'running' | 'exited', sleeping = false): RuntimeState =>
   ({ sessionId, run, exitCode: null, attention: null, sleeping }) as RuntimeState
 const runtimeOf = (...states: RuntimeState[]): ReadonlyMap<Id, RuntimeState> =>
@@ -40,6 +41,47 @@ describe('projectTabIds', () => {
   })
   it('hides inactive tabs when nothing is active (D55)', () => {
     expect(projectTabIds(['a', 'c'], sessions, null, runtimeOf(rt('a', 'exited'), rt('c', 'running')))).toEqual(['c'])
+  })
+
+  it('shows at most five most-recent tabs in a busy folder (D133)', () => {
+    const many = [
+      s('1', 'C:/p', { lastActiveAt: 10 }),
+      s('2', 'C:/p', { lastActiveAt: 20 }),
+      s('3', 'C:/p', { lastActiveAt: 30 }),
+      s('4', 'C:/p', { lastActiveAt: 40 }),
+      s('5', 'C:/p', { lastActiveAt: 50 }),
+      s('6', 'C:/p', { lastActiveAt: 60 }),
+      s('7', 'C:/p', { lastActiveAt: 70 })
+    ]
+    const running = runtimeOf(
+      ...many.map((session) => rt(session.id, 'running'))
+    )
+    // Open order 1..7; keep the five newest by lastActiveAt; preserve open order among them.
+    expect(projectTabIds(['1', '2', '3', '4', '5', '6', '7'], many, '7', running)).toEqual([
+      '3', '4', '5', '6', '7'
+    ])
+    expect(MAX_VISIBLE_TABS).toBe(5)
+  })
+
+  it('always keeps the active tab even when it is not among the five newest (D133)', () => {
+    const many = [
+      s('old', 'C:/p', { lastActiveAt: 1 }),
+      s('a', 'C:/p', { lastActiveAt: 100 }),
+      s('b', 'C:/p', { lastActiveAt: 90 }),
+      s('c', 'C:/p', { lastActiveAt: 80 }),
+      s('d', 'C:/p', { lastActiveAt: 70 }),
+      s('e', 'C:/p', { lastActiveAt: 60 })
+    ]
+    const running = runtimeOf(...many.map((session) => rt(session.id, 'running')))
+    expect(projectTabIds(['old', 'a', 'b', 'c', 'd', 'e'], many, 'old', running)).toEqual([
+      'old', 'a', 'b', 'c', 'd'
+    ])
+  })
+})
+
+describe('takeRecentTabIds', () => {
+  it('returns candidates unchanged at or under the limit', () => {
+    expect(takeRecentTabIds(['a', 'b'], [s('a', 'x'), s('b', 'x')], 'a', 5)).toEqual(['a', 'b'])
   })
 })
 

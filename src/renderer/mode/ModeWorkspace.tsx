@@ -46,11 +46,14 @@ import type { ChangesTarget } from '../code/changes'
 import type { UseSessionStoreResult } from '../state/useSessionStore'
 import type { UseUsageResult } from '../usage/useUsage'
 import { resolveSettings, type Id, type RuntimeState, type Session, type SessionUsage, type StoreData, type UiMode } from '../../shared/types'
-import { dataForMode, modeStorageKeys } from './modeLogic'
+import { cycleMode, dataForMode, modeStorageKeys } from './modeLogic'
 import { useSessionSort } from '../state/useSessionSort'
 import { ModeTitleBar, type ModeChrome } from './ModeTitleBar'
 import { useWorkspaceCommands } from './useWorkspaceCommands'
 import { useWorkspaceNav, type FocusRequest } from './useWorkspaceNav'
+import { useAppShortcuts } from '../shell/useAppShortcuts'
+import { formatDroppedPaths } from '../Terminal/dropPaths'
+import { pasteOnce } from '../Terminal/paneFactory'
 import { planViewChangesPanel } from './viewChangesLogic'
 import { WorkspaceDialogs } from './WorkspaceDialogs'
 import { registerWorkspaceUi } from '../jarvis/jarvisUiBridge'
@@ -112,6 +115,7 @@ export function ModeWorkspace(props: ModeWorkspaceProps): ReactElement {
     onViewChanges: (id: Id): void => viewChanges(id)
   })
   const [sidebarOpen, setSidebarOpen] = usePersistedBoolean(SIDEBAR_STORAGE_KEY, true)
+  const [focusSearchEpoch, setFocusSearchEpoch] = useState(0)
   // D70: the sidebar's edge is draggable; no width transition while the pointer is moving it.
   const sidebarWidth = useSidebarWidth()
   const [sidebarResizing, setSidebarResizing] = useState(false)
@@ -214,6 +218,80 @@ export function ModeWorkspace(props: ModeWorkspaceProps): ReactElement {
       }
     }
   }, [termViewApi.termView.zoomPercent, panes.panesRef])
+
+  // D132: layout / search / mode / session hotkeys (capture phase; works with the terminal focused).
+  useAppShortcuts({
+    'toggle-sidebar': (): void => setSidebarOpen(!sidebarOpen),
+    'toggle-notes': (): void => {
+      if (activeId === null) return
+      if (view !== 'terminal') {
+        nav.setView('terminal')
+        if (!nav.notesOpen) nav.toggleNotes()
+        return
+      }
+      nav.toggleNotes()
+    },
+    'cycle-mode': (): void => {
+      if (chrome.role !== 'main') return
+      // When Code is in its own window, Ops → Code is a no-op on screen; jump Ops → Office.
+      const next = cycleMode(mode)
+      chrome.onSwitch(chrome.codePoppedOut && next === 'code' ? cycleMode(next) : next)
+    },
+    'focus-sidebar-search': (): void => {
+      setSidebarOpen(true)
+      setFocusSearchEpoch((n: number): number => n + 1)
+    },
+    'search-conversations': (): void => commands.setSearchOpen(true),
+    'toggle-hub': (): void => {
+      if (view === 'hub') nav.setView('terminal')
+      else nav.setView('hub')
+    },
+    'toggle-grid': (): void => {
+      if (view === 'grid') nav.exitGrid()
+      else nav.setView('grid')
+    },
+    'open-settings': (): void => commands.setSettingsSection('general'),
+    'sleep-session': (): void => {
+      if (activeId === null) return
+      const state = runtime.get(activeId)
+      if (state?.run !== 'running' || state.sleeping === true) return
+      void window.api.sleepSession(activeId).catch((): void => undefined)
+    },
+    'wake-session': (): void => {
+      if (activeId === null || activeSession === null) return
+      if (activeSession.closedAt !== undefined) {
+        nav.reopenSession(activeId)
+        return
+      }
+      // Wake = open/activate the session (same as the sidebar "Wake up" row).
+      if (runtime.get(activeId)?.sleeping === true) nav.selectSession(activeId)
+    },
+    'preview-file': (): void => {
+      commands.runPalette({ kind: 'preview-file' })
+    },
+    'show-costs': (): void => commands.setCostsOpen(true),
+    'new-worktree': (): void => {
+      if (mode === 'code') commands.openNewWorktree()
+    },
+    'import-file': (): void => {
+      if (activeId === null || activeSession === null) return
+      const pane = panes.panesRef.current.get(activeId)
+      if (pane === undefined) return
+      const term = pane.view.term
+      void window.api.pickAttachFiles(activeSession.cwd).then((paths) => {
+        if (paths === null || paths.length === 0) {
+          term.focus()
+          return
+        }
+        pasteOnce(term, formatDroppedPaths(paths))
+        term.focus()
+      }).catch((error: unknown) => {
+        console.error('SessionDeck: Import File shortcut failed', error)
+        term.focus()
+      })
+    }
+  })
+
   // D55: Jarvis changes the screen through the same hooks as the buttons. A new side-panel tab remounts the panel.
   const [sidePanelEpoch, setSidePanelEpoch] = useState(0)
   // D73: a terminal file link asks this workspace to show its file in the side panel's Preview tab. The request stays
@@ -410,6 +488,7 @@ export function ModeWorkspace(props: ModeWorkspaceProps): ReactElement {
                   onOpenHub={(): void => nav.setView('hub')}
                   hubActive={view === 'hub'}
                   onOpenSettings={openSettings}
+                  focusSearchEpoch={focusSearchEpoch}
                   lastError={store.lastError}
                   clearError={store.clearError}
                 />
@@ -436,6 +515,7 @@ export function ModeWorkspace(props: ModeWorkspaceProps): ReactElement {
                   onOpenHub={(): void => nav.setView('hub')}
                   hubActive={view === 'hub'}
                   onOpenSettings={openSettings}
+                  focusSearchEpoch={focusSearchEpoch}
                   runtimeLastChange={lastChange}
                   lastError={store.lastError}
                   clearError={store.clearError}

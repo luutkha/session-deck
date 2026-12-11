@@ -3,7 +3,7 @@
 Current state of the product and the code, in one page. Updated 2026-12-11.
 
 Where the details live:
-- **What the user decided:** `docs/DECISIONS.md` (D01–D130, working rules W01–W13).
+- **What the user decided:** `docs/DECISIONS.md` (D01–D133, working rules W01–W13).
 - **Every feature (rules, code path, tests):** `docs/FEATURES.md`.
 - **How to build a change:** `docs/IMPLEMENTATION.md`.
 - **Which file does what:** `docs/CODEMAP.md`.
@@ -14,6 +14,8 @@ Where the details live:
 
 ## 1. State
 
+- **Tab bar max 5 recent (D133, 2026-12-12):** horizontal tabs show at most five most-recent sessions in the folder (active always kept); the rest stay open but hidden from the bar.
+- **Jarvis batch remove + app hotkeys (D131–D132, 2026-12-11):** `remove_sessions` one confirm for many deletes; full hotkey pack (sidebar, notes, mode, search, Hub, grid, Settings, sleep/wake, preview, costs, worktree, Import File) — see FEATURES §3.5.
 - **Terminal Import File… (D130, 2026-12-11):** right-click → Import File… → OS picker → absolute path(s) pasted into the prompt (same as drop).
 - **Mac paste + hotkeys (D124–D129, 2026-12-11):** Cmd hotkeys; Claude/OpenCode key paste + PNG rewrite; **Cursor + Shell paste a temp PNG path** (D128/D129).
 - **Office PM round + idle removal (D123, 2026-12-10):** every 15 minutes, while any task is open, the PM gets a board summary and nudges stuck owners with the new `office_nudge` tool (PM also gets `office_raise_question`). Office sessions idle 4h+ that own nothing unfinished are removed automatically (advisers only on an empty board). Unit-tested; known gap: no real-app e2e for the 15-minute/4-hour timers.
