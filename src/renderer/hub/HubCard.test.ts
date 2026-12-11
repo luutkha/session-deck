@@ -93,6 +93,7 @@ describe('hubCardPropsEqual', () => {
     expect(hubCardPropsEqual(base, props({ session: session({ cwd: 'C:\\Works\\other' }) }))).toBe(false)
     expect(hubCardPropsEqual(base, props({ session: session({ agent: 'opencode' }) }))).toBe(false)
     expect(hubCardPropsEqual(base, props({ session: session({ keepAwake: true }) }))).toBe(false)
+    expect(hubCardPropsEqual(base, props({ session: session({ keepCache: true }) }))).toBe(false)
     expect(hubCardPropsEqual(base, props({ session: session({ notes: 'hello' }) }))).toBe(false)
     expect(hubCardPropsEqual(base, props({ session: session({ queue: [{ id: 'q1', text: 'go', addedAt: 1 }] }) }))).toBe(false)
     expect(

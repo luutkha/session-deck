@@ -32,7 +32,7 @@ export function hasHeld(state: QuotaAutopilotState): boolean {
 /** Whether the autopilot may put this session to sleep right now. */
 export function isIdleCandidate(session: Session, runtime: RuntimeState | undefined): boolean {
   if (session.closedAt !== undefined) return false
-  if (session.keepAwake === true) return false
+  if (session.keepAwake === true || session.keepCache === true) return false
   if (runtime === undefined || runtime.run !== 'running' || runtime.sleeping === true) return false
   if (runtime.activity === 'working' || runtime.activity === 'needs-input') return false
   return runtime.remoteControl !== true

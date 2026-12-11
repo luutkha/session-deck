@@ -80,6 +80,7 @@ export const IPC = {
   sessionClose: 'session:close', // kill process + mark closed (moves to the Closed section)
   sessionReopen: 'session:reopen', // clear closed + start with --resume
   sessionSetKeepAwake: 'session:setKeepAwake', // (id, keepAwake boolean) exempt a session from the idle sleep timer
+  sessionSetKeepCache: 'session:setKeepCache', // (id, keepCache boolean) D137: warm prompt cache + never auto-sleep
   sessionSetTags: 'session:setTags', // (id, tags string[]) -> void; normalised and capped by main (D86)
   sessionSetNotes: 'session:setNotes', // (id, notes string <= 20000 chars)
   sessionSetChecklist: 'session:setChecklist', // (id, items <= 100; ids unique; text 1..300)
@@ -221,6 +222,8 @@ export interface Api {
   /** D86: replaces the session's tags (trimmed, deduped case-insensitively, capped; an empty list clears them). */
   setSessionTags(id: Id, tags: readonly string[]): Promise<void>
   setKeepAwake(id: Id, keepAwake: boolean): Promise<void>
+  /** D137: keep prompt cache warm (and never auto-sleep). */
+  setKeepCache(id: Id, keepCache: boolean): Promise<void>
   setSessionChecklist(id: Id, items: readonly ChecklistItem[]): Promise<void>
   /** D47: replaces the session's prompt queue (the first item is typed in when the current turn finishes). */
   setSessionQueue(id: Id, items: readonly QueuedPrompt[]): Promise<void>

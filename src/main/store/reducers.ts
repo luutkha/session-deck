@@ -397,6 +397,20 @@ export function setKeepAwake(data: StoreData, id: Id, keepAwake: boolean): Store
   return { ...data, sessions }
 }
 
+/** D137: sets or clears keep-cache (cleared = field removed). Same value again = same data back. */
+export function setKeepCache(data: StoreData, id: Id, keepCache: boolean): StoreData {
+  const index = findSessionIndex(data, id)
+  if ((data.sessions[index].keepCache === true) === keepCache) {
+    return data
+  }
+  const sessions = data.sessions.map((s, i) => {
+    if (i !== index) return s
+    const { keepCache: _keepCache, ...rest } = s
+    return keepCache ? { ...rest, keepCache: true } : rest
+  })
+  return { ...data, sessions }
+}
+
 /** D61: records when a session was last active. Unknown id (removed meanwhile) or the same value = same data back. */
 export function setLastActiveAt(data: StoreData, id: Id, at: number): StoreData {
   const index = data.sessions.findIndex((s) => s.id === id)

@@ -165,6 +165,9 @@ const api: Api = {
   setKeepAwake(id: Id, keepAwake: boolean): Promise<void> {
     return ipcRenderer.invoke(IPC.sessionSetKeepAwake, id, keepAwake)
   },
+  setKeepCache(id: Id, keepCache: boolean): Promise<void> {
+    return ipcRenderer.invoke(IPC.sessionSetKeepCache, id, keepCache)
+  },
   setSessionNotes(id: Id, notes: string): Promise<void> {
     return ipcRenderer.invoke(IPC.sessionSetNotes, id, notes)
   },

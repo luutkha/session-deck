@@ -567,4 +567,46 @@ describe('UsageChips provider groups', () => {
     expect(markup).toContain('aria-hidden="true">Claude</span>')
     expect(markup).toContain('aria-hidden="true">Codex</span>')
   })
+
+  it('exposes the usage trigger so the status bar can open the roster panel', () => {
+    const markup = renderChips([rows[0]])
+    expect(markup).toContain('data-usage-trigger=""')
+    expect(markup).toContain('aria-label="Open usage details"')
+  })
+})
+
+describe('UsageRosterPanel', () => {
+  const now = 1_700_000_000_000
+
+  it('renders Detailed/Compact, provider windows, and Quota settings', async () => {
+    const { UsageRosterPanel } = await import('./UsageRosterPanel')
+    const markup = renderToStaticMarkup(
+      createElement(UsageRosterPanel, {
+        accounts: [
+          {
+            provider: 'claude',
+            fiveHour: { usedPercentage: 42, resetsAt: 1_700_010_000 },
+            sevenDay: { usedPercentage: 18, resetsAt: null },
+            updatedAt: now
+          }
+        ],
+        session: null,
+        now,
+        stale: false,
+        refreshing: false,
+        refreshError: null,
+        onRefresh: (): void => undefined,
+        onOpenQuotaSettings: (): void => undefined
+      })
+    )
+    expect(markup).toContain('data-usage-roster=""')
+    expect(markup).toContain('>Usage<')
+    expect(markup).toContain('all agents')
+    expect(markup).toContain('Detailed')
+    expect(markup).toContain('Compact')
+    expect(markup).toContain('data-usage-provider="claude"')
+    expect(markup).toContain('data-usage-window="5h"')
+    expect(markup).toContain('Quota settings')
+    expect(markup).toContain('Refresh rate limits')
+  })
 })

@@ -47,7 +47,10 @@ export interface PaletteHandlers {
   readonly viewChanges: (id: Id) => void
 }
 
-export type PaletteApi = Pick<Api, 'sleepSession' | 'setKeepAwake' | 'clearAttention' | 'markUnread' | 'detachChanges'>
+export type PaletteApi = Pick<
+  Api,
+  'sleepSession' | 'setKeepAwake' | 'setKeepCache' | 'clearAttention' | 'markUnread' | 'detachChanges'
+>
 
 type MaybePromise = void | Promise<void>
 
@@ -127,6 +130,8 @@ function runSessionCommand(
       return attempt(command, () => api.sleepSession(command.id))
     case 'set-keep-awake':
       return attempt(command, () => api.setKeepAwake(command.id, command.keepAwake))
+    case 'set-keep-cache':
+      return attempt(command, () => api.setKeepCache(command.id, command.keepCache))
     case 'mark-read':
       return attempt(command, () => api.clearAttention(command.id))
     case 'mark-unread':

@@ -28,6 +28,7 @@ export interface CodeCommands {
   readonly openFolder: (sessionId: Id, path: string) => Promise<void>
   readonly sleepSession: (sessionId: Id) => Promise<void>
   readonly setKeepAwake: (sessionId: Id, keepAwake: boolean) => Promise<void>
+  readonly setKeepCache: (sessionId: Id, keepCache: boolean) => Promise<void>
 }
 
 /** Everything a row of the tree reads. */

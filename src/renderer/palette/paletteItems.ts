@@ -1,6 +1,7 @@
 // Pure model of the command palette: which items exist, their labels, and what each one does.
 // No React, no DOM, no IPC. Commands are data only; App maps them to real calls (runCommand.ts).
 import type { Id, Repo, RuntimeState, Session, SessionPreset, StatusDef, UiMode, Worktree, WindowRole } from '../../shared/types'
+import { canKeepCache } from '../../shared/keepCache'
 import { presetDetail } from '../presets/presetLogic'
 import { needsYouItems } from '../attention/needsYou'
 import { allTags } from '../tags/tagLogic'
@@ -36,6 +37,7 @@ export type PaletteCommand =
   | { readonly kind: 'preview-file' }
   | { readonly kind: 'sleep'; readonly id: Id }
   | { readonly kind: 'set-keep-awake'; readonly id: Id; readonly keepAwake: boolean }
+  | { readonly kind: 'set-keep-cache'; readonly id: Id; readonly keepCache: boolean }
   | { readonly kind: 'set-status'; readonly id: Id; readonly statusId: Id }
   | { readonly kind: 'mark-read'; readonly id: Id }
   | { readonly kind: 'mark-unread'; readonly id: Id }
@@ -211,6 +213,19 @@ function keepAwakeItem(session: Session, name: string, detail: string): PaletteI
   }
 }
 
+function keepCacheItem(session: Session, name: string, detail: string): PaletteItem | null {
+  if (!canKeepCache(session)) return null
+  const keepCache = session.keepCache !== true
+  return {
+    id: `this:keep-cache:${session.id}`,
+    group: 'This session',
+    label: keepCache ? `Keep ${name} cache` : `Stop keeping ${name} cache`,
+    detail,
+    keywords: 'keep cache warm prompt idle ping snowflake',
+    run: { kind: 'set-keep-cache', id: session.id, keepCache }
+  }
+}
+
 function readItem(
   session: Session,
   name: string,
@@ -288,7 +303,10 @@ function thisSessionItems(
   if (state?.run === 'running' && state.sleeping !== true) {
     items.push(sleepItem(session, name, detail))
   }
-  items.push(keepAwakeItem(session, name, detail), readItem(session, name, detail, state))
+  items.push(keepAwakeItem(session, name, detail))
+  const cacheItem = keepCacheItem(session, name, detail)
+  if (cacheItem !== null) items.push(cacheItem)
+  items.push(readItem(session, name, detail, state))
   // G10: the changes panel belongs to a worktree session; reuse the tab menu's target when there is one.
   if (session.worktreeId !== undefined) {
     items.push({

@@ -3,6 +3,12 @@
 // logged or put into an error object (the success result of readClaudeAccessToken is the one exception).
 import { join } from 'node:path'
 import type { UsageRefreshError, UsageWindow } from '../../shared/types'
+import {
+  CLAUDE_KEYCHAIN_SERVICE,
+  claudeKeychainAccount,
+  type MacKeychainDeps,
+  readMacKeychainPassword
+} from './macKeychain'
 import { clampPercent, type ParsedAccountWindows } from './statusLineParser'
 
 export const USAGE_URL = 'https://api.anthropic.com/api/oauth/usage'
@@ -26,6 +32,16 @@ export interface CredentialsDeps {
   readonly readFile: (path: string) => Promise<string>
   readonly env: Readonly<Record<string, string | undefined>>
   readonly homedir: () => string
+  /**
+   * Platform of the host. When `darwin`, a missing/empty credentials file falls back to the
+   * Claude Code Keychain item (D136). Absent = treat as non-darwin (file only).
+   */
+  readonly platform?: NodeJS.Platform
+  /**
+   * Optional override for Keychain reads in tests. Production wiring passes the real
+   * `security find-generic-password` runner via macKeychain deps.
+   */
+  readonly keychain?: Pick<MacKeychainDeps, 'execSecurity' | 'username'>
 }
 
 export type TokenResult =
@@ -70,9 +86,26 @@ function extractToken(raw: string): string | null {
   return trimmed.length > 0 ? trimmed : null
 }
 
+async function readClaudeTokenFromKeychain(deps: CredentialsDeps): Promise<string | null> {
+  if ((deps.platform ?? 'win32') !== 'darwin') return null
+  const keychainDeps: MacKeychainDeps = {
+    platform: 'darwin',
+    execSecurity: deps.keychain?.execSecurity ?? (async () => ''),
+    env: deps.env,
+    username: deps.keychain?.username ?? ((): string => '')
+  }
+  // Without a real execSecurity the empty stub above never finds an item; production always injects one.
+  if (deps.keychain === undefined) return null
+  const account = claudeKeychainAccount(deps.env, keychainDeps.username)
+  const raw = await readMacKeychainPassword(CLAUDE_KEYCHAIN_SERVICE, account, keychainDeps)
+  return raw === null ? null : extractToken(raw)
+}
+
 /**
  * Reads the Claude Code login token from `<CLAUDE_CONFIG_DIR or ~/.claude>/.credentials.json`.
- * Missing, unreadable, corrupt and empty-token cases are all reported as 'no-credentials' without detail.
+ * On macOS (D136), falls back to the Keychain item `Claude Code-credentials` when the file is
+ * missing, unreadable, corrupt, or has no accessToken (Claude Code often stores the login only
+ * in Keychain on darwin). Missing everywhere is reported as 'no-credentials' without detail.
  */
 export async function readClaudeAccessToken(deps: CredentialsDeps): Promise<TokenResult> {
   const noCredentials: TokenResult = {
@@ -80,15 +113,18 @@ export async function readClaudeAccessToken(deps: CredentialsDeps): Promise<Toke
     error: failure('no-credentials', NO_CREDENTIALS_MESSAGE)
   }
 
-  let raw: string
+  let raw: string | null = null
   try {
     raw = await deps.readFile(join(claudeConfigDir(deps.env, deps.homedir), CREDENTIALS_FILE))
   } catch {
-    return noCredentials
+    raw = null
   }
 
-  const token = extractToken(raw)
-  return token === null ? noCredentials : { ok: true, token }
+  const fromFile = raw === null ? null : extractToken(raw)
+  if (fromFile !== null) return { ok: true, token: fromFile }
+
+  const fromKeychain = await readClaudeTokenFromKeychain(deps)
+  return fromKeychain === null ? noCredentials : { ok: true, token: fromKeychain }
 }
 
 const SECONDS_TEXT = /^\d+(\.\d+)?$/

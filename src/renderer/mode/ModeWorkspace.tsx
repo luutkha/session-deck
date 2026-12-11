@@ -712,7 +712,8 @@ export function ModeWorkspace(props: ModeWorkspaceProps): ReactElement {
               grantConsent: usage.grantConsent,
               pace: usage.pace,
               showOpencodeGo: settings.quota.showOpencodeGo,
-              showAgentUsage: settings.quota.showAgentUsage ?? true
+              showAgentUsage: settings.quota.showAgentUsage ?? true,
+              onOpenQuotaSettings: (): void => commands.setSettingsSection('quota')
             }}
             activeSessionId={view === 'hub' || view === 'office' ? null : activeId}
           />

@@ -86,6 +86,7 @@ export function TabBar(props: TabBarProps): ReactElement {
   return (
     <TitleBarRegion
       reserveWindowControls
+      reserveTrafficLights={sidebarCollapsed}
       className="flex h-9 shrink-0 items-stretch border-b border-border bg-card"
     >
       {sidebarCollapsed ? (

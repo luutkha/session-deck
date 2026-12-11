@@ -201,6 +201,10 @@ export function registerIpcHandlers(deps: IpcHandlersDeps): void {
     if (typeof raw !== 'boolean') throw new Error('keepAwake must be a boolean')
     store.setKeepAwake(assertId(rawId, 'session id'), raw)
   })
+  ipcMain.handle(IPC.sessionSetKeepCache, async (_event, rawId: unknown, raw: unknown): Promise<void> => {
+    if (typeof raw !== 'boolean') throw new Error('keepCache must be a boolean')
+    store.setKeepCache(assertId(rawId, 'session id'), raw)
+  })
 
   ipcMain.handle(IPC.sessionSetTags, async (_event, rawId: unknown, rawTags: unknown): Promise<void> => {
     store.setSessionTags(assertId(rawId, 'session id'), normalizeTags(rawTags))

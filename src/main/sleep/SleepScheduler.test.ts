@@ -12,7 +12,7 @@ interface Harness {
   clearCount(): number
   setNow(value: number): void
   setSettings(value: SleepSettings): void
-  setSessions(value: ReadonlyArray<{ id: Id; closedAt?: number }>): void
+  setSessions(value: ReadonlyArray<{ id: Id; closedAt?: number; keepAwake?: boolean; keepCache?: boolean }>): void
   setRuntime(value: ReadonlyMap<Id, RuntimeState>): void
   setActive(id: Id | null): void
   setOnScreen(ids: readonly Id[]): void
@@ -27,7 +27,7 @@ function runtimeRunning(ids: readonly Id[]): ReadonlyMap<Id, RuntimeState> {
 function harness(): Harness {
   let time = 10_000
   let settings: SleepSettings = { enabled: true, afterMinutes: 1, allEnabled: false, allAfterMinutes: 60 }
-  let sessions: ReadonlyArray<{ id: Id; closedAt?: number }> = []
+  let sessions: ReadonlyArray<{ id: Id; closedAt?: number; keepAwake?: boolean; keepCache?: boolean }> = []
   let runtime: ReadonlyMap<Id, RuntimeState> = new Map()
   let onScreen: Id[] = []
   const slept: Id[] = []
@@ -151,6 +151,18 @@ describe('createSleepScheduler', () => {
     h.tick()
 
     expect(h.slept).toEqual(['a'])
+  })
+
+  it('skips a keep-cache session the same way as keep-awake', () => {
+    const h = harness()
+    h.setSessions([{ id: 'a', keepCache: true }, { id: 'b', keepAwake: true }, { id: 'c' }])
+    h.setRuntime(runtimeRunning(['a', 'b', 'c']))
+    h.scheduler.start()
+
+    h.setNow(10_000 + 60_000)
+    h.tick()
+
+    expect(h.slept).toEqual(['c'])
   })
 
   it('touch restarts the idle countdown', () => {

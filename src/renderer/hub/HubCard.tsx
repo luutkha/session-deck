@@ -217,7 +217,13 @@ export function HubCardView(props: HubCardProps): ReactElement {
         <span className="flex-1 truncate text-[13px] font-medium tracking-tight">
           {session.name}
         </span>
-        <AgentBadge agent={sessionAgent(session)} cliAgent={session.cliAgent} remote={runtime?.remoteControl === true} keepAwake={session.keepAwake === true} />
+        <AgentBadge
+          agent={sessionAgent(session)}
+          cliAgent={session.cliAgent}
+          remote={runtime?.remoteControl === true}
+          keepAwake={session.keepAwake === true}
+          keepCache={session.keepCache === true}
+        />
       </div>
       <div className="flex min-w-0 items-center gap-1.5 text-[11px]">
         {showFolder && (
@@ -267,6 +273,7 @@ function sameSession(prev: Session, next: Session): boolean {
     prev.cwd === next.cwd &&
     sessionAgent(prev) === sessionAgent(next) &&
     (prev.keepAwake === true) === (next.keepAwake === true) &&
+    (prev.keepCache === true) === (next.keepCache === true) &&
     hasNotes(prev) === hasNotes(next) &&
     (prev.queue?.length ?? 0) === (next.queue?.length ?? 0) &&
     before.done === after.done &&

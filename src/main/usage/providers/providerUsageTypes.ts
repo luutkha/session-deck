@@ -62,6 +62,11 @@ export interface ProviderUsageDeps {
    * Returns the plain bytes, or null on any failure. Absent on other platforms.
    */
   readonly dpapiUnprotect?: (blob: Buffer) => Promise<Buffer | null>
+  /**
+   * macOS only (D136): password field of a Keychain generic password item, or null when missing / unreadable.
+   * Used by Cursor when `~/.cursor/auth.json` is absent or only holds `storedIn: "os-secret-store"`.
+   */
+  readonly readKeychainPassword?: (service: string, account: string) => Promise<string | null>
 }
 
 /** One fetcher. Never throws: every failure is a ProviderUsageResult with ok:false. */

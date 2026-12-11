@@ -1,9 +1,9 @@
 # SessionDeck handoff
 
-Current state of the product and the code, in one page. Updated 2026-12-11.
+Current state of the product and the code, in one page. Updated 2026-12-12.
 
 Where the details live:
-- **What the user decided:** `docs/DECISIONS.md` (D01–D133, working rules W01–W13).
+- **What the user decided:** `docs/DECISIONS.md` (D01–D138, working rules W01–W13).
 - **Every feature (rules, code path, tests):** `docs/FEATURES.md`.
 - **How to build a change:** `docs/IMPLEMENTATION.md`.
 - **Which file does what:** `docs/CODEMAP.md`.
@@ -14,6 +14,10 @@ Where the details live:
 
 ## 1. State
 
+- **macOS traffic-light gutter (D138, 2026-12-12):** mode title bar (and collapsed-sidebar tab bar) pads 78px on darwin so close/minimize/zoom no longer cover Ops|Code|Office.
+- **Keep cache (D137, 2026-12-12):** per-session flag warms the agent prompt cache with idle no-op pings (Claude/Cursor 55m, OpenCode 4m, Codex/CLI 25m) and never auto-sleeps; menu/palette/snowflake badge; plain shell excluded.
+- **Mac Keychain usage logins (D136, 2026-12-12):** Claude refresh and Cursor quota bars read macOS Keychain when the usual credential files are absent (Claude Code / cursor-agent on darwin).
+- **Usage roster + session menu icons (D134–D135, 2026-12-12):** click status-bar usage chips for an Orca-style Usage panel (Detailed/Compact, refresh, Quota settings); every session/Hub context-menu row has an icon.
 - **Tab bar max 5 recent (D133, 2026-12-12):** horizontal tabs show at most five most-recent sessions in the folder (active always kept); the rest stay open but hidden from the bar.
 - **Jarvis batch remove + app hotkeys (D131–D132, 2026-12-11):** `remove_sessions` one confirm for many deletes; full hotkey pack (sidebar, notes, mode, search, Hub, grid, Settings, sleep/wake, preview, costs, worktree, Import File) — see FEATURES §3.5.
 - **Terminal Import File… (D130, 2026-12-11):** right-click → Import File… → OS picker → absolute path(s) pasted into the prompt (same as drop).

@@ -1,5 +1,6 @@
-import { Fragment, type ReactElement } from 'react'
+import { Fragment, type ReactElement, useState } from 'react'
 import type { Id, SessionUsage, UsageProvider, UsageState, UsageWindow } from '../../shared/types'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
 import {
@@ -18,6 +19,8 @@ import {
 } from './usageLogic'
 import { PACE_WONT_HIT } from './usagePace'
 import { UsageRefreshButton } from './UsageRefreshButton'
+import { UsageConsentDialog } from './UsageConsentDialog'
+import { UsageRosterPanel } from './UsageRosterPanel'
 import { QuotaHeldChip } from './QuotaHeldChip'
 import { isHeldVisible } from './quotaHeldLogic'
 import { useQuotaAutopilot } from './useQuotaAutopilot'
@@ -40,6 +43,8 @@ export interface UsageChipsProps {
   readonly showOpencodeGo?: boolean
   /** Show the Codex / Cursor / Kimi / Grok groups. Absent = shown. */
   readonly showAgentUsage?: boolean
+  /** Opens Settings > Quota from the roster footer (D134). */
+  readonly onOpenQuotaSettings?: () => void
 }
 
 /** Agent-provider groups hidden by showAgentUsage; Claude and Go have their own rules. */
@@ -82,37 +87,23 @@ function WindowChip(props: {
   const inlinePace =
     showInlinePace && window.usedPercentage >= 30 && pace !== '' && pace !== PACE_WONT_HIT
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
+    <span
+      role="img"
+      aria-label={pace === '' ? tooltip : `${tooltip}. ${pace}`}
+      className={cn('flex shrink-0 items-center gap-1.5', stale && 'opacity-60')}
+    >
+      <span className="text-muted-foreground">{label}</span>
+      <span className="h-1 w-12 overflow-hidden rounded-full bg-muted">
         <span
-          role="img"
-          aria-label={pace === '' ? tooltip : `${tooltip}. ${pace}`}
-          className={cn('flex shrink-0 items-center gap-1.5', stale && 'opacity-60')}
-        >
-          <span className="text-muted-foreground">{label}</span>
-          <span className="h-1 w-12 overflow-hidden rounded-full bg-muted">
-            <span
-              className={cn('block h-full rounded-full', fillClass(level))}
-              style={{ width: widthPercent(window.usedPercentage) }}
-            />
-          </span>
-          <span className="tabular-nums">{formatPercent(window.usedPercentage)}</span>
-          {inlinePace ? (
-            <span className="text-muted-foreground/70">{pace}</span>
-          ) : null}
-        </span>
-      </TooltipTrigger>
-      <TooltipContent side="top" sideOffset={6}>
-        {pace === '' ? (
-          tooltip
-        ) : (
-          <span className="flex flex-col gap-0.5">
-            <span>{tooltip}</span>
-            <span className="text-background/70">{pace}</span>
-          </span>
-        )}
-      </TooltipContent>
-    </Tooltip>
+          className={cn('block h-full rounded-full', fillClass(level))}
+          style={{ width: widthPercent(window.usedPercentage) }}
+        />
+      </span>
+      <span className="tabular-nums">{formatPercent(window.usedPercentage)}</span>
+      {inlinePace ? (
+        <span className="text-muted-foreground/70">{pace}</span>
+      ) : null}
+    </span>
   )
 }
 
@@ -154,21 +145,14 @@ function SessionChip(props: { readonly session: SessionUsage; readonly now: numb
   if (parts.length === 0) return null
   const sentence = describeSession(session, now)
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <span role="group" aria-label={sentence} className="flex shrink-0 items-center gap-1.5">
-          {parts.map((part, index) => (
-            <Fragment key={part.key}>
-              {index > 0 ? <span aria-hidden="true">·</span> : null}
-              {part}
-            </Fragment>
-          ))}
-        </span>
-      </TooltipTrigger>
-      <TooltipContent side="top" sideOffset={6}>
-        {sentence}
-      </TooltipContent>
-    </Tooltip>
+    <span role="group" aria-label={sentence} className="flex shrink-0 items-center gap-1.5">
+      {parts.map((part, index) => (
+        <Fragment key={part.key}>
+          {index > 0 ? <span aria-hidden="true">·</span> : null}
+          {part}
+        </Fragment>
+      ))}
+    </span>
   )
 }
 
@@ -201,7 +185,8 @@ export function UsageChips(props: UsageChipsProps): ReactElement {
     grantConsent,
     pace,
     showOpencodeGo,
-    showAgentUsage
+    showAgentUsage,
+    onOpenQuotaSettings
   } = props
   const accounts = accountsForDisplay(state).filter((account) => {
     const provider = providerOf(account)
@@ -212,9 +197,37 @@ export function UsageChips(props: UsageChipsProps): ReactElement {
   const showProviderLabels = accounts.length > 1
   const session = sessionUsageFor(state, activeSessionId)
   const autopilot = useQuotaAutopilot()
+  const [rosterOpen, setRosterOpen] = useState(false)
+  const [consentOpen, setConsentOpen] = useState(false)
 
-  return (
-    <div className="flex shrink-0 items-center gap-3 text-xs text-muted-foreground">
+  const requestRefresh = (): void => {
+    if (onRefresh === undefined) return
+    if (consented === false) {
+      setConsentOpen(true)
+      return
+    }
+    onRefresh()
+  }
+
+  const handleAllowConsent = (): void => {
+    setConsentOpen(false)
+    grantConsent?.()
+    onRefresh?.()
+  }
+
+  const handleOpenQuotaSettings = onOpenQuotaSettings !== undefined
+    ? (): void => {
+        setRosterOpen(false)
+        onOpenQuotaSettings()
+      }
+    : undefined
+
+  const chips = (
+    <div
+      data-usage-trigger=""
+      data-usage-row=""
+      className="flex shrink-0 cursor-pointer items-center gap-3 rounded px-0.5 text-xs text-muted-foreground hover:bg-accent/50"
+    >
       {accounts.length === 0 ? (
         <WaitingChip />
       ) : (
@@ -280,6 +293,41 @@ export function UsageChips(props: UsageChipsProps): ReactElement {
         })
       )}
       {session !== null ? <SessionChip session={session} now={now} /> : null}
+    </div>
+  )
+
+  return (
+    <div className="flex shrink-0 items-center gap-3 text-xs text-muted-foreground">
+      <Popover open={rosterOpen} onOpenChange={setRosterOpen}>
+        <PopoverTrigger asChild>
+          <button
+            type="button"
+            aria-label="Open usage details"
+            className="rounded outline-none focus-visible:ring-1 focus-visible:ring-ring"
+          >
+            {chips}
+          </button>
+        </PopoverTrigger>
+        <PopoverContent
+          side="top"
+          align="end"
+          sideOffset={8}
+          wheelScroll
+          className="w-auto border-border/70 p-0"
+        >
+          <UsageRosterPanel
+            accounts={accounts}
+            session={session}
+            now={now}
+            stale={stale}
+            refreshing={refreshing ?? false}
+            refreshError={refreshError ?? null}
+            pace={pace}
+            onRefresh={onRefresh !== undefined ? requestRefresh : undefined}
+            onOpenQuotaSettings={handleOpenQuotaSettings}
+          />
+        </PopoverContent>
+      </Popover>
       {isHeldVisible(autopilot) ? <QuotaHeldChip state={autopilot} /> : null}
       {onRefresh !== undefined ? (
         <UsageRefreshButton
@@ -289,6 +337,9 @@ export function UsageChips(props: UsageChipsProps): ReactElement {
           consented={consented}
           grantConsent={grantConsent}
         />
+      ) : null}
+      {consentOpen ? (
+        <UsageConsentDialog onAllow={handleAllowConsent} onCancel={(): void => setConsentOpen(false)} />
       ) : null}
     </div>
   )

@@ -26,6 +26,11 @@ body,
   padding-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw));
 }
 
+/* D138: macOS hiddenInset traffic lights (close / minimize / zoom) sit on the left of the title bar. */
+.shell-traffic-lights-reserve {
+  padding-left: 78px;
+}
+
 
 /* Sleek dark scrollbars everywhere (thin, transparent track, muted thumb), copied from Orca's `.scrollbar-sleek`
    (MIT, (c) 2026 Lovecast Inc.). Keeps native bright scrollbars out of the Hub, dialogs and lists. */

@@ -111,6 +111,7 @@ function AgentSlot({ session, runtime }: { readonly session: Session; readonly r
         cliAgent={session.cliAgent}
         remote={runtime?.remoteControl === true}
         keepAwake={session.keepAwake === true}
+        keepCache={session.keepCache === true}
       />
     </>
   )
@@ -227,6 +228,7 @@ export function sameCodeSession(a: Session, b: Session): boolean {
   if (a.id !== b.id || a.name !== b.name || a.cwd !== b.cwd) return false
   if (sessionAgent(a) !== sessionAgent(b)) return false
   if ((a.keepAwake === true) !== (b.keepAwake === true)) return false
+  if ((a.keepCache === true) !== (b.keepCache === true)) return false
   if ((a.notes ?? '').trim() !== (b.notes ?? '').trim()) return false
   if ((a.queue?.length ?? 0) !== (b.queue?.length ?? 0)) return false
   const tagsA = a.tags ?? []

@@ -15,6 +15,8 @@ import { createRuntimeRegistry } from './app/runtimeRegistry'
 import { createSessionController } from './app/sessionController'
 import { createSoundRelay } from './app/soundRelay'
 import { createUsageService, createUsageRefresher, type UsageRefresher, readClaudeAccessToken, fetchOAuthUsage } from './usage'
+import { createMacKeychainDeps } from './usage/macKeychain'
+import { createKeepCacheScheduler } from './keepCache/KeepCacheScheduler'
 import { registerIpcHandlers } from './app/ipcHandlers'
 import { createMainWindow, focusSessionInWindow, showMainWindow, CHANGES_DEFAULT_SIZE } from './app/window'
 import { createViewerWindowSet } from './app/viewerWindows'
@@ -384,11 +386,16 @@ if (!gotTheLock) {
     })
 
     // Manual only (IPC.usageRefresh): never polled. The login token is read here and never crosses IPC.
+    const claudeKeychain = process.platform === 'darwin' ? createMacKeychainDeps() : null
     const usageRefresher = createUsageRefresher({
       readToken: () => readClaudeAccessToken({
         readFile: (filePath) => readFile(filePath, 'utf-8'),
         env: process.env,
-        homedir
+        homedir,
+        platform: process.platform,
+        ...(claudeKeychain !== null
+          ? { keychain: { execSecurity: claudeKeychain.execSecurity, username: claudeKeychain.username } }
+          : {})
       }),
       fetchUsage: (token) => fetchOAuthUsage(token, {
         fetch: (url, init) => fetch(url, init),
@@ -527,6 +534,16 @@ if (!gotTheLock) {
       },
       // Only Jarvis (D53) and the Office roles (D101) get extra arguments; both are created below, before any session can start.
       launchExtras: (session) => (session.officeRole !== undefined ? office.launchExtrasFor(session) : jarvis.launchExtrasFor(session))
+    })
+
+    // D137: Keep-cache sessions get a no-op prompt before their agent cache TTL expires.
+    const keepCacheScheduler = createKeepCacheScheduler({
+      getSessions: () => store.get().sessions,
+      getRuntime: () => new Map(runtime.snapshot().map((state) => [state.sessionId, state])),
+      getLastTouchAt: () => sleepScheduler.getLastTouchAt(),
+      writeToPty: (id, data) => controller.writeToPty(id, data),
+      now: () => Date.now(),
+      onError
     })
 
     // Prompt queue (D47): the next queued prompt is typed in when a session's turn finishes.
@@ -842,6 +859,7 @@ if (!gotTheLock) {
       writeFile(process.env.SESSIONDECK_E2E_ENDPOINT_FILE, JSON.stringify(attention.endpoint()), 'utf-8').catch((error: unknown) => onError('e2e endpoint file', error))
     }
     sleepScheduler.start()
+    keepCacheScheduler.start()
     // After the hook server is up: a resumed session needs its env (port, token) to report attention and status.
     // D87: wait (at most 3 s, off the startup path) for the OpenCode probe, so a resumed OpenCode session never falls back to the
     // synchronous probe that blocks this thread. The window below does not wait for it.
@@ -1019,6 +1037,7 @@ if (!gotTheLock) {
       // First: the list of running sessions is saved before the kills below would empty it.
       await runShutdownStep('save running sessions', () => launchResume.stop())
       sleepScheduler.stop()
+      keepCacheScheduler.stop()
       clearInterval(workerSweep)
       workers.dispose()
       promptQueue.stop()
