@@ -102,6 +102,8 @@ export const IPC = {
   ptyRestart: 'pty:restart',
   ptyReplay: 'pty:replay', // invoke -> PtyReplay (buffered output for reattach)
   clipboardHasImage: 'clipboard:hasImage', // () -> boolean: OS clipboard has image pixels and no plain text (D126)
+  clipboardPrepareImage: 'clipboard:prepareImage', // () -> boolean: rewrite clipboard image as PNG (D128; Mac TIFF)
+  clipboardImageTempPath: 'clipboard:imageTempPath', // () -> string | null: write clipboard image to a temp PNG (D128; Cursor)
   // attention
   attentionClear: 'attention:clear',
   attentionMarkUnread: 'attention:markUnread', // the user flags a session (silent bell)
@@ -333,6 +335,10 @@ export interface Api {
   readonly platform: NodeJS.Platform
   /** True when the OS clipboard has image pixels and no non-empty plain text (Electron native; sees Mac TIFF). */
   clipboardHasImage(): Promise<boolean>
+  /** Rewrite the clipboard image as PNG so agents that reject Mac TIFF can read it (D128). */
+  clipboardPrepareImage(): Promise<boolean>
+  /** Write the clipboard image to a temp PNG path for Cursor file paste (D128). */
+  clipboardImageTempPath(): Promise<string | null>
   ptyWrite(id: Id, data: string): void
   ptyResize(id: Id, cols: number, rows: number): void
   ptyRestart(id: Id): Promise<void>

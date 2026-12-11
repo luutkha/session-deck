@@ -11,6 +11,8 @@ import { DEFAULT_TERM_VIEW, fontSizeFor, type TermView } from './termView'
 import type { RendererKind } from './terminalRenderer'
 import { registerLinkProvider } from './links/linkProvider'
 import { getHoveredLink, type HoveredLink } from './links/hoveredLink'
+import { imagePasteModeFor } from '../../shared/pasteImage'
+import { formatDroppedPaths } from './dropPaths'
 import {
   attachFileDrop,
   clipboardDataHasImageOnly,
@@ -105,7 +107,7 @@ const PASTE_DEDUPE_MS = 400
 const lastPaste = new WeakMap<Terminal, { text: string; at: number }>()
 const lastImagePasteAt = new WeakMap<Terminal, number>()
 
-/** Sends the agent's "attach clipboard image" keys once (Cmd/Ctrl+V and the native paste event can both fire). */
+/** Attaches a clipboard image once (Cmd/Ctrl+V and the native paste event can both fire). */
 async function pasteClipboardImageInto(term: Terminal): Promise<boolean> {
   const sessionId = sessionIds.get(term)
   if (sessionId === undefined) {
@@ -119,6 +121,18 @@ async function pasteClipboardImageInto(term: Terminal): Promise<boolean> {
   lastImagePasteAt.set(term, now)
   const { data } = await window.api.getStore()
   const agent = data.sessions.find((session) => session.id === sessionId)?.agent
+  // D128/D129: Cursor + Shell (and extra CLI agents) get a temp PNG path; Claude/OpenCode use keys.
+  if (imagePasteModeFor(agent) === 'file') {
+    const path = await window.api.clipboardImageTempPath()
+    if (path === null) {
+      return false
+    }
+    return pasteOnce(term, formatDroppedPaths([path]))
+  }
+  // Claude / OpenCode: rewrite TIFF→PNG on the OS clipboard, then send the agent's paste keys.
+  if (!(await window.api.clipboardPrepareImage())) {
+    return false
+  }
   window.api.ptyWrite(sessionId, pasteImageKeysFor(agent))
   return true
 }

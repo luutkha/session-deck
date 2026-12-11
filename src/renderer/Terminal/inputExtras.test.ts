@@ -16,7 +16,6 @@ describe('pasteImageKeysFor (D81 / D126)', () => {
   it('uses Alt+V for Claude only on Windows; Ctrl+V on Mac', () => {
     expect(pasteImageKeysFor('claude', 'win32')).toBe(CLAUDE_PASTE_IMAGE_KEYS)
     expect(pasteImageKeysFor('claude', 'darwin')).toBe(PASTE_IMAGE_CTRL_V)
-    expect(pasteImageKeysFor('cursor', 'darwin')).toBe(PASTE_IMAGE_CTRL_V)
     expect(CLAUDE_PASTE_IMAGE_KEYS).toBe(PASTE_IMAGE_ALT_V)
   })
 })

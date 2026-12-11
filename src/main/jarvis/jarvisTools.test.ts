@@ -999,8 +999,17 @@ describe('jarvis tools: the rest of the app (D58)', () => {
   })
 
   it('attaches files as a bracketed paste when the agent asked for it, or an image through the clipboard', async () => {
-    const t = setup([session('a', 'API'), session('o', 'Open', { agent: 'opencode' })], [running('a'), running('o')])
+    const t = setup(
+      [
+        session('a', 'API'),
+        session('o', 'Open', { agent: 'opencode' }),
+        session('c', 'Cur', { agent: 'cursor' }),
+        session('s', 'Sh', { agent: 'shell' })
+      ],
+      [running('a'), running('o'), running('c'), running('s')]
+    )
     t.raw.set('a', '\x1b[?2004l...\x1b[?2004h>')
+    t.raw.set('c', '\x1b[?2004l...\x1b[?2004h>')
     expect(await t.call('attach_files', { session: 'api', paths: ['C:/shots/a b.png', 'C:/src/dir'] })).toContain('Attached 2 file(s)')
     expect(t.writes.at(-1)).toEqual(['a', '\x1b[200~"C:/shots/a b.png" C:/src/dir \x1b[201~'])
     await t.call('attach_files', { session: 'open', paths: ['C:/shots/x.png'], image_via_clipboard: true })
@@ -1008,6 +1017,11 @@ describe('jarvis tools: the rest of the app (D58)', () => {
     expect(t.writes.at(-1)).toEqual(['o', '\x16'])
     await t.call('attach_files', { session: 'api', paths: ['C:/shots/x.png'], image_via_clipboard: true })
     expect(t.writes.at(-1)).toEqual(['a', process.platform === 'win32' ? '\x1bv' : '\x16'])
+    // D128/D129: Cursor + Shell paste the image path (no clipboard keys).
+    await t.call('attach_files', { session: 'cur', paths: ['C:/shots/x.png'], image_via_clipboard: true })
+    expect(t.writes.at(-1)).toEqual(['c', '\x1b[200~C:/shots/x.png \x1b[201~'])
+    await t.call('attach_files', { session: 'sh', paths: ['C:/shots/x.png'], image_via_clipboard: true })
+    expect(t.writes.at(-1)).toEqual(['s', 'C:/shots/x.png '])
     await expect(t.call('attach_files', { session: 'api', paths: ['C:/missing.txt'] })).rejects.toThrow('Nothing at')
     await expect(t.call('attach_files', { session: 'api', paths: ['relative.txt'] })).rejects.toThrow('not a full path')
     t.raw.set('a', '')

@@ -126,6 +126,14 @@ const api: Api = {
     return ipcRenderer.invoke(IPC.clipboardHasImage)
   },
 
+  clipboardPrepareImage(): Promise<boolean> {
+    return ipcRenderer.invoke(IPC.clipboardPrepareImage)
+  },
+
+  clipboardImageTempPath(): Promise<string | null> {
+    return ipcRenderer.invoke(IPC.clipboardImageTempPath)
+  },
+
   createSession(input: CreateSessionInput): Promise<Session> {
     return ipcRenderer.invoke(IPC.sessionCreate, input)
   },
