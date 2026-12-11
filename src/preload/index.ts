@@ -116,9 +116,14 @@ const api: Api = {
   windowRole,
   viewerRequest: readViewerRequest(),
   changesWindowRequest: readChangesWindowRequest(),
+  platform: process.platform,
 
   getStore(): Promise<{ data: StoreData; runtime: readonly RuntimeState[] }> {
     return ipcRenderer.invoke(IPC.storeGet)
+  },
+
+  clipboardHasImage(): Promise<boolean> {
+    return ipcRenderer.invoke(IPC.clipboardHasImage)
   },
 
   createSession(input: CreateSessionInput): Promise<Session> {

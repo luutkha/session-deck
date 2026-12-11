@@ -3,6 +3,7 @@
 // itself (window, quit, start on login). Same rules as the other tool files: the paths the UI uses, a confirm before
 // anything the user may not want (quit), an undo step where it can be reverted, a log line per action.
 import type { Id, JarvisSoundChoice, JarvisUiAction, LoginItemState, OpenLinkResult, Session, SoundEvent } from '../../shared/types'
+import { pasteImageKeysFor } from '../../shared/pasteImage'
 import type { McpTool } from './mcpProtocol'
 import { resolveRepo, resolveSession, resolveStatus, resolveWorktree } from './targets'
 import { optionalBool, optionalText, schema, SESSION_PROP, text } from './toolArgs'
@@ -312,8 +313,8 @@ export function createControlTools(deps: JarvisToolDeps, ctx: ToolContext): McpT
         if (optionalBool(args, 'image_via_clipboard') === true) {
           if (paths.length !== 1 || !IMAGE_EXTENSIONS.test(paths[0])) throw new Error('image_via_clipboard takes exactly one image file (png, jpg, gif, webp, bmp).')
           if (!control.copyImage(paths[0])) throw new Error(`Could not read ${paths[0]} as an image.`)
-          // OpenCode pastes an image with Ctrl+V; Claude and Cursor (D81) use Alt+V.
-          deps.controller.writeToPty(session.id, session.agent === 'opencode' ? '\x16' : '\x1bv')
+          // OpenCode: Ctrl+V; Claude/Cursor: Alt+V on Windows, Ctrl+V on macOS/Linux (D81, D126).
+          deps.controller.writeToPty(session.id, pasteImageKeysFor(session.agent, process.platform))
           deps.log('attach_files', `${session.name}: image ${paths[0]}`)
           return `Pasted the image into "${session.name}" (not sent yet).`
         }

@@ -11,6 +11,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '../components/ui/toolti
 import { cn } from '../lib/utils'
 import { useTerminalPanes } from '../Terminal/useTerminalPanes'
 import '../Terminal/Terminal.css'
+import { modChord } from '../shell/modLabel'
 import { clampJarvisWidth, findJarvis, jarvisRowState } from './jarvisLogic'
 import {
   closeJarvisPanel,
@@ -237,7 +238,7 @@ export function JarvisPanel({ data, runtime }: JarvisPanelProps): ReactElement |
                 <X size={14} aria-hidden="true" />
               </Button>
             </TooltipTrigger>
-            <TooltipContent side="bottom" sideOffset={6}>Close (Ctrl+Shift+J)</TooltipContent>
+            <TooltipContent side="bottom" sideOffset={6}>Close ({modChord('Shift+J')})</TooltipContent>
           </Tooltip>
         </div>
       </header>

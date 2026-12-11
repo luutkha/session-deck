@@ -12,11 +12,12 @@ describe('decideAttentionShortcut', () => {
     expect(decideAttentionShortcut(key({}), ctx({ terminalFocused: true }))).toBe('next')
   })
 
-  it('needs exactly Ctrl+Shift', () => {
+  it('needs exactly Ctrl+Shift or Cmd+Shift (not both, not Alt)', () => {
     expect(decideAttentionShortcut(key({ ctrlKey: false }), ctx())).toBeNull()
     expect(decideAttentionShortcut(key({ shiftKey: false }), ctx())).toBeNull()
     expect(decideAttentionShortcut(key({ altKey: true }), ctx())).toBeNull()
-    expect(decideAttentionShortcut(key({ metaKey: true }), ctx())).toBeNull()
+    expect(decideAttentionShortcut(key({ metaKey: true }), ctx())).toBeNull() // Ctrl+Cmd together
+    expect(decideAttentionShortcut(key({ ctrlKey: false, metaKey: true }), ctx())).toBe('next')
     expect(decideAttentionShortcut(key({ key: 'ArrowLeft' }), ctx())).toBeNull()
     expect(decideAttentionShortcut(key({ key: 'a' }), ctx())).toBeNull()
   })

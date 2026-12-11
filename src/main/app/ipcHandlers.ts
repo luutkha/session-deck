@@ -1,4 +1,5 @@
-import { app, ipcMain, dialog, type BrowserWindow, type OpenDialogOptions } from 'electron'
+import { app, clipboard, ipcMain, dialog, type BrowserWindow, type OpenDialogOptions } from 'electron'
+import { clipboardLooksLikeImageOnly } from '../../shared/pasteImage'
 import { MAX_LINK_TEXTS } from '../links'
 import { createAppLinkService } from '../links/appLinks'
 import { readFileView, readPdfRange, statFileView } from '../preview'
@@ -285,6 +286,11 @@ export function registerIpcHandlers(deps: IpcHandlersDeps): void {
 
   ipcMain.handle(IPC.ptyReplay, async (_event, rawId: unknown): Promise<PtyReplay> => {
     return pty.replay(assertId(rawId, 'session id'))
+  })
+
+  // D126: Mac screenshots are often TIFF; navigator.clipboard.read() misses them, Electron's does not.
+  ipcMain.handle(IPC.clipboardHasImage, (): boolean => {
+    return clipboardLooksLikeImageOnly(!clipboard.readImage().isEmpty(), clipboard.readText())
   })
 
   onFireAndForget(IPC.attentionClear, userDataDir, (rawId) => {

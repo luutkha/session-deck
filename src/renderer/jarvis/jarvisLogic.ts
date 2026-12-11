@@ -3,6 +3,7 @@
 // Pure: no React, no DOM, no IPC.
 import type { RuntimeState, Session, StoreData } from '../../shared/types'
 import type { ShortcutKeyEvent } from '../shell/openTabsLogic'
+import { hasPrimaryMod } from '../shell/primaryMod'
 
 export function isJarvis(session: Pick<Session, 'role'>): boolean {
   return session.role === 'jarvis'
@@ -34,9 +35,12 @@ export function parseJarvisWidth(raw: string | null): number {
   return Number.isFinite(value) && value >= JARVIS_WIDTH_MIN ? Math.round(value) : JARVIS_WIDTH_DEFAULT
 }
 
-/** Ctrl+Shift+J toggles the panel (any focus, also the terminal: plain Ctrl+J stays a newline for Claude), never over a dialog. */
+/** Ctrl/Cmd+Shift+J toggles the panel (any focus, also the terminal: plain Ctrl+J stays a newline for Claude), never over a dialog. */
 export function isJarvisShortcut(event: ShortcutKeyEvent, dialogOpen: boolean): boolean {
-  return !dialogOpen && event.ctrlKey && event.shiftKey && !event.altKey && !event.metaKey && event.key.toLowerCase() === 'j'
+  return !dialogOpen
+    && hasPrimaryMod(event)
+    && event.shiftKey
+    && event.key.toLowerCase() === 'j'
 }
 
 /** The short state shown in the panel header. */

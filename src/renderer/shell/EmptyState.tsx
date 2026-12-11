@@ -1,6 +1,7 @@
 import type { ReactElement } from 'react'
 import { SquareTerminal } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { modChord } from './modLabel'
 
 export interface EmptyStateProps {
   readonly onNewSession: () => void
@@ -11,13 +12,16 @@ export interface EmptyStateProps {
 }
 
 const OPS_TITLE = 'No open sessions'
-const OPS_DESCRIPTION = 'Pick a session in the sidebar, or press Ctrl+Shift+N to start a new one.'
 const OPS_BUTTON = 'New session'
+
+function defaultOpsDescription(): string {
+  return `Pick a session in the sidebar, or press ${modChord('Shift+N')} to start a new one.`
+}
 
 export function EmptyState({
   onNewSession,
   title = OPS_TITLE,
-  description = OPS_DESCRIPTION,
+  description = defaultOpsDescription(),
   buttonLabel = OPS_BUTTON
 }: EmptyStateProps): ReactElement {
   return (

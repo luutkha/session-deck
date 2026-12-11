@@ -1,4 +1,5 @@
 import type { AttentionReason, Id, StatusDef } from '../../shared/types'
+import { hasPrimaryMod } from '../shell/primaryMod'
 
 export type DropPosition = 'before' | 'after'
 
@@ -184,16 +185,17 @@ export interface NewSessionShortcutContext {
 }
 
 /**
- * Ctrl+Shift+N starts a new session from anywhere, including the terminal (xterm would otherwise send ^N to the
- * program). Plain Ctrl+N works everywhere except while the terminal has focus, so Claude keeps its history key.
- * Dialogs and text inputs always win.
+ * Ctrl/Cmd+Shift+N starts a new session from anywhere, including the terminal (xterm would otherwise send ^N).
+ * Plain Ctrl+N works everywhere except while the terminal has focus, so Claude keeps its history key.
+ * Plain Cmd+N always starts a session (Mac "new"), including in the terminal. Dialogs and text inputs always win.
  */
 export function decideNewSessionShortcut(
   event: NewSessionShortcutEvent,
   context: NewSessionShortcutContext
 ): boolean {
   if (context.dialogOpen || context.inputFocused) return false
-  if (!event.ctrlKey || event.altKey || event.metaKey || event.key.toLowerCase() !== 'n') return false
+  if (!hasPrimaryMod(event) || event.key.toLowerCase() !== 'n') return false
   if (event.shiftKey) return true
+  if (event.metaKey) return true
   return !context.terminalFocused
 }

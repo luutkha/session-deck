@@ -16,6 +16,7 @@ import { TitleBarRegion } from './TitleBarRegion'
 import { WorkerTabs, type WorkerTabsProps } from '../workers/WorkerTabs'
 import type { TabModel } from './tabStatus'
 import { toggleJarvisPanel, useJarvisPanelOpen } from '../jarvis/jarvisPanelStore'
+import { modChord } from './modLabel'
 
 export interface TabBarSplit {
   /** A split layout (2+ panes) is currently shown. */
@@ -314,7 +315,7 @@ export function TabBar(props: TabBarProps): ReactElement {
             </Button>
           </TooltipTrigger>
           <TooltipContent side="bottom" sideOffset={6}>
-            Jarvis controls SessionDeck for you (Ctrl+Shift+J)
+            Jarvis controls SessionDeck for you ({modChord('Shift+J')})
           </TooltipContent>
         </Tooltip>
       </div>

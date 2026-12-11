@@ -101,6 +101,7 @@ export const IPC = {
   ptyResize: 'pty:resize',
   ptyRestart: 'pty:restart',
   ptyReplay: 'pty:replay', // invoke -> PtyReplay (buffered output for reattach)
+  clipboardHasImage: 'clipboard:hasImage', // () -> boolean: OS clipboard has image pixels and no plain text (D126)
   // attention
   attentionClear: 'attention:clear',
   attentionMarkUnread: 'attention:markUnread', // the user flags a session (silent bell)
@@ -328,6 +329,10 @@ export interface Api {
   sleepSession(id: Id): Promise<void>
   quitApp(): Promise<void>
   refreshUsage(): Promise<UsageRefreshResult>
+  /** process.platform from preload (darwin / win32 / linux) — for platform-specific keys (D126). */
+  readonly platform: NodeJS.Platform
+  /** True when the OS clipboard has image pixels and no non-empty plain text (Electron native; sees Mac TIFF). */
+  clipboardHasImage(): Promise<boolean>
   ptyWrite(id: Id, data: string): void
   ptyResize(id: Id, cols: number, rows: number): void
   ptyRestart(id: Id): Promise<void>

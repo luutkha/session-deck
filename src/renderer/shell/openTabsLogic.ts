@@ -2,6 +2,7 @@
 // No React, no DOM, no IPC. Every function returns new objects and never mutates its input.
 import type { Id, Session } from '../../shared/types'
 import { isRecord } from '../../shared/guards'
+import { hasPrimaryMod } from './primaryMod'
 
 export const OPEN_TABS_STORAGE_KEY = 'sessiondeck-open-tabs'
 
@@ -149,7 +150,8 @@ export interface ShortcutContext {
 
 /**
  * Decides which tab action (if any) a key press triggers. Typing and open dialogs always win.
- * Ctrl+W closes the tab only outside the terminal; Ctrl+Shift+W closes it everywhere; Ctrl+Tab cycles everywhere.
+ * Ctrl/Cmd+W closes the tab only outside the terminal; Ctrl/Cmd+Shift+W closes it everywhere.
+ * Ctrl+Tab cycles everywhere. Cmd+Tab is never ours (macOS app switcher).
  */
 export function decideTabShortcut(
   event: ShortcutKeyEvent,
@@ -158,16 +160,21 @@ export function decideTabShortcut(
   if (context.dialogOpen || context.inputFocused) {
     return null
   }
-  if (!event.ctrlKey || event.altKey || event.metaKey) {
-    return null
-  }
+  // Tab cycling stays Ctrl-only: Cmd+Tab is the macOS app switcher.
   if (event.key === 'Tab') {
+    if (!event.ctrlKey || event.metaKey || event.altKey) {
+      return null
+    }
     return event.shiftKey ? 'previous-tab' : 'next-tab'
   }
-  if (event.key.toLowerCase() !== 'w') {
+  if (!hasPrimaryMod(event) || event.key.toLowerCase() !== 'w') {
     return null
   }
   if (event.shiftKey) {
+    return 'close-active'
+  }
+  // Cmd+W closes even in the terminal (Mac window/tab close). Ctrl+W in the terminal stays readline delete-word.
+  if (event.metaKey) {
     return 'close-active'
   }
   return context.terminalFocused === true ? null : 'close-active'

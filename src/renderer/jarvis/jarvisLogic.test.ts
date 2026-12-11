@@ -36,12 +36,13 @@ describe('jarvisLogic', () => {
     expect(spoken.length).toBeLessThanOrEqual(SPEAK_MAX_CHARS)
     expect(spoken.endsWith('.')).toBe(true)
   })
-  it('opens on Ctrl+Shift+J only, never over a dialog', () => {
+  it('opens on Ctrl/Cmd+Shift+J only, never over a dialog', () => {
     expect(isJarvisShortcut(key('J'), false)).toBe(true)
     expect(isJarvisShortcut(key('j'), false)).toBe(true)
     expect(isJarvisShortcut(key('J'), true)).toBe(false)
     expect(isJarvisShortcut(key('j', { shiftKey: false }), false)).toBe(false) // plain Ctrl+J is a newline in Claude
     expect(isJarvisShortcut(key('J', { altKey: true }), false)).toBe(false)
+    expect(isJarvisShortcut(key('j', { ctrlKey: false, metaKey: true }), false)).toBe(true)
   })
 
   it('describes the row state', () => {

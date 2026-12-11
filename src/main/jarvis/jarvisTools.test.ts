@@ -1006,6 +1006,8 @@ describe('jarvis tools: the rest of the app (D58)', () => {
     await t.call('attach_files', { session: 'open', paths: ['C:/shots/x.png'], image_via_clipboard: true })
     expect(t.control.copyImage).toHaveBeenCalledWith('C:/shots/x.png')
     expect(t.writes.at(-1)).toEqual(['o', '\x16'])
+    await t.call('attach_files', { session: 'api', paths: ['C:/shots/x.png'], image_via_clipboard: true })
+    expect(t.writes.at(-1)).toEqual(['a', process.platform === 'win32' ? '\x1bv' : '\x16'])
     await expect(t.call('attach_files', { session: 'api', paths: ['C:/missing.txt'] })).rejects.toThrow('Nothing at')
     await expect(t.call('attach_files', { session: 'api', paths: ['relative.txt'] })).rejects.toThrow('not a full path')
     t.raw.set('a', '')

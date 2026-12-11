@@ -11,6 +11,7 @@ import {
   DropdownMenuShortcut,
   DropdownMenuTrigger
 } from '@/components/ui/dropdown-menu'
+import { modChord } from '../shell/modLabel'
 import type { HoveredLink } from './links/hoveredLink'
 import { isOpeningGesture } from './terminalMenuLogic'
 
@@ -141,21 +142,22 @@ export function TerminalContextMenu(props: TerminalContextMenuProps): ReactEleme
         <DropdownMenuItem disabled={!target.hasSelection} onSelect={props.onCopy}>
           <Copy />
           Copy
-          <DropdownMenuShortcut>Ctrl+C</DropdownMenuShortcut>
+          <DropdownMenuShortcut>{modChord('C')}</DropdownMenuShortcut>
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={props.onSelectAll}>
           <TextSelect />
           Select All
+          <DropdownMenuShortcut>{modChord('A')}</DropdownMenuShortcut>
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={props.onPaste}>
           <Clipboard />
           Paste
-          <DropdownMenuShortcut>Ctrl+V</DropdownMenuShortcut>
+          <DropdownMenuShortcut>{modChord('V')}</DropdownMenuShortcut>
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={props.onFind}>
           <Search />
           Find…
-          <DropdownMenuShortcut>Ctrl+Shift+F</DropdownMenuShortcut>
+          <DropdownMenuShortcut>{modChord('F')}</DropdownMenuShortcut>
         </DropdownMenuItem>
         {props.onFork !== undefined ? (
           <DropdownMenuItem onSelect={props.onFork}>
