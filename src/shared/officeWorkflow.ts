@@ -106,6 +106,25 @@ export function defaultOfficeSettingsFile(): OfficeSettingsFile {
   }
 }
 
+/** D144: the models a new office starts with: Economy (the Team cards' preset) and sonnet for small tasks. */
+export const NEW_OFFICE_ECONOMY: Readonly<Record<'pm' | 'ba' | 'sa' | 'dba', { readonly model: string; readonly effort: 'low' }>> = {
+  pm: { model: 'haiku', effort: 'low' },
+  ba: { model: 'sonnet', effort: 'low' },
+  sa: { model: 'sonnet', effort: 'low' },
+  dba: { model: 'sonnet', effort: 'low' }
+}
+export const NEW_OFFICE_SMALL_TASK_MODEL = 'sonnet'
+
+/** D144: the settings of a brand-new office: the defaults with Economy models and sonnet as the small-task model. */
+export function newOfficeSettingsFile(): OfficeSettingsFile {
+  const base = defaultOfficeSettingsFile()
+  return {
+    ...base,
+    templates: { ...base.templates, ...NEW_OFFICE_ECONOMY },
+    workflow: { ...base.workflow, smallTaskModel: NEW_OFFICE_SMALL_TASK_MODEL }
+  }
+}
+
 /**
  * The advisers that exist with these settings, in start order: PM first (routing), then Tech Lead (developers report
  * there), then the built-in advisers not switched off, then the custom roles.

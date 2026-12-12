@@ -544,8 +544,6 @@ export const LESSONS_FILE = 'project-memory.md'
 export const LESSONS_HEADER = '# Project memory (lessons from finished tasks)'
 /** The newest lessons kept: enough history to matter, short enough to stay readable. */
 export const LESSONS_MAX = 200
-/** How many lessons a new task's brief carries (the newest), so the brief stays short. */
-export const LESSONS_IN_BRIEF = 15
 
 /** A lesson is one line: a newline in what the Tech Lead passed would break the list into two entries. */
 function oneLine(text: string): string {

@@ -121,3 +121,36 @@ export function similarTasksSection(list: readonly SimilarTask[]): string {
   }
   return lines.join('\n')
 }
+
+/** D144: at most this many project-memory lessons ride in a brief. */
+export const BRIEF_LESSONS_MAX = 8
+
+/** A stored lesson line: "YYYY-MM-DD [repo] text" (appendLessons in officeWiring.ts writes it). */
+const LESSON_LINE = /^\S+\s+\[([^\]]+)\]\s+([\s\S]*)$/
+
+/**
+ * D144: the lessons worth a brief: of one of the task's repos (or "general", or any repo when the task has none) and
+ * sharing at least one meaningful word with its title and description; the newest `max`, oldest first like the file.
+ * Before D144 every brief carried the last 15 lessons of every repo.
+ */
+export function lessonsForBrief(
+  lessons: readonly string[],
+  task: Pick<TaskLike, 'title' | 'description'>,
+  repoNames: readonly string[],
+  max = BRIEF_LESSONS_MAX
+): readonly string[] {
+  const taskWords = wordsOf({ id: '', title: task.title, description: task.description })
+  if (taskWords.size === 0 || max <= 0) return []
+  const repos = new Set(repoNames.map((name) => name.trim().toLowerCase()).filter((name) => name.length > 0))
+  const picked: string[] = []
+  for (let index = lessons.length - 1; index >= 0 && picked.length < max; index -= 1) {
+    const lesson = lessons[index] ?? ''
+    const match = LESSON_LINE.exec(lesson)
+    const tag = match?.[1]?.trim().toLowerCase() ?? 'general'
+    if (tag !== 'general' && repos.size > 0 && !repos.has(tag)) continue
+    const words = wordsOf({ id: '', title: match?.[2] ?? lesson, description: '' })
+    if (![...words].some((word) => taskWords.has(word))) continue
+    picked.push(lesson)
+  }
+  return picked.reverse()
+}

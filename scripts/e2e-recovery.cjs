@@ -3,6 +3,8 @@
 //     "After a restart" section is gone (its switch is a row here).
 //  2. Turning one switch off and saving writes only that switch to office/config.json, and Setup shows it again.
 //  3. A stuck task card says when the watchdog tries next; a task the ladder left for the person says "needs you".
+//  4. D144: three more switches; the header spend chip opens today's spend by role; work waiting behind a held task's
+//     files gets a note on the first watchdog tick; an existing office keeps its models; a brand-new profile starts on Economy.
 // Seeds office/tasks.json before launch; starts no agent CLI. Run: npx electron-vite build && node scripts/e2e-recovery.cjs
 const fs = require('node:fs')
 const os = require('node:os')
@@ -10,7 +12,16 @@ const path = require('node:path')
 const { sleep, waitFor, makeChecker, launchApp } = require('./e2e-lib.cjs')
 
 const js = (value) => JSON.stringify(value)
-const KEYS = ['autoContinueAfterRestart', 'retryApiErrors', 'hangCheck', 'quietPmRound', 'autoFreshAdvisers']
+const KEYS = [
+  'autoContinueAfterRestart',
+  'retryApiErrors',
+  'hangCheck',
+  'quietPmRound',
+  'autoFreshAdvisers',
+  'resumeDayBudget',
+  'opencodeWindow',
+  'questionReminders'
+]
 const NUDGE_MS = 5 * 60_000
 
 function clockTime(at) {
@@ -51,6 +62,31 @@ async function main() {
       createdAt: now,
       updatedAt: now,
       stuck: { role: 'pm', message: 'No progress for 2h; slow check 3/3; left for the person', at: now, count: 6 }
+    },
+    // D144: work waiting for another task's files, where that task waits for the person's answers.
+    {
+      id: 'task-held',
+      title: 'Held work',
+      description: 'Waits for answers.',
+      status: 'pending-question',
+      heldFrom: 'in-progress',
+      origin: 'user',
+      developerSession: 'gone-dev',
+      notes: [],
+      createdAt: now,
+      updatedAt: now
+    },
+    {
+      id: 'task-queued',
+      title: 'Queued work',
+      description: 'Waits for the same files.',
+      status: 'assigned',
+      origin: 'user',
+      developerSession: 'gone-dev-2',
+      scopeWait: ['task-held'],
+      notes: [],
+      createdAt: now,
+      updatedAt: now
     }
   ]
   fs.writeFileSync(path.join(officeDir, 'tasks.json'), JSON.stringify({ version: 1, tasks }))
@@ -87,6 +123,7 @@ async function main() {
     const switchStates = () =>
       ev(`Object.fromEntries(${js(KEYS)}.map((key) => [key, document.querySelector('[data-office-recovery-switch="' + key + '"]')?.getAttribute('data-state') ?? 'missing']))`)
     await sleep(1500)
+    t.check('D144: an office that already has tasks is not given new settings', !fs.existsSync(path.join(officeDir, 'config.json')))
 
     await click(`document.querySelector('[data-mode="office"]')`, 'Office mode button')
     t.check('Office mode shows the Office screen', (await waitFor(() => ev(`document.querySelector('[data-office-view]') ? true : null`), 8000, 200)) === true)
@@ -111,10 +148,16 @@ async function main() {
       js(views.map((v) => [v.id, v.autoCheckAt]))
     )
 
+    // ---------- 4. the spend chip
+    await click(`document.querySelector('[data-office-today-cost]')`, 'today spend chip')
+    const spend = await waitFor(() => ev(`document.querySelector('[data-office-spend-popover]')?.innerText ?? null`), 5000, 200)
+    t.check('D144: the spend chip opens today by role', /Today by role/.test(spend ?? '') && /No Office spend yet today/.test(spend ?? ''), spend)
+    await escape()
+
     // ---------- 1. the Auto recovery section, all on
     t.check('the Setup dialog opens on the Auto recovery section', (await openSetup()) === true)
     const fresh = await switchStates()
-    t.check('D143: five Auto recovery switches, every one on for a fresh profile', KEYS.every((key) => fresh[key] === 'checked'), js(fresh))
+    t.check('D143/D144: eight Auto recovery switches, every one on for a fresh profile', KEYS.every((key) => fresh[key] === 'checked'), js(fresh))
     t.check('D143: the old "After a restart" section is gone', await ev(`!document.querySelector('[data-office-restart]')`))
     const restartRow = await ev(`document.querySelector('[data-office-recovery]')?.innerText ?? ''`)
     t.check('D143: continuing after a restart is one of its rows', /Continue paused tasks by themselves after a restart/.test(restartRow))
@@ -145,8 +188,54 @@ async function main() {
       js(reopened)
     )
     await closeDialogs()
+
+    // ---------- 4. the first watchdog tick notes the work waiting behind the held task
+    const waitNote = await waitFor(async () => {
+      const view = (await ev('window.api.officeState()')).tasks.find((v) => v.id === 'task-queued')
+      return view && view.notes.some((note) => /cannot move by itself/.test(note)) ? view.notes.find((note) => /cannot move/.test(note)) : null
+    }, 90000, 1000)
+    t.check('D144: work waiting behind a held task gets a note on the watchdog tick', /"Held work" cannot move by itself/.test(waitNote ?? ''), waitNote)
   } catch (error) {
     t.check('no unexpected error', false, error && error.stack ? error.stack : String(error))
+  } finally {
+    const failed = t.summary()
+    if (app) app.kill()
+    await sleep(800)
+    try {
+      fs.rmSync(root, { recursive: true, force: true })
+    } catch {
+      // A locked folder on Windows is left for the OS temp cleanup.
+    }
+    process.exitCode = failed > 0 ? 1 : 0
+  }
+  if (process.exitCode === 0) await freshProfile()
+}
+
+/** D144: a brand-new profile's office starts on Economy (the app starts the office at launch). */
+async function freshProfile() {
+  const t = makeChecker()
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sd-recovery-fresh-'))
+  const userData = path.join(root, 'userdata')
+  fs.mkdirSync(userData)
+  let app
+  try {
+    app = await launchApp({ port: 9433, userData })
+    const config = await waitFor(() => {
+      try {
+        return JSON.parse(fs.readFileSync(path.join(userData, 'office', 'config.json'), 'utf8'))
+      } catch {
+        return null
+      }
+    }, 20000, 300)
+    t.check(
+      'D144: a new office starts on Economy (PM haiku, BA/SA/DBA sonnet, effort low)',
+      config?.templates?.pm?.model === 'haiku' &&
+        ['ba', 'sa', 'dba'].every((role) => config.templates[role]?.model === 'sonnet' && config.templates[role]?.effort === 'low'),
+      js(config?.templates)
+    )
+    t.check('D144: and sonnet as the small-task model', config?.workflow?.smallTaskModel === 'sonnet', config?.workflow?.smallTaskModel)
+  } catch (error) {
+    t.check('no unexpected error (fresh profile)', false, error && error.stack ? error.stack : String(error))
   } finally {
     const failed = t.summary()
     if (app) app.kill()

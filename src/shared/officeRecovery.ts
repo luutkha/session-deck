@@ -6,7 +6,11 @@ export const OFFICE_RECOVERY_KEYS = [
   'retryApiErrors',
   'hangCheck',
   'quietPmRound',
-  'autoFreshAdvisers'
+  'autoFreshAdvisers',
+  // D144
+  'resumeDayBudget',
+  'opencodeWindow',
+  'questionReminders'
 ] as const
 
 export type OfficeRecoveryKey = (typeof OFFICE_RECOVERY_KEYS)[number]

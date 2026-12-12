@@ -1,6 +1,6 @@
-// D143: Office setup > Auto recovery. Five switches, each on unless turned off: continue after a restart, retry
-// temporary API errors, the hang check, the PM round only when the board changed, and auto summarize-and-fresh for
-// long adviser conversations. The stuck ladder itself (nudge, resend, PM or the person) always runs.
+// D143/D144: Office setup > Auto recovery. Eight switches, each on unless turned off: continue after a restart,
+// retry temporary API errors, the hang check, the quiet PM round, auto summarize-and-fresh for long adviser
+// conversations, the day-budget resume, the OpenCode Go window and the question reminders. The stuck ladder always runs.
 import type { ReactElement } from 'react'
 import { LifeBuoy } from 'lucide-react'
 import type { OfficeSettingsFile } from '../../shared/officeTypes'
@@ -40,6 +40,21 @@ export const RECOVERY_ROWS: readonly RecoveryRow[] = [
     key: 'autoFreshAdvisers',
     label: 'Summarize and start fresh an idle adviser after 40 turns',
     hint: 'Its notes go to its knowledge hub; shorter conversations make every later question cheaper.'
+  },
+  {
+    key: 'resumeDayBudget',
+    label: 'Continue tasks paused by the day budget when a new day starts',
+    hint: 'A per-task budget pause still waits for you.'
+  },
+  {
+    key: 'opencodeWindow',
+    label: "Resume OpenCode work when OpenCode Go's usage window resets",
+    hint: 'Off, or when the window is unknown: it tries again 30 minutes after the pause.'
+  },
+  {
+    key: 'questionReminders',
+    label: 'Remind me about unanswered questions after 1 hour and 4 hours',
+    hint: 'Office never answers for you; the task stays on hold until you do.'
   }
 ]
 

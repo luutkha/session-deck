@@ -18,7 +18,7 @@ import type {
 } from '../../shared/officeTypes'
 import type { RuntimeState, Session, TimelineTurn } from '../../shared/types'
 import type { OfficeTask, OfficeTaskStatus } from './officeContract'
-import { budgetWarn, daySpend, localDayStart, taskSpend } from './officeBudget'
+import { budgetWarn, daySpend, localDayStart, spendByRole, taskSpend } from './officeBudget'
 import { blockedBy } from './officeTasksRules'
 import { isOpenOfficeTask, openQuestionsForTask } from './officeWiringLogic'
 import { nextStuckCheckAt } from './officeAutoRecovery'
@@ -319,6 +319,8 @@ export function buildOfficeSnapshot(input: OfficeSnapshotInput): OfficeSnapshot 
     templates: input.templates ?? [],
     // D105: what the developers spent today (the local day), the same rule the budget check uses.
     todayCostUsd: daySpend(input.tasks, input.turnsOf, localDayStart(input.now), input.now),
+    // D144: today's spend of the open Office sessions by role (advisers included), largest first.
+    todaySpendByRole: spendByRole(input.sessions, input.turnsOf, localDayStart(input.now), input.now),
     // D120: the day cap in force (0/absent = no cap) and the developer slots, only when the caller knows them.
     ...(input.dayCapUsd !== undefined && input.dayCapUsd > 0 ? { todayCapUsd: input.dayCapUsd } : {}),
     ...(input.developerSlots !== undefined

@@ -105,7 +105,7 @@ interface StoredTask {
   readonly landed?: { readonly at: number; readonly message: string }
   readonly events?: readonly { readonly at: number; readonly text: string }[]
   readonly dependsOn?: readonly string[]
-  readonly paused?: { readonly reason: string; readonly at: number }
+  readonly paused?: { readonly reason: string; readonly at: number; readonly scope?: string }
   readonly priority?: number
   readonly test?: { readonly verdict: string; readonly summary: string; readonly at: number }
   readonly reviewed?: { readonly at: number }
@@ -241,6 +241,8 @@ interface SetupOptions {
   readonly lastOutputAt?: Readonly<Record<string, number>>
   /** D143: Claude's 5-hour window reset (epoch ms), or null. */
   readonly claudeResetAt?: number | null
+  /** D144: the settings a brand-new office starts with (index.ts passes Economy). */
+  readonly newOfficeSettings?: () => OfficeSettingsFile
 }
 
 function turn(sessionId: string, startedAt: number, costUsd: number | null): TimelineTurn {
@@ -525,7 +527,8 @@ function setup(options: SetupOptions = {}) {
     },
     appVersion: '1.0.0',
     lastOutputAt: (id) => options.lastOutputAt?.[id],
-    claudeResetAt: () => options.claudeResetAt ?? null
+    claudeResetAt: () => options.claudeResetAt ?? null,
+    ...(options.newOfficeSettings !== undefined ? { newOfficeSettings: options.newOfficeSettings } : {})
   }
 
   const wiring = createOfficeWiring(deps, io)
@@ -2331,10 +2334,13 @@ describe('createOfficeWiring lessons', () => {
     expect(snapshot.lessonsCount).toBe(0)
   })
 
-  it('carries only the newest 15 lessons in a new brief', async () => {
+  it('carries at most 8 lessons, only those sharing a word with the task (D144)', async () => {
     const harness = setup({ sessions: [pm, techLead] })
     const { wiring, files } = harness
-    const lines = Array.from({ length: 16 }, (_, index) => `- 2026-11-01 [general] lesson ${String(index + 1).padStart(2, '0')}`)
+    const lines = [
+      ...Array.from({ length: 10 }, (_, index) => `- 2026-11-01 [general] theme lesson ${String(index + 1).padStart(2, '0')}`),
+      '- 2026-11-02 [general] invoices need a totals row'
+    ]
     files.set(MEMORY_PATH, ['# Project memory (lessons from finished tasks)', ...lines, ''].join('\n'))
     await wiring.start()
 
@@ -2344,8 +2350,10 @@ describe('createOfficeWiring lessons', () => {
 
     const prompt = techLeadPrompt(harness)
     expect(prompt).toContain('Project memory (lessons from earlier tasks):')
-    expect(prompt).toContain('- 2026-11-01 [general] lesson 16')
-    expect(prompt).not.toContain('lesson 01')
+    expect(prompt).toContain('theme lesson 10')
+    expect(prompt).toContain('theme lesson 03')
+    expect(prompt).not.toContain('theme lesson 02')
+    expect(prompt).not.toContain('totals row')
   })
 })
 
@@ -2568,8 +2576,8 @@ describe('createOfficeWiring D105 continue and budget', () => {
     await fireTimers(30_000)
 
     const byId = new Map(readTasks(files).map((task) => [task.id, task]))
-    expect(byId.get('t-1')?.paused).toEqual({ reason: 'budget', at: 1_000 })
-    expect(byId.get('c-1')?.paused).toEqual({ reason: 'budget', at: 1_000 })
+    expect(byId.get('t-1')?.paused).toEqual({ reason: 'budget', at: 1_000, scope: 'task' })
+    expect(byId.get('c-1')?.paused).toEqual({ reason: 'budget', at: 1_000, scope: 'task' })
     expect(byId.get('c-done')?.paused).toBeUndefined()
     // Esc stops each developer whose task the budget stopped.
     expect(toolCalls.filter((call) => call.name === 'press_keys').map((call) => call.args.session)).toEqual([
@@ -2600,7 +2608,7 @@ describe('createOfficeWiring D105 continue and budget', () => {
     await wiring.start()
 
     await fireTimers(30_000)
-    expect(readTasks(files)[0]?.paused).toEqual({ reason: 'budget', at: 1_000 })
+    expect(readTasks(files)[0]?.paused).toEqual({ reason: 'budget', at: 1_000, scope: 'day' })
 
     await invoke(IPC.officeTaskAction, 't-1', 'continue')
     expect(readTasks(files)[0]?.paused).toBeUndefined()
@@ -3697,7 +3705,7 @@ describe('createOfficeWiring D119 long briefs', () => {
     const { wiring, files, toolCalls } = harness
     const lessons = Array.from(
       { length: 15 },
-      (_, index) => `- 2026-11-01 [general] ${String(index).padStart(2, '0')} ${'x'.repeat(260)}`
+      (_, index) => `- 2026-11-01 [general] ${String(index).padStart(2, '0')} brief ${'x'.repeat(500)}`
     )
     files.set(MEMORY_PATH, ['# Project memory (lessons from finished tasks)', ...lessons, ''].join('\n'))
     await wiring.start()
@@ -4480,6 +4488,102 @@ describe('createOfficeWiring D119 stuck watchdog', () => {
     expect(sent[1]).toContain('Status check on task t-1')
     expect(readTasks(harness.files)[0]?.paused).toBeUndefined()
     expect(harness.errors.filter((entry) => entry.includes('Office quota continue'))).toHaveLength(1)
+  })
+
+  it('continues a day-budget pause on the next local day, never a per-task cap pause (D144)', async () => {
+    const developer = session({ id: 'dev-1', name: 'Developer', officeRole: 'developer' })
+    const harness = setup({ sessions: [developer] })
+    harness.files.set(CONFIG_PATH, settingsText({ recovery: { autoContinueAfterRestart: false } }))
+    const yesterday = 1_000 - 24 * 60 * 60_000
+    writeTasks(harness.files, [
+      storedTask({
+        id: 't-day',
+        title: 'Day paused',
+        status: 'in-progress',
+        developerSession: 'dev-1',
+        paused: { reason: 'budget', at: yesterday, scope: 'day' },
+        lastStep: staleStep('dev-1', yesterday)
+      }),
+      storedTask({
+        id: 't-cap',
+        title: 'Cap paused',
+        status: 'in-progress',
+        developerSession: 'dev-1',
+        paused: { reason: 'budget', at: yesterday, scope: 'task' },
+        lastStep: staleStep('dev-1', yesterday)
+      })
+    ])
+    await harness.wiring.start()
+
+    await harness.fireTimers(60_000)
+
+    const tasks = readTasks(harness.files)
+    expect(tasks.find((task) => task.id === 't-day')?.paused).toBeUndefined()
+    expect(tasks.find((task) => task.id === 't-cap')?.paused?.reason).toBe('budget')
+  })
+
+  it('reminds the person once at 1 hour of open questions, and does not answer for them (D144)', async () => {
+    let clock = 1_000
+    const harness = setup({ sessions: [pm, techLead], io: { now: () => clock } })
+    writeTasks(harness.files, [
+      storedTask({ id: 't-1', title: 'Pricing page', status: 'pending-question', heldFrom: 'in-progress' })
+    ])
+    writeQuestions(harness.files, [
+      { id: 'q-1', task: 't-1', text: 'Monthly or yearly first?' },
+      { id: 'q-2', task: 't-1', text: 'Which currency?' }
+    ])
+    await harness.wiring.start()
+
+    clock = 1 + 30 * 60_000
+    await harness.fireTimers(60_000)
+    expect(harness.notices).toEqual([])
+    clock = 1 + 61 * 60_000
+    await harness.fireTimers(60_000)
+    await harness.fireTimers(60_000)
+    expect(harness.notices.map((notice) => notice.title)).toEqual(['Office: Pricing page waits for you'])
+    expect(harness.notices[0]?.body).toContain('2 questions wait for your answer (1h)')
+    clock = 1 + 4 * 60 * 60_000
+    await harness.fireTimers(60_000)
+    expect(harness.notices).toHaveLength(2)
+    expect(readTasks(harness.files)[0]?.status).toBe('pending-question')
+    expect(harness.toolCalls.filter((call) => call.name === 'send_prompt')).toEqual([])
+  })
+
+  it('tells the person once when queued work waits behind tasks that cannot move (D144)', async () => {
+    const busyDeveloper = session({ id: 'dev-9', name: 'Developer', officeRole: 'developer' })
+    const harness = setup({ sessions: [pm, techLead, busyDeveloper] })
+    // One slot, held by a task that waits for the person's answers: the queue cannot start anything by itself.
+    harness.files.set(
+      CONFIG_PATH,
+      settingsText({
+        recovery: { autoContinueAfterRestart: false },
+        workflow: { ...defaultOfficeSettingsFile().workflow, maxParallelDevelopers: 1 }
+      })
+    )
+    writeTasks(harness.files, [
+      storedTask({ id: 't-held', title: 'Held work', status: 'pending-question', heldFrom: 'in-progress', developerSession: 'dev-9' }),
+      storedTask({ id: 't-queued', title: 'Queued work', status: 'planning', queuedDeveloper: { name: 'Q', at: 1 } })
+    ])
+    await harness.wiring.start()
+
+    await harness.fireTimers(60_000)
+    await harness.fireTimers(60_000)
+
+    expect(harness.notices.map((notice) => notice.title)).toEqual(['Office: Queued work is waiting'])
+    const queued = readTasks(harness.files).find((task) => task.id === 't-queued')
+    expect(queued?.notes.join('\n')).toContain('"Held work" cannot move by itself')
+  })
+
+  it('starts a brand-new office from the given settings, and leaves an existing one alone (D144)', async () => {
+    const economy = (): OfficeSettingsFile => ({ ...defaultOfficeSettingsFile(), templates: { pm: { model: 'haiku', effort: 'low' } } })
+    const fresh = setup({ sessions: [], newOfficeSettings: economy })
+    await fresh.wiring.start()
+    expect(JSON.parse(fresh.files.get(CONFIG_PATH) ?? '{}').templates).toEqual({ pm: { model: 'haiku', effort: 'low' } })
+
+    const existing = setup({ sessions: [], newOfficeSettings: economy })
+    writeTasks(existing.files, [storedTask({ id: 't-1', title: 'Old work', status: 'done' })])
+    await existing.wiring.start()
+    expect(existing.files.has(CONFIG_PATH)).toBe(false)
   })
 
   it('keeps a quota pause while the window that cut it is still running', async () => {

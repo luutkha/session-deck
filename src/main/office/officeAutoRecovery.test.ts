@@ -7,6 +7,13 @@ import {
   API_RETRY_DELAYS_MS,
   API_RETRY_FORGET_MS,
   CLAUDE_WINDOW_MS,
+  dayBudgetPauseDue,
+  isStalled,
+  QUESTION_REMIND_AT_MS,
+  questionReminderBody,
+  questionReminderStage,
+  stalledWaits,
+  stalledWaitText,
   HANG_QUIET_MS,
   isHung,
   nextAgentErrorState,
@@ -183,5 +190,57 @@ describe('adviserToRefresh', () => {
     expect(adviserToRefresh({ advisers: pm, tasks: [task({ status: 'planning' })], askingRoles: new Set() })).toBeUndefined()
     // A developer-held task (no ownerRole, past planning) does not tie up the PM.
     expect(adviserToRefresh({ advisers: pm, tasks: [task({ status: 'in-progress' })], askingRoles: new Set() })).toBe('pm')
+  })
+})
+
+describe('D144 rules', () => {
+  it('continues a day-budget pause once a new local day started', () => {
+    const evening = new Date(2026, 11, 12, 23, 30).getTime()
+    expect(dayBudgetPauseDue(evening, new Date(2026, 11, 12, 23, 59).getTime())).toBe(false)
+    expect(dayBudgetPauseDue(evening, new Date(2026, 11, 13, 0, 0).getTime())).toBe(true)
+  })
+
+  it('resumes an OpenCode pause from the OpenCode Go windows when the poll is newer than the pause', () => {
+    const pausedAt = 1_000_000
+    const base = { pausedAt, agent: 'opencode' as const, claudeResetAt: null }
+    const spent = { updatedAt: pausedAt + 1, windows: [{ usedPercentage: 100, resetsAt: pausedAt + 3_600_000 }] }
+    // Still spent: wait, even past the 30-minute fallback.
+    expect(quotaPauseDue({ ...base, opencode: spent, now: pausedAt + OTHER_AGENT_QUOTA_RETRY_MS })).toBe(false)
+    // Its reset time passed.
+    expect(quotaPauseDue({ ...base, opencode: spent, now: pausedAt + 3_600_000 + QUOTA_RESUME_SLACK_MS })).toBe(true)
+    // A newer poll shows room again.
+    expect(quotaPauseDue({ ...base, opencode: { updatedAt: pausedAt + 5, windows: [{ usedPercentage: 12, resetsAt: null }] }, now: pausedAt + 60_000 })).toBe(true)
+    // A poll from before the pause says nothing: the 30-minute fallback.
+    expect(quotaPauseDue({ ...base, opencode: { ...spent, updatedAt: pausedAt - 1 }, now: pausedAt + 60_000 })).toBe(false)
+    expect(quotaPauseDue({ ...base, opencode: null, now: pausedAt + OTHER_AGENT_QUOTA_RETRY_MS })).toBe(true)
+  })
+
+  it('reminds after 1 hour and after 4 hours', () => {
+    expect(QUESTION_REMIND_AT_MS).toEqual([3_600_000, 14_400_000])
+    expect(questionReminderStage(0, 3_599_999)).toBe(0)
+    expect(questionReminderStage(0, 3_600_000)).toBe(1)
+    expect(questionReminderStage(0, 14_400_000)).toBe(2)
+    expect(questionReminderBody(2, 5 * 3_600_000)).toBe('2 questions wait for your answer (5h). The task stays on hold until you answer.')
+    expect(questionReminderBody(1, 60_000)).toContain('1 question waits for your answer (1h)')
+  })
+
+  it('finds work waiting behind tasks that cannot move by themselves', () => {
+    const held = task({ id: 'held', title: 'Held', status: 'pending-question', developerSession: 'd1' })
+    const paused = task({ id: 'paused', title: 'Paused', developerSession: 'd2', paused: { reason: 'budget', at: 1 } })
+    const moving = task({ id: 'moving', title: 'Moving', developerSession: 'd3' })
+    const queued = task({ id: 'queued', title: 'Queued', status: 'planning', queuedDeveloper: { name: 'Q', at: 1 } } as Partial<OfficeTask>)
+    const scoped = task({ id: 'scoped', title: 'Scoped', developerSession: 'd4', scopeWait: ['held'] })
+    const waits = stalledWaits([held, paused, queued, scoped], { slotsFull: true })
+    expect(waits.map((wait) => [wait.taskId, wait.kind])).toEqual([
+      ['queued', 'slot'],
+      ['scoped', 'scope']
+    ])
+    expect(stalledWaitText(waits[0] as NonNullable<(typeof waits)[0]>)).toContain('"Held", "Paused" cannot move by itself')
+    // One holder still moving: the queue will free up by itself.
+    expect(stalledWaits([held, moving, queued], { slotsFull: true }).map((wait) => wait.taskId)).toEqual([])
+    // A free slot: the queue starts it by itself, nothing to tell.
+    expect(stalledWaits([held, paused, queued], { slotsFull: false }).map((wait) => wait.taskId)).toEqual([])
+    expect(isStalled(task({ stuck: { role: 'pm', message: 'x; left for the person', at: 1, count: 3 } }))).toBe(true)
+    expect(isStalled(moving)).toBe(false)
   })
 })

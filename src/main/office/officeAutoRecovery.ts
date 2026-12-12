@@ -3,6 +3,7 @@
 import type { AgentKind } from '../../shared/types'
 import type { OfficeTask } from './officeContract'
 import { isOpenOfficeTask } from './officeWiringLogic'
+import { localDayStart } from './officeBudget'
 
 /** First nudge of an idle owner after this long without progress. */
 export const STUCK_NUDGE_MS = 5 * 60_000
@@ -151,19 +152,56 @@ export const AUTO_RETRY_BACKOFF_MS = 30 * 60_000
 /** Slack after a reset so the first turn does not race the server's own clock. */
 export const QUOTA_RESUME_SLACK_MS = 60_000
 
+/** D144: an OpenCode Go window as the usage poll last saw it. */
+export interface QuotaWindowSeen {
+  readonly usedPercentage: number
+  /** Epoch ms of its reset, or null. */
+  readonly resetsAt: number | null
+}
+
+/** D144: OpenCode Go's windows (5-hour, weekly, monthly) and when the poll read them. */
+export interface OpencodeQuotaSeen {
+  readonly updatedAt: number
+  readonly windows: readonly QuotaWindowSeen[]
+}
+
+/** D144: a window at or past this share is the one that stops OpenCode Go. */
+export const QUOTA_EXHAUSTED_PERCENT = 99
+
+/**
+ * D144: an OpenCode quota pause with the OpenCode Go poll: true = no window is spent any more, false = one still is
+ * (wait for it), undefined = the poll says nothing newer than the pause (fall back to the 30-minute retry).
+ */
+function opencodeWindowsFree(seen: OpencodeQuotaSeen | null | undefined, pausedAt: number, now: number): boolean | undefined {
+  if (seen === null || seen === undefined || seen.updatedAt <= pausedAt || seen.windows.length === 0) return undefined
+  const spent = seen.windows.filter(
+    (window) =>
+      window.usedPercentage >= QUOTA_EXHAUSTED_PERCENT &&
+      !(window.resetsAt !== null && now >= window.resetsAt + QUOTA_RESUME_SLACK_MS)
+  )
+  return spent.length === 0
+}
+
 /**
  * D143: whether a task paused by a usage limit may continue now, without the reset notice (which the person may have
  * turned off). Claude: once a window that started after the pause is seen, or a full window has passed since it.
- * Other agents: OTHER_AGENT_QUOTA_RETRY_MS after the pause (a limit that still holds just pauses it again).
+ * D144: OpenCode: when the OpenCode Go poll (newer than the pause) shows no spent window; without one, and for Cursor,
+ * OTHER_AGENT_QUOTA_RETRY_MS after the pause (a limit that still holds just pauses it again).
  */
 export function quotaPauseDue(input: {
   readonly pausedAt: number
   readonly agent: AgentKind | undefined
   /** Epoch ms when Claude's current 5-hour window resets, when known. */
   readonly claudeResetAt: number | null
+  /** D144: OpenCode Go's windows, when the app polls them. */
+  readonly opencode?: OpencodeQuotaSeen | null
   readonly now: number
 }): boolean {
   const since = input.now - input.pausedAt
+  if (input.agent === 'opencode') {
+    const free = opencodeWindowsFree(input.opencode, input.pausedAt, input.now)
+    if (free !== undefined) return free
+  }
   if (input.agent !== undefined && input.agent !== 'claude') return since >= OTHER_AGENT_QUOTA_RETRY_MS
   if (since >= CLAUDE_WINDOW_MS + QUOTA_RESUME_SLACK_MS) return true
   const resetAt = input.claudeResetAt
@@ -239,4 +277,84 @@ export function adviserToRefresh(input: {
     )
     .sort((a, b) => b.turns - a.turns)[0]
   return pick?.role
+}
+
+// ---- D144: the day budget, the person's questions and work that waits behind other work -------------------------
+
+/** D144: a pause by the per-day budget continues once a new local day has started (the day spend is 0 again). */
+export function dayBudgetPauseDue(pausedAt: number, now: number): boolean {
+  return localDayStart(now) > pausedAt
+}
+
+/** D144: reminders for open questions, by how long the oldest one has waited (1 hour, then 4 hours). */
+export const QUESTION_REMIND_AT_MS: readonly number[] = [60 * 60_000, 4 * 60 * 60_000]
+
+/** D144: how many reminders are due for a batch whose oldest open question was raised at `oldestAt` (0, 1 or 2). */
+export function questionReminderStage(oldestAt: number, now: number): number {
+  return QUESTION_REMIND_AT_MS.filter((after) => now - oldestAt >= after).length
+}
+
+/** D144: the reminder text: how many questions and how long they have waited. */
+export function questionReminderBody(open: number, waitedMs: number): string {
+  const hours = Math.max(1, Math.floor(waitedMs / (60 * 60_000)))
+  const noun = open === 1 ? 'question waits' : 'questions wait'
+  return `${String(open)} ${noun} for your answer (${String(hours)}h). The task stays on hold until you answer.`
+}
+
+/** D144: a task that cannot move by itself now: paused, waiting for the person's answers, or left for the person. */
+export function isStalled(task: OfficeTask): boolean {
+  return (
+    task.paused !== undefined ||
+    task.status === 'pending-question' ||
+    (task.stuck?.message ?? '').includes('left for the person')
+  )
+}
+
+const SLOT_HOLDING_STATUSES: readonly string[] = ['planning', 'assigned', 'in-progress', 'pending-question', 'review']
+
+export interface StalledWait {
+  readonly taskId: string
+  readonly kind: 'slot' | 'scope'
+  /** The tasks it waits on, all of them stalled. */
+  readonly blockers: readonly OfficeTask[]
+}
+
+/**
+ * D144: open tasks waiting behind work that cannot move by itself: a queued developer while every slot is taken
+ * (`slotsFull`; with a free slot the queue starts it by itself) and every slot holder is stalled, or a scope wait whose
+ * every blocker is stalled. Such a task would otherwise wait in silence.
+ */
+export function stalledWaits(tasks: readonly OfficeTask[], options: { readonly slotsFull: boolean }): readonly StalledWait[] {
+  const open = tasks.filter(isOpenOfficeTask)
+  const byId = new Map(tasks.map((task) => [task.id, task]))
+  const slotHolders = open.filter(
+    (task) =>
+      SLOT_HOLDING_STATUSES.includes(task.status) &&
+      task.developerSession !== undefined &&
+      (task.scopeWait?.length ?? 0) === 0
+  )
+  const out: StalledWait[] = []
+  for (const task of open) {
+    if (task.queuedDeveloper !== undefined && options.slotsFull && slotHolders.length > 0 && slotHolders.every(isStalled)) {
+      out.push({ taskId: task.id, kind: 'slot', blockers: slotHolders })
+      continue
+    }
+    const waitIds = task.scopeWait ?? []
+    if (waitIds.length === 0) continue
+    const blockers = waitIds.flatMap((id) => {
+      const blocker = byId.get(id)
+      return blocker === undefined ? [] : [blocker]
+    })
+    if (blockers.length > 0 && blockers.length === waitIds.length && blockers.every(isStalled)) {
+      out.push({ taskId: task.id, kind: 'scope', blockers })
+    }
+  }
+  return out
+}
+
+/** D144: the note and notice for a stalled wait, naming what it waits on. */
+export function stalledWaitText(wait: StalledWait): string {
+  const names = wait.blockers.map((blocker) => `"${blocker.title}"`).join(', ')
+  const what = wait.kind === 'slot' ? 'a free developer slot' : 'the files another task is changing'
+  return `Waiting for ${what}, but ${names} cannot move by itself (paused or waiting for you)`
 }

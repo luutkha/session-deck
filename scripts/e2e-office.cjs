@@ -278,7 +278,19 @@ async function main() {
       await closeDialogs()
       await click(`document.querySelector('[${button}]')`, label)
       const shown = await waitFor(() => ev(`document.querySelector('[${marker}][data-state="open"]') ? true : null`), 8000, 150)
-      if (!shown) throw new Error('dialog did not open: ' + label)
+      if (!shown) {
+        // What took the click: the element under the button's centre, and any open popover or dialog layer.
+        const seen = await ev(`(() => {
+          const button = document.querySelector('[${button}]')
+          if (!button) return 'button missing'
+          const r = button.getBoundingClientRect()
+          const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+          const describe = (n) => n ? n.tagName + (n.id ? '#' + n.id : '') + ' ' + [...n.attributes].map((a) => a.name).filter((a) => a.startsWith('data-')).join(',') : 'none'
+          const layers = [...document.querySelectorAll('[data-radix-popper-content-wrapper],[role="dialog"],[data-state="open"]')].map(describe).slice(0, 6)
+          return 'disabled=' + button.disabled + ' at=' + describe(at) + ' layers=' + layers.join(' | ')
+        })()`)
+        throw new Error('dialog did not open: ' + label + ' (' + seen + ')')
+      }
       await sleep(250)
     }
     const closeDialogs = async () => {

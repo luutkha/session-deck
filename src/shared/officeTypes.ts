@@ -906,6 +906,8 @@ export interface OfficeSnapshot {
   readonly templates: readonly OfficeTaskTemplate[]
   /** D105: developer spend today (local day), USD. */
   readonly todayCostUsd: number
+  /** D144: today's spend of the open Office sessions by role, largest first (roles with no cost left out). */
+  readonly todaySpendByRole?: readonly { readonly role: string; readonly costUsd: number }[]
   /** D120: the day cap in force today (settings or the raised override; absent = no cap). */
   readonly todayCapUsd?: number
   /** D122: problems with the saved flow (empty or absent = none). */

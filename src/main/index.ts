@@ -1,3 +1,4 @@
+import { newOfficeSettingsFile } from '../shared/officeWorkflow'
 import { app, BrowserWindow, clipboard, dialog, nativeImage, Notification, screen, session, shell } from 'electron'
 import { fileURLToPath } from 'node:url'
 import { tmpdir, homedir, cpus, totalmem, freemem, platform as osPlatform, release as osRelease, arch as osArch } from 'node:os'
@@ -804,7 +805,18 @@ if (!gotTheLock) {
       claudeResetAt: () => {
         const resetsAt = usage.getState().account?.fiveHour?.resetsAt
         return typeof resetsAt === 'number' ? resetsAt * 1000 : null
-      }
+      },
+      // D144: an OpenCode quota pause waits for OpenCode Go's own windows when the app polls them (D140).
+      opencodeQuota: () => {
+        const go = usage.getState().accounts?.find((account) => account.provider === 'opencode-go')
+        if (go === undefined) return null
+        const windows = [go.fiveHour, go.sevenDay, go.monthly ?? null].flatMap((window) =>
+          window === null ? [] : [{ usedPercentage: window.usedPercentage, resetsAt: window.resetsAt === null ? null : window.resetsAt * 1000 }]
+        )
+        return { updatedAt: go.updatedAt, windows }
+      },
+      // D144: a brand-new office starts on Economy models.
+      newOfficeSettings: newOfficeSettingsFile
     })
     officeRef = office
 

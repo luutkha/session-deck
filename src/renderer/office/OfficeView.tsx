@@ -29,6 +29,7 @@ import { OfficeRepos } from './OfficeRepos'
 import { OfficeSettingsForm } from './OfficeSettingsForm'
 import { OfficeSetup } from './OfficeSetup'
 import { OfficeTasks } from './OfficeTasks'
+import { applyEconomyPreset, sameOfficeSettings } from './officeEditorLogic'
 import { reportsList } from './officeLogic'
 import { useOffice } from './useOffice'
 
@@ -332,6 +333,9 @@ export function OfficeView({ onOpenSession, worktrees }: OfficeViewProps): React
               flowPlan={snapshot.settings.flowPlan}
               reviewBeforeLand={snapshot.settings.workflow.reviewBeforeLand}
               todayCostUsd={snapshot.todayCostUsd}
+              spendByRole={snapshot.todaySpendByRole ?? []}
+              economyOn={sameOfficeSettings(applyEconomyPreset(snapshot.settings), snapshot.settings)}
+              onApplyEconomy={(): Promise<void> => saveSettings(applyEconomyPreset(snapshot.settings))}
               budgetPerDayUsd={snapshot.settings.budget.perDayUsd}
               todayCapUsd={snapshot.todayCapUsd}
               landMode={snapshot.settings.workflow.landMode}

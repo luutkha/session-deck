@@ -113,7 +113,7 @@ import {
   type OfficeTaskAdviserHint,
   type OfficeTaskPromptContext
 } from './officeTaskPrompt'
-import { similarTasks, similarTasksSection } from './officeSimilar'
+import { lessonsForBrief, similarTasks, similarTasksSection } from './officeSimilar'
 import { OFFICE_FLOW_PROMPT_MAX } from '../../shared/officeTypes'
 import { prepareWorktree, setupNote, type RepoSetupIo } from './officeRepoSetup'
 import { createOfficeTasks } from './officeTasks'
@@ -136,6 +136,12 @@ import {
   STUCK_NUDGE_MS,
   STUCK_SLOW_CHECKS_MAX,
   adviserToRefresh,
+  dayBudgetPauseDue,
+  questionReminderBody,
+  questionReminderStage,
+  stalledWaits,
+  stalledWaitText,
+  type OpencodeQuotaSeen,
   AUTO_RETRY_BACKOFF_MS,
   pmRoundNeeded,
   pmRoundSignature,
@@ -171,7 +177,6 @@ import {
   isTrustRefusal,
   isUnreadableAnswer,
   LESSONS_FILE,
-  LESSONS_IN_BRIEF,
   LESSONS_MAX,
   officeTesterSessionName,
   officeTesterTaskSessionName,
@@ -491,6 +496,10 @@ export interface OfficeWiringDeps {
   readonly lastOutputAt?: (sessionId: string) => number | undefined
   /** D143: epoch ms when Claude's current 5-hour window resets (the usage poll), or null when unknown. */
   readonly claudeResetAt?: () => number | null
+  /** D144: OpenCode Go's windows as the usage poll last read them, or null when the app does not poll them. */
+  readonly opencodeQuota?: () => OpencodeQuotaSeen | null
+  /** D144: the settings a brand-new office starts with (no config.json and no tasks yet); absent = the defaults. */
+  readonly newOfficeSettings?: () => OfficeSettingsFile
   readonly onError: (where: string, error: unknown) => void
   readonly appVersion: string
 }
@@ -1762,8 +1771,12 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
       testerActive,
       ...(reviewer !== undefined ? { reviewer } : {}),
       repos: taskRepos,
-      // D104: the newest lessons only, so the brief stays a message and not a history.
-      lessons: readLessons().slice(-LESSONS_IN_BRIEF),
+      // D104/D144: only the newest lessons of this task's repos that share a word with it (at most 8).
+      lessons: lessonsForBrief(
+        readLessons(),
+        task,
+        taskRepos.map((repo) => repo.name)
+      ),
       approvePlan: settings.workflow.approvePlan,
       // D106: the person's own flow ('' = the built-in prompt).
       workflowPrompt: settings.workflowPrompt,
@@ -4363,6 +4376,20 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     }, BUDGET_CHECK_MS)
   }
 
+  /**
+   * D144: a brand-new office (no config.json and no tasks.json yet) starts from `deps.newOfficeSettings` (Economy
+   * models). An office that already has either keeps what it has; a failed write keeps the defaults for this run.
+   */
+  const seedNewOffice = async (): Promise<void> => {
+    if (deps.newOfficeSettings === undefined) return
+    try {
+      if (io.readFileSync(io.join(officeDir, 'config.json')) !== null || io.readFileSync(tasksPath) !== null) return
+      await settingsStore.write(deps.newOfficeSettings())
+    } catch (error) {
+      deps.onError('office new settings', error)
+    }
+  }
+
   // ---- D143: auto recovery ------------------------------------------------------------------------------------------
   /** D143: the latest temporary error per session (overloaded API, 5xx, timeout), with the retries sent for it. */
   const agentErrors = new Map<string, AgentErrorState>()
@@ -4381,12 +4408,27 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     count: stage
   })
 
+  /** D144: a pause by the per-day budget continues by itself on the next local day (a per-task cap stays manual). */
+  const resumeDayBudgetIfDue = async (task: OfficeTask, now: number): Promise<void> => {
+    const paused = task.paused
+    if (paused?.reason !== 'budget' || paused.scope !== 'day' || task.lastStep === undefined) return
+    if (!dayBudgetPauseDue(paused.at, now) || backingOff(`day:${task.id}`, now)) return
+    try {
+      await continueTask(task)
+      addFlow(task.id, 'Auto recovery: a new day started, so the day budget is free again and the task continued')
+    } catch (error) {
+      autoFailures.set(`day:${task.id}`, now)
+      reportError('Office day budget continue', error)
+    }
+  }
+
   /** D143: a task paused by a usage limit continues once its window reset, without waiting for the reset notice. */
-  const resumeQuotaPauseIfDue = async (task: OfficeTask, now: number): Promise<void> => {
+  const resumeQuotaPauseIfDue = async (task: OfficeTask, now: number, useOpencodeWindow: boolean): Promise<void> => {
     const paused = task.paused
     if (paused?.reason !== 'quota' || task.lastStep === undefined) return
     const agent = deps.store.get().sessions.find((session) => session.id === task.lastStep?.sessionId)?.agent
-    if (!quotaPauseDue({ pausedAt: paused.at, agent, claudeResetAt: deps.claudeResetAt?.() ?? null, now })) return
+    const opencode = useOpencodeWindow ? (deps.opencodeQuota?.() ?? null) : null
+    if (!quotaPauseDue({ pausedAt: paused.at, agent, claudeResetAt: deps.claudeResetAt?.() ?? null, opencode, now })) return
     if (backingOff(`quota:${task.id}`, now)) return
     limitedSessions.delete(task.lastStep.sessionId)
     try {
@@ -4553,6 +4595,42 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     addFlow(task.id, `Stuck watchdog: ${words.note}`)
   }
 
+  /** D144: reminders already given, by task, oldest open question and stage; stalled-wait notices by task + blockers. */
+  const remindersGiven = new Set<string>()
+  const waitNoticesGiven = new Set<string>()
+
+  /** D144: one reminder per task when its oldest open question has waited 1 hour, and one more at 4 hours. */
+  const remindOpenQuestions = async (tasks: readonly OfficeTask[], now: number): Promise<void> => {
+    const open = (await questionHub.list()).filter((question) => question.status === 'open')
+    for (const task of tasks.filter((candidate) => candidate.status === 'pending-question')) {
+      const mine = questionsForTask(open, task)
+      const oldest = mine.reduce<number | undefined>((min, question) => (min === undefined || question.createdAt < min ? question.createdAt : min), undefined)
+      if (oldest === undefined) continue
+      const stage = questionReminderStage(oldest, now)
+      if (stage === 0) continue
+      const key = `${task.id}:${String(oldest)}:${String(stage)}`
+      if (remindersGiven.has(key)) continue
+      remindersGiven.add(key)
+      deps.notify(`Office: ${task.title} waits for you`, questionReminderBody(mine.length, now - oldest))
+      deps.playSound('office-question')
+      addFlow(task.id, `Reminder ${String(stage)}: ${String(mine.length)} open question(s) still wait for the person`)
+    }
+  }
+
+  /** D144: a task waiting behind work that cannot move by itself gets one note and one notice (per set of blockers). */
+  const noticeStalledWaits = async (tasks: readonly OfficeTask[]): Promise<void> => {
+    for (const wait of stalledWaits(tasks, { slotsFull: !developerSlotFree() })) {
+      const key = `${wait.taskId}:${wait.blockers.map((blocker) => blocker.id).sort().join(',')}`
+      if (waitNoticesGiven.has(key)) continue
+      waitNoticesGiven.add(key)
+      const text = stalledWaitText(wait)
+      const title = tasks.find((task) => task.id === wait.taskId)?.title ?? wait.taskId
+      await officeTasks.update(wait.taskId, { note: text })
+      addFlow(wait.taskId, text)
+      deps.notify(`Office: ${title} is waiting`, text)
+    }
+  }
+
   /**
    * The 1-minute watchdog (D119, D143). A quota pause past its reset continues; a working owner is only checked for a
    * hang; a waiting one is never typed into; a temporary error is retried first; otherwise the stuck ladder runs. A
@@ -4564,11 +4642,19 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     const tasks = await officeTasks.list()
     const sessionExists = (id: string): boolean =>
       deps.store.get().sessions.some((session) => session.id === id)
+    // D144: the person's open questions and the work waiting behind stalled tasks are never silent.
+    try {
+      if (recoveryOn(recovery, 'questionReminders')) await remindOpenQuestions(tasks, now)
+      await noticeStalledWaits(tasks)
+    } catch (error) {
+      deps.onError('office reminders', error)
+    }
     for (const task of tasks) {
       if (task.status === 'done' || task.status === 'cancelled' || task.status === 'backlog') continue
       try {
         if (task.paused !== undefined) {
-          await resumeQuotaPauseIfDue(task, now)
+          await resumeQuotaPauseIfDue(task, now, recoveryOn(recovery, 'opencodeWindow'))
+          if (recoveryOn(recovery, 'resumeDayBudget')) await resumeDayBudgetIfDue(task, now)
           continue
         }
         if (task.status === 'pending-question') continue
@@ -5268,6 +5354,7 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
         await io.mkdir(officeDir)
         await io.mkdir(workspaceDir)
         await io.mkdir(defaultHubRoot)
+        await seedNewOffice()
         await host.start()
         // Seed the caches so a change can be told apart from what was already there when the app opened.
         try {

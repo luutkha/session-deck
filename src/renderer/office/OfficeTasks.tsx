@@ -66,6 +66,7 @@ import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/utils'
 import { useSharedNow } from '../state/useClock'
 import { OfficePlanBlock } from './OfficePlanBlock'
+import { OfficeSpendChip } from './OfficeSpendChip'
 import { OfficeTaskDrawer } from './OfficeTaskDrawer'
 import {
   PRIORITY_LABELS,
@@ -87,7 +88,6 @@ import {
   taskOwnerSession,
   taskReposLabel,
   toPriority,
-  todayCostText,
   type OfficeLandAllGroup,
   type OfficeTaskBadgeTone,
   type OfficeTaskMenuItemId
@@ -625,6 +625,12 @@ export interface OfficeTasksProps {
   readonly landMode?: OfficeLandMode
   /** D120: developers working now / the cap and how many tasks wait for a slot. */
   readonly developerSlots?: { readonly running: number; readonly max: number; readonly queued: number }
+  /** D144: today's spend of the open Office sessions by role (the header chip's breakdown). */
+  readonly spendByRole?: readonly { readonly role: string; readonly costUsd: number }[]
+  /** D144: the settings already run Economy (absent = yes, so no button). */
+  readonly economyOn?: boolean
+  /** D144: applies Economy to the saved settings. */
+  readonly onApplyEconomy?: () => Promise<void>
 }
 
 export function OfficeTasks(props: OfficeTasksProps): ReactElement {
@@ -650,7 +656,10 @@ export function OfficeTasks(props: OfficeTasksProps): ReactElement {
     budgetPerDayUsd,
     todayCapUsd,
     landMode,
-    developerSlots
+    developerSlots,
+    spendByRole,
+    economyOn,
+    onApplyEconomy
   } = props
   const [showCancelled, setShowCancelled] = useState<boolean>(false)
   const [confirm, setConfirm] = useState<TaskConfirm | null>(null)
@@ -737,13 +746,14 @@ export function OfficeTasks(props: OfficeTasksProps): ReactElement {
         <p className="text-[11px] text-muted-foreground">
           {counts.active} active · {counts.waitingForYou} waiting for you · {counts.done} done
         </p>
-        <span
-          data-office-today-cost=""
-          className="text-[11px] tabular-nums text-muted-foreground"
-          title="Developer spend today (advisers are shared and not counted)"
-        >
-          {todayCostText(todayCostUsd, budgetPerDayUsd)}
-        </span>
+        <OfficeSpendChip
+          todayCostUsd={todayCostUsd}
+          budgetPerDayUsd={budgetPerDayUsd}
+          spendByRole={spendByRole ?? []}
+          {...(advisorTitles !== undefined ? { advisorTitles } : {})}
+          economyOn={economyOn ?? true}
+          {...(onApplyEconomy !== undefined ? { onApplyEconomy } : {})}
+        />
         {dayWarning !== null ? (
           <span
             data-office-day-warning=""

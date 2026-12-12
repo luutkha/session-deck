@@ -192,3 +192,34 @@ export function localDayStart(now: number): number {
   date.setHours(0, 0, 0, 0)
   return date.getTime()
 }
+
+/** D144: one role's share of today's Office spend. */
+export interface OfficeRoleSpend {
+  readonly role: string
+  readonly costUsd: number
+}
+
+/**
+ * D144: today's spend of every open Office session, summed by its role (pm, ba, ..., developer, tester), largest first;
+ * roles with no cost are left out. Only sessions still in the store count, so a cleaned-up developer's or a refreshed
+ * adviser's earlier turns are not in it (the header says "sessions open now").
+ */
+export function spendByRole(
+  sessions: readonly { readonly id: string; readonly officeRole?: string }[],
+  turnsOf: (sessionId: string) => readonly { readonly startedAt: number; readonly costUsd: number | null }[],
+  dayStart: number,
+  now: number
+): readonly OfficeRoleSpend[] {
+  const totals = new Map<string, number>()
+  for (const session of sessions) {
+    const role = session.officeRole
+    if (role === undefined) continue
+    let sum = 0
+    for (const turn of turnsOf(session.id)) {
+      if (turn.startedAt < dayStart || turn.startedAt > now) continue
+      if (turn.costUsd !== null && Number.isFinite(turn.costUsd) && turn.costUsd > 0) sum += turn.costUsd
+    }
+    if (sum > 0) totals.set(role, (totals.get(role) ?? 0) + sum)
+  }
+  return [...totals.entries()].map(([role, costUsd]) => ({ role, costUsd })).sort((a, b) => b.costUsd - a.costUsd)
+}

@@ -627,7 +627,9 @@ function parsePaused(value: unknown): OfficeTaskPaused | undefined {
   if (!isRecord(value)) return undefined
   if (value.reason !== 'restart' && value.reason !== 'quota' && value.reason !== 'budget') return undefined
   if (typeof value.at !== 'number' || !Number.isFinite(value.at)) return undefined
-  return { reason: value.reason, at: value.at }
+  // D120/D144: a budget pause keeps which cap it hit (the day resume needs it); it used to be dropped on read.
+  const scope = value.reason === 'budget' && (value.scope === 'task' || value.scope === 'day') ? value.scope : undefined
+  return { reason: value.reason, at: value.at, ...(scope !== undefined ? { scope } : {}) }
 }
 
 /** D105: 0..3 as whole numbers; anything else is dropped (a task without a priority is fine). */
