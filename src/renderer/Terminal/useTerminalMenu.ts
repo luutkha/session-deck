@@ -4,7 +4,8 @@
 import { useCallback, useState } from 'react'
 import type { Id, Session } from '../../shared/types'
 import type { TerminalPanesApi } from './useTerminalPanes'
-import { copySelectionToClipboard, pasteClipboardInto, type ContextMenuPoint } from './paneFactory'
+import { formatDroppedPaths } from './dropPaths'
+import { copySelectionToClipboard, pasteClipboardInto, pasteOnce, type ContextMenuPoint } from './paneFactory'
 import {
   type TerminalContextLinkRow,
   type TerminalContextMenuProps,
@@ -128,6 +129,23 @@ export function useTerminalMenu(deps: TerminalMenuDeps): TerminalMenuApi {
     linkHeading,
     onCopy: run((): void => { if (term !== null) void copySelectionToClipboard(term) }),
     onPaste: run((): void => { if (term !== null) void pasteClipboardInto(term) }),
+    // D130: close the menu, then pick files; paste paths like a drop (cancel leaves the prompt alone).
+    onImportFile: run((): void => {
+      if (term === null || session === undefined) return
+      const pane = term
+      const cwd = session.cwd
+      void window.api.pickAttachFiles(cwd).then((paths) => {
+        if (paths === null || paths.length === 0) {
+          pane.focus()
+          return
+        }
+        pasteOnce(pane, formatDroppedPaths(paths))
+        pane.focus()
+      }).catch((error: unknown) => {
+        console.error('SessionDeck: Import File failed', error)
+        pane.focus()
+      })
+    }, false),
     onSelectAll: run((): void => term?.selectAll()),
     onFind: run(deps.openSearch, false),
     onClear: run((): void => term?.clear()),

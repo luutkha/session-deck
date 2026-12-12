@@ -1,6 +1,7 @@
 import { useMemo, useRef, type DragEvent as ReactDragEvent, type ReactElement } from 'react'
 import { Plus } from 'lucide-react'
 import type { Id, RuntimeState, Session, SessionUsage, StatusDef, StoreData } from '../../shared/types'
+import { canKeepCache } from '../../shared/keepCache'
 import type { SelectClickModifiers } from '../state/multiSelect'
 import { Badge } from '../components/ui/badge'
 import { Button } from '../components/ui/button'
@@ -216,6 +217,10 @@ function HubCardRow(props: HubCardRowProps): ReactElement {
     menuToggleKeepAwake: (): void => {
       const current = latest.current.session
       void window.api.setKeepAwake(current.id, current.keepAwake !== true).catch((): void => undefined)
+    },
+    menuToggleKeepCache: (): void => {
+      const current = latest.current.session
+      void window.api.setKeepCache(current.id, current.keepCache !== true).catch((): void => undefined)
     }
   }), [])
 
@@ -226,10 +231,12 @@ function HubCardRow(props: HubCardRowProps): ReactElement {
       sleeping={state?.sleeping === true}
       canSleep={state?.run === 'running' && state?.sleeping !== true}
       keepAwake={session.keepAwake === true}
+      keepCache={session.keepCache === true}
       onOpen={handlers.menuOpen}
       onSetStatus={handlers.menuSetStatus}
       onSleep={handlers.menuSleep}
       onToggleKeepAwake={handlers.menuToggleKeepAwake}
+      onToggleKeepCache={canKeepCache(session) ? handlers.menuToggleKeepCache : undefined}
     >
       <HubCard
         session={session}

@@ -3,6 +3,7 @@
 import { execFile } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
+import { createMacKeychainDeps, readMacKeychainPassword } from '../macKeychain'
 import type { ProviderHttpInit, ProviderHttpResponse, ProviderUsageDeps } from './providerUsageTypes'
 
 /** A login file is a few hundred bytes; anything bigger is not one and is not read into memory. */
@@ -84,8 +85,9 @@ function dpapiUnprotect(blob: Buffer): Promise<Buffer | null> {
   })
 }
 
-/** The production dependencies. `dpapiUnprotect` exists on Windows only, as the contract says. */
+/** The production dependencies. `dpapiUnprotect` is Windows-only; Keychain reads are darwin-only. */
 export function createProviderUsageDeps(): ProviderUsageDeps {
+  const keychain = process.platform === 'darwin' ? createMacKeychainDeps() : null
   return {
     platform: process.platform,
     homeDir: homedir(),
@@ -97,6 +99,12 @@ export function createProviderUsageDeps(): ProviderUsageDeps {
     },
     readBinaryFile: readLimited,
     http: httpRequest,
-    ...(process.platform === 'win32' ? { dpapiUnprotect } : {})
+    ...(process.platform === 'win32' ? { dpapiUnprotect } : {}),
+    ...(keychain !== null
+      ? {
+          readKeychainPassword: (service: string, account: string): Promise<string | null> =>
+            readMacKeychainPassword(service, account, keychain)
+        }
+      : {})
   }
 }

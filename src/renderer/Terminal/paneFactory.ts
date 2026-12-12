@@ -11,7 +11,14 @@ import { DEFAULT_TERM_VIEW, fontSizeFor, type TermView } from './termView'
 import type { RendererKind } from './terminalRenderer'
 import { registerLinkProvider } from './links/linkProvider'
 import { getHoveredLink, type HoveredLink } from './links/hoveredLink'
-import { attachFileDrop, clipboardHasImageOnly, pasteImageKeysFor } from './inputExtras'
+import { imagePasteModeFor } from '../../shared/pasteImage'
+import { formatDroppedPaths } from './dropPaths'
+import {
+  attachFileDrop,
+  clipboardDataHasImageOnly,
+  clipboardHasImageOnly,
+  pasteImageKeysFor
+} from './inputExtras'
 import { readRightClickMode } from './rightClickPref'
 import {
   decideRightClick,
@@ -96,14 +103,45 @@ const sessionIds = new WeakMap<Terminal, Id>()
 /** The DOM listeners openTerminalView added, so a re-open or a dispose removes them from the container. */
 const viewListeners = new WeakMap<TerminalView, AbortController>()
 
-/** Pastes the clipboard once (menu, Ctrl+V, right-click); an image-only clipboard makes the agent attach it. */
-export async function pasteClipboardInto(term: Terminal): Promise<void> {
+const PASTE_DEDUPE_MS = 400
+const lastPaste = new WeakMap<Terminal, { text: string; at: number }>()
+const lastImagePasteAt = new WeakMap<Terminal, number>()
+
+/** Attaches a clipboard image once (Cmd/Ctrl+V and the native paste event can both fire). */
+async function pasteClipboardImageInto(term: Terminal): Promise<boolean> {
   const sessionId = sessionIds.get(term)
-  // An image on the clipboard has no text to paste: the agent reads the clipboard itself (Claude: Alt+V, OpenCode: Ctrl+V).
-  if (sessionId !== undefined && await clipboardHasImageOnly()) {
-    const { data } = await window.api.getStore()
-    const agent = data.sessions.find((session) => session.id === sessionId)?.agent
-    window.api.ptyWrite(sessionId, pasteImageKeysFor(agent))
+  if (sessionId === undefined) {
+    return false
+  }
+  const now = Date.now()
+  const previous = lastImagePasteAt.get(term)
+  if (previous !== undefined && now - previous < PASTE_DEDUPE_MS) {
+    return false
+  }
+  lastImagePasteAt.set(term, now)
+  const { data } = await window.api.getStore()
+  const agent = data.sessions.find((session) => session.id === sessionId)?.agent
+  // D128/D129: Cursor + Shell (and extra CLI agents) get a temp PNG path; Claude/OpenCode use keys.
+  if (imagePasteModeFor(agent) === 'file') {
+    const path = await window.api.clipboardImageTempPath()
+    if (path === null) {
+      return false
+    }
+    return pasteOnce(term, formatDroppedPaths([path]))
+  }
+  // Claude / OpenCode: rewrite TIFF→PNG on the OS clipboard, then send the agent's paste keys.
+  if (!(await window.api.clipboardPrepareImage())) {
+    return false
+  }
+  window.api.ptyWrite(sessionId, pasteImageKeysFor(agent))
+  return true
+}
+
+/** Pastes the clipboard once (menu, Ctrl/Cmd+V, right-click); an image-only clipboard makes the agent attach it. */
+export async function pasteClipboardInto(term: Terminal): Promise<void> {
+  // An image on the clipboard has no text to paste: the agent reads the clipboard itself (platform keys, D126).
+  if (await clipboardHasImageOnly()) {
+    await pasteClipboardImageInto(term)
     return
   }
   let text: string
@@ -115,9 +153,6 @@ export async function pasteClipboardInto(term: Terminal): Promise<void> {
   }
   pasteOnce(term, text)
 }
-
-const PASTE_DEDUPE_MS = 400
-const lastPaste = new WeakMap<Terminal, { text: string; at: number }>()
 
 /** Pastes through one gate: the same text arriving twice within a moment (right-click + native paste event, etc.) is one paste. */
 export function pasteOnce(term: Terminal, text: string, now: number = Date.now()): boolean {
@@ -142,6 +177,9 @@ function attachKeyHandling(view: TerminalView): void {
         return false
       case 'paste':
         void pasteClipboardInto(view.term)
+        return false
+      case 'select-all':
+        view.term.selectAll()
         return false
       case 'app-shortcut':
         return false
@@ -338,11 +376,22 @@ export function openTerminalView(view: TerminalView, element: HTMLElement): void
   view.openedElement = element
   view.term.open(element)
 
-  // xterm also pastes on the textarea's native paste event; all pasting goes through pasteOnce instead.
+  // xterm also pastes on the textarea's native paste event; all pasting goes through one gate.
+  // On Mac, Cmd+V often reaches us here (and/or via the keymap). Image-only payloads must attach,
+  // not fall through as an empty text paste (D124).
   element.addEventListener('paste', (event: ClipboardEvent): void => {
     event.preventDefault()
     event.stopImmediatePropagation()
+    if (clipboardDataHasImageOnly(event.clipboardData)) {
+      void pasteClipboardImageInto(view.term)
+      return
+    }
     const text = event.clipboardData?.getData('text/plain') ?? ''
+    // Mac screenshot TIFF often arrives as an empty paste event; ask the OS clipboard (D126).
+    if (text.length === 0) {
+      void pasteClipboardInto(view.term)
+      return
+    }
     pasteOnce(view.term, text)
   }, { capture: true, signal })
 
@@ -363,7 +412,7 @@ export function openTerminalView(view: TerminalView, element: HTMLElement): void
 
   element.addEventListener('contextmenu', (event: MouseEvent): void => {
     event.preventDefault()
-    const action = decideRightClick(readRightClickMode(), event.ctrlKey, view.term.hasSelection())
+    const action = decideRightClick(readRightClickMode(), event.ctrlKey, view.term.hasSelection(), event.metaKey)
     if (action === 'menu' && view.onContextMenu !== null) {
       // D76: read the hover record at click time (a left link has already cleared it, so no stale rows). Only for a REAL
       // right-click: the keyboard Menu key / Shift+F10 raises the same event with no pointer over any link, so it must
@@ -387,7 +436,7 @@ export function openTerminalView(view: TerminalView, element: HTMLElement): void
   element.addEventListener(
     'wheel',
     (event: WheelEvent): void => {
-      if (!event.ctrlKey || view.onZoom === null) {
+      if ((!event.ctrlKey && !event.metaKey) || view.onZoom === null) {
         return
       }
       event.preventDefault()

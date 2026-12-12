@@ -29,9 +29,10 @@ import { isTrustPrompt } from '../app/trustPrompt'
 import { isIdleReminder } from '../app/activity'
 import { stripAnsi } from '../app/outputSignals'
 import type { McpTool } from './mcpProtocol'
-import { resolveGroup, resolveRepo, resolveSession, resolveStatus, resolveWorktree, targetSessions } from './targets'
+import { resolveGroup, resolveRepo, resolveSession, resolveSessions, resolveStatus, resolveWorktree, targetSessions } from './targets'
 import { clip, optionalBool, optionalInt, optionalText, schema, SESSION_PROP, text } from './toolArgs'
 import { CLI_AGENTS, cliAgentById } from '../../shared/cliAgents'
+import { canKeepCache } from '../../shared/keepCache'
 import { readConversation, READ_DEFAULT_CHARS, READ_DEFAULT_MESSAGES, READ_MAX_CHARS, READ_MAX_MESSAGES } from '../transcripts/conversationRead'
 import type { TranscriptMessage } from '../transcripts/conversationSearch'
 import { SCREEN_LINES_DEFAULT, SCREEN_LINES_MAX } from './screenText'
@@ -110,6 +111,8 @@ export interface JarvisToolDeps {
     setSessionNotes(id: Id, notes: string): void
     setSessionTags(id: Id, tags: readonly string[]): void
     setKeepAwake(id: Id, keepAwake: boolean): void
+    /** D139: Keep cache (warm prompt cache + never auto-sleep). */
+    setKeepCache(id: Id, keepCache: boolean): void
     createGroup(name: string): { readonly id: Id; readonly name: string }
     removeGroup(id: Id): void
     setSessionQueue(id: Id, items: readonly QueuedPrompt[]): void
@@ -221,6 +224,7 @@ function sessionLine(data: StoreData, session: Session, deps: JarvisToolDeps): s
   if (session.model) parts.push(`model ${session.model}`)
   if (session.tags !== undefined && session.tags.length > 0) parts.push(`tags ${session.tags.map((tag) => `"${tag}"`).join(', ')}`)
   if (session.keepAwake) parts.push('keep awake')
+  if (session.keepCache === true) parts.push('keep cache')
   if (state?.remoteControl) parts.push('Remote Control on')
   if ((session.queue ?? []).length > 0) parts.push(`${session.queue!.length} queued prompt(s)`)
   const last = deps.timeline(session.id).at(-1)
@@ -876,7 +880,7 @@ ${result.text}`
     },
     {
       name: 'remove_session',
-      description: 'PERMANENTLY removes a session from SessionDeck (its process is stopped). The user is asked to confirm in the app.',
+      description: 'PERMANENTLY removes one session from SessionDeck (its process is stopped). The user confirms once. For several sessions use remove_sessions so the user confirms only once.',
       inputSchema: schema({ session: SESSION_PROP }, ['session']),
       run: async (args) => {
         const session = resolveSession(deps.getData(), args.session)
@@ -885,6 +889,28 @@ ${result.text}`
         deps.controller.removeSession(session.id)
         deps.log('remove_session', session.name)
         return `"${session.name}" was removed.`
+      }
+    },
+    {
+      name: 'remove_sessions',
+      description: 'PERMANENTLY removes several sessions at once with ONE confirm dialog listing them all. Prefer this over calling remove_session repeatedly. Pass exact names or ids from list_sessions (1–50). Never includes Jarvis.',
+      inputSchema: schema({
+        sessions: { type: 'array', items: { type: 'string' }, description: 'Session names or ids (1 to 50).' }
+      }, ['sessions']),
+      run: async (args) => {
+        const sessions = resolveSessions(deps.getData(), args.sessions)
+        const listed = sessions.map((s) => `“${s.name}”`).join(', ')
+        const yes = await deps.confirm({
+          title: 'Jarvis: remove sessions',
+          message: `Jarvis wants to remove ${String(sessions.length)} session(s): ${listed}. This cannot be undone.`,
+          confirmLabel: 'Remove all'
+        })
+        if (!yes) return `The user did not allow removing those sessions. Nothing was changed.`
+        for (const session of sessions) {
+          deps.controller.removeSession(session.id)
+        }
+        deps.log('remove_sessions', sessions.map((s) => s.name).join(', '))
+        return `Removed ${String(sessions.length)} session(s): ${sessions.map((s) => `"${s.name}"`).join(', ')}.`
       }
     },
     {
@@ -1213,8 +1239,30 @@ ${result.text}`
       }
     },
     {
+      name: 'set_keep_cache',
+      description:
+        'Turns Keep cache on or off for a session (D137/D139). On = never auto-sleep, and idle no-op pings warm the agent prompt cache. Not for plain shell sessions (no CLI agent) or Jarvis.',
+      inputSchema: schema({ session: SESSION_PROP, keep_cache: { type: 'boolean' } }, ['session', 'keep_cache']),
+      run: async (args) => {
+        const session = resolveSession(deps.getData(), args.session)
+        if (session.role === 'jarvis') throw new Error('Keep cache is not used on Jarvis.')
+        if (!canKeepCache(session)) {
+          throw new Error('Keep cache needs an agent session (Claude, OpenCode, Cursor, or a shell with a CLI agent).')
+        }
+        const on = optionalBool(args, 'keep_cache')
+        if (on === undefined) throw new Error('"keep_cache" is required.')
+        deps.store.setKeepCache(session.id, on)
+        pushUndo(`turn keep cache ${on ? 'on' : 'off'} for "${session.name}" (switch it back)`, () =>
+          deps.store.setKeepCache(session.id, session.keepCache === true)
+        )
+        deps.log('set_keep_cache', `${session.name}: ${on}`)
+        return `Keep cache is ${on ? 'on' : 'off'} for "${session.name}".`
+      }
+    },
+    {
       name: 'undo_last_action',
-      description: 'Undoes your last reversible action (sleep, wake, close, create session, rename, status, group, notes, tags, keep awake, model, create group, schedules), one step per call. Removals cannot be undone.',
+      description:
+        'Undoes your last reversible action (sleep, wake, close, create session, rename, status, group, notes, tags, keep awake, keep cache, model, create group, schedules), one step per call. Removals cannot be undone.',
       inputSchema: schema({}),
       run: async () => undoLast()
     },

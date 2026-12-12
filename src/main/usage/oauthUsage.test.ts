@@ -77,6 +77,44 @@ describe('readClaudeAccessToken', () => {
     })
   })
 
+  it('on macOS falls back to the Keychain when the credentials file is missing (D136)', async () => {
+    const execSecurity = vi.fn(async () =>
+      JSON.stringify({ claudeAiOauth: { accessToken: SECRET, refreshToken: 'r' } })
+    )
+    const deps = credentialsDeps({
+      platform: 'darwin',
+      env: { USER: 'kha' },
+      readFile: async () => {
+        throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' })
+      },
+      keychain: { execSecurity, username: () => 'kha' }
+    })
+    const result = await readClaudeAccessToken(deps)
+    expect(result).toEqual({ ok: true, token: SECRET })
+    expect(execSecurity).toHaveBeenCalledWith([
+      'find-generic-password',
+      '-s',
+      'Claude Code-credentials',
+      '-a',
+      'kha',
+      '-w'
+    ])
+  })
+
+  it('on macOS still reports no-credentials when both file and Keychain are empty', async () => {
+    const deps = credentialsDeps({
+      platform: 'darwin',
+      env: { USER: 'kha' },
+      readFile: async () => {
+        throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' })
+      },
+      keychain: { execSecurity: async () => '', username: () => 'kha' }
+    })
+    const result = await readClaudeAccessToken(deps)
+    expect(result.ok).toBe(false)
+    if (!result.ok) expect(result.error.kind).toBe('no-credentials')
+  })
+
   it('reports no-credentials for corrupt JSON', async () => {
     const result = await readClaudeAccessToken(credentialsDeps({ readFile: async () => '{not json' }))
     expect(result.ok).toBe(false)

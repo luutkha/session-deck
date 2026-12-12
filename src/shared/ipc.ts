@@ -80,6 +80,7 @@ export const IPC = {
   sessionClose: 'session:close', // kill process + mark closed (moves to the Closed section)
   sessionReopen: 'session:reopen', // clear closed + start with --resume
   sessionSetKeepAwake: 'session:setKeepAwake', // (id, keepAwake boolean) exempt a session from the idle sleep timer
+  sessionSetKeepCache: 'session:setKeepCache', // (id, keepCache boolean) D137: warm prompt cache + never auto-sleep
   sessionSetTags: 'session:setTags', // (id, tags string[]) -> void; normalised and capped by main (D86)
   sessionSetNotes: 'session:setNotes', // (id, notes string <= 20000 chars)
   sessionSetChecklist: 'session:setChecklist', // (id, items <= 100; ids unique; text 1..300)
@@ -101,6 +102,9 @@ export const IPC = {
   ptyResize: 'pty:resize',
   ptyRestart: 'pty:restart',
   ptyReplay: 'pty:replay', // invoke -> PtyReplay (buffered output for reattach)
+  clipboardHasImage: 'clipboard:hasImage', // () -> boolean: OS clipboard has image pixels and no plain text (D126)
+  clipboardPrepareImage: 'clipboard:prepareImage', // () -> boolean: rewrite clipboard image as PNG (D128; Mac TIFF)
+  clipboardImageTempPath: 'clipboard:imageTempPath', // () -> string | null: write clipboard image to a temp PNG (D128; Cursor)
   // attention
   attentionClear: 'attention:clear',
   attentionMarkUnread: 'attention:markUnread', // the user flags a session (silent bell)
@@ -108,6 +112,7 @@ export const IPC = {
   settingsSetSound: 'settings:setSound',
   // dialogs
   pickFolder: 'dialog:pickFolder',
+  pickAttachFiles: 'dialog:pickAttachFiles', // (defaultPath?) -> absolute paths[] | null; terminal "Import File…" (D130)
   settingsUpdate: 'settings:update', // SettingsPatch -> the full resolved AppSettings (also persisted in StoreData.settings)
   loginItemGet: 'app:loginItemGet',
   loginItemSet: 'app:loginItemSet', // start SessionDeck when the user signs in to Windows (packaged app only)
@@ -217,6 +222,8 @@ export interface Api {
   /** D86: replaces the session's tags (trimmed, deduped case-insensitively, capped; an empty list clears them). */
   setSessionTags(id: Id, tags: readonly string[]): Promise<void>
   setKeepAwake(id: Id, keepAwake: boolean): Promise<void>
+  /** D137: keep prompt cache warm (and never auto-sleep). */
+  setKeepCache(id: Id, keepCache: boolean): Promise<void>
   setSessionChecklist(id: Id, items: readonly ChecklistItem[]): Promise<void>
   /** D47: replaces the session's prompt queue (the first item is typed in when the current turn finishes). */
   setSessionQueue(id: Id, items: readonly QueuedPrompt[]): Promise<void>
@@ -328,6 +335,14 @@ export interface Api {
   sleepSession(id: Id): Promise<void>
   quitApp(): Promise<void>
   refreshUsage(): Promise<UsageRefreshResult>
+  /** process.platform from preload (darwin / win32 / linux) — for platform-specific keys (D126). */
+  readonly platform: NodeJS.Platform
+  /** True when the OS clipboard has image pixels and no non-empty plain text (Electron native; sees Mac TIFF). */
+  clipboardHasImage(): Promise<boolean>
+  /** Rewrite the clipboard image as PNG so agents that reject Mac TIFF can read it (D128). */
+  clipboardPrepareImage(): Promise<boolean>
+  /** Write the clipboard image to a temp PNG path for Cursor file paste (D128). */
+  clipboardImageTempPath(): Promise<string | null>
   ptyWrite(id: Id, data: string): void
   ptyResize(id: Id, cols: number, rows: number): void
   ptyRestart(id: Id): Promise<void>
@@ -339,6 +354,11 @@ export interface Api {
   setActiveSession(id: Id | null): void
   setSoundEnabled(enabled: boolean): Promise<void>
   pickFolder(): Promise<string | null>
+  /**
+   * Open-file dialog for the terminal "Import File…" row (D130).
+   * Optional defaultPath is usually the session cwd. Cancel / empty → null.
+   */
+  pickAttachFiles(defaultPath?: string): Promise<readonly string[] | null>
   pickSoundFile(): Promise<string | null>
   onStoreChanged(cb: (data: StoreData) => void): () => void
   onRuntime(cb: (state: RuntimeState) => void): () => void

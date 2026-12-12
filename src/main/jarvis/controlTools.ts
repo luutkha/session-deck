@@ -3,6 +3,8 @@
 // itself (window, quit, start on login). Same rules as the other tool files: the paths the UI uses, a confirm before
 // anything the user may not want (quit), an undo step where it can be reverted, a log line per action.
 import type { Id, JarvisSoundChoice, JarvisUiAction, LoginItemState, OpenLinkResult, Session, SoundEvent } from '../../shared/types'
+import { imagePasteModeFor, pasteImageKeysFor } from '../../shared/pasteImage'
+import { prepareClipboardImageAsPng } from '../app/clipboardImage'
 import type { McpTool } from './mcpProtocol'
 import { resolveRepo, resolveSession, resolveStatus, resolveWorktree } from './targets'
 import { optionalBool, optionalText, schema, SESSION_PROP, text } from './toolArgs'
@@ -311,9 +313,17 @@ export function createControlTools(deps: JarvisToolDeps, ctx: ToolContext): McpT
         }
         if (optionalBool(args, 'image_via_clipboard') === true) {
           if (paths.length !== 1 || !IMAGE_EXTENSIONS.test(paths[0])) throw new Error('image_via_clipboard takes exactly one image file (png, jpg, gif, webp, bmp).')
+          // D128/D129: Cursor + Shell get the image path; Claude/OpenCode use clipboard keys.
+          if (imagePasteModeFor(session.agent) === 'file') {
+            const typed = formatAttachPaths(paths)
+            const bracketed = session.agent !== 'shell' && bracketedPasteOn(deps.rawOutput(session.id))
+            deps.controller.writeToPty(session.id, bracketed ? `${PASTE_START}${typed}${PASTE_END}` : typed)
+            deps.log('attach_files', `${session.name}: image path ${paths[0]}`)
+            return `Pasted the image into "${session.name}" (not sent yet).`
+          }
           if (!control.copyImage(paths[0])) throw new Error(`Could not read ${paths[0]} as an image.`)
-          // OpenCode pastes an image with Ctrl+V; Claude and Cursor (D81) use Alt+V.
-          deps.controller.writeToPty(session.id, session.agent === 'opencode' ? '\x16' : '\x1bv')
+          prepareClipboardImageAsPng()
+          deps.controller.writeToPty(session.id, pasteImageKeysFor(session.agent, process.platform))
           deps.log('attach_files', `${session.name}: image ${paths[0]}`)
           return `Pasted the image into "${session.name}" (not sent yet).`
         }

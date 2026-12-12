@@ -13,6 +13,7 @@ import { InlineEdit } from './InlineEdit'
 import { WorkspaceSection } from './WorkspaceSection'
 import { workspaceBuckets, workspaceCollapseKey } from '../state/selectors'
 import { sessionAgent } from '../components/AgentBadge'
+import { canKeepCache } from '../../shared/keepCache'
 import { progress } from '../notes/checklistLogic'
 
 /** One session row, shared by the group and status sections so both skip unchanged cards on a runtime batch. */
@@ -137,12 +138,21 @@ export function SidebarSessionRowView(props: SidebarSessionRowProps): ReactEleme
       sleeping={runtime?.sleeping === true}
       canSleep={runtime !== undefined && runtime.run === 'running' && runtime.sleeping !== true}
       keepAwake={session.keepAwake === true}
+      keepCache={session.keepCache === true}
       attention={attention}
       onToggleRead={(): void => toggleRead(latest.current.session.id, latest.current.runtime?.attention ?? null)}
       onToggleKeepAwake={(): void => {
         const current = latest.current.session
         void window.api.setKeepAwake(current.id, current.keepAwake !== true).catch((): void => undefined)
       }}
+      onToggleKeepCache={
+        canKeepCache(session)
+          ? (): void => {
+              const current = latest.current.session
+              void window.api.setKeepCache(current.id, current.keepCache !== true).catch((): void => undefined)
+            }
+          : undefined
+      }
       onSleep={(): void => {
         void window.api.sleepSession(latest.current.session.id).catch((): void => undefined)
       }}

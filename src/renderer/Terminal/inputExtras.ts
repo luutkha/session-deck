@@ -1,24 +1,60 @@
 import type { Terminal } from '@xterm/xterm'
 import type { AgentKind } from '../../shared/types'
+import {
+  PASTE_IMAGE_ALT_V,
+  PASTE_IMAGE_CTRL_V,
+  pasteImageKeysFor as pasteImageKeysForPlatform
+} from '../../shared/pasteImage'
 import { formatDroppedPaths } from './dropPaths'
 
-/** Claude Code reads an image from the system clipboard when it receives Alt+V (ESC v). */
-export const CLAUDE_PASTE_IMAGE_KEYS = '\x1bv'
+/** @deprecated Prefer PASTE_IMAGE_ALT_V — kept for existing imports/tests. */
+export const CLAUDE_PASTE_IMAGE_KEYS = PASTE_IMAGE_ALT_V
 
-/** OpenCode reads an image from the system clipboard on Ctrl+V (it ignores Alt+V). */
-export const OPENCODE_PASTE_IMAGE_KEYS = '\x16'
+/** @deprecated Prefer PASTE_IMAGE_CTRL_V. */
+export const OPENCODE_PASTE_IMAGE_KEYS = PASTE_IMAGE_CTRL_V
 
-/** The keys that make the session's agent attach the clipboard image (D81: Cursor uses Claude's keys). */
+/** The keys that make the session's agent attach the clipboard image (platform-aware, D126). */
 export function pasteImageKeysFor(agent: AgentKind | undefined): string {
-  return agent === 'opencode' ? OPENCODE_PASTE_IMAGE_KEYS : CLAUDE_PASTE_IMAGE_KEYS
+  return pasteImageKeysForPlatform(agent, window.api.platform)
 }
 
-/** True when the clipboard holds an image and no text (the case where a plain paste would do nothing). */
+/** True when the listed MIME types are an image paste with no plain text (plain paste would do nothing). */
+export function typesHaveImageOnly(types: readonly string[]): boolean {
+  return types.some((t) => t.startsWith('image/')) && !types.includes('text/plain')
+}
+
+/**
+ * Sync check for the native paste event's clipboardData (Cmd+V / Ctrl+V on Mac).
+ * Prefer this over navigator.clipboard when a paste event already carries the payload.
+ */
+export function clipboardDataHasImageOnly(data: DataTransfer | null | undefined): boolean {
+  if (data === null || data === undefined) {
+    return false
+  }
+  const fromItems = [...data.items].map((item) => item.type)
+  if (fromItems.length > 0) {
+    return typesHaveImageOnly(fromItems)
+  }
+  return typesHaveImageOnly([...data.types])
+}
+
+/**
+ * True when the clipboard holds an image and no text.
+ * Uses Electron's native clipboard first (D126: Mac screenshots are often TIFF that
+ * navigator.clipboard.read() misses), then falls back to the web clipboard API.
+ */
 export async function clipboardHasImageOnly(): Promise<boolean> {
+  try {
+    if (await window.api.clipboardHasImage()) {
+      return true
+    }
+  } catch {
+    // Missing api in a unit environment — try the web path.
+  }
   try {
     const items = await navigator.clipboard.read()
     const types = items.flatMap((item) => [...item.types])
-    return types.some((t) => t.startsWith('image/')) && !types.includes('text/plain')
+    return typesHaveImageOnly(types)
   } catch {
     // Reading is refused without focus or permission; the caller then falls back to a text paste.
     return false

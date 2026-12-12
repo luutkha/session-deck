@@ -5,7 +5,7 @@ import { MAX_SLEEP_MINUTES, MIN_SLEEP_MINUTES } from '../../shared/types'
 export interface SleepPolicySession {
   readonly id: Id
   readonly closed: boolean
-  /** True = the user turned automatic sleep off for this session. */
+  /** True = the user turned automatic sleep off for this session (or Keep cache, which implies it). */
   readonly keepAwake?: boolean
 }
 

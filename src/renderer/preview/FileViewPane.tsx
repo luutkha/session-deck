@@ -90,7 +90,7 @@ function FileViewPaneBody({ view, sessionId, className }: FileViewPaneProps): Re
     const node = sectionRef.current
     if (node === null) return (): void => undefined
     function onWheel(event: WheelEvent): void {
-      if (!event.ctrlKey || event.deltaY === 0) return
+      if ((!event.ctrlKey && !event.metaKey) || event.deltaY === 0) return
       event.preventDefault()
       const direction: 1 | -1 = event.deltaY < 0 ? 1 : -1
       if (view.kind === 'image') changeImageZoom(direction)

@@ -116,6 +116,18 @@ describe('SessionStore', () => {
     expect(store.get().sessions[0]).not.toHaveProperty('keepAwake')
   })
 
+  it('setKeepCache sets and clears the flag, and a repeat changes nothing', () => {
+    const { store } = makeStore()
+    const session = store.createSession({ cwd: '/x' })
+    store.setKeepCache(session.id, true)
+    expect(store.get().sessions[0].keepCache).toBe(true)
+    const same = store.get()
+    store.setKeepCache(session.id, true)
+    expect(store.get()).toBe(same)
+    store.setKeepCache(session.id, false)
+    expect(store.get().sessions[0]).not.toHaveProperty('keepCache')
+  })
+
   it('setClaudeSessionId validates the value', () => {
     const { store } = makeStore()
     const session = store.createSession({ cwd: '/x' })

@@ -22,6 +22,7 @@ export interface KeyInfo {
 export type KeyDecision =
   | 'copy'
   | 'paste'
+  | 'select-all'
   | 'allow'
   | 'app-shortcut'
   | 'search'
@@ -44,12 +45,45 @@ export function decideKeyAction(event: KeyInfo, hasSelection: boolean): KeyDecis
   if (event.type !== KEY_DOWN) {
     return 'allow'
   }
-  // Alt/Meta combos belong to the OS or the app, never to our clipboard map.
-  if (event.altKey || event.metaKey) {
+  // Alt combos belong to the OS or the program (Claude's Alt+V image paste must reach the pty).
+  if (event.altKey) {
     return 'allow'
   }
 
   const key = normalizeKey(event.key)
+
+  // Mac (D124–D127): Cmd is the primary modifier. Cmd+C never means SIGINT; Cmd+Tab is not ours.
+  if (event.metaKey && !event.ctrlKey) {
+    if (key === 'v') {
+      return 'paste'
+    }
+    if (key === 'c' && (hasSelection || event.shiftKey)) {
+      return 'copy'
+    }
+    if (key === 'a') {
+      return 'select-all'
+    }
+    if (event.shiftKey && key === 'n') {
+      return 'app-shortcut'
+    }
+    // Cmd+F and Cmd+Shift+F open find (Mac standard). Plain Ctrl+F stays with the program.
+    if (key === 'f') {
+      return 'search'
+    }
+    if (key === '=' || key === '+') {
+      return 'zoom-in'
+    }
+    if (key === '-' || key === '_') {
+      return 'zoom-out'
+    }
+    if (key === '0') {
+      return 'zoom-reset'
+    }
+    return 'allow'
+  }
+  if (event.metaKey) {
+    return 'allow'
+  }
 
   if (event.ctrlKey && !event.shiftKey && key === 'c') {
     // With a selection: copy it. Without: allow -> xterm sends ^C (SIGINT).
@@ -106,7 +140,13 @@ export type RightClickMode = 'menu' | 'paste'
  * Right-click inside a pane (D59, like Orca): 'menu' opens the terminal menu; 'paste' copies the selection or pastes,
  * and Ctrl+right-click still opens the menu. Either way the button is never reported to the program (D21).
  */
-export function decideRightClick(mode: RightClickMode, ctrlKey: boolean, hasSelection: boolean): ContextMenuDecision | 'menu' {
-  if (mode === 'menu' || ctrlKey) return 'menu'
+export function decideRightClick(
+  mode: RightClickMode,
+  ctrlKey: boolean,
+  hasSelection: boolean,
+  metaKey: boolean = false
+): ContextMenuDecision | 'menu' {
+  // Ctrl or Cmd + right-click forces the menu in "Copy / paste" mode (D59 / D125).
+  if (mode === 'menu' || ctrlKey || metaKey) return 'menu'
   return decideContextMenuAction(hasSelection)
 }

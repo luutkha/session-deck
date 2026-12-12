@@ -46,7 +46,7 @@ describe('commit selection (D60)', () => {
     expect(commitState('', 2, false)).toEqual({ enabled: false, hint: 'Write a commit message.' })
     expect(commitState('fix', 0, false).enabled).toBe(false)
     expect(commitState('fix', 1, true).enabled).toBe(false)
-    expect(commitState('fix', 2, false)).toEqual({ enabled: true, hint: 'Commit 2 files (Ctrl+Enter)' })
+    expect(commitState('fix', 2, false)).toEqual({ enabled: true, hint: 'Commit 2 files (Ctrl/Cmd+Enter)' })
   })
 })
 

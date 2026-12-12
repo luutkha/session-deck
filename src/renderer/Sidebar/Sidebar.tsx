@@ -34,6 +34,7 @@ import { Button } from '../components/ui/button'
 import { ScrollArea } from '../components/ui/scroll-area'
 import { Separator } from '../components/ui/separator'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../components/ui/tooltip'
+import { modChord } from '../shell/modLabel'
 import { ClosedSection } from './ClosedSection'
 import { ConfirmDialog } from './ConfirmDialog'
 import { ErrorBanner } from './ErrorBanner'
@@ -84,6 +85,8 @@ export interface SidebarProps {
   readonly onOpenHub?: () => void
   readonly hubActive?: boolean
   readonly onOpenSettings?: () => void
+  /** D132: bump to open the sidebar search field and focus it. */
+  readonly focusSearchEpoch?: number
   readonly lastError: string | null
   readonly clearError: () => void
 }
@@ -157,6 +160,12 @@ export function Sidebar(props: SidebarProps): ReactElement {
   useEffect((): void => writeWorkspaceCollapsed(workspaceCollapsed), [workspaceCollapsed])
 
   useGlobalNewSessionShortcut(useCallback((): void => onNewSession(), [onNewSession]), pendingRemove !== null)
+
+  // D132: Ctrl/Cmd+E asks the workspace to focus the search field.
+  useEffect((): void => {
+    if (props.focusSearchEpoch === undefined || props.focusSearchEpoch === 0) return
+    setSearchOpen(true)
+  }, [props.focusSearchEpoch])
 
   const effectiveStatuses = useMemo(
     (): ReadonlySet<Id | null> => pruneStatusFilter(selectedStatuses, data.statuses),
@@ -432,6 +441,7 @@ export function Sidebar(props: SidebarProps): ReactElement {
         onNewSession={onNewSession}
         onOpenHub={props.onOpenHub}
         hubActive={props.hubActive}
+        focusSearchEpoch={props.focusSearchEpoch}
       />
       <SessionsHeader
         groupBy={groupBy}
@@ -574,7 +584,7 @@ export function Sidebar(props: SidebarProps): ReactElement {
                 <Settings className="size-3.5" aria-hidden="true" />
               </Button>
             </TooltipTrigger>
-            <TooltipContent side="top" sideOffset={4}>Settings</TooltipContent>
+            <TooltipContent side="top" sideOffset={4}>Settings ({modChord(',')})</TooltipContent>
           </Tooltip>
         )}
       </div>

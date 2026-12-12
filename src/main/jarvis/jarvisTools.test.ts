@@ -97,6 +97,7 @@ function setup(sessions: Session[], runtime: RuntimeState[] = [], options: { con
     setSessionNotes: vi.fn(),
     setSessionTags: vi.fn((id: string, tags: readonly string[]) => setSession(id, { tags: tags.length > 0 ? [...tags] : undefined })),
     setKeepAwake: vi.fn(),
+    setKeepCache: vi.fn(),
     createGroup: vi.fn((name: string) => ({ id: 'g2', name })),
     removeGroup: vi.fn(),
     setSessionQueue: vi.fn((id: string, items: readonly QueuedPrompt[]) => setSession(id, { queue: items }))
@@ -354,10 +355,30 @@ describe('jarvis tools', () => {
     expect(allowed.controller.removeSession).toHaveBeenCalledWith('a')
   })
 
+  it('removes several sessions with one confirm (D131)', async () => {
+    const refused = setup([session('a', 'API'), session('b', 'Web')])
+    expect(await refused.call('remove_sessions', { sessions: ['API', 'Web'] })).toContain('did not allow')
+    expect(refused.controller.removeSession).not.toHaveBeenCalled()
+    expect(refused.deps.confirm).toHaveBeenCalledTimes(1)
+    expect(refused.deps.confirm).toHaveBeenCalledWith(expect.objectContaining({
+      title: 'Jarvis: remove sessions',
+      confirmLabel: 'Remove all',
+      message: expect.stringContaining('2 session')
+    }))
+
+    const allowed = setup([session('a', 'API'), session('b', 'Web'), session('c', 'Docs')], [], { confirm: true })
+    expect(await allowed.call('remove_sessions', { sessions: ['API', 'a', 'Web'] })).toContain('Removed 2 session')
+    expect(allowed.controller.removeSession).toHaveBeenCalledTimes(2)
+    expect(allowed.controller.removeSession).toHaveBeenCalledWith('a')
+    expect(allowed.controller.removeSession).toHaveBeenCalledWith('b')
+    expect(allowed.deps.confirm).toHaveBeenCalledTimes(1)
+  })
+
   it('refuses an ambiguous name instead of guessing', async () => {
     const { call, controller } = setup([session('a', 'api one'), session('b', 'api two')], [], { confirm: true })
     await expect(call('remove_session', { session: 'api' })).rejects.toThrow('Ask the user which one')
     expect(controller.removeSession).not.toHaveBeenCalled()
+    await expect(call('remove_sessions', { sessions: ['api'] })).rejects.toThrow('Ask the user which one')
   })
 
   it('creates a session from a preset, with group, Remote Control and a first prompt', async () => {
@@ -394,6 +415,8 @@ describe('jarvis tools', () => {
     expect(store.setSessionNotes).toHaveBeenCalledWith('a', 'old\nnew')
     await call('set_keep_awake', { session: 'API', keep_awake: true })
     expect(store.setKeepAwake).toHaveBeenCalledWith('a', true)
+    await call('set_keep_cache', { session: 'API', keep_cache: true })
+    expect(store.setKeepCache).toHaveBeenCalledWith('a', true)
     await call('rename_session', { session: 'API', name: 'Backend API' })
     expect(store.renameSession).toHaveBeenCalledWith('a', 'Backend API')
   })
@@ -637,21 +660,29 @@ describe('jarvis tools', () => {
     expect(await call('undo_last_action')).toBe('Nothing to undo.')
   })
 
-  it('undoes close (reopen), notes, keep awake and a new group; removals are not on the stack', async () => {
+  it('undoes close (reopen), notes, keep awake, keep cache and a new group; removals are not on the stack', async () => {
     const { call, controller, store } = setup([session('a', 'API', { notes: 'keep me' }), session('b', 'Web')], [running('a'), running('b')], { confirm: true })
     await call('close_session', { session: 'Web' })
     await call('set_notes', { session: 'API', notes: 'new' })
     await call('set_keep_awake', { session: 'API', keep_awake: true })
+    await call('set_keep_cache', { session: 'API', keep_cache: true })
     await call('create_group', { name: 'Tmp' })
     await call('remove_session', { session: 'Web' })
     await call('undo_last_action')
     expect(store.removeGroup).toHaveBeenCalledWith('g2')
+    await call('undo_last_action')
+    expect(store.setKeepCache).toHaveBeenLastCalledWith('a', false)
     await call('undo_last_action')
     expect(store.setKeepAwake).toHaveBeenLastCalledWith('a', false)
     await call('undo_last_action')
     expect(store.setSessionNotes).toHaveBeenLastCalledWith('a', 'keep me')
     await call('undo_last_action')
     expect(controller.reopenSession).toHaveBeenCalledWith('b')
+  })
+
+  it('refuses Keep cache on a plain shell session', async () => {
+    const { call } = setup([session('a', 'Shell', { agent: 'shell' })])
+    await expect(call('set_keep_cache', { session: 'Shell', keep_cache: true })).rejects.toThrow(/CLI agent/)
   })
 
   it('undoes a new schedule and a removed one', async () => {
@@ -999,13 +1030,29 @@ describe('jarvis tools: the rest of the app (D58)', () => {
   })
 
   it('attaches files as a bracketed paste when the agent asked for it, or an image through the clipboard', async () => {
-    const t = setup([session('a', 'API'), session('o', 'Open', { agent: 'opencode' })], [running('a'), running('o')])
+    const t = setup(
+      [
+        session('a', 'API'),
+        session('o', 'Open', { agent: 'opencode' }),
+        session('c', 'Cur', { agent: 'cursor' }),
+        session('s', 'Sh', { agent: 'shell' })
+      ],
+      [running('a'), running('o'), running('c'), running('s')]
+    )
     t.raw.set('a', '\x1b[?2004l...\x1b[?2004h>')
+    t.raw.set('c', '\x1b[?2004l...\x1b[?2004h>')
     expect(await t.call('attach_files', { session: 'api', paths: ['C:/shots/a b.png', 'C:/src/dir'] })).toContain('Attached 2 file(s)')
     expect(t.writes.at(-1)).toEqual(['a', '\x1b[200~"C:/shots/a b.png" C:/src/dir \x1b[201~'])
     await t.call('attach_files', { session: 'open', paths: ['C:/shots/x.png'], image_via_clipboard: true })
     expect(t.control.copyImage).toHaveBeenCalledWith('C:/shots/x.png')
     expect(t.writes.at(-1)).toEqual(['o', '\x16'])
+    await t.call('attach_files', { session: 'api', paths: ['C:/shots/x.png'], image_via_clipboard: true })
+    expect(t.writes.at(-1)).toEqual(['a', process.platform === 'win32' ? '\x1bv' : '\x16'])
+    // D128/D129: Cursor + Shell paste the image path (no clipboard keys).
+    await t.call('attach_files', { session: 'cur', paths: ['C:/shots/x.png'], image_via_clipboard: true })
+    expect(t.writes.at(-1)).toEqual(['c', '\x1b[200~C:/shots/x.png \x1b[201~'])
+    await t.call('attach_files', { session: 'sh', paths: ['C:/shots/x.png'], image_via_clipboard: true })
+    expect(t.writes.at(-1)).toEqual(['s', 'C:/shots/x.png '])
     await expect(t.call('attach_files', { session: 'api', paths: ['C:/missing.txt'] })).rejects.toThrow('Nothing at')
     await expect(t.call('attach_files', { session: 'api', paths: ['relative.txt'] })).rejects.toThrow('not a full path')
     t.raw.set('a', '')

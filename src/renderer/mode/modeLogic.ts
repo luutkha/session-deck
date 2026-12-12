@@ -44,6 +44,13 @@ export function switchTarget(mode: UiMode): UiMode {
   return mode === 'ops' ? 'code' : 'ops'
 }
 
+/** Hotkey cycle Ops → Code → Office → Ops (D132). */
+export function cycleMode(mode: UiMode): UiMode {
+  if (mode === 'ops') return 'code'
+  if (mode === 'code') return 'office'
+  return 'ops'
+}
+
 /**
  * The store as one mode sees it: every field kept, sessions limited to that mode. Jarvis (D53) belongs to no mode:
  * it lives in its own panel, so it is never a tab, a sidebar card, a Hub card or a needs-you item.

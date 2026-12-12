@@ -46,6 +46,8 @@ export interface CodeSidebarProps {
   readonly onOpenHub?: () => void
   readonly hubActive?: boolean
   readonly onOpenSettings?: () => void
+  /** D132: bump to open the sidebar search field and focus it. */
+  readonly focusSearchEpoch?: number
   readonly lastError: string | null
   readonly clearError: () => void
 }
@@ -57,6 +59,12 @@ export function CodeSidebar(props: CodeSidebarProps): ReactElement | null {
   const [closedCollapsed, setClosedCollapsed] = useState(true)
   const sort = props.sort ?? DEFAULT_SESSION_SORT
   const sortFreeze = useSortFreeze(data.sessions, sort, runtime)
+
+  // D132: Ctrl/Cmd+E asks the workspace to focus the search field.
+  useEffect((): void => {
+    if (props.focusSearchEpoch === undefined || props.focusSearchEpoch === 0) return
+    setSearchOpen(true)
+  }, [props.focusSearchEpoch])
 
   // D58: Jarvis sets the search and the Closed section like the header buttons (repo/worktree collapse is stored).
   const viewControl = useRef<SidebarViewControl | null>(null)
@@ -136,6 +144,7 @@ export function CodeSidebar(props: CodeSidebarProps): ReactElement | null {
         onNewSession={(): void => onNewWorktree()}
         onOpenHub={props.onOpenHub}
         hubActive={props.hubActive}
+        focusSearchEpoch={props.focusSearchEpoch}
       />
       <div className="flex items-start pr-2">
         <div className="min-w-0 flex-1">

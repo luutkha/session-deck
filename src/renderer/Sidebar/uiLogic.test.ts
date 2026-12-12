@@ -290,10 +290,15 @@ describe('decideNewSessionShortcut', () => {
     expect(decideNewSessionShortcut(ev({ shiftKey: true }), typing)).toBe(false)
   })
 
-  it('ignores other keys and Alt/Meta/Ctrl-less combinations', () => {
+  it('ignores other keys, Alt, and no-modifier combinations', () => {
     expect(decideNewSessionShortcut(ev({ key: 'm' }), FREE)).toBe(false)
     expect(decideNewSessionShortcut(ev({ ctrlKey: false }), FREE)).toBe(false)
     expect(decideNewSessionShortcut(ev({ altKey: true }), FREE)).toBe(false)
-    expect(decideNewSessionShortcut(ev({ metaKey: true }), FREE)).toBe(false)
+  })
+
+  it('starts a session on Cmd+N / Cmd+Shift+N (Mac), including in the terminal', () => {
+    expect(decideNewSessionShortcut(ev({ ctrlKey: false, metaKey: true }), FREE)).toBe(true)
+    expect(decideNewSessionShortcut(ev({ ctrlKey: false, metaKey: true }), IN_TERMINAL)).toBe(true)
+    expect(decideNewSessionShortcut(ev({ ctrlKey: false, metaKey: true, shiftKey: true }), IN_TERMINAL)).toBe(true)
   })
 })

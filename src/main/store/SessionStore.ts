@@ -54,6 +54,7 @@ import {
   setOpencodeSessionId as setOpencodeSessionIdReducer,
   setSessionModel as setSessionModelReducer,
   setKeepAwake as setKeepAwakeReducer,
+  setKeepCache as setKeepCacheReducer,
   setLastActiveAt as setLastActiveAtReducer,
   setGroupCollapsed as setGroupCollapsedReducer,
   setSessionStatus as setSessionStatusReducer,
@@ -237,6 +238,15 @@ export class SessionStore {
   /** Exempts the session from (or returns it to) the idle sleep timer (persisted). */
   setKeepAwake(id: Id, keepAwake: boolean): void {
     const next = setKeepAwakeReducer(this.data, id, keepAwake)
+    if (next === this.data) return
+    this.data = next
+    this.saver.schedule(next)
+    this.emit(next)
+  }
+
+  /** D137: keep-cache flag (persisted). Also implies the session is never auto-slept. */
+  setKeepCache(id: Id, keepCache: boolean): void {
+    const next = setKeepCacheReducer(this.data, id, keepCache)
     if (next === this.data) return
     this.data = next
     this.saver.schedule(next)

@@ -310,6 +310,22 @@ describe('buildPaletteItems: this session group', () => {
     expect(byId(on, 'this:keep-awake:s1').run).toEqual({ kind: 'set-keep-awake', id: 's1', keepAwake: false })
   })
 
+  it('offers Keep cache for agent sessions, and hides it for plain shell', () => {
+    const off = buildPaletteItems(input({ sessions: [runningSession], activeId: 's1' }))
+    const on = buildPaletteItems(
+      input({ sessions: [{ ...runningSession, keepCache: true }], activeId: 's1' })
+    )
+    expect(byId(off, 'this:keep-cache:s1').label).toBe('Keep Alpha cache')
+    expect(byId(off, 'this:keep-cache:s1').run).toEqual({ kind: 'set-keep-cache', id: 's1', keepCache: true })
+    expect(byId(on, 'this:keep-cache:s1').label).toBe('Stop keeping Alpha cache')
+    expect(byId(on, 'this:keep-cache:s1').run).toEqual({ kind: 'set-keep-cache', id: 's1', keepCache: false })
+
+    const shell = buildPaletteItems(
+      input({ sessions: [{ ...runningSession, agent: 'shell' }], activeId: 's1' })
+    )
+    expect(shell.find((item) => item.id === 'this:keep-cache:s1')).toBeUndefined()
+  })
+
   it('offers Mark as read when the session has a bell, else Mark as unread', () => {
     const withBell = buildPaletteItems(
       input({

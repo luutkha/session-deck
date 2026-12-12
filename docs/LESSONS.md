@@ -2,6 +2,14 @@
 
 Things that cost time once. Read the section for the area before touching it. Add an entry when a bug's cause was not obvious (what happened, why, what to do instead). Keep entries in their topic section; dates mark when a lesson was learned.
 
+## Terminal / Mac
+- **2026-12-12 · Claude/Cursor logins live in Keychain on Mac.** `~/.claude/.credentials.json` and `~/.cursor/auth.json` are often absent on darwin; Claude Code uses Keychain service `Claude Code-credentials`, cursor-agent uses `cursor-access-token` / `cursor-user`. A file-only reader reports "No Claude login found" / hides Cursor bars even when the user is signed in (D136). Prefer file (and Windows DPAPI) first, then `security find-generic-password -w`.
+- **2026-12-11 · Cmd+V is not Ctrl+V.** The keymap used to `return 'allow'` for every `metaKey` combo, and the native paste listener only read `text/plain`. On Mac, screenshot / image Cmd+V therefore did nothing (D124). Handle Cmd+C/Cmd+V in `decideKeyAction`, and route image-only `clipboardData` through the same attach-keys path as menu paste — with a short image-paste dedupe, because keydown and the paste event can both fire.
+- **2026-12-11 · App shortcuts need `hasPrimaryMod`, not `ctrlKey && !metaKey`.** Rejecting Meta made every listed Ctrl+… shortcut dead on Mac (palette, tabs, Jarvis, search, …). Use `shell/primaryMod.ts`: exactly one of Ctrl or Cmd. Never bind Cmd+Tab (OS app switcher).
+- **2026-12-11 · Claude image paste is platform-specific.** Windows/WSL = Alt+V; macOS/Linux = Ctrl+V (Anthropic docs). Sending Alt+V on Mac attaches nothing. Mac clipboard screenshots are often TIFF — use Electron `clipboard.readImage()`, not only `navigator.clipboard.read()`.
+- **2026-12-11 · Cursor image paste ≠ Claude.** Cursor CLI's Ctrl+V is flaky on Mac TIFF (and weak on Windows). Prefer a temp PNG file path into the prompt (D128); rewrite clipboard to PNG before key-paste for Claude/OpenCode.
+- **2026-12-11 · Shell has no image-paste key.** Sending Alt+V/Ctrl+V into a plain shell or extra CLI agent does nothing useful. Treat shell like Cursor: paste a temp PNG path (D129).
+
 ## Claude Code inside the app
 - **Fullscreen UI grabs the mouse.** In `tui: fullscreen`, Claude turns on mouse reporting (`?1000h ?1002h ?1003h ?1006h`) and pastes a reported right-click by itself. Anything SessionDeck does with a mouse button must stop xterm from reporting it (D21, `isRightButton`). Claude may switch fullscreen on by itself, so assume it can be on.
 - **Test sessions use the user's real `~/.claude`.** Slash commands persist (`/tui fullscreen` wrote settings.json). For a per-session setting pass `claudeArgs: ['--settings', <temp json file>]`; inline JSON is rejected by the arg validator. A test that must not touch it at all sets `CLAUDE_CONFIG_DIR` to a temp folder (that Claude is then not logged in).
@@ -35,6 +43,7 @@ Things that cost time once. Read the section for the area before touching it. Ad
 
 ## Electron / xterm / Windows
 - `ready-to-show` did not fire with the hidden title bar; the window is shown explicitly.
+- macOS `hiddenInset` traffic lights sit on top of the custom title bar's left edge. Windows-only `shell-window-controls-reserve` (right padding for the overlay) does not help: the mode switch needs an explicit left gutter on darwin (D138).
 - **"On screen" is per window role, and a closed window must clear its role.** Read the union of all roles; clear a role when its window goes away.
 - **A pane has exactly ONE host element.** xterm opens into one DOM element for life; a second component rendering its own `TerminalPane` for the same session gets an empty viewport. Render every layout through `TerminalWorkspace` (or one dedicated owner, like the Jarvis panel) and assert `.xterm` has a size.
 - **A terminal that hides must not shrink.** `display: none` / width 0 makes xterm fit to a few columns and resizes the pty, so Claude redraws for that width. Slide out with `translate-x-full` + `invisible`.

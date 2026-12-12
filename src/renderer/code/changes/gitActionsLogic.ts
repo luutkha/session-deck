@@ -32,7 +32,7 @@ export function commitState(message: string, chosen: number, busy: boolean): Act
   if (busy) return { enabled: false, hint: 'Working…' }
   if (chosen === 0) return { enabled: false, hint: 'Tick the files to commit.' }
   if (message.trim().length === 0) return { enabled: false, hint: 'Write a commit message.' }
-  return { enabled: true, hint: `Commit ${chosen} file${chosen === 1 ? '' : 's'} (Ctrl+Enter)` }
+  return { enabled: true, hint: `Commit ${chosen} file${chosen === 1 ? '' : 's'} (Ctrl/Cmd+Enter)` }
 }
 
 export function pushState(status: BranchStatus | null, busy: boolean): ActionState {

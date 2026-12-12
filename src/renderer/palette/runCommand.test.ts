@@ -43,6 +43,7 @@ function fakeApi(): PaletteApi {
   return {
     sleepSession: vi.fn((): Promise<void> => Promise.resolve()),
     setKeepAwake: vi.fn((): Promise<void> => Promise.resolve()),
+    setKeepCache: vi.fn((): Promise<void> => Promise.resolve()),
     clearAttention: vi.fn(),
     markUnread: vi.fn(),
     detachChanges: vi.fn((): Promise<void> => Promise.resolve())
@@ -195,6 +196,11 @@ describe('runPaletteCommand: preload API commands', () => {
   it('sets keep-awake to the requested value for set-keep-awake', () => {
     runPaletteCommand({ kind: 'set-keep-awake', id: 's1', keepAwake: false }, handlers, api)
     expect(api.setKeepAwake).toHaveBeenCalledWith('s1', false)
+  })
+
+  it('sets keep-cache to the requested value for set-keep-cache', () => {
+    runPaletteCommand({ kind: 'set-keep-cache', id: 's1', keepCache: true }, handlers, api)
+    expect(api.setKeepCache).toHaveBeenCalledWith('s1', true)
   })
 
   it('clears the attention bell for mark-read', () => {

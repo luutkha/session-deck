@@ -11,6 +11,7 @@ import { useBulkActions } from '../state/useBulkActions'
 import { orderSectionSessions } from '../state/selectors'
 import { sortSessions, type SessionSort } from '../state/sessionSort'
 import { useSortFreeze } from '../state/useSessionSort'
+import { modChord } from '../shell/modLabel'
 import { formatCost } from '../usage/usageLogic'
 import { HubColumn } from './HubColumn'
 import {
@@ -174,7 +175,7 @@ export function HubView(props: HubViewProps): ReactElement {
                 <button
                   type="button"
                   data-hub-total-cost=""
-                  title="Open the cost report"
+                  title={`Open the cost report (${modChord('Shift+R')})`}
                   className="underline decoration-dotted underline-offset-2 hover:text-foreground"
                   onClick={onShowCosts}
                 >

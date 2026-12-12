@@ -154,5 +154,11 @@
     "typescript": "^5.7.3",
     "vite": "^6.1.0",
     "vitest": "^3.0.6"
+  },
+  "allowScripts": {
+    "electron@34.5.8": true,
+    "esbuild@0.25.12": true,
+    "fsevents@2.3.3": true,
+    "node-pty@1.1.0": true
   }
 }

@@ -73,6 +73,11 @@ export interface Session {
   readonly closedAt?: number
   /** True = never auto-sleep this session (the idle timer skips it; a manual Sleep still works). Absent = false. */
   readonly keepAwake?: boolean
+  /**
+   * D137: True = keep the agent's prompt cache warm: never auto-sleep, and after the agent-specific idle
+   * window send a no-op keep-cache prompt. Absent = false. Plain shell (no cliAgent) ignores the flag.
+   */
+  readonly keepCache?: boolean
   /** Free-text notes for this session (max 20000 chars). Absent = none. */
   readonly notes?: string
   /** D86: short labels the user put on this session (max SESSION_TAGS_MAX, each up to SESSION_TAG_MAX_LENGTH chars, case-insensitively unique). Absent or empty = none. */

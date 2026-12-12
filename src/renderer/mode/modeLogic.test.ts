@@ -17,7 +17,8 @@ import {
   parseStoredMode,
   sessionMode,
   storageKeyFor,
-  switchTarget
+  switchTarget,
+  cycleMode
 } from './modeLogic'
 
 function session(overrides: Partial<Session> & { id: string }): Session {
@@ -72,6 +73,14 @@ describe('switchTarget', () => {
 
   it('sends Office to Ops (the three mode buttons pick Office directly)', () => {
     expect(switchTarget('office')).toBe('ops')
+  })
+})
+
+describe('cycleMode (D132)', () => {
+  it('walks Ops → Code → Office → Ops', () => {
+    expect(cycleMode('ops')).toBe('code')
+    expect(cycleMode('code')).toBe('office')
+    expect(cycleMode('office')).toBe('ops')
   })
 })
 

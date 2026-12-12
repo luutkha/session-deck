@@ -5,7 +5,10 @@ import { Button } from '../components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../components/ui/tooltip'
 import { NeedsYouButton } from '../attention/NeedsYouButton'
 import type { NeedsYouItem } from '../attention/needsYou'
+import { cn } from '../lib/utils'
 import { TitleBarRegion } from '../shell/TitleBarRegion'
+import { needsTrafficLightsGutter } from '../shell/titleBarChrome'
+import { modChord } from '../shell/modLabel'
 import { ModeSwitch } from './ModeSwitch'
 import type { NeedsYouCounts } from './modeLogic'
 
@@ -78,7 +81,14 @@ function Identity({ chrome, mode }: { readonly chrome: ModeChrome; readonly mode
 export function ModeTitleBar({ chrome, mode, needsYou, onOpenSession, onHideSidebar }: ModeTitleBarProps): ReactElement {
   return (
     <>
-      <TitleBarRegion className="flex h-9 shrink-0 items-center justify-between border-b border-sidebar-border pl-3 pr-1.5">
+      <TitleBarRegion
+        reserveTrafficLights
+        className={cn(
+          'flex h-9 shrink-0 items-center justify-between border-b border-sidebar-border pr-1.5',
+          // D138: on darwin the traffic-lights reserve supplies left pad; elsewhere keep pl-3.
+          !needsTrafficLightsGutter() && 'pl-3'
+        )}
+      >
         <Identity chrome={chrome} mode={mode} />
         <div className="flex items-center gap-0.5">
           {chrome.role === 'code' ? (
@@ -87,7 +97,7 @@ export function ModeTitleBar({ chrome, mode, needsYou, onOpenSession, onHideSide
             </IconAction>
           ) : null}
           <NeedsYouButton items={needsYou} onOpenSession={onOpenSession} className="app-no-drag" />
-          <IconAction label="Hide sidebar" onClick={onHideSidebar}>
+          <IconAction label={`Hide sidebar (${modChord('B')})`} onClick={onHideSidebar}>
             <PanelLeft size={14} />
           </IconAction>
         </div>

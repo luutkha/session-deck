@@ -1,4 +1,9 @@
 import { app, ipcMain, dialog, type BrowserWindow, type OpenDialogOptions } from 'electron'
+import {
+  clipboardHasImageOnly,
+  clipboardImageToTempPng,
+  prepareClipboardImageAsPng
+} from './clipboardImage'
 import { MAX_LINK_TEXTS } from '../links'
 import { createAppLinkService } from '../links/appLinks'
 import { readFileView, readPdfRange, statFileView } from '../preview'
@@ -196,6 +201,10 @@ export function registerIpcHandlers(deps: IpcHandlersDeps): void {
     if (typeof raw !== 'boolean') throw new Error('keepAwake must be a boolean')
     store.setKeepAwake(assertId(rawId, 'session id'), raw)
   })
+  ipcMain.handle(IPC.sessionSetKeepCache, async (_event, rawId: unknown, raw: unknown): Promise<void> => {
+    if (typeof raw !== 'boolean') throw new Error('keepCache must be a boolean')
+    store.setKeepCache(assertId(rawId, 'session id'), raw)
+  })
 
   ipcMain.handle(IPC.sessionSetTags, async (_event, rawId: unknown, rawTags: unknown): Promise<void> => {
     store.setSessionTags(assertId(rawId, 'session id'), normalizeTags(rawTags))
@@ -286,6 +295,11 @@ export function registerIpcHandlers(deps: IpcHandlersDeps): void {
   ipcMain.handle(IPC.ptyReplay, async (_event, rawId: unknown): Promise<PtyReplay> => {
     return pty.replay(assertId(rawId, 'session id'))
   })
+
+  // D126/D128: Mac screenshots are often TIFF; Electron sees them; prepare rewrites PNG for Cursor/OpenCode.
+  ipcMain.handle(IPC.clipboardHasImage, (): boolean => clipboardHasImageOnly())
+  ipcMain.handle(IPC.clipboardPrepareImage, (): boolean => prepareClipboardImageAsPng())
+  ipcMain.handle(IPC.clipboardImageTempPath, (): string | null => clipboardImageToTempPng())
 
   onFireAndForget(IPC.attentionClear, userDataDir, (rawId) => {
     attention.clear(assertId(rawId, 'session id'))
@@ -434,16 +448,33 @@ export function registerIpcHandlers(deps: IpcHandlersDeps): void {
 
   /** Opens a file dialog parented to the sender's window (no parent when that window is gone). */
   const showOpenDialog = async (senderId: number, options: OpenDialogOptions): Promise<string | null> => {
+    const paths = await showOpenDialogPaths(senderId, options)
+    return paths === null ? null : paths[0] ?? null
+  }
+
+  const showOpenDialogPaths = async (senderId: number, options: OpenDialogOptions): Promise<readonly string[] | null> => {
     const parent = windowForSender(senderId)
     const result = parent === null ? await dialog.showOpenDialog(options) : await dialog.showOpenDialog(parent, options)
     if (result.canceled || result.filePaths.length === 0) {
       return null
     }
-    return result.filePaths[0]
+    return result.filePaths
   }
 
   ipcMain.handle(IPC.pickFolder, async (event): Promise<string | null> => {
     return showOpenDialog(event.sender.id, { properties: ['openDirectory'] })
+  })
+
+  // D130: terminal "Import File…" — any file(s); paths are pasted into the session like a drop.
+  ipcMain.handle(IPC.pickAttachFiles, async (event, rawDefaultPath: unknown): Promise<readonly string[] | null> => {
+    const defaultPath =
+      typeof rawDefaultPath === 'string' && rawDefaultPath.trim().length > 0 ? rawDefaultPath.trim() : undefined
+    return showOpenDialogPaths(event.sender.id, {
+      title: 'Import file',
+      properties: ['openFile', 'multiSelections'],
+      ...(defaultPath !== undefined ? { defaultPath } : {}),
+      filters: [{ name: 'All files', extensions: ['*'] }]
+    })
   })
 
   ipcMain.handle(IPC.pickSoundFile, async (event): Promise<string | null> => {

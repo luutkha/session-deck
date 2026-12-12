@@ -1,5 +1,6 @@
 import { memo, useMemo, useRef, type ReactElement } from 'react'
 import type { Id, Session, StatusDef } from '../../../shared/types'
+import { canKeepCache } from '../../../shared/keepCache'
 import { SessionContextMenu } from '../../Sidebar/SessionContextMenu'
 import { toggleRead } from '../../attention/needsYou'
 import { ignoreRejection } from '../../Sidebar/ignoreRejection'
@@ -74,12 +75,21 @@ export function CodeSessionRowView(props: CodeSessionRowProps): ReactElement {
       sleeping={state?.sleeping === true}
       canSleep={state !== undefined && state.run === 'running' && state.sleeping !== true}
       keepAwake={session.keepAwake === true}
+      keepCache={session.keepCache === true}
       attention={attention}
       onToggleRead={(): void => toggleRead(latest.current.session.id, latest.current.view.runtime.get(latest.current.session.id)?.attention ?? null)}
       onToggleKeepAwake={(): void => {
         const { session: current, view: currentView } = latest.current
         void currentView.commands.setKeepAwake(current.id, current.keepAwake !== true)
       }}
+      onToggleKeepCache={
+        canKeepCache(session)
+          ? (): void => {
+              const { session: current, view: currentView } = latest.current
+              void currentView.commands.setKeepCache(current.id, current.keepCache !== true)
+            }
+          : undefined
+      }
       onSleep={(): void => { void latest.current.view.commands.sleepSession(latest.current.session.id) }}
       onWake={(): void => latest.current.view.handlers.onSelect(latest.current.session.id)}
       onRename={(): void => latest.current.view.handlers.onStartRename(latest.current.session.id)}

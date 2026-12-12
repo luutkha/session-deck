@@ -285,7 +285,13 @@ export function SessionCardView(props: SessionCardProps): ReactElement {
           </span>
         )}
         <TagChips tags={session.tags ?? []} />
-        <AgentBadge agent={sessionAgent(session)} cliAgent={session.cliAgent} remote={runtime?.remoteControl === true} keepAwake={session.keepAwake === true} />
+        <AgentBadge
+          agent={sessionAgent(session)}
+          cliAgent={session.cliAgent}
+          remote={runtime?.remoteControl === true}
+          keepAwake={session.keepAwake === true}
+          keepCache={session.keepCache === true}
+        />
         {runtime?.opencodePlugin === 'missing' ? (
           // D79: advisory only. The session still runs; its busy/idle status is simply not reported.
           <span
@@ -382,6 +388,7 @@ function sameSession(prev: Session, next: Session): boolean {
   if (prev.id !== next.id || prev.name !== next.name || prev.cwd !== next.cwd) return false
   if (sessionAgent(prev) !== sessionAgent(next)) return false
   if ((prev.keepAwake === true) !== (next.keepAwake === true)) return false
+  if ((prev.keepCache === true) !== (next.keepCache === true)) return false
   if (hasNotes(prev) !== hasNotes(next)) return false
   if (!sameTags(prev.tags, next.tags)) return false
   if ((prev.queue?.length ?? 0) !== (next.queue?.length ?? 0)) return false

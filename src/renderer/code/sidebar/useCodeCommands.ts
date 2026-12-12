@@ -47,6 +47,8 @@ export function useCodeCommands(onError: (message: string) => void): CodeCommand
         run('sleep session', (): Promise<void> => window.api.sleepSession(sessionId)),
       setKeepAwake: (sessionId: Id, keepAwake: boolean): Promise<void> =>
         run('keep awake', (): Promise<void> => window.api.setKeepAwake(sessionId, keepAwake)),
+      setKeepCache: (sessionId: Id, keepCache: boolean): Promise<void> =>
+        run('keep cache', (): Promise<void> => window.api.setKeepCache(sessionId, keepCache)),
       toggleRepo,
       toggleWorktree,
       copyPath: (path: string): Promise<void> =>

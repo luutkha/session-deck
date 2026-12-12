@@ -209,9 +209,15 @@ describe('decideTabShortcut', () => {
     expect(decideTabShortcut(key({ key: 'Tab' }), inTerminal)).toBe('next-tab')
   })
 
-  it('ignores combinations with Alt or Meta', () => {
+  it('closes on Cmd+W (Mac) and never steals Cmd+Tab (app switcher)', () => {
+    expect(decideTabShortcut(key({ key: 'w', ctrlKey: false, metaKey: true }), FREE)).toBe('close-active')
+    const inTerminal = { dialogOpen: false, inputFocused: false, terminalFocused: true }
+    expect(decideTabShortcut(key({ key: 'w', ctrlKey: false, metaKey: true }), inTerminal)).toBe('close-active')
+    expect(decideTabShortcut(key({ key: 'Tab', ctrlKey: false, metaKey: true }), FREE)).toBeNull()
+  })
+
+  it('ignores combinations with Alt', () => {
     expect(decideTabShortcut(key({ key: 'w', altKey: true }), FREE)).toBeNull()
-    expect(decideTabShortcut(key({ key: 'Tab', metaKey: true }), FREE)).toBeNull()
   })
 
   it('ignores every shortcut while a dialog is open', () => {

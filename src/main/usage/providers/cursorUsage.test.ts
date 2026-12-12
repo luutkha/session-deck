@@ -73,6 +73,7 @@ interface FakeOptions {
   readonly files?: Readonly<Record<string, string | Buffer>>
   readonly http?: ProviderUsageDeps['http']
   readonly dpapiUnprotect?: (blob: Buffer) => Promise<Buffer | null>
+  readonly readKeychainPassword?: (service: string, account: string) => Promise<string | null>
 }
 
 function makeDeps(options: FakeOptions = {}): ProviderUsageDeps {
@@ -92,7 +93,10 @@ function makeDeps(options: FakeOptions = {}): ProviderUsageDeps {
       return Buffer.isBuffer(value) ? value : null
     }),
     http,
-    dpapiUnprotect: options.dpapiUnprotect ? vi.fn(options.dpapiUnprotect) : undefined
+    dpapiUnprotect: options.dpapiUnprotect ? vi.fn(options.dpapiUnprotect) : undefined,
+    readKeychainPassword: options.readKeychainPassword
+      ? vi.fn(options.readKeychainPassword)
+      : undefined
   }
 }
 
@@ -173,6 +177,31 @@ describe('fetchCursorUsage — reading the login', () => {
       expect((await fetchCursorUsage(deps)).ok).toBe(true)
       expect(vi.mocked(deps.readTextFile).mock.calls[0][0]).toBe(expected)
     }
+  })
+
+  it('on macOS reads the Keychain when auth.json is missing (D136)', async () => {
+    const keychain = vi.fn(async () => TOKEN)
+    const deps = makeDeps({
+      platform: 'darwin',
+      env: {},
+      files: {},
+      readKeychainPassword: keychain
+    })
+    expect((await fetchCursorUsage(deps)).ok).toBe(true)
+    expect(keychain).toHaveBeenCalledWith('cursor-access-token', 'cursor-user')
+    expect(calls(deps)[0][1].headers?.Cookie).toContain(TOKEN)
+  })
+
+  it('on macOS falls back to the Keychain when auth.json only has os-secret-store (D136)', async () => {
+    const keychain = vi.fn(async () => TOKEN)
+    const deps = makeDeps({
+      platform: 'darwin',
+      env: {},
+      files: { [MAC_AUTH]: JSON.stringify({ storedIn: 'os-secret-store' }) },
+      readKeychainPassword: keychain
+    })
+    expect((await fetchCursorUsage(deps)).ok).toBe(true)
+    expect(keychain).toHaveBeenCalledTimes(1)
   })
 
   it('uses a bearer header for a token with no decodable WorkOS subject', async () => {

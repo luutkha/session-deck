@@ -116,9 +116,22 @@ const api: Api = {
   windowRole,
   viewerRequest: readViewerRequest(),
   changesWindowRequest: readChangesWindowRequest(),
+  platform: process.platform,
 
   getStore(): Promise<{ data: StoreData; runtime: readonly RuntimeState[] }> {
     return ipcRenderer.invoke(IPC.storeGet)
+  },
+
+  clipboardHasImage(): Promise<boolean> {
+    return ipcRenderer.invoke(IPC.clipboardHasImage)
+  },
+
+  clipboardPrepareImage(): Promise<boolean> {
+    return ipcRenderer.invoke(IPC.clipboardPrepareImage)
+  },
+
+  clipboardImageTempPath(): Promise<string | null> {
+    return ipcRenderer.invoke(IPC.clipboardImageTempPath)
   },
 
   createSession(input: CreateSessionInput): Promise<Session> {
@@ -151,6 +164,9 @@ const api: Api = {
 
   setKeepAwake(id: Id, keepAwake: boolean): Promise<void> {
     return ipcRenderer.invoke(IPC.sessionSetKeepAwake, id, keepAwake)
+  },
+  setKeepCache(id: Id, keepCache: boolean): Promise<void> {
+    return ipcRenderer.invoke(IPC.sessionSetKeepCache, id, keepCache)
   },
   setSessionNotes(id: Id, notes: string): Promise<void> {
     return ipcRenderer.invoke(IPC.sessionSetNotes, id, notes)
@@ -538,6 +554,10 @@ const api: Api = {
 
   pickFolder(): Promise<string | null> {
     return ipcRenderer.invoke(IPC.pickFolder)
+  },
+
+  pickAttachFiles(defaultPath?: string): Promise<readonly string[] | null> {
+    return ipcRenderer.invoke(IPC.pickAttachFiles, defaultPath)
   },
 
   pickSoundFile(): Promise<string | null> {

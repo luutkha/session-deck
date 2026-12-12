@@ -3,13 +3,14 @@
 // palette use them. The order is the needs-you list's order (newest bell first, see needsYou.ts).
 import type { Id } from '../../shared/types'
 import type { ShortcutContext, ShortcutKeyEvent } from '../shell/openTabsLogic'
+import { hasPrimaryMod } from '../shell/primaryMod'
 
 export type AttentionShortcut = 'next' | 'previous'
 
-/** Ctrl+Shift+Down = next, Ctrl+Shift+Up = previous. Not while a dialog is open or a text field has the focus (it selects text there). */
+/** Ctrl/Cmd+Shift+Down = next, Ctrl/Cmd+Shift+Up = previous. Not while a dialog is open or a text field has the focus. */
 export function decideAttentionShortcut(event: ShortcutKeyEvent, context: ShortcutContext): AttentionShortcut | null {
   if (context.dialogOpen || context.inputFocused) return null
-  if (!event.ctrlKey || !event.shiftKey || event.altKey || event.metaKey) return null
+  if (!hasPrimaryMod(event) || !event.shiftKey) return null
   if (event.key === 'ArrowDown') return 'next'
   if (event.key === 'ArrowUp') return 'previous'
   return null
