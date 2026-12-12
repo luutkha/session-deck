@@ -20,6 +20,8 @@ export interface PaletteHandlers {
   readonly showAwaySummary: () => void
   /** D51: opens the cost report. */
   readonly showCosts: () => void
+  /** D142: opens the keyboard shortcuts sheet. */
+  readonly showShortcuts: () => void
   /** D52: forks a Claude session and opens the fork. */
   readonly forkSession: (id: Id) => void | Promise<void>
   /** D88: moves an Ops session into a Code-mode worktree. */
@@ -98,6 +100,8 @@ function runSessionCommand(
       return attempt(command, () => handlers.showAwaySummary())
     case 'show-costs':
       return attempt(command, () => handlers.showCosts())
+    case 'show-shortcuts':
+      return attempt(command, () => handlers.showShortcuts())
     case 'fork-session':
       return attempt(command, () => handlers.forkSession(command.id))
     case 'move-to-new-worktree':

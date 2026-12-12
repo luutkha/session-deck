@@ -22,6 +22,7 @@ function fakeHandlers(): PaletteHandlers {
     openSettingsDiagnostics: vi.fn(),
     showAwaySummary: vi.fn(),
     showCosts: vi.fn(),
+    showShortcuts: vi.fn(),
     forkSession: vi.fn(),
     moveToCode: vi.fn(),
     moveToNewWorktree: vi.fn(),
@@ -113,6 +114,11 @@ describe('runPaletteCommand: session and view commands', () => {
   it('opens the cost report for show-costs', () => {
     runPaletteCommand({ kind: 'show-costs' }, handlers, api)
     expect(handlers.showCosts).toHaveBeenCalledTimes(1)
+  })
+
+  it('opens the shortcuts sheet for show-shortcuts (D142)', () => {
+    runPaletteCommand({ kind: 'show-shortcuts' }, handlers, api)
+    expect(handlers.showShortcuts).toHaveBeenCalledTimes(1)
   })
 
   it('opens the Hub for open-hub', () => {

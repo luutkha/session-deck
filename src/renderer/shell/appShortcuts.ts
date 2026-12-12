@@ -18,6 +18,7 @@ export type AppShortcutAction =
   | 'show-costs'
   | 'new-worktree'
   | 'import-file'
+  | 'show-shortcuts'
 
 function letter(event: ShortcutKeyEvent, expected: string): boolean {
   return event.key.toLowerCase() === expected
@@ -37,6 +38,13 @@ export function decideAppShortcut(event: ShortcutKeyEvent, ctx: ShortcutContext)
   // Ctrl/Cmd+, → Settings (works in inputs too; Mac Settings convention).
   if (!event.shiftKey && event.key === ',') {
     return 'open-settings'
+  }
+
+  // D142: the shortcuts sheet. Shift+/ (the "?" key) works everywhere; plain Ctrl+/ stays with the terminal program
+  // and text fields (readline undo).
+  if (event.key === '/' || event.key === '?') {
+    if (event.shiftKey) return 'show-shortcuts'
+    return ctx.inputFocused || ctx.terminalFocused === true ? null : 'show-shortcuts'
   }
 
   if (ctx.inputFocused) {

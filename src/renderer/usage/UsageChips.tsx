@@ -50,8 +50,9 @@ export interface UsageChipsProps {
 /** Agent-provider groups hidden by showAgentUsage; Claude and Go have their own rules. */
 const AGENT_USAGE_PROVIDERS: readonly UsageProvider[] = ['codex', 'cursor', 'kimi', 'grok']
 
-const WAITING_LABEL = 'Usage: waiting for a turn'
-const WAITING_TOOLTIP = 'Claude Code and OpenCode Go report usage after a turn.'
+// D142: plain words for a new user (was "Usage: waiting for a turn").
+const WAITING_LABEL = 'Usage shows after your first reply'
+const WAITING_TOOLTIP = 'Claude Code and OpenCode Go report your plan usage at the end of each reply.'
 
 function fillClass(level: UsageLevel): string {
   if (level === 'high') return 'bg-[var(--destructive)]'

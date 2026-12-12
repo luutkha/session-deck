@@ -70,6 +70,11 @@ async function main() {
 
     // ---- fill the form and save it as a preset
     await openNewDialog()
+    // D142: group, args and Remote Control are under "More options".
+    if (!(await ev(`!!document.querySelector('#new-session-args')`))) {
+      await click(`document.querySelector('[data-new-session-more]')`, 'More options')
+      await waitFor(() => ev(`!!document.querySelector('#new-session-args')`), 4000, 200)
+    }
     await replaceText('#new-session-folder', projA)
     await replaceText('#new-session-args', '--verbose')
     await click(`document.querySelector('#new-session-remote')`, 'Remote Control checkbox')

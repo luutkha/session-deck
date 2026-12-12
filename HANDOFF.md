@@ -3,7 +3,7 @@
 Current state of the product and the code, in one page. Updated 2026-12-12.
 
 Where the details live:
-- **What the user decided:** `docs/DECISIONS.md` (D01–D139, working rules W01–W13).
+- **What the user decided:** `docs/DECISIONS.md` (D01–D142, working rules W01–W13).
 - **Every feature (rules, code path, tests):** `docs/FEATURES.md`.
 - **How to build a change:** `docs/IMPLEMENTATION.md`.
 - **Which file does what:** `docs/CODEMAP.md`.
@@ -14,6 +14,7 @@ Where the details live:
 
 ## 1. State
 
+- **Comfort round (D142, 2026-12-12):** New session is a quick form (Recent folders, More options folded and remembered, a disabled Create says why); the Code empty screen offers Add repository when there is none; `Ctrl+/` opens a keyboard shortcuts sheet (also in the palette); Settings has a search box across all sections; plainer status-bar and Activity wording. Verified: `e2e-comfort.cjs` 31/31, `e2e-presets` 11/11, `e2e-remote` 8/8, `e2e-usage-refresh` 10/10, 7,086 unit tests.
 - **Office forms in dialogs (D141, 2026-12-12):** New task, Setup (now with Repositories) and Settings open from header buttons; the Team screen keeps live work only (about 1,650px -> 900px tall on an empty office); Advisers & developers folds. Drafts survive closing. Verified: `e2e-office.cjs` 285/285, 7,065 unit tests, before/after screenshots.
 - **Jarvis Keep cache (D139, 2026-12-12):** `set_keep_cache` + bulk; 117 tools. Gap-fill for D137 (not full UI parity).
 - **macOS traffic-light gutter (D138, 2026-12-12):** mode title bar (and collapsed-sidebar tab bar) pads 78px on darwin so close/minimize/zoom no longer cover Ops|Code|Office.

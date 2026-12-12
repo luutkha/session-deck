@@ -33,6 +33,9 @@ import { useSidebarWidth } from '../shell/useSidebarWidth'
 import { SIDE_PANEL_WIDTH_DEFAULT, SIDE_PANEL_WIDTH_PREVIEW, maxSidePanelWidth } from '../shell/sidePanelWidth'
 import { useSidePanelWidth } from '../shell/useSidePanelWidth'
 import { EmptyState } from '../shell/EmptyState'
+import { ShortcutsDialog } from '../shell/ShortcutsDialog'
+import { codeEmptyCopy } from '../code/codeEmptyState'
+import { cleanErrorMessage } from '../code/sidebar/errorText'
 import { StatusBar } from '../shell/StatusBar'
 import { TabBar } from '../shell/TabBar'
 import { projectTabIds } from '../shell/projectTabs'
@@ -69,11 +72,6 @@ import {
 import type { PreviewRequest } from '../viewer/fileViewState'
 
 const EMPTY_STORE: StoreData = { version: 1, sessions: [], groups: [], statuses: [], groupOrder: [] }
-const CODE_EMPTY = {
-  title: 'No open sessions',
-  description: 'Add a repository, then create a worktree.',
-  buttonLabel: 'New worktree'
-} as const
 
 /** Where diff comments get sent: the open session's pty, when its agent can receive typing right now. */
 function changesTarget(session: Session, state: RuntimeState | undefined): ChangesTarget {
@@ -270,6 +268,7 @@ export function ModeWorkspace(props: ModeWorkspaceProps): ReactElement {
       commands.runPalette({ kind: 'preview-file' })
     },
     'show-costs': (): void => commands.setCostsOpen(true),
+    'show-shortcuts': (): void => commands.setShortcutsOpen(true),
     'new-worktree': (): void => {
       if (mode === 'code') commands.openNewWorktree()
     },
@@ -304,6 +303,19 @@ export function ModeWorkspace(props: ModeWorkspaceProps): ReactElement {
   const [sidePanelResizing, setSidePanelResizing] = useState(false)
   // D89: a preview belongs to the session it was opened for (each keeps its own file and a back/forward list).
   const [previews, setPreviews] = useState<Readonly<Record<string, PreviewRequest>>>({})
+  // D142: with no repository the Code empty screen adds one (a worktree cannot be made yet).
+  const codeEmpty = codeEmptyCopy(data?.repos?.length ?? 0)
+  const [codeEmptyError, setCodeEmptyError] = useState<string | null>(null)
+  const addRepositoryFromEmpty = async (): Promise<void> => {
+    setCodeEmptyError(null)
+    try {
+      const folder = await window.api.pickFolder()
+      if (folder !== null) await window.api.addRepo(folder)
+    } catch (error) {
+      console.error('[code] add repository failed:', error)
+      setCodeEmptyError(cleanErrorMessage(error))
+    }
+  }
   const [previewHistory, dispatchPreviewHistory] = useReducer(previewHistoryReducer, EMPTY_PREVIEW_HISTORY)
   const previewRequest: PreviewRequest | null = activeSession === null ? null : (previews[activeSession.id] ?? null)
   const previewNonce = useRef(0)
@@ -652,9 +664,16 @@ export function ModeWorkspace(props: ModeWorkspaceProps): ReactElement {
               ) : null}
               {loaded && ids.length === 0 && view !== 'hub' && view !== 'office' ? (
                 <div className="absolute inset-0 bg-[var(--terminal-surface)]">
-                  {mode === 'code'
-                    ? <EmptyState onNewSession={(): void => commands.openNewWorktree()} {...CODE_EMPTY} />
-                    : <EmptyState onNewSession={(): void => commands.openNew()} />}
+                  {mode === 'code' ? (
+                    <EmptyState
+                      onNewSession={(): void =>
+                        codeEmpty.action === 'add-repository' ? void addRepositoryFromEmpty() : commands.openNewWorktree()}
+                      title={codeEmpty.title}
+                      description={codeEmpty.description}
+                      buttonLabel={codeEmpty.buttonLabel}
+                      note={codeEmptyError}
+                    />
+                  ) : <EmptyState onNewSession={(): void => commands.openNew()} />}
                 </div>
               ) : null}
               <TerminalContextMenu {...terminalMenu.menu} />
@@ -745,6 +764,7 @@ export function ModeWorkspace(props: ModeWorkspaceProps): ReactElement {
           onOpenSession={nav.selectSession}
         />
       ) : null}
+      {commands.shortcutsOpen ? <ShortcutsDialog onOpenChange={commands.setShortcutsOpen} /> : null}
       <CommandPalette open={commands.paletteOpen} onOpenChange={commands.setPaletteOpen} items={commands.paletteItems} onRun={commands.runPalette} />
     </>
   )

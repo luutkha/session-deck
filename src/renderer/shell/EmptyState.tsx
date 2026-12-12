@@ -9,6 +9,8 @@ export interface EmptyStateProps {
   readonly title?: string
   readonly description?: string
   readonly buttonLabel?: string
+  /** D142: an error line under the button (e.g. adding a repository failed). */
+  readonly note?: string | null
 }
 
 const OPS_TITLE = 'No open sessions'
@@ -22,7 +24,8 @@ export function EmptyState({
   onNewSession,
   title = OPS_TITLE,
   description = defaultOpsDescription(),
-  buttonLabel = OPS_BUTTON
+  buttonLabel = OPS_BUTTON,
+  note = null
 }: EmptyStateProps): ReactElement {
   return (
     <div className="flex h-full w-full flex-col items-center justify-center gap-4 p-6 text-center">
@@ -34,6 +37,10 @@ export function EmptyState({
         <p className="text-xs text-muted-foreground">{description}</p>
       </div>
       <Button onClick={onNewSession}>{buttonLabel}</Button>
+      {note !== null ? <p role="alert" className="max-w-md text-xs text-destructive">{note}</p> : null}
+      <p className="text-[11px] text-muted-foreground/70" data-empty-shortcuts-hint="">
+        Press {modChord('/')} for all keyboard shortcuts.
+      </p>
     </div>
   )
 }

@@ -12,7 +12,7 @@ export interface ActivityListProps {
   readonly sessionId: Id
 }
 
-export const ACTIVITY_EMPTY_MESSAGE = 'No turns yet. Each prompt you send shows up here.'
+export const ACTIVITY_EMPTY_MESSAGE = 'Nothing yet. Each prompt you send shows up here.'
 const ACTIVITY_LOADING_MESSAGE = 'Loading activity...'
 
 interface TurnRowProps {

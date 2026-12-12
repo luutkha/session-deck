@@ -25,6 +25,7 @@ export type PaletteCommand =
   | { readonly kind: 'open-settings-diagnostics' }
   | { readonly kind: 'show-away-summary' }
   | { readonly kind: 'show-costs' }
+  | { readonly kind: 'show-shortcuts' }
   | { readonly kind: 'fork-session'; readonly id: Id }
   /** D88: moves an Ops session into a Code-mode worktree (fresh conversation there). */
   | { readonly kind: 'move-to-code'; readonly id: Id; readonly worktreeId: Id }
@@ -522,6 +523,14 @@ function actionItems(input: PaletteInput): readonly PaletteItem[] {
     detail: `Cost per day and per session (${modChord('Shift+R')})`,
     keywords: 'cost usage spend money dollars report chart',
     run: { kind: 'show-costs' }
+  })
+  items.push({
+    id: 'action:show-shortcuts',
+    group: 'Actions',
+    label: 'Keyboard shortcuts',
+    detail: `Every app hotkey in one list (${modChord('/')})`,
+    keywords: 'hotkeys keys keyboard cheat sheet help bindings',
+    run: { kind: 'show-shortcuts' }
   })
   items.push({
     id: 'action:open-settings',

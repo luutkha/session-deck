@@ -49,4 +49,13 @@ describe('decideAppShortcut (D132)', () => {
     expect(decideAppShortcut(key({ key: 'e', shiftKey: true }), typing)).toBe('toggle-notes')
     expect(decideAppShortcut(key({ key: ',' }), typing)).toBe('open-settings')
   })
+
+  it('opens the shortcuts sheet with Ctrl+/ outside the terminal and Ctrl+Shift+/ anywhere (D142)', () => {
+    expect(decideAppShortcut(key({ key: '/' }), free)).toBe('show-shortcuts')
+    expect(decideAppShortcut(key({ key: '/' }), typing)).toBeNull()
+    expect(decideAppShortcut(key({ key: '/' }), { ...free, terminalFocused: true })).toBeNull()
+    expect(decideAppShortcut(key({ key: '?', shiftKey: true }), { ...free, terminalFocused: true })).toBe('show-shortcuts')
+    expect(decideAppShortcut(key({ key: '?', shiftKey: true }), typing)).toBe('show-shortcuts')
+    expect(decideAppShortcut(key({ key: '/' }), dialog)).toBeNull()
+  })
 })
