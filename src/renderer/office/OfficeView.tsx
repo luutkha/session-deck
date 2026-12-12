@@ -1,10 +1,11 @@
-// Office mode (D101, D103): the Office screen. Header ("Start team", then the Team | Setup tabs), then either the Team
-// screen (New task, the Reports inbox, the Question hub, Tasks, Advisers & developers, Repositories and the collapsible
-// general Settings) or the full-page Office setup (OfficeSetup: presets, role cards, workflow). Self-contained: the
-// props are just open-a-session and the Code-mode worktrees a new developer can be put into.
+// Office mode (D101, D103, D141): the Office screen. The header holds Setup, Settings, Start/Stop team and New task;
+// the screen below shows only live work: errors, the Reports inbox, the Question hub, Tasks and the collapsible
+// Advisers & developers. New task, Setup (with Repositories) and Settings open in dialogs (D141); their drafts are kept
+// when a dialog closes (officeKeptState). Self-contained: the props are just open-a-session and the Code-mode
+// worktrees a new developer can be put into.
 
 import { useState, type ReactElement } from 'react'
-import { ChevronDown, Settings2, Square, Users } from 'lucide-react'
+import { ChevronDown, Plus, Settings, Square, Users, Workflow } from 'lucide-react'
 import type { OfficeReleaseNotes } from '../../shared/officeTypes'
 import { errorMessage } from '../../shared/guards'
 import { Button } from '@/components/ui/button'
@@ -17,7 +18,7 @@ import {
   DialogTitle
 } from '@/components/ui/dialog'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
-import { cn } from '@/lib/utils'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { OfficeAdvisors } from './OfficeAdvisors'
 import { OfficeErrors } from './OfficeErrors'
 import { OfficeNewTask } from './OfficeNewTask'
@@ -37,13 +38,68 @@ export interface OfficeViewProps {
   readonly worktrees: readonly { readonly id: string; readonly label: string }[]
 }
 
-/** The two screens of the header: today's team view, and the full-page setup (D103). */
-type OfficeTab = 'team' | 'setup'
+/** The dialogs the header opens (D141). */
+type OfficeDialog = 'new-task' | 'setup' | 'settings' | null
 
-const OFFICE_TABS: readonly { readonly id: OfficeTab; readonly label: string }[] = [
-  { id: 'team', label: 'Team' },
-  { id: 'setup', label: 'Setup' }
-]
+/** D141: whether "Advisers & developers" is unfolded; a per-viewer convenience, so storage failures are ignored. */
+const ADVISERS_OPEN_KEY = 'sessiondeck.office.advisersOpen'
+
+function readAdvisersOpen(): boolean {
+  try {
+    return window.localStorage.getItem(ADVISERS_OPEN_KEY) !== 'false'
+  } catch {
+    return true
+  }
+}
+
+function writeAdvisersOpen(open: boolean): void {
+  try {
+    window.localStorage.setItem(ADVISERS_OPEN_KEY, open ? 'true' : 'false')
+  } catch {
+    // Private or blocked storage: the section simply opens unfolded next time.
+  }
+}
+
+interface HeaderIconButtonProps {
+  readonly label: string
+  /** The data attribute e2e tests click, e.g. "data-office-open-setup". */
+  readonly marker: string
+  /** Marks unsaved Setup edits. */
+  readonly dot?: boolean
+  readonly onClick: () => void
+  readonly children: ReactElement
+}
+
+function HeaderIconButton({ label, marker, dot = false, onClick, children }: HeaderIconButtonProps): ReactElement {
+  const text = dot ? `${label} · unsaved changes` : label
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          type="button"
+          size="icon-sm"
+          variant="ghost"
+          aria-label={text}
+          className="relative"
+          onClick={onClick}
+          {...{ [marker]: '' }}
+        >
+          {children}
+          {dot ? (
+            <span
+              data-office-setup-unsaved=""
+              aria-hidden="true"
+              className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-[var(--attn-permission)]"
+            />
+          ) : null}
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent side="bottom" sideOffset={4}>
+        {text}
+      </TooltipContent>
+    </Tooltip>
+  )
+}
 
 export function OfficeView({ onOpenSession, worktrees }: OfficeViewProps): ReactElement {
   const {
@@ -75,8 +131,9 @@ export function OfficeView({ onOpenSession, worktrees }: OfficeViewProps): React
     exportConfig,
     readConfigFile
   } = useOffice()
-  const [tab, setTab] = useState<OfficeTab>('team')
-  const [settingsOpen, setSettingsOpen] = useState<boolean>(false)
+  const [dialog, setDialog] = useState<OfficeDialog>(null)
+  const [setupChanged, setSetupChanged] = useState<boolean>(false)
+  const [advisersOpen, setAdvisersOpen] = useState<boolean>(readAdvisersOpen)
   // One report dialog for every entry point (the Reports inbox and a task card's "View report").
   const [reportTaskId, setReportTaskId] = useState<string | null>(null)
   // D105: the release notes viewer, built on demand so the range is chosen when the person asks.
@@ -86,6 +143,10 @@ export function OfficeView({ onOpenSession, worktrees }: OfficeViewProps): React
   const [notesError, setNotesError] = useState<string | null>(null)
   /** Confirm before destroying every adviser session (Stop team / Reset advisers). */
   const [stopTeamConfirm, setStopTeamConfirm] = useState<boolean>(false)
+
+  const closeDialog = (open: boolean): void => {
+    if (!open) setDialog(null)
+  }
 
   // "Team running" means every singleton adviser has its main session. Tester (D118) is ticket-bound only, so it
   // does not block Start team / Team running when no "Tester · <ticket>" exists yet.
@@ -98,6 +159,7 @@ export function OfficeView({ onOpenSession, worktrees }: OfficeViewProps): React
   /** Any adviser session exists: Stop team is useful even when only some roles started. */
   const anyAdvisorRunning =
     snapshot !== null && snapshot.advisors.some((advisor) => advisor.session !== undefined)
+  const runningAdvisorCount = snapshot?.advisors.filter((advisor) => advisor.session !== undefined).length ?? 0
 
   const techLeadSessionId = snapshot?.advisors.find((advisor) => advisor.role === 'techlead')
     ?.session?.sessionId
@@ -137,40 +199,27 @@ export function OfficeView({ onOpenSession, worktrees }: OfficeViewProps): React
     >
       <header className="flex shrink-0 items-center gap-3 border-b border-border px-4 py-2.5">
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-[15px] font-semibold tracking-tight">Office</h1>
-            <div
-              role="tablist"
-              aria-label="Office screen"
-              className="flex items-center gap-0.5 rounded-md border border-border/60 bg-background/60 p-0.5"
-            >
-              {OFFICE_TABS.map((item): ReactElement => (
-                <button
-                  key={item.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={tab === item.id}
-                  data-office-tab={item.id}
-                  onClick={(): void => setTab(item.id)}
-                  className={cn(
-                    'cursor-pointer rounded px-2 py-0.5 text-[12px] font-medium outline-none transition-colors focus-visible:ring-[3px] focus-visible:ring-ring/50',
-                    tab === item.id
-                      ? 'bg-accent text-foreground'
-                      : 'text-muted-foreground hover:bg-accent/50 hover:text-foreground'
-                  )}
-                >
-                  {item.label}
-                </button>
-              ))}
-            </div>
-          </div>
+          <h1 className="text-[15px] font-semibold tracking-tight">Office</h1>
           <p className="truncate text-[12px] text-muted-foreground">
-            {tab === 'team'
-              ? 'Advisers plan and review; developers build. The team asks you only when no role can answer.'
-              : 'What the office is made of and how a task moves through it.'}
+            Advisers plan and review; developers build. The team asks you only when no role can answer.
           </p>
         </div>
-        <div className="ml-auto flex shrink-0 items-center gap-2">
+        <div className="ml-auto flex shrink-0 items-center gap-1.5">
+          <HeaderIconButton
+            label="Setup"
+            marker="data-office-open-setup"
+            dot={setupChanged}
+            onClick={(): void => setDialog('setup')}
+          >
+            <Workflow className="size-4" aria-hidden="true" />
+          </HeaderIconButton>
+          <HeaderIconButton
+            label="Settings"
+            marker="data-office-open-settings"
+            onClick={(): void => setDialog('settings')}
+          >
+            <Settings className="size-4" aria-hidden="true" />
+          </HeaderIconButton>
           {anyAdvisorRunning ? (
             <Button
               type="button"
@@ -187,6 +236,7 @@ export function OfficeView({ onOpenSession, worktrees }: OfficeViewProps): React
           <Button
             type="button"
             size="sm"
+            variant="outline"
             data-office-start-team=""
             disabled={busy || teamRunning}
             onClick={(): void => {
@@ -195,6 +245,16 @@ export function OfficeView({ onOpenSession, worktrees }: OfficeViewProps): React
           >
             <Users className="size-3.5" aria-hidden="true" />
             {teamRunning ? 'Team running' : 'Start team'}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            data-office-open-new-task=""
+            disabled={snapshot === null}
+            onClick={(): void => setDialog('new-task')}
+          >
+            <Plus className="size-3.5" aria-hidden="true" />
+            New task
           </Button>
         </div>
       </header>
@@ -217,147 +277,219 @@ export function OfficeView({ onOpenSession, worktrees }: OfficeViewProps): React
         {snapshot === null ? (
           <p className="px-4 py-6 text-[12px] text-muted-foreground">Loading the office...</p>
         ) : (
-          <>
-            {/* Both screens stay mounted: switching to Team and back must not throw away an unsaved setup draft. */}
-            <div
-              data-office-team-panel=""
-              className={tab === 'team' ? 'flex flex-col gap-4 p-4' : 'hidden'}
-            >
-              <OfficeNewTask
-                repos={snapshot.repos}
-                templates={snapshot.templates}
-                jiraGuide={snapshot.settings.jiraGuide ?? ''}
-                {...(snapshot.settings.flowPlan !== undefined ? { flowPlan: snapshot.settings.flowPlan } : {})}
-                busy={busy}
-                onSubmit={submitTask}
-                onDeleteTemplate={deleteTemplate}
-              />
-
-              {hasReports ? (
-                <OfficeReports
-                  tasks={snapshot.tasks}
-                  onOpenReport={setReportTaskId}
-                  onReleaseNotes={(days): void => {
-                    void openReleaseNotes(days)
-                  }}
-                  releaseNotesBusy={notesLoading}
-                />
-              ) : null}
-
-              <OfficeQuestions
-                questions={snapshot.questions}
-                tasks={snapshot.tasks}
-                busy={busy}
-                onSubmitAnswers={submitAnswers}
-              />
-
-              <OfficeTasks
-                tasks={snapshot.tasks}
-                developers={snapshot.developers}
-                questions={snapshot.questions}
-                repos={snapshot.repos}
-                techLeadSessionId={techLeadSessionId}
-                testGateOn={
-                  snapshot.settings.workflow.testBeforeDone &&
-                  !snapshot.settings.workflow.disabledRoles.includes('tester')
-                }
-                advisorTitles={advisorTitles}
-                flowPlan={snapshot.settings.flowPlan}
-                reviewBeforeLand={snapshot.settings.workflow.reviewBeforeLand}
-                todayCostUsd={snapshot.todayCostUsd}
-                budgetPerDayUsd={snapshot.settings.budget.perDayUsd}
-                todayCapUsd={snapshot.todayCapUsd}
-                landMode={snapshot.settings.workflow.landMode}
-                developerSlots={snapshot.developerSlots}
-                busy={busy}
-                onTaskAction={taskAction}
-                onSetPriority={setTaskPriority}
-                onSaveTemplate={saveTemplate}
-                onOpenSession={onOpenSession}
-                onViewReport={setReportTaskId}
-                onViewChanges={(worktreeId): void => {
-                  void viewChanges(worktreeId)
-                }}
-                onPlanFeedback={planFeedback}
-              />
-
-              <OfficeAdvisors
-                advisors={snapshot.advisors}
-                developers={snapshot.developers}
-                worktrees={worktrees}
-                repos={snapshot.repos}
-                developerSettings={snapshot.settings.developer}
-                busy={busy}
-                onOpenSession={onOpenSession}
-                onCreateDeveloper={createDeveloper}
-                onSetDeveloperConfig={setDeveloperConfig}
-                onFreshAdvisor={freshAdvisor}
-                onResetAdvisors={resetAdvisors}
-                onCleanupDeveloper={cleanupDeveloper}
-              />
-
-              <OfficeRepos
-                repos={snapshot.repos}
-                availableRepos={snapshot.availableRepos}
-                knowledge={snapshot.knowledge}
-                lessonsCount={snapshot.lessonsCount}
-                onBuildKnowledge={buildKnowledge}
-                onImportIssues={importIssues}
-                busy={busy}
-                onAddRepo={addRepo}
-                onRemoveRepo={removeRepo}
-              />
-
-              <Collapsible open={settingsOpen} onOpenChange={setSettingsOpen}>
-                <section
-                  aria-labelledby="office-settings-title"
-                  className="rounded-xl border border-border bg-card/20"
+          <div data-office-team-panel="" className="flex flex-col gap-4 p-4">
+            {snapshot.tasks.length === 0 ? (
+              <div
+                data-office-empty=""
+                className="flex flex-wrap items-center gap-3 rounded-xl border border-dashed border-border px-4 py-3"
+              >
+                <p className="text-[12px] text-muted-foreground">
+                  No tasks yet. Describe what the team should build; the advisers review it and ask you only when
+                  needed.
+                </p>
+                <Button
+                  type="button"
+                  size="sm"
+                  className="ml-auto"
+                  data-office-empty-new-task=""
+                  onClick={(): void => setDialog('new-task')}
                 >
-                  <CollapsibleTrigger
-                    variant="row"
-                    className="gap-2 px-3 py-2"
-                    data-office-settings-toggle=""
-                  >
-                    <span className="flex items-center gap-2">
-                      <Settings2 className="size-4 text-muted-foreground" aria-hidden="true" />
-                      <span id="office-settings-title" className="text-[13px] font-semibold tracking-tight">
-                        Settings
-                      </span>
-                    </span>
-                    <ChevronDown
-                      className="size-3.5 text-muted-foreground transition-transform group-data-[state=open]:rotate-180"
-                      aria-hidden="true"
-                    />
-                  </CollapsibleTrigger>
-                  <CollapsibleContent>
-                    <div className="border-t border-border/60">
-                      <OfficeSettingsForm
-                        settings={snapshot.settings}
-                        resolvedHubRoot={snapshot.resolvedHubRoot}
-                        resolvedQuestionHubPath={snapshot.resolvedQuestionHubPath}
-                        remote={snapshot.remote}
-                        busy={busy}
-                        onSave={saveSettings}
-                      />
-                    </div>
-                  </CollapsibleContent>
-                </section>
-              </Collapsible>
-            </div>
+                  <Plus className="size-3.5" aria-hidden="true" />
+                  New task
+                </Button>
+              </div>
+            ) : null}
 
-            <div data-office-setup-panel="" className={tab === 'setup' ? '' : 'hidden'}>
-              <OfficeSetup
-                settings={snapshot.settings}
-                repos={snapshot.repos}
-                busy={busy}
-                onSave={saveSettings}
-                onExport={exportConfig}
-                onImport={readConfigFile}
+            {hasReports ? (
+              <OfficeReports
+                tasks={snapshot.tasks}
+                onOpenReport={setReportTaskId}
+                onReleaseNotes={(days): void => {
+                  void openReleaseNotes(days)
+                }}
+                releaseNotesBusy={notesLoading}
               />
-            </div>
-          </>
+            ) : null}
+
+            <OfficeQuestions
+              questions={snapshot.questions}
+              tasks={snapshot.tasks}
+              busy={busy}
+              onSubmitAnswers={submitAnswers}
+            />
+
+            <OfficeTasks
+              tasks={snapshot.tasks}
+              developers={snapshot.developers}
+              questions={snapshot.questions}
+              repos={snapshot.repos}
+              techLeadSessionId={techLeadSessionId}
+              testGateOn={
+                snapshot.settings.workflow.testBeforeDone &&
+                !snapshot.settings.workflow.disabledRoles.includes('tester')
+              }
+              advisorTitles={advisorTitles}
+              flowPlan={snapshot.settings.flowPlan}
+              reviewBeforeLand={snapshot.settings.workflow.reviewBeforeLand}
+              todayCostUsd={snapshot.todayCostUsd}
+              budgetPerDayUsd={snapshot.settings.budget.perDayUsd}
+              todayCapUsd={snapshot.todayCapUsd}
+              landMode={snapshot.settings.workflow.landMode}
+              developerSlots={snapshot.developerSlots}
+              busy={busy}
+              onTaskAction={taskAction}
+              onSetPriority={setTaskPriority}
+              onSaveTemplate={saveTemplate}
+              onOpenSession={onOpenSession}
+              onViewReport={setReportTaskId}
+              onViewChanges={(worktreeId): void => {
+                void viewChanges(worktreeId)
+              }}
+              onPlanFeedback={planFeedback}
+            />
+
+            <Collapsible
+              open={advisersOpen}
+              onOpenChange={(open: boolean): void => {
+                setAdvisersOpen(open)
+                writeAdvisersOpen(open)
+              }}
+            >
+              <section
+                aria-labelledby="office-team-members-title"
+                className="rounded-xl border border-border bg-card/20"
+              >
+                <CollapsibleTrigger variant="row" className="gap-2 px-3 py-2" data-office-advisers-toggle="">
+                  <span className="flex min-w-0 items-center gap-2">
+                    <Users className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                    <span id="office-team-members-title" className="text-[13px] font-semibold tracking-tight">
+                      Advisers &amp; developers
+                    </span>
+                    <span data-office-advisers-summary="" className="truncate text-[11px] text-muted-foreground">
+                      {`${String(runningAdvisorCount)} of ${String(snapshot.advisors.length)} advisers running · ${String(
+                        snapshot.developers.length
+                      )} ${snapshot.developers.length === 1 ? 'developer' : 'developers'}`}
+                    </span>
+                  </span>
+                  <ChevronDown
+                    className="size-3.5 shrink-0 text-muted-foreground transition-transform group-data-[state=open]:rotate-180"
+                    aria-hidden="true"
+                  />
+                </CollapsibleTrigger>
+                <CollapsibleContent>
+                  <div className="border-t border-border/60 p-3">
+                    <OfficeAdvisors
+                      advisors={snapshot.advisors}
+                      developers={snapshot.developers}
+                      worktrees={worktrees}
+                      repos={snapshot.repos}
+                      developerSettings={snapshot.settings.developer}
+                      busy={busy}
+                      onOpenSession={onOpenSession}
+                      onCreateDeveloper={createDeveloper}
+                      onSetDeveloperConfig={setDeveloperConfig}
+                      onFreshAdvisor={freshAdvisor}
+                      onResetAdvisors={resetAdvisors}
+                      onCleanupDeveloper={cleanupDeveloper}
+                    />
+                  </div>
+                </CollapsibleContent>
+              </section>
+            </Collapsible>
+          </div>
         )}
       </div>
+
+      {snapshot !== null ? (
+        <>
+          <Dialog open={dialog === 'new-task'} onOpenChange={closeDialog}>
+            <DialogContent
+              data-office-new-task-dialog=""
+              className="flex max-h-[calc(100vh-4rem)] flex-col gap-3 sm:max-w-2xl"
+            >
+              <DialogHeader>
+                <DialogTitle>New task</DialogTitle>
+                <DialogDescription>
+                  The BA, SA and Tech Lead review it and ask you only if no role can answer. Closing keeps your
+                  draft.
+                </DialogDescription>
+              </DialogHeader>
+              <div className="-mx-6 min-h-0 overflow-y-auto px-6 scrollbar-sleek">
+                <OfficeNewTask
+                  repos={snapshot.repos}
+                  templates={snapshot.templates}
+                  jiraGuide={snapshot.settings.jiraGuide ?? ''}
+                  {...(snapshot.settings.flowPlan !== undefined ? { flowPlan: snapshot.settings.flowPlan } : {})}
+                  busy={busy}
+                  onSubmit={submitTask}
+                  onDeleteTemplate={deleteTemplate}
+                  onSent={(): void => setDialog(null)}
+                />
+              </div>
+            </DialogContent>
+          </Dialog>
+
+          <Dialog open={dialog === 'setup'} onOpenChange={closeDialog}>
+            <DialogContent
+              data-office-setup-dialog=""
+              className="flex h-[calc(100vh-3rem)] flex-col gap-0 p-0 sm:max-w-[min(72rem,calc(100%-3rem))]"
+            >
+              <DialogHeader className="border-b border-border px-5 py-3 pr-12">
+                <DialogTitle>Office setup</DialogTitle>
+                <DialogDescription>
+                  Repositories, presets, the team and how a task moves through it. Closing keeps unsaved changes.
+                </DialogDescription>
+              </DialogHeader>
+              <div className="min-h-0 flex-1 overflow-y-auto scrollbar-sleek">
+                <div className="mx-auto w-full max-w-6xl px-4 pt-4">
+                  <OfficeRepos
+                    repos={snapshot.repos}
+                    availableRepos={snapshot.availableRepos}
+                    knowledge={snapshot.knowledge}
+                    lessonsCount={snapshot.lessonsCount}
+                    onBuildKnowledge={buildKnowledge}
+                    onImportIssues={importIssues}
+                    busy={busy}
+                    onAddRepo={addRepo}
+                    onRemoveRepo={removeRepo}
+                  />
+                </div>
+                <OfficeSetup
+                  settings={snapshot.settings}
+                  repos={snapshot.repos}
+                  busy={busy}
+                  onSave={saveSettings}
+                  onExport={exportConfig}
+                  onImport={readConfigFile}
+                  onChangedChange={setSetupChanged}
+                />
+              </div>
+            </DialogContent>
+          </Dialog>
+
+          <Dialog open={dialog === 'settings'} onOpenChange={closeDialog}>
+            <DialogContent
+              data-office-settings-dialog=""
+              className="flex max-h-[calc(100vh-4rem)] flex-col gap-0 p-0 sm:max-w-3xl"
+            >
+              <DialogHeader className="border-b border-border px-5 py-3 pr-12">
+                <DialogTitle>Office settings</DialogTitle>
+                <DialogDescription>Hub folders, model, budgets, report sound and remote answers.</DialogDescription>
+              </DialogHeader>
+              <div className="min-h-0 overflow-y-auto scrollbar-sleek">
+                <OfficeSettingsForm
+                  settings={snapshot.settings}
+                  resolvedHubRoot={snapshot.resolvedHubRoot}
+                  resolvedQuestionHubPath={snapshot.resolvedQuestionHubPath}
+                  remote={snapshot.remote}
+                  busy={busy}
+                  onSave={saveSettings}
+                />
+              </div>
+            </DialogContent>
+          </Dialog>
+        </>
+      ) : null}
 
       <OfficeReportDialog
         task={reportTask}

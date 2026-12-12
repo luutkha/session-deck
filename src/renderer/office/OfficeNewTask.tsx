@@ -2,9 +2,10 @@
 // Tech Lead (starting the team first when needed), so Send stays busy until the whole round trip is done. D102: the
 // task can name an office repository; its developer then gets a branch and worktree of it. D105: a priority, "Add to
 // backlog" (saved for later instead of sent) and saved templates the form can be filled from. D106: several office
-// repos can be checked; the first one is the primary and the Tech Lead makes one developer per repo.
+// repos can be checked; the first one is the primary and the Tech Lead makes one developer per repo. D141: the form
+// lives in the New task dialog; its fields are kept when the dialog closes, and onSent closes it after a send.
 
-import { useEffect, useState, type FormEvent, type ReactElement } from 'react'
+import { useEffect, type FormEvent, type ReactElement } from 'react'
 import { Check, ClipboardList, Loader2, SendHorizontal, X } from 'lucide-react'
 import type {
   OfficeFlowPlan,
@@ -41,6 +42,7 @@ import {
   validateTestRef
 } from './officeLogic'
 import { OfficeJiraImport } from './OfficeJiraImport'
+import { useKeptState } from './officeKeptState'
 import { newTaskFlowLine } from './officeDrawerLogic'
 
 /** Main caps the IPC payload at the same limits, so these fields never send a text main would reject after the wait. */
@@ -67,6 +69,8 @@ export interface OfficeNewTaskProps {
     options: OfficeSubmitOptions
   ) => Promise<void>
   readonly onDeleteTemplate: (templateId: string) => Promise<void>
+  /** D141: called after a successful send or backlog add (the dialog closes). */
+  readonly onSent?: () => void
 }
 
 export function OfficeNewTask({
@@ -76,19 +80,20 @@ export function OfficeNewTask({
   flowPlan,
   busy,
   onSubmit,
-  onDeleteTemplate
+  onDeleteTemplate,
+  onSent
 }: OfficeNewTaskProps): ReactElement {
-  const [title, setTitle] = useState<string>('')
-  const [description, setDescription] = useState<string>('')
+  const [title, setTitle] = useKeptState<string>('newTask.title', '')
+  const [description, setDescription] = useKeptState<string>('newTask.description', '')
   // D120: one acceptance criterion per line; the Tester checks each one.
-  const [acceptance, setAcceptance] = useState<string>('')
-  const [ticketId, setTicketId] = useState<string>('')
-  const [intent, setIntent] = useState<'build' | 'test'>('build')
+  const [acceptance, setAcceptance] = useKeptState<string>('newTask.acceptance', '')
+  const [ticketId, setTicketId] = useKeptState<string>('newTask.ticketId', '')
+  const [intent, setIntent] = useKeptState<'build' | 'test'>('newTask.intent', 'build')
   // D119: the branch, tag or commit a test-only task tests ('' = the repo's current branch).
-  const [testRef, setTestRef] = useState<string>('')
-  const [repoChoice, setRepoChoice] = useState<readonly string[]>(() => defaultRepoSelection(repos))
-  const [priority, setPriority] = useState<OfficeTaskPriority>(0)
-  const [templateChoice, setTemplateChoice] = useState<string>(NO_TEMPLATE)
+  const [testRef, setTestRef] = useKeptState<string>('newTask.testRef', '')
+  const [repoChoice, setRepoChoice] = useKeptState<readonly string[]>('newTask.repoChoice', () => defaultRepoSelection(repos))
+  const [priority, setPriority] = useKeptState<OfficeTaskPriority>('newTask.priority', 0)
+  const [templateChoice, setTemplateChoice] = useKeptState<string>('newTask.templateChoice', NO_TEMPLATE)
   const detectedIntent = detectTaskIntent(title, description)
   // D122: the route this task takes, from the form as typed; an absent or unmatched plan means the built-in flow.
   const flowLine = newTaskFlowLine(
@@ -166,27 +171,18 @@ export function OfficeNewTask({
     setTestRef('')
     setIntent('build')
     setTemplateChoice(NO_TEMPLATE)
+    onSent?.()
   }
 
   return (
-    <section
-      data-office-new-task=""
-      aria-labelledby="office-new-task-title"
-      className="rounded-xl border border-border bg-card/20"
-    >
-      <div className="flex items-center gap-2 border-b border-border/60 px-3 py-2">
-        <SendHorizontal className="size-4 text-muted-foreground" aria-hidden="true" />
-        <h2 id="office-new-task-title" className="text-[13px] font-semibold tracking-tight">
-          New task
-        </h2>
-      </div>
+    <section data-office-new-task="" aria-label="New task" className="flex flex-col">
 
       <form
         onSubmit={(event: FormEvent<HTMLFormElement>): void => {
           event.preventDefault()
           void send(false)
         }}
-        className="flex flex-col gap-3 p-3"
+        className="flex flex-col gap-3"
       >
         {jiraGuide.trim().length > 0 ? (
           <div className="flex flex-wrap items-center gap-2">
@@ -532,7 +528,7 @@ export function OfficeNewTask({
       {/* D122: under the form, the route the typed task takes (built-in when the plan does not match). */}
       <p
         data-office-new-task-flow=""
-        className="px-3 pb-3 text-[11px] leading-snug text-muted-foreground"
+        className="pt-2 text-[11px] leading-snug text-muted-foreground"
       >
         {flowLine}
       </p>

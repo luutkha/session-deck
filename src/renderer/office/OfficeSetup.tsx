@@ -1,11 +1,12 @@
-// Office mode (D103): the "Office setup" screen, reached from the Setup tab of the Office header. ONE draft
+// Office mode (D103): the "Office setup" screen, opened from the Setup button of the Office header (a dialog since D141). ONE draft
 // OfficeSettingsFile is edited by these sections (presets, the Team cards, the workflow pipeline, the workflow prompt)
 // and saved in one go through the existing onSave(settings) IPC. D106: Export writes the advisers and the flow to one
 // file; Import previews what would change and applies it to the current draft. The footer stays in view; a main push
 // replaces the draft only while it is clean, so a background snapshot cannot wipe the person's unsaved work; a dirty
-// draft gets a notice with a button to take the new settings instead (D109).
+// draft gets a notice with a button to take the new settings instead (D109). D141: Setup opens in a dialog; the draft
+// and its base are kept when the dialog closes (officeKeptState), and onChangedChange tells the header about unsaved edits.
 
-import { useEffect, useRef, useState, type ReactElement } from 'react'
+import { useEffect, useState, type ReactElement } from 'react'
 import { CheckCircle2, Download, Layers, RefreshCw, Sparkles, Upload } from 'lucide-react'
 import type { OfficeConfigImportPreview, OfficeRepoView, OfficeSettingsFile } from '../../shared/officeTypes'
 import { WORKFLOW_PRESETS } from '../../shared/officeWorkflow'
@@ -40,6 +41,7 @@ import {
   setAutoContinueAfterRestart
 } from './officeEditorLogic'
 import { validateSettingsForm } from './officeLogic'
+import { useKeptRef, useKeptState } from './officeKeptState'
 
 export interface OfficeSetupProps {
   readonly settings: OfficeSettingsFile
@@ -52,6 +54,8 @@ export interface OfficeSetupProps {
   readonly onExport: () => Promise<string | null>
   /** D106: asks for a config file and lists what would change; null when the person cancelled. */
   readonly onImport: () => Promise<OfficeConfigImportPreview | null>
+  /** D141: whether the draft has unsaved changes (the Setup button shows a dot). */
+  readonly onChangedChange?: (changed: boolean) => void
 }
 
 export function OfficeSetup({
@@ -60,11 +64,12 @@ export function OfficeSetup({
   busy,
   onSave,
   onExport,
-  onImport
+  onImport,
+  onChangedChange
 }: OfficeSetupProps): ReactElement {
-  const [draft, setDraft] = useState<OfficeSettingsFile>(settings)
+  const [draft, setDraft] = useKeptState<OfficeSettingsFile>('setup.draft', settings)
   // D109: the settings the draft was made from, and whether an outside change is being kept out of a dirty draft.
-  const baseSettings = useRef<OfficeSettingsFile>(settings)
+  const baseSettings = useKeptRef<OfficeSettingsFile>('setup.base', settings)
   const [conflict, setConflict] = useState<boolean>(false)
   // D106: the file Import read, waiting for Apply or Cancel, and the one line Export/Import report.
   const [importPreview, setImportPreview] = useState<OfficeConfigImportPreview | null>(null)
@@ -90,6 +95,9 @@ export function OfficeSetup({
   const problems = editorProblems(draft)
   const errors = validation === null ? problems : [validation, ...problems]
   const changed = !sameOfficeSettings(draft, settings)
+  useEffect((): void => {
+    onChangedChange?.(changed)
+  }, [changed, onChangedChange])
   const canSave = errors.length === 0 && changed && !busy
   const preset = currentPreset(draft)
   const presetTitle = preset === undefined ? 'Custom' : (WORKFLOW_PRESETS.find((item) => item.id === preset)?.title ?? 'Custom')
@@ -140,7 +148,7 @@ export function OfficeSetup({
           data-office-setup-header=""
           className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-card/20 px-3 py-2"
         >
-          <span className="text-[12px] font-medium tracking-tight">Office setup</span>
+          <span className="text-[12px] font-medium tracking-tight">Share this setup</span>
           <span className="text-[11px] text-muted-foreground">
             Export the advisers and the flow to one file, or bring them in from another PC.
           </span>

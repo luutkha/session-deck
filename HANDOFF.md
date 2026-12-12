@@ -14,6 +14,7 @@ Where the details live:
 
 ## 1. State
 
+- **Office forms in dialogs (D141, 2026-12-12):** New task, Setup (now with Repositories) and Settings open from header buttons; the Team screen keeps live work only (about 1,650px -> 900px tall on an empty office); Advisers & developers folds. Drafts survive closing. Verified: `e2e-office.cjs` 285/285, 7,065 unit tests, before/after screenshots.
 - **Jarvis Keep cache (D139, 2026-12-12):** `set_keep_cache` + bulk; 117 tools. Gap-fill for D137 (not full UI parity).
 - **macOS traffic-light gutter (D138, 2026-12-12):** mode title bar (and collapsed-sidebar tab bar) pads 78px on darwin so close/minimize/zoom no longer cover Ops|Code|Office.
 - **Keep cache (D137, 2026-12-12):** per-session flag warms the agent prompt cache with idle no-op pings (Claude/Cursor 55m, OpenCode 4m, Codex/CLI 25m) and never auto-sleeps; menu/palette/snowflake badge; plain shell excluded.
