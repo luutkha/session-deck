@@ -31,6 +31,7 @@ import type {
   OfficeTaskRisk,
   OfficeTaskSize,
   OfficeTaskStatus,
+  OfficeTaskStuck,
   OfficeTaskTemplate,
   OfficeWorkflow
 } from '../../shared/officeTypes'
@@ -120,6 +121,27 @@ import { createOfficeTools } from './officeTools'
 import { computeMetrics } from './officeMetrics'
 import { createOfficeRemote, newRemoteToken, type OfficeRemote } from './officeRemote'
 import { createQuestionHub } from './questionHub'
+import {
+  apiRetryDecision,
+  apiRetryPrompt,
+  API_RETRY_DELAYS_MS,
+  HANG_CONTINUE_PROMPT,
+  HANG_ESC_SETTLE_MS,
+  HANG_QUIET_MS,
+  isHung,
+  nextAgentErrorState,
+  nextStuckAction,
+  quotaPauseDue,
+  STAGE_LEFT,
+  STUCK_NUDGE_MS,
+  STUCK_SLOW_CHECKS_MAX,
+  adviserToRefresh,
+  AUTO_RETRY_BACKOFF_MS,
+  pmRoundNeeded,
+  pmRoundSignature,
+  type AgentErrorState
+} from './officeAutoRecovery'
+import { recoveryOn } from '../../shared/officeRecovery'
 import {
   appendLessons,
   asAcceptance,
@@ -299,10 +321,6 @@ const PR_POLL_MS = 120_000
 const PR_GIT_TIMEOUT_MS = 60_000
 /** How often the stuck watchdog looks for idle owners. */
 const STUCK_WATCH_MS = 60_000
-/** First silent-owner nudge after this idle time. */
-const STUCK_NUDGE_MS = 5 * 60_000
-/** Auto-reroute to PM after this idle time once already nudged. */
-const STUCK_REROUTE_MS = 15 * 60_000
 
 /** D105: the release notes folder's date, in local time, so it reads like the notes themselves. */
 function localDate(at: number): string {
@@ -469,6 +487,10 @@ export interface OfficeWiringDeps {
     readonly openExternal: (url: string) => Promise<void>
     readonly openPath: (path: string) => Promise<string>
   }
+  /** D143: when a session last printed anything (the hang check); absent = unknown, never hung. */
+  readonly lastOutputAt?: (sessionId: string) => number | undefined
+  /** D143: epoch ms when Claude's current 5-hour window resets (the usage poll), or null when unknown. */
+  readonly claudeResetAt?: () => number | null
   readonly onError: (where: string, error: unknown) => void
   readonly appVersion: string
 }
@@ -484,6 +506,8 @@ export interface OfficeWiring {
   onUsageLimit(sessionId: string): void
   /** D105: the 5-hour window reset: every task paused for quota continues, in order. */
   onQuotaReset(): void
+  /** D143: a session's turn ended on a temporary failure (overloaded API, 5xx, timeout): the watchdog retries it. */
+  onAgentError(sessionId: string, reason: string): void
   /** D103: what Jarvis's office_build_knowledge / office_knowledge_done tools call. */
   readonly knowledge: OfficeKnowledgeApi
   /** D105: what Jarvis's office_submit_task / office_list_tasks / office_task_action / office_*_question tools call. */
@@ -3190,6 +3214,12 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
    * PM's office_nudge may add one line to it.
    */
   const nudgeTask = async (task: OfficeTask, message?: string): Promise<void> => {
+    await sendNudge(task, message)
+    // D143: a nudge is not a step of the work: Retry (and the stuck ladder's resend) must still resend the real step.
+    if (task.lastStep !== undefined) await officeTasks.update(task.id, { lastStep: task.lastStep })
+  }
+
+  const sendNudge = async (task: OfficeTask, message?: string): Promise<void> => {
     const target = ownerSessionId(task)
     if (target === undefined) throw new Error('There is no one to nudge for this task yet.')
     const extra = message === undefined || message.trim().length === 0 ? '' : `\n${message.trim()}`
@@ -3799,12 +3829,8 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     const task = await officeTasks.get(taskId)
     if (task === undefined) throw new Error(`No task with id ${taskId}.`)
     if (action === 'retry') return retryTask(task)
-    if (action === 'nudge') {
-      await nudgeTask(task)
-      // A nudge is not a step of the work: Retry must still resend the real last step (brief, assignment, answers).
-      if (task.lastStep !== undefined) await officeTasks.update(task.id, { lastStep: task.lastStep })
-      return
-    }
+    // A nudge keeps the task's real last step (nudgeTask restores it), so Retry still resends the work.
+    if (action === 'nudge') return nudgeTask(task)
     if (action === 'reroute') return rerouteTask(task)
     if (action === 'reopen') return reopenTask(task)
     if (action === 'release') return releaseHold(task)
@@ -4337,104 +4363,241 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
     }, BUDGET_CHECK_MS)
   }
 
+  // ---- D143: auto recovery ------------------------------------------------------------------------------------------
+  /** D143: the latest temporary error per session (overloaded API, 5xx, timeout), with the retries sent for it. */
+  const agentErrors = new Map<string, AgentErrorState>()
+  /** D143: tasks whose working owner was interrupted for a hang (once); `notified` = then left for the person. */
+  const hangs = new Map<string, { readonly at: number; readonly notified: boolean }>()
+  /** D143: "waiting for input" notices already given, by task and the moment the session started waiting. */
+  const inputNotices = new Set<string>()
+  /** D143: a failed automatic quota resume (by task) or adviser summary (by role) waits AUTO_RETRY_BACKOFF_MS. */
+  const autoFailures = new Map<string, number>()
+  const backingOff = (key: string, now: number): boolean => now - (autoFailures.get(key) ?? Number.NEGATIVE_INFINITY) < AUTO_RETRY_BACKOFF_MS
+
+  const stuckMarker = (role: OfficeAdvisorRole, message: string, now: number, stage: number): OfficeTaskStuck => ({
+    role,
+    message,
+    at: now,
+    count: stage
+  })
+
+  /** D143: a task paused by a usage limit continues once its window reset, without waiting for the reset notice. */
+  const resumeQuotaPauseIfDue = async (task: OfficeTask, now: number): Promise<void> => {
+    const paused = task.paused
+    if (paused?.reason !== 'quota' || task.lastStep === undefined) return
+    const agent = deps.store.get().sessions.find((session) => session.id === task.lastStep?.sessionId)?.agent
+    if (!quotaPauseDue({ pausedAt: paused.at, agent, claudeResetAt: deps.claudeResetAt?.() ?? null, now })) return
+    if (backingOff(`quota:${task.id}`, now)) return
+    limitedSessions.delete(task.lastStep.sessionId)
+    try {
+      await continueTask(task)
+      addFlow(task.id, 'Auto recovery: the usage limit reset, so the task continued')
+    } catch (error) {
+      // Reported once per backoff, not every minute. Continue clears the pause first, so the ladder takes it from here.
+      autoFailures.set(`quota:${task.id}`, now)
+      reportError('Office quota continue', error)
+    }
+  }
+
   /**
-   * Idle-owner watchdog: nudge once after STUCK_NUDGE_MS; a non-PM owner is auto-rerouted to PM after STUCK_REROUTE_MS,
-   * while a PM-owned task is nudged once more and then left for the person. A missing owner counts as stuck: a test task
-   * gets its ticket Tester recreated, anything else goes back to PM once. Skips working owners and tasks with no step yet.
+   * D143: a working owner whose screen stayed quiet for HANG_QUIET_MS: Esc, then "continue" once. Still hung after as
+   * long again: the task is marked stuck and the person is told once.
+   */
+  const recoverHang = async (task: OfficeTask, sessionId: string, now: number): Promise<void> => {
+    const runtime = deps.getRuntime(sessionId)
+    const hung = isHung({
+      activity: runtime?.activity,
+      lastOutputAt: deps.lastOutputAt?.(sessionId),
+      activityAt: runtime?.activityAt,
+      now
+    })
+    const hang = hangs.get(task.id)
+    if (!hung) {
+      if (hang !== undefined && !hang.notified) hangs.delete(task.id)
+      return
+    }
+    if (hang === undefined) {
+      hangs.set(task.id, { at: now, notified: false })
+      try {
+        await deps.runJarvisTool('press_keys', { session: sessionId, keys: ['esc'] })
+        await io.sleep(HANG_ESC_SETTLE_MS)
+        // 'now': the interrupted turn may still read as working, and a queued prompt would wait for a Stop that never comes.
+        await deps.runJarvisTool('send_prompt', { session: sessionId, text: HANG_CONTINUE_PROMPT, when: 'now' })
+      } catch (error) {
+        deps.onError('office hang recovery', error)
+      }
+      const minutes = String(Math.round(HANG_QUIET_MS / 60_000))
+      await officeTasks.update(task.id, {
+        note: `Auto recovery: no screen output for ${minutes}m while working; interrupted it and asked it to continue`
+      })
+      addFlow(task.id, `Auto recovery: ${sessionNameOf(sessionId)} hung; interrupted and asked to continue`)
+      return
+    }
+    if (hang.notified || now - hang.at < HANG_QUIET_MS) return
+    hangs.set(task.id, { at: hang.at, notified: true })
+    const reason = 'Hung again after an automatic interrupt; left for the person'
+    await officeTasks.update(task.id, {
+      stuck: stuckMarker(task.ownerRole ?? 'pm', reason, now, STAGE_LEFT),
+      note: `Auto recovery: ${reason}`
+    })
+    deps.notify(`Office: ${task.title} is stuck`, reason)
+    deps.playSound('office-question')
+  }
+
+  /** D143: a session waiting at a prompt or menu is never typed into; the person is told once per wait. */
+  const noticeWaitingForInput = async (task: OfficeTask, sessionId: string, now: number): Promise<void> => {
+    const since = deps.getRuntime(sessionId)?.activityAt ?? task.lastStep?.at ?? task.updatedAt
+    if (now - since < STUCK_NUDGE_MS) return
+    const key = `${task.id}:${String(since)}`
+    if (inputNotices.has(key)) return
+    inputNotices.add(key)
+    const reason = `${sessionNameOf(sessionId)} is waiting for input in its terminal`
+    await officeTasks.update(task.id, { note: `Auto recovery: ${reason}; nothing was typed into it` })
+    addFlow(task.id, `Auto recovery: ${reason}`)
+    deps.notify(`Office: ${task.title} needs you`, `${reason}. Open the session to answer it.`)
+    deps.playSound('office-question')
+  }
+
+  /**
+   * D143: an idle owner whose last turn ended on a temporary error gets "continue" after 1, 3, then 10 minutes.
+   * true = handled here (a retry was sent or one is still waiting), so the stuck ladder holds off.
+   */
+  const retryAgentError = async (task: OfficeTask, sessionId: string, now: number): Promise<boolean> => {
+    const state = agentErrors.get(sessionId)
+    const decision = apiRetryDecision(state, now)
+    if (decision === 'none' || decision === 'exhausted' || state === undefined) return false
+    if (decision === 'wait') return true
+    const attempt = state.retries + 1
+    agentErrors.set(sessionId, { ...state, retries: attempt, retriedAt: now })
+    try {
+      await sendOfficeText(task.id, sessionId, apiRetryPrompt(task.id, state.reason, attempt), task.id)
+    } catch (error) {
+      deps.onError('office api retry', error)
+    }
+    const total = String(API_RETRY_DELAYS_MS.length)
+    await officeTasks.update(task.id, {
+      note: `Auto recovery: retry ${String(attempt)}/${total} after a temporary error (${state.reason})`
+    })
+    addFlow(task.id, `Auto recovery: retry ${String(attempt)}/${total} → ${sessionNameOf(sessionId)}`)
+    return true
+  }
+
+  /**
+   * D143: the stuck ladder for an idle owner: nudge, resend the last step, then the PM (or, for a PM-owned task, the
+   * person), then a slow check every 30 minutes (3 at most). Each move is a task note and an activity line.
+   */
+  const climbStuckLadder = async (task: OfficeTask, now: number, ownerActivityAt: number | undefined): Promise<void> => {
+    // The owner's own last turn counts as progress too: each move waits for 5 quiet minutes after it.
+    const lastAt = Math.max(task.lastStep?.at ?? task.updatedAt, ownerActivityAt ?? Number.NEGATIVE_INFINITY)
+    const stage = task.stuck?.count ?? 0
+    const decision = nextStuckAction({
+      idleMs: now - lastAt,
+      sinceMarkMs: now - Math.max(task.stuck?.at ?? lastAt, ownerActivityAt ?? Number.NEGATIVE_INFINITY),
+      stage,
+      pmOwned: isPmOwned(task)
+    })
+    if (decision.action === 'none') return
+    const role = task.ownerRole ?? task.stuck?.role ?? 'pm'
+    const minutes = String(Math.round((now - lastAt) / 60_000))
+    if (decision.action === 'reroute') {
+      await officeTasks.update(task.id, {
+        // The PM's own ladder starts from the beginning (a stored marker needs a stage of 1 or more).
+        stuck: null,
+        ownerRole: null,
+        note: `Stuck watchdog: handed to the PM after ${role} stayed idle for ${minutes}m`
+      })
+      addFlow(task.id, `Stuck watchdog: handed to the PM (${role} stayed idle)`)
+      const refreshed = await officeTasks.get(task.id)
+      if (refreshed === undefined) return
+      try {
+        await service.ensureAdvisor('pm')
+        await sendBriefToPm(briefDeps, refreshed)
+      } catch (error) {
+        deps.onError('office stuck reroute', error)
+      }
+      return
+    }
+    if (decision.action === 'notify') {
+      const reason = `No progress for ${minutes}m; left for the person`
+      await officeTasks.update(task.id, {
+        stuck: stuckMarker(role, reason, now, decision.stage),
+        note: 'Stuck watchdog: waiting for the person'
+      })
+      addFlow(task.id, 'Stuck watchdog: left for the person')
+      // D120: the person is told once, when the ladder reaches them, so a stuck task is not silent.
+      deps.notify(`Office: ${task.title} is stuck`, reason)
+      deps.playSound('office-question')
+      return
+    }
+    const words =
+      decision.action === 'nudge'
+        ? { message: 'nudged the owner', note: `nudged ${role}` }
+        : decision.action === 'resend'
+          ? { message: 'resent the last step', note: `resent the last step to ${role}` }
+          : {
+              message: `slow check ${String(decision.stage - STAGE_LEFT)}/${String(STUCK_SLOW_CHECKS_MAX)}`,
+              note: `slow check ${String(decision.stage - STAGE_LEFT)} on ${role}`
+            }
+    try {
+      if (decision.action === 'resend') await resendLastStep(task)
+      else await nudgeTask(task)
+    } catch (error) {
+      deps.onError('office stuck nudge', error)
+    }
+    // A slow check keeps "left for the person" in the message so the card still says the person is needed.
+    const left = decision.action === 'slow-check' ? '; left for the person' : ''
+    await officeTasks.update(task.id, {
+      stuck: stuckMarker(role, `No progress for ${minutes}m; ${words.message}${left}`, now, decision.stage),
+      note: `Stuck watchdog: ${words.note}`
+    })
+    addFlow(task.id, `Stuck watchdog: ${words.note}`)
+  }
+
+  /**
+   * The 1-minute watchdog (D119, D143). A quota pause past its reset continues; a working owner is only checked for a
+   * hang; a waiting one is never typed into; a temporary error is retried first; otherwise the stuck ladder runs. A
+   * missing owner is stuck too: a test task gets its ticket Tester recreated, anything else goes back to the PM once.
    */
   const checkStuckOwners = async (): Promise<void> => {
     const now = io.now()
+    const recovery = readSettings().recovery
     const tasks = await officeTasks.list()
     const sessionExists = (id: string): boolean =>
       deps.store.get().sessions.some((session) => session.id === id)
     for (const task of tasks) {
       if (task.status === 'done' || task.status === 'cancelled' || task.status === 'backlog') continue
-      if (task.paused !== undefined || task.status === 'pending-question') continue
-      if (task.ownerRole === undefined && task.lastStep === undefined) continue
-      const sessionId = ownerSessionId(task)
-      // D119: no session (none was ever made, or the one bound was removed) is stuck, not "nothing to do".
-      const ownerMissing = sessionId === undefined || !sessionExists(sessionId)
-      if (!ownerMissing && deps.getRuntime(sessionId)?.activity === 'working') continue
-      const lastAt = task.lastStep?.at ?? task.updatedAt
-      const idleMs = now - lastAt
-      if (idleMs < STUCK_NUDGE_MS) continue
-      const role = task.ownerRole ?? task.stuck?.role ?? 'pm'
-      if (ownerMissing) {
-        await recoverMissingOwner(task, role)
-        continue
-      }
-      if (idleMs >= STUCK_REROUTE_MS && (task.stuck?.count ?? 0) >= 1) {
-        if (isPmOwned(task)) {
-          // D119: a PM-owned task is never rerouted. One more nudge, then it waits for the person.
-          const count = task.stuck?.count ?? 0
-          if (count < 2) {
-            try {
-              await nudgeTask(task)
-            } catch (error) {
-              deps.onError('office stuck nudge', error)
-            }
-            await officeTasks.update(task.id, {
-              stuck: {
-                role,
-                message: `No progress for ${String(Math.round(idleMs / 60_000))}m; nudged PM again`,
-                at: now,
-                count: 2
-              },
-              note: 'Stuck watchdog: nudged PM again'
-            })
-          } else if (!(task.stuck?.message ?? '').includes('left for the person')) {
-            const reason = `No progress for ${String(Math.round(idleMs / 60_000))}m; left for the person`
-            await officeTasks.update(task.id, {
-              stuck: {
-                role,
-                message: reason,
-                at: now,
-                count: count + 1
-              },
-              note: 'Stuck watchdog: waiting for the person'
-            })
-            // D120: the person is told once, when the note is first written, so a stuck task is not silent.
-            deps.notify(`Office: ${task.title} is stuck`, reason)
-            deps.playSound('office-question')
+      try {
+        if (task.paused !== undefined) {
+          await resumeQuotaPauseIfDue(task, now)
+          continue
+        }
+        if (task.status === 'pending-question') continue
+        if (task.ownerRole === undefined && task.lastStep === undefined) continue
+        const sessionId = ownerSessionId(task)
+        // D119: no session (none was ever made, or the one bound was removed) is stuck, not "nothing to do".
+        if (sessionId === undefined || !sessionExists(sessionId)) {
+          if (now - (task.lastStep?.at ?? task.updatedAt) >= STUCK_NUDGE_MS) {
+            await recoverMissingOwner(task, task.ownerRole ?? task.stuck?.role ?? 'pm')
           }
           continue
         }
-        await officeTasks.update(task.id, {
-          stuck: {
-            role,
-            message: `No progress for ${String(Math.round(idleMs / 60_000))}m; auto-rerouted to PM`,
-            at: now,
-            count: (task.stuck?.count ?? 0) + 1
-          },
-          ownerRole: null,
-          note: `Stuck watchdog: auto-rerouted to PM after idle owner (${role})`
-        })
-        const refreshed = await officeTasks.get(task.id)
-        if (refreshed !== undefined) {
-          try {
-            await service.ensureAdvisor('pm')
-            await sendBriefToPm(briefDeps, refreshed)
-          } catch (error) {
-            deps.onError('office stuck reroute', error)
-          }
+        const ownerRuntime = deps.getRuntime(sessionId)
+        const activityNow = ownerRuntime?.activity
+        if (activityNow === 'working') {
+          if (recoveryOn(recovery, 'hangCheck')) await recoverHang(task, sessionId, now)
+          continue
         }
-        continue
-      }
-      if (task.stuck !== undefined && (task.stuck.count ?? 0) >= 1) continue
-      try {
-        await nudgeTask(task)
+        if (hangs.get(task.id)?.notified !== true) hangs.delete(task.id)
+        if (activityNow === 'needs-input') {
+          await noticeWaitingForInput(task, sessionId, now)
+          continue
+        }
+        if (recoveryOn(recovery, 'retryApiErrors') && (await retryAgentError(task, sessionId, now))) continue
+        await climbStuckLadder(task, now, ownerRuntime?.activityAt)
       } catch (error) {
-        deps.onError('office stuck nudge', error)
+        // One task's failure never stops the others, and the timer keeps running.
+        deps.onError('office stuck watch', error)
       }
-      await officeTasks.update(task.id, {
-        stuck: {
-          role,
-          message: `No progress for ${String(Math.round(idleMs / 60_000))}m; nudged owner`,
-          at: now,
-          count: 1
-        },
-        note: `Stuck watchdog: nudged ${role}`
-      })
     }
   }
 
@@ -4503,6 +4666,41 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
   // ---- D123: the PM's 15-minute round and the idle Office sessions -------------------------------------------------
   let pmRoundTimer: ReturnType<typeof setTimeout> | null = null
   let pmRoundRunning = false
+  /** D143: what the board looked like at the PM's last round; the same board again skips the round. */
+  let lastPmRoundSignature: string | undefined
+
+  /**
+   * D143: one idle adviser with a long conversation (ADVISER_FRESH_AT_TURNS+) is summarized into its hub and started
+   * fresh, so every later ask carries a short conversation. One per tick; a failed summary leaves it as it was.
+   */
+  const refreshLongAdviser = async (tasks: readonly OfficeTask[]): Promise<void> => {
+    const advisers = advisorRoles().flatMap((role) => {
+      const id = sessionsApi.findAdvisor(role)?.id
+      if (id === undefined) return []
+      const activityNow = deps.getRuntime(id)?.activity
+      return [{ role, turns: deps.turnsOf(id).length, working: activityNow === 'working' || activityNow === 'needs-input' }]
+    })
+    const askingRoles = new Set<string>(asksInFlight.flatMap((ask) => [ask.to, ask.from]))
+    const now = io.now()
+    const candidates = advisers.filter((adviser) => !backingOff(`fresh:${adviser.role}`, now))
+    const role = adviserToRefresh({ advisers: candidates, tasks, askingRoles })
+    if (role === undefined) return
+    const turns = advisers.find((adviser) => adviser.role === role)?.turns ?? 0
+    try {
+      await summarizeFreshAdvisor(role as OfficeAdvisorRole)
+      addActivity({
+        at: io.now(),
+        taskId: OFFICE_BOARD_LOG_ID,
+        actor: 'Office',
+        kind: 'flow',
+        text: `Auto recovery: ${role} had ${String(turns)} turns; summarized into its hub and started fresh`
+      })
+    } catch (error) {
+      // A failed summary leaves the conversation as it was; it is not tried again (one turn each) for a while.
+      autoFailures.set(`fresh:${role}`, now)
+      deps.onError('office auto fresh adviser', error)
+    }
+  }
 
   /** D123: removes Office sessions idle 4h+ with nothing unfinished; one failure never stops the others. */
   const removeIdleOfficeSessions = async (tasks: readonly OfficeTask[]): Promise<void> => {
@@ -4540,14 +4738,19 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
   const checkPmRound = async (): Promise<void> => {
     const tasks = await officeTasks.list()
     await removeIdleOfficeSessions(tasks)
+    const recovery = readSettings().recovery
+    if (recoveryOn(recovery, 'autoFreshAdvisers')) await refreshLongAdviser(tasks)
     const open = tasks.filter(isOpenOfficeTask)
     if (open.length === 0) return
     if (!advisorRoles().includes('pm')) return
+    // D143: nothing the PM can act on changed since its last round = no PM turn (the watchdog still runs each minute).
+    if (recoveryOn(recovery, 'quietPmRound') && !pmRoundNeeded(tasks, lastPmRoundSignature)) return
     const pm = sessionsApi.findAdvisor('pm')?.id
     if (pm === undefined) return
     if (deps.getRuntime(pm)?.activity === 'working') return
     try {
       await sendOfficeText('pm-round', pm, pmRoundPrompt(tasks, io.now()))
+      lastPmRoundSignature = pmRoundSignature(tasks)
       addActivity({
         at: io.now(),
         taskId: OFFICE_BOARD_LOG_ID,
@@ -5086,8 +5289,8 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
         if (!recovered) {
           recovered = true
           await pauseLostTasks()
-          // D120: with the setting on, the work a restart paused continues by itself once Office is up.
-          if (readSettings().autoContinueAfterRestart === true) {
+          // D120/D143: unless turned off, the work a restart paused continues by itself once Office is up.
+          if (recoveryOn(readSettings().recovery, 'autoContinueAfterRestart')) {
             void continueRestartTasks().catch((error: unknown) => reportError('Office restart continue', error))
           }
         }
@@ -5654,6 +5857,12 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
 
     onQuotaReset(): void {
       void continueQuotaTasks().catch((error: unknown) => reportError('Office quota reset', error))
+    },
+
+    onAgentError(sessionId: string, reason: string): void {
+      // Only Office sessions are retried; the watchdog decides when (1, 3, then 10 minutes) and whether it is on.
+      if (deps.store.get().sessions.find((session) => session.id === sessionId)?.officeRole === undefined) return
+      agentErrors.set(sessionId, nextAgentErrorState(agentErrors.get(sessionId), reason, io.now()))
     },
 
     // D103: Jarvis builds every adviser's knowledge hub from a folder (office_knowledge.ts holds the rules).

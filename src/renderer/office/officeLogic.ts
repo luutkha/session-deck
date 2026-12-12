@@ -742,6 +742,22 @@ export function prBadge(pr: OfficeTaskPr): OfficeTaskBadge {
   }
 }
 
+/** D143: "14:05", the clock time of the watchdog's next automatic step (a countdown would go stale between pushes). */
+export function clockTime(at: number): string {
+  const date = new Date(at)
+  return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
+}
+
+/**
+ * D143: the stuck badge: who it waits on ("needs you" once the ladder reached the person) and, while the watchdog
+ * still has a step left, when it tries next. The tooltip keeps the watchdog's own message.
+ */
+export function stuckBadge(stuck: NonNullable<OfficeTaskView['stuck']>, autoCheckAt: number | undefined): OfficeTaskBadge {
+  const who = stuck.message.includes('left for the person') ? 'needs you' : `${stuck.role} (${String(stuck.count)})`
+  const next = autoCheckAt !== undefined && Number.isFinite(autoCheckAt) ? ` · next try ${clockTime(autoCheckAt)}` : ''
+  return { id: 'stuck', label: `Stuck: ${who}${next}`, tone: 'amber', title: stuck.message }
+}
+
 /**
  * D104/D105: the extra badge lines a card shows, in reading order: a pause, blocked work, a hold without questions
  * (clickable), a waiting plan, a stale test, the tested ref, the person's review, the priority, a done branch that still
@@ -762,12 +778,7 @@ export function taskBadges(task: OfficeTaskView): readonly OfficeTaskBadge[] {
     })
   }
   if (task.stuck !== undefined) {
-    badges.push({
-      id: 'stuck',
-      label: `Stuck: ${task.stuck.role} (${String(task.stuck.count)})`,
-      tone: 'amber',
-      title: task.stuck.message
-    })
+    badges.push(stuckBadge(task.stuck, task.autoCheckAt))
   }
   if (task.ownerRole !== undefined) {
     badges.push({

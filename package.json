@@ -42,6 +42,7 @@
     "e2e:notes": "node scripts/e2e-notes-usage.cjs",
     "e2e:usage-refresh": "node scripts/e2e-usage-refresh.cjs",
     "e2e:comfort": "node scripts/e2e-comfort.cjs",
+    "e2e:recovery": "node scripts/e2e-recovery.cjs",
     "e2e:sleep": "node scripts/e2e-sleep.cjs",
     "e2e:sleepall": "node scripts/e2e-sleepall.cjs",
     "e2e:sleepbell": "node scripts/e2e-sleepbell.cjs",

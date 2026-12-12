@@ -1,3 +1,4 @@
+import { transientAgentError } from './agentErrors'
 import type { AttentionReason, HookEvent, Id, Session, CreateSessionInput, ShellKind } from '../../shared/types'
 import { SESSION_MODEL_MAX, SESSION_MODEL_RE } from '../../shared/types'
 import { errorMessage } from '../../shared/guards'
@@ -132,6 +133,11 @@ export interface SessionControllerDeps {
    * D79: OpenCode sessions report through the same hook (the last screen lines are matched conservatively).
    */
   readonly onUsageLimit?: (id: Id) => void
+  /**
+   * D143: a turn ended on a temporary failure (overloaded API, 5xx, timeout, dropped connection), with the screen line
+   * as the reason. Claude: once per submitted turn (armed like onUsageLimit); OpenCode: once per distinct line.
+   */
+  readonly onAgentError?: (id: Id, reason: string) => void
   /** D79: runs `opencode <args>` in `cwd` (session list; fork export/import); tests inject a fake so no CLI is spawned. */
   readonly runOpencode?: (args: string[], cwd?: string) => Promise<string>
   /** D79: how long an OpenCode process may stay silent before its plugin is reported missing (tests shorten it). */
@@ -243,6 +249,8 @@ export function createSessionController(deps: SessionControllerDeps): SessionCon
   const opencodeHealth = new Map<Id, OpencodeHealthTrack>()
   const opencodeLimitTail = new Map<Id, string>()
   const opencodeLimitSeen = new Map<Id, Set<string>>()
+  // D143: OpenCode temporary-failure lines already reported in this turn (reset on a new prompt or process).
+  const opencodeErrorSeen = new Map<Id, Set<string>>()
   // D81: Cursor has no transcript file: its last reply arrives through the afterAgentResponse hook and lives here
   // (dropped when the session is removed or closed for good).
   const cursorAnswers = new Map<Id, string>()
@@ -262,11 +270,13 @@ export function createSessionController(deps: SessionControllerDeps): SessionCon
     opencodeHealth.delete(id)
     opencodeLimitTail.delete(id)
     opencodeLimitSeen.delete(id)
+    opencodeErrorSeen.delete(id)
   }
 
   function resetOpencodeLimitScan(id: Id): void {
     opencodeLimitTail.delete(id)
     opencodeLimitSeen.delete(id)
+    opencodeErrorSeen.delete(id)
   }
 
   function rescheduleHealth(id: Id, track: OpencodeHealthTrack, delayMs: number): void {
@@ -375,6 +385,8 @@ export function createSessionController(deps: SessionControllerDeps): SessionCon
 
   // Sessions with a turn submitted in the running process that has not reported the usage limit yet (edge trigger).
   const limitArmed = new Set<Id>()
+  // D143: Claude sessions whose submitted turn has not shown a temporary API failure yet (edge trigger, like limitArmed).
+  const errorArmed = new Set<Id>()
   const applyAutoStatus = createAutoStatusApplier({
     store,
     onError: (where, error) => logMainError(userDataDir, where, error)
@@ -541,6 +553,7 @@ export function createSessionController(deps: SessionControllerDeps): SessionCon
     if (agent === 'cursor') return
     const signals = detectOutputSignals(data)
     if (signals.usageLimit) reportUsageLimit(id, data)
+    else if (errorArmed.has(id)) readClaudeAgentError(id, data)
     if (signals.remoteControl && runtime.get(id)?.remoteControl !== true) {
       runtime.setRemoteControl(id, true)
       // Remote Control is only useful while the process lives, so pin the session awake. Only on the moment it turns
@@ -565,7 +578,10 @@ export function createSessionController(deps: SessionControllerDeps): SessionCon
     opencodeLimitTail.set(id, tail)
     const lines = tail.split(/\r?\n/).slice(-OPENCODE_LIMIT_SCAN_LINES)
     const text = lines.join('\n')
-    if (!isOpencodeUsageLimit(text)) return
+    if (!isOpencodeUsageLimit(text)) {
+      if (!isClosed(id)) readOpencodeAgentError(id, lines)
+      return
+    }
     if (isClosed(id)) return
     const matchingLines = lines.filter((line) => isOpencodeUsageLimit(line)).map((line) => line.trim())
     const seen = opencodeLimitSeen.get(id) ?? new Set<string>()
@@ -577,6 +593,37 @@ export function createSessionController(deps: SessionControllerDeps): SessionCon
       deps.onUsageLimit?.(id)
     } catch (error) {
       logMainError(userDataDir, 'usage limit report', error)
+    }
+  }
+
+  /** D143: once per turn, a temporary API failure on a Claude screen is reported so Office can retry the turn. */
+  function readClaudeAgentError(id: Id, data: string): void {
+    if (deps.onAgentError === undefined) return
+    const reason = transientAgentError(data.indexOf('\x1b') === -1 ? data : stripAnsi(data), 'claude')
+    if (reason === null) return
+    errorArmed.delete(id)
+    try {
+      deps.onAgentError(id, reason)
+    } catch (error) {
+      logMainError(userDataDir, 'agent error report', error)
+    }
+  }
+
+  /** D143: a temporary failure in OpenCode's last screen lines, each distinct line reported once per turn. */
+  function readOpencodeAgentError(id: Id, lines: readonly string[]): void {
+    if (deps.onAgentError === undefined) return
+    const seen = opencodeErrorSeen.get(id) ?? new Set<string>()
+    for (const line of lines) {
+      const reason = transientAgentError(line, 'opencode')
+      if (reason === null || seen.has(reason)) continue
+      seen.add(reason)
+      opencodeErrorSeen.set(id, seen)
+      try {
+        deps.onAgentError(id, reason)
+      } catch (error) {
+        logMainError(userDataDir, 'agent error report', error)
+      }
+      return
     }
   }
 
@@ -626,6 +673,7 @@ export function createSessionController(deps: SessionControllerDeps): SessionCon
   pty.onExit((id: Id, code: number | null) => {
     // The next process has no turn of its own until a prompt is submitted.
     limitArmed.delete(id)
+    errorArmed.delete(id)
     forgetTrustPrompt(id)
     clearOpencodeHealth(id)
     // A session removed from the store must not get a runtime entry or event back.
@@ -708,6 +756,7 @@ export function createSessionController(deps: SessionControllerDeps): SessionCon
   function startSession(session: Session, mode: 'new' | 'resume', forkFrom?: string): void {
     const sessionWithId = ensureClaudeSessionId(session)
     limitArmed.delete(sessionWithId.id)
+    errorArmed.delete(sessionWithId.id)
     forgetTrustPrompt(sessionWithId.id)
     try {
       validateCwd(sessionWithId.cwd)
@@ -1131,6 +1180,7 @@ export function createSessionController(deps: SessionControllerDeps): SessionCon
 
       const sessionWithId = ensureClaudeSessionId(session)
       limitArmed.delete(id)
+      errorArmed.delete(id)
       forgetTrustPrompt(id)
       const previousState = startState.get(id)
       const state: SessionStartState = {
@@ -1237,6 +1287,7 @@ export function createSessionController(deps: SessionControllerDeps): SessionCon
           if (session.agent === 'opencode') resetOpencodeLimitScan(event.sessionId)
           // Only a turn submitted in this process can be cut off by the limit: arm the edge trigger (not for shells).
           if (session.agent !== 'shell') limitArmed.add(event.sessionId)
+          if (session.agent !== 'shell') errorArmed.add(event.sessionId)
         }
         const next = activityFromHook(event, previous)
         runtime.setActivity(event.sessionId, next.activity, next.message, Date.now())

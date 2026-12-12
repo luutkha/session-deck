@@ -126,6 +126,7 @@ interface Harness {
   readonly fake: FakePty
   readonly runtime: RuntimeRegistry
   readonly onUsageLimit: ReturnType<typeof vi.fn>
+  readonly onAgentError: ReturnType<typeof vi.fn>
   readonly userDataDir: string
 }
 
@@ -134,6 +135,7 @@ function setup(sessions: Session[], withHook = true): Harness {
   const fake = createFakePty()
   const runtime = createRuntimeRegistry()
   const onUsageLimit = vi.fn()
+  const onAgentError = vi.fn()
   const userDataDir = tempDir()
   const controller = createSessionController({
     store,
@@ -142,9 +144,9 @@ function setup(sessions: Session[], withHook = true): Harness {
     runtime,
     sendPtyData: () => {},
     userDataDir,
-    ...(withHook ? { onUsageLimit } : {})
+    ...(withHook ? { onUsageLimit, onAgentError } : {})
   })
-  return { controller, fake, runtime, onUsageLimit, userDataDir }
+  return { controller, fake, runtime, onUsageLimit, onAgentError, userDataDir }
 }
 
 /** The entries written by logMainError, or '' when the file does not exist. */
@@ -159,6 +161,45 @@ function errorLog(dir: string): string {
 function hook(sessionId: Id, event: HookEvent['event']): HookEvent {
   return { sessionId, event }
 }
+
+describe('sessionController temporary agent errors (D143)', () => {
+  const OVERLOADED = '  ⎿  API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}'
+
+  it('reports a Claude API failure once per submitted turn, with the screen line', () => {
+    const { controller, fake, onAgentError } = setup([makeSession({ id: 's1' })])
+    controller.handleHookEvent(hook('s1', 'UserPromptSubmit'))
+    fake.fireData('s1', OVERLOADED)
+    fake.fireData('s1', OVERLOADED)
+    expect(onAgentError).toHaveBeenCalledTimes(1)
+    expect(onAgentError.mock.calls[0]?.[0]).toBe('s1')
+    expect(String(onAgentError.mock.calls[0]?.[1])).toContain('API Error: 529')
+
+    controller.handleHookEvent(hook('s1', 'UserPromptSubmit'))
+    fake.fireData('s1', OVERLOADED)
+    expect(onAgentError).toHaveBeenCalledTimes(2)
+  })
+
+  it('ignores an error redrawn without a prompt in this process, and a usage limit', () => {
+    const { controller, fake, onAgentError, onUsageLimit } = setup([makeSession({ id: 's1' })])
+    fake.fireData('s1', OVERLOADED)
+    expect(onAgentError).not.toHaveBeenCalled()
+    controller.handleHookEvent(hook('s1', 'UserPromptSubmit'))
+    fake.fireData('s1', LIMIT_LINE)
+    expect(onAgentError).not.toHaveBeenCalled()
+    expect(onUsageLimit).toHaveBeenCalledTimes(1)
+  })
+
+  it('reports each distinct OpenCode failure line once per turn', () => {
+    const { controller, fake, onAgentError } = setup([makeSession({ id: 'o1', agent: 'opencode' })])
+    controller.handleHookEvent(hook('o1', 'UserPromptSubmit'))
+    fake.fireData('o1', 'AI_APICallError: Service Unavailable\r\n')
+    fake.fireData('o1', 'still on screen\r\n')
+    expect(onAgentError).toHaveBeenCalledTimes(1)
+    controller.handleHookEvent(hook('o1', 'UserPromptSubmit'))
+    fake.fireData('o1', 'AI_APICallError: Service Unavailable\r\n')
+    expect(onAgentError).toHaveBeenCalledTimes(2)
+  })
+})
 
 describe('sessionController usage-limit signal', () => {
   it('reports the usage limit once for a turn, even when the message arrives in several chunks', () => {

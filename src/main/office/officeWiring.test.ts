@@ -237,6 +237,10 @@ interface SetupOptions {
   readonly initialFiles?: readonly (readonly [string, string])[]
   /** D120: extra io fakes (worktree setup, brief cleanup) layered over the in-memory defaults. */
   readonly io?: Partial<OfficeWiringIo>
+  /** D143: when each session last printed (the hang check); absent = unknown. */
+  readonly lastOutputAt?: Readonly<Record<string, number>>
+  /** D143: Claude's 5-hour window reset (epoch ms), or null. */
+  readonly claudeResetAt?: number | null
 }
 
 function turn(sessionId: string, startedAt: number, costUsd: number | null): TimelineTurn {
@@ -519,7 +523,9 @@ function setup(options: SetupOptions = {}) {
     onError: (where, error) => {
       errors.push(`${where}: ${String(error)}`)
     },
-    appVersion: '1.0.0'
+    appVersion: '1.0.0',
+    lastOutputAt: (id) => options.lastOutputAt?.[id],
+    claudeResetAt: () => options.claudeResetAt ?? null
   }
 
   const wiring = createOfficeWiring(deps, io)
@@ -1356,6 +1362,8 @@ describe('createOfficeWiring task actions', () => {
 
   it('retries the last step in its own session, waking it first, and keeps that step for the next retry', async () => {
     const { wiring, files, toolCalls, revived } = setup({ sessions: [techLead, developer] })
+    // D143: auto-continue after a restart is on by default; off here so only the Retry types.
+    files.set(CONFIG_PATH, settingsText({ recovery: { autoContinueAfterRestart: false } }))
     writeTasks(files, [storedTask({ id: 't-1', title: 'Dark mode', status: 'assigned', lastStep: STEP })])
     await wiring.start()
 
@@ -2478,6 +2486,7 @@ describe('createOfficeWiring D105 continue and budget', () => {
 
   it('continues a paused task: the pause is cleared and the last step resent', async () => {
     const { wiring, files, toolCalls, revived } = setup({ sessions: [developer] })
+    files.set(CONFIG_PATH, settingsText({ recovery: { autoContinueAfterRestart: false } }))
     writeTasks(files, [
       storedTask({
         id: 't-1',
@@ -4182,10 +4191,17 @@ describe('createOfficeWiring D119 stuck watchdog', () => {
 
     const sends = harness.toolCalls.filter((call) => call.name === 'send_prompt')
     expect(sends.map((call) => call.args.session)).toEqual(['tester-1'])
-    expect(readTasks(harness.files)[0]?.stuck?.message).toContain('nudged owner')
+    expect(readTasks(harness.files)[0]?.stuck?.message).toContain('nudged the owner')
   })
 
-  it('never auto-reroutes a PM-owned task: one more nudge, then it waits for the person', async () => {
+  /** D143: moves the stored stuck marker back in time, as if `ms` had passed since the ladder's last move. */
+  function ageStuck(files: Map<string, string>, ms: number): void {
+    const stored = readTasks(files)[0]
+    if (stored?.stuck === undefined) throw new Error('no stuck marker to age')
+    writeTasks(files, [{ ...storedTask(stored), stuck: { ...stored.stuck, at: 1_000 - ms } }])
+  }
+
+  it('climbs the ladder for a PM-owned task: resend the last step, then the person, then slow checks, never a reroute', async () => {
     const harness = setup({ sessions: [pm] })
     writeTasks(harness.files, [
       storedTask({
@@ -4194,28 +4210,297 @@ describe('createOfficeWiring D119 stuck watchdog', () => {
         status: 'in-progress',
         ownerRole: 'pm',
         lastStep: staleStep('pm-1', -1_200_000),
-        stuck: { role: 'pm', message: 'No progress; nudged owner', at: 1, count: 1 }
+        stuck: { role: 'pm', message: 'No progress; nudged the owner', at: -400_000, count: 1 }
       })
     ])
     harness.setRuntime('pm-1', { ...runtime('pm-1'), activity: 'working' })
     await harness.wiring.start()
     harness.setRuntime('pm-1', undefined)
+    const sends = (): readonly string[] =>
+      harness.toolCalls.filter((call) => call.name === 'send_prompt').map((call) => String(call.args.text))
 
+    // 5 minutes after the nudge: the real last step goes again, and stays the task's last step.
     await harness.fireTimers(60_000)
-
     let task = readTasks(harness.files)[0]
-    expect(harness.toolCalls.filter((call) => call.name === 'send_prompt')).toHaveLength(1)
+    expect(sends()).toEqual(['[Office] Retry of the last step: Do it.'])
     expect(task?.stuck?.count).toBe(2)
-    expect(task?.notes.join('\n')).not.toContain('auto-rerouted')
+    expect(task?.lastStep?.prompt).toBe('Do it.')
 
-    // At the reroute time again, with the same old step: it is left for the person, not sent anywhere.
-    const stored = readTasks(harness.files)[0]
-    writeTasks(harness.files, [{ ...storedTask(stored), lastStep: staleStep('pm-1', -1_200_000) }])
+    // Too soon for the next move: nothing.
+    await harness.fireTimers(60_000)
+    expect(sends()).toHaveLength(1)
+
+    // 5 more quiet minutes: left for the person (told once), nothing typed, the PM keeps it.
+    ageStuck(harness.files, 300_000)
+    await harness.fireTimers(60_000)
+    task = readTasks(harness.files)[0]
+    expect(sends()).toHaveLength(1)
+    expect(task?.notes.join('\n')).toContain('waiting for the person')
+    expect(task?.ownerRole).toBe('pm')
+    expect(harness.notices.map((notice) => notice.title)).toEqual(['Office: Dark mode is stuck'])
+
+    // Every 30 minutes after that: one cheap nudge, 3 at most; the card still says the person is needed.
+    for (let check = 1; check <= 4; check += 1) {
+      ageStuck(harness.files, 1_800_000)
+      await harness.fireTimers(60_000)
+    }
+    task = readTasks(harness.files)[0]
+    expect(sends()).toHaveLength(4)
+    expect(sends()[1]).toContain('Status check on task t-1')
+    expect(task?.stuck?.message).toContain('slow check 3/3; left for the person')
+    expect(task?.notes.join('\n')).not.toContain('handed to the PM')
+  })
+
+  it('hands a quiet non-PM owner to the PM after the nudge and the resend', async () => {
+    const ba = session({ id: 'ba-1', name: 'Business Analyst', officeRole: 'ba' })
+    const harness = setup({ sessions: [pm, techLead, ba] })
+    writeTasks(harness.files, [
+      storedTask({
+        id: 't-1',
+        title: 'Dark mode',
+        status: 'planning',
+        ownerRole: 'ba',
+        lastStep: staleStep('ba-1', -1_200_000),
+        stuck: { role: 'ba', message: 'No progress; resent the last step', at: -400_000, count: 2 }
+      })
+    ])
+    harness.setRuntime('ba-1', { ...runtime('ba-1'), activity: 'working' })
+    await harness.wiring.start()
+    harness.setRuntime('ba-1', undefined)
+
     await harness.fireTimers(60_000)
 
-    task = readTasks(harness.files)[0]
-    expect(harness.toolCalls.filter((call) => call.name === 'send_prompt')).toHaveLength(1)
-    expect(task?.notes.join('\n')).toContain('waiting for the person')
+    const task = readTasks(harness.files)[0]
+    expect(task?.ownerRole).toBeUndefined()
+    expect(task?.notes.join('\n')).toContain('handed to the PM')
+    // The PM's own ladder starts again from the beginning.
+    expect(task?.stuck).toBeUndefined()
+    expect(harness.toolCalls.filter((call) => call.name === 'send_prompt').map((call) => call.args.session)).toContain('pm-1')
+  })
+
+  it('retries a turn that ended on a temporary API error after 1, 3 and 10 minutes, then the ladder takes over', async () => {
+    let clock = 1_000
+    const harness = setup({ sessions: [pm, techLead, tester], io: { now: () => clock } })
+    writeTasks(harness.files, [
+      storedTask({
+        id: 't-1',
+        title: 'QA the fix',
+        status: 'in-progress',
+        intent: 'test',
+        ownerRole: 'tester',
+        testerSession: 'tester-1',
+        lastStep: staleStep('tester-1', -100_000)
+      })
+    ])
+    harness.setRuntime('tester-1', { ...runtime('tester-1'), activity: 'working' })
+    await harness.wiring.start()
+    harness.setRuntime('tester-1', undefined)
+    const retries = (): number =>
+      harness.toolCalls.filter((call) => String(call.args.text).includes('temporary error')).length
+
+    harness.wiring.onAgentError('tester-1', 'API Error: 529 overloaded_error')
+    // Within the first wait (1 minute): nothing typed, and the stuck ladder holds off too.
+    clock += 30_000
+    await harness.fireTimers(60_000)
+    expect(retries()).toBe(0)
+    expect(harness.toolCalls.filter((call) => call.name === 'send_prompt')).toEqual([])
+    clock += 30_000
+    await harness.fireTimers(60_000)
+    expect(retries()).toBe(1)
+    expect(String(harness.toolCalls.at(-1)?.args.text)).toContain('Automatic retry 1 of 3')
+    expect(readTasks(harness.files)[0]?.notes.join('\n')).toContain('retry 1/3 after a temporary error')
+
+    // The same error again: the second wait is 3 minutes, the third 10; then the ladder takes over.
+    harness.wiring.onAgentError('tester-1', 'API Error: 529 overloaded_error')
+    clock += 120_000
+    await harness.fireTimers(60_000)
+    expect(retries()).toBe(1)
+    clock += 60_000
+    await harness.fireTimers(60_000)
+    expect(retries()).toBe(2)
+    harness.wiring.onAgentError('tester-1', 'API Error: 529 overloaded_error')
+    clock += 600_000
+    await harness.fireTimers(60_000)
+    expect(retries()).toBe(3)
+    harness.wiring.onAgentError('tester-1', 'API Error: 529 overloaded_error')
+    clock += 600_000
+    await harness.fireTimers(60_000)
+    expect(retries()).toBe(3)
+    expect(harness.toolCalls.filter((call) => String(call.args.text).includes('Status check'))).toHaveLength(1)
+  })
+
+  it('never retries a non-Office session and skips retries when the switch is off', async () => {
+    const harness = setup({ sessions: [pm, techLead, tester] })
+    harness.files.set(CONFIG_PATH, settingsText({ recovery: { retryApiErrors: false } }))
+    writeTasks(harness.files, [
+      storedTask({
+        id: 't-1',
+        title: 'QA the fix',
+        status: 'in-progress',
+        intent: 'test',
+        ownerRole: 'tester',
+        testerSession: 'tester-1',
+        lastStep: staleStep('tester-1', -100_000)
+      })
+    ])
+    harness.setRuntime('tester-1', { ...runtime('tester-1'), activity: 'working' })
+    await harness.wiring.start()
+    harness.setRuntime('tester-1', undefined)
+
+    harness.wiring.onAgentError('tester-1', 'API Error: 500')
+    harness.wiring.onAgentError('not-office', 'API Error: 500')
+    await harness.fireTimers(60_000)
+
+    expect(harness.toolCalls.filter((call) => String(call.args.text).includes('temporary error'))).toHaveLength(0)
+  })
+
+  it('interrupts a working owner whose screen stayed quiet 10 minutes, once, then leaves it for the person', async () => {
+    const harness = setup({ sessions: [pm, techLead, tester], lastOutputAt: { 'tester-1': -700_000 } })
+    writeTasks(harness.files, [
+      storedTask({
+        id: 't-1',
+        title: 'QA the fix',
+        status: 'in-progress',
+        intent: 'test',
+        ownerRole: 'tester',
+        testerSession: 'tester-1',
+        lastStep: staleStep('tester-1', -800_000)
+      })
+    ])
+    harness.setRuntime('tester-1', { ...runtime('tester-1'), activity: 'working', activityAt: -800_000 })
+    await harness.wiring.start()
+
+    await harness.fireTimers(60_000)
+    const keys = harness.toolCalls.filter((call) => call.name === 'press_keys')
+    expect(keys.map((call) => call.args.keys)).toEqual([['esc']])
+    const now = harness.toolCalls.filter((call) => call.name === 'send_prompt')
+    expect(now.map((call) => call.args.when)).toEqual(['now'])
+    expect(readTasks(harness.files)[0]?.notes.join('\n')).toContain('interrupted it and asked it to continue')
+
+    // Still quiet on the next minute: no second Esc (the person is told only after another 10 minutes).
+    await harness.fireTimers(60_000)
+    expect(harness.toolCalls.filter((call) => call.name === 'press_keys')).toHaveLength(1)
+    expect(harness.notices).toEqual([])
+  })
+
+  it('does not treat a working owner as hung while its screen keeps changing', async () => {
+    const harness = setup({ sessions: [pm, techLead, tester], lastOutputAt: { 'tester-1': 500 } })
+    writeTasks(harness.files, [
+      storedTask({
+        id: 't-1',
+        title: 'QA the fix',
+        status: 'in-progress',
+        intent: 'test',
+        ownerRole: 'tester',
+        testerSession: 'tester-1',
+        lastStep: staleStep('tester-1', -3_600_000)
+      })
+    ])
+    harness.setRuntime('tester-1', { ...runtime('tester-1'), activity: 'working', activityAt: -3_600_000 })
+    await harness.wiring.start()
+
+    await harness.fireTimers(60_000)
+
+    expect(harness.toolCalls.filter((call) => call.name === 'press_keys')).toEqual([])
+    expect(harness.toolCalls.filter((call) => call.name === 'send_prompt')).toEqual([])
+  })
+
+  it('never types into an owner that waits for input: the person is told once', async () => {
+    const harness = setup({ sessions: [pm, techLead, tester] })
+    writeTasks(harness.files, [
+      storedTask({
+        id: 't-1',
+        title: 'QA the fix',
+        status: 'in-progress',
+        intent: 'test',
+        ownerRole: 'tester',
+        testerSession: 'tester-1',
+        lastStep: staleStep('tester-1', -800_000)
+      })
+    ])
+    harness.setRuntime('tester-1', { ...runtime('tester-1'), activity: 'working' })
+    await harness.wiring.start()
+    harness.setRuntime('tester-1', { ...runtime('tester-1'), activity: 'needs-input', activityAt: -400_000 })
+
+    await harness.fireTimers(60_000)
+    await harness.fireTimers(60_000)
+
+    expect(harness.toolCalls.filter((call) => call.name === 'send_prompt')).toEqual([])
+    expect(harness.notices.map((notice) => notice.title)).toEqual(['Office: QA the fix needs you'])
+    expect(readTasks(harness.files)[0]?.notes.join('\n')).toContain('waiting for input in its terminal')
+  })
+
+  it('continues a quota-paused task once a new Claude window started, even with reset notices off', async () => {
+    const developer = session({ id: 'dev-1', name: 'Developer', officeRole: 'developer' })
+    // The window that cut the turn ended; the poll already shows the next one (it resets in 5 hours from now-ish).
+    const harness = setup({ sessions: [developer], claudeResetAt: 1_000 + 5 * 60 * 60_000 - 120_000 })
+    harness.files.set(CONFIG_PATH, settingsText({ recovery: { autoContinueAfterRestart: false } }))
+    writeTasks(harness.files, [
+      storedTask({
+        id: 't-1',
+        title: 'Dark mode',
+        status: 'in-progress',
+        developerSession: 'dev-1',
+        paused: { reason: 'quota', at: -3_000_000 },
+        lastStep: staleStep('dev-1', -3_000_000)
+      })
+    ])
+    await harness.wiring.start()
+
+    await harness.fireTimers(60_000)
+
+    expect(readTasks(harness.files)[0]?.paused).toBeUndefined()
+    expect(harness.toolCalls.filter((call) => call.name === 'send_prompt').map((call) => call.args.session)).toEqual([
+      'dev-1'
+    ])
+  })
+
+  it('reports a quota resume that fails once; the stuck ladder then takes the task over', async () => {
+    const developer = session({ id: 'dev-1', name: 'Developer', officeRole: 'developer' })
+    const harness = setup({ sessions: [developer], claudeResetAt: null, failSendPrompt: 'the session is gone' })
+    harness.files.set(CONFIG_PATH, settingsText({ recovery: { autoContinueAfterRestart: false } }))
+    writeTasks(harness.files, [
+      storedTask({
+        id: 't-1',
+        title: 'Dark mode',
+        status: 'in-progress',
+        developerSession: 'dev-1',
+        paused: { reason: 'quota', at: -6 * 60 * 60_000 },
+        lastStep: staleStep('dev-1', -6 * 60 * 60_000)
+      })
+    ])
+    await harness.wiring.start()
+
+    await harness.fireTimers(60_000)
+    await harness.fireTimers(60_000)
+
+    const sent = harness.toolCalls.filter((call) => call.name === 'send_prompt').map((call) => String(call.args.text))
+    expect(sent[0]).toContain('[Office] Retry of the last step')
+    // Continue cleared the pause, so the next minute is the ladder's nudge, not a second resume.
+    expect(sent[1]).toContain('Status check on task t-1')
+    expect(readTasks(harness.files)[0]?.paused).toBeUndefined()
+    expect(harness.errors.filter((entry) => entry.includes('Office quota continue'))).toHaveLength(1)
+  })
+
+  it('keeps a quota pause while the window that cut it is still running', async () => {
+    const developer = session({ id: 'dev-1', name: 'Developer', officeRole: 'developer' })
+    const harness = setup({ sessions: [developer], claudeResetAt: 1_000 + 60 * 60_000 })
+    writeTasks(harness.files, [
+      storedTask({
+        id: 't-1',
+        title: 'Dark mode',
+        status: 'in-progress',
+        developerSession: 'dev-1',
+        paused: { reason: 'quota', at: -60_000 },
+        lastStep: staleStep('dev-1', -60_000)
+      })
+    ])
+    await harness.wiring.start()
+
+    await harness.fireTimers(60_000)
+
+    expect(readTasks(harness.files)[0]?.paused?.reason).toBe('quota')
+    expect(harness.toolCalls.filter((call) => call.name === 'send_prompt')).toEqual([])
   })
 
   it('reroutes a task whose owner session is gone to the PM once', async () => {
@@ -4323,6 +4608,55 @@ describe('createOfficeWiring D123 PM round and idle Office sessions', () => {
     await harness.fireTimers(PM_ROUND_MS)
 
     expect(harness.toolCalls.filter((call) => call.name === 'send_prompt')).toEqual([])
+  })
+
+  it('skips the next round when nothing the PM can act on changed (D143)', async () => {
+    const harness = setup({ sessions: [pm] })
+    writeTasks(harness.files, [
+      storedTask({ id: 't-1', title: 'Dark mode', status: 'in-progress', ownerRole: 'techlead' }),
+      storedTask({ id: 't-2', title: 'Waits for you', status: 'pending-question', heldFrom: 'in-progress' })
+    ])
+    await harness.wiring.start()
+    const rounds = (): number =>
+      harness.toolCalls.filter((call) => String(call.args.text).includes('[Office] PM round')).length
+
+    await harness.fireTimers(PM_ROUND_MS)
+    expect(rounds()).toBe(1)
+    await harness.fireTimers(PM_ROUND_MS)
+    expect(rounds()).toBe(1)
+
+    // A status change is news: the next round goes out.
+    const [first, second] = readTasks(harness.files)
+    if (first === undefined || second === undefined) throw new Error('tasks missing')
+    writeTasks(harness.files, [{ ...storedTask(first), status: 'review' }, storedTask(second)])
+    await harness.fireTimers(PM_ROUND_MS)
+    expect(rounds()).toBe(2)
+  })
+
+  it('sends no round for a board where every open task waits for the person or is paused (D143)', async () => {
+    const harness = setup({ sessions: [pm] })
+    harness.files.set(CONFIG_PATH, settingsText({ recovery: { autoContinueAfterRestart: false } }))
+    writeTasks(harness.files, [
+      storedTask({ id: 't-1', title: 'Waits', status: 'pending-question', heldFrom: 'in-progress' }),
+      storedTask({ id: 't-2', title: 'Paused', status: 'in-progress', paused: { reason: 'budget', at: 1 } })
+    ])
+    await harness.wiring.start()
+
+    await harness.fireTimers(PM_ROUND_MS)
+
+    expect(harness.toolCalls.filter((call) => String(call.args.text).includes('[Office] PM round'))).toEqual([])
+  })
+
+  it('sends every round when the quiet PM round is switched off (D143)', async () => {
+    const harness = setup({ sessions: [pm] })
+    harness.files.set(CONFIG_PATH, settingsText({ recovery: { quietPmRound: false } }))
+    writeTasks(harness.files, [storedTask({ id: 't-1', title: 'Dark mode', status: 'in-progress', ownerRole: 'techlead' })])
+    await harness.wiring.start()
+
+    await harness.fireTimers(PM_ROUND_MS)
+    await harness.fireTimers(PM_ROUND_MS)
+
+    expect(harness.toolCalls.filter((call) => String(call.args.text).includes('[Office] PM round'))).toHaveLength(2)
   })
 
   it('never interrupts a working PM: that round is skipped', async () => {
@@ -5104,7 +5438,7 @@ describe('createOfficeWiring D120 submit, brief cleanup, continue and setup', ()
         status: 'in-progress',
         ownerRole: 'pm',
         lastStep: { sessionId: 'pm-1', label: 'Hand-off', prompt: 'Do it.', at: -1_200_000 },
-        stuck: { role: 'pm', message: 'No progress; nudged PM again', at: 1, count: 2 }
+        stuck: { role: 'pm', message: 'No progress; resent the last step', at: -400_000, count: 2 }
       })
     ])
     harness.setRuntime('pm-1', { ...runtime('pm-1'), activity: 'working' })

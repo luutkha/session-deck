@@ -20,7 +20,8 @@ import type { RuntimeState, Session, TimelineTurn } from '../../shared/types'
 import type { OfficeTask, OfficeTaskStatus } from './officeContract'
 import { budgetWarn, daySpend, localDayStart, taskSpend } from './officeBudget'
 import { blockedBy } from './officeTasksRules'
-import { openQuestionsForTask } from './officeWiringLogic'
+import { isOpenOfficeTask, openQuestionsForTask } from './officeWiringLogic'
+import { nextStuckCheckAt } from './officeAutoRecovery'
 
 /** A task this status no longer needs a developer (nothing to show next to its session). */
 const INACTIVE_TASK_STATUSES: readonly OfficeTaskStatus[] = ['done', 'cancelled']
@@ -165,6 +166,12 @@ function taskView(task: OfficeTask, ctx: TaskViewContext): OfficeTaskView {
   const costUsd =
     developerCost === undefined ? (adviserCost > 0 ? adviserCost : undefined) : developerCost + adviserCost
   const capUsd = budgetCap(task, ctx)
+  // D143: a stuck task that the watchdog still works on says when it tries next (paused or on hold: it does not).
+  const watched = task.paused === undefined && task.status !== 'pending-question' && isOpenOfficeTask(task)
+  const autoCheckAt =
+    task.stuck === undefined || !watched
+      ? undefined
+      : nextStuckCheckAt({ lastAt: task.lastStep?.at ?? task.updatedAt, markAt: task.stuck.at, stage: task.stuck.count })
   return {
     id: task.id,
     title: task.title,
@@ -205,6 +212,7 @@ function taskView(task: OfficeTask, ctx: TaskViewContext): OfficeTaskView {
     // D105: the pause, the priority, the imported issue, the review mark, the cap and the stale test.
     ...(task.paused !== undefined ? { paused: task.paused } : {}),
     ...(task.stuck !== undefined ? { stuck: task.stuck } : {}),
+    ...(autoCheckAt !== undefined ? { autoCheckAt } : {}),
     ...(task.priority !== undefined ? { priority: task.priority } : {}),
     ...(task.issue !== undefined ? { issue: task.issue } : {}),
     ...(task.reviewed !== undefined ? { reviewed: task.reviewed } : {}),

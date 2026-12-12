@@ -965,6 +965,15 @@ describe('taskBadges', () => {
     })
   })
 
+  it('says when the watchdog tries next, and "needs you" once it reached the person (D143)', () => {
+    const at = new Date(2026, 11, 12, 14, 5).getTime()
+    const next = taskBadges(makeTask({ stuck: { role: 'ba', message: 'No progress for 6m; nudged the owner', at: 1, count: 1 }, autoCheckAt: at }))
+    expect(next[0]?.label).toBe('Stuck: ba (1) · next try 14:05')
+    const left = taskBadges(makeTask({ stuck: { role: 'pm', message: 'No progress for 20m; left for the person', at: 1, count: 3 } }))
+    expect(left[0]?.label).toBe('Stuck: needs you')
+    expect(left[0]?.title).toContain('left for the person')
+  })
+
   it('shows a Blocked badge from a BLOCKED: note when stuck is not set', () => {
     const badges = taskBadges(makeTask({ notes: ['Earlier note', 'BLOCKED: Nothing on staging.'] }))
     expect(badges[0]).toMatchObject({

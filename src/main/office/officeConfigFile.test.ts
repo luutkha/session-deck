@@ -607,6 +607,14 @@ describe('officeConfigFile', () => {
     expect(() => validateOfficeSettings(full({ autoContinueAfterRestart: 'yes' }))).toThrow(/autoContinueAfterRestart/)
   })
 
+  it('D143: keeps the Auto recovery switches that were set (absent = on) and refuses a bad one', () => {
+    expect(parseOfficeSettings({}).recovery).toBeUndefined()
+    expect(parseOfficeSettings({ recovery: { hangCheck: false, bogus: true } }).recovery).toEqual({ hangCheck: false })
+    expect(validateOfficeSettings(full({ recovery: { quietPmRound: false } })).recovery).toEqual({ quietPmRound: false })
+    expect(() => validateOfficeSettings(full({ recovery: { quietPmRound: 'no' } }))).toThrow(/quietPmRound/)
+    expect(() => validateOfficeSettings(full({ recovery: { nope: true } }))).toThrow(/Unknown Auto recovery switch/)
+  })
+
   it('D121: reads the person’s flow, dropping a plan this build cannot run', () => {
     expect(parseOfficeSettings({}).flowPlan).toBeUndefined()
     expect(parseOfficeSettings({ flowPlan: FLOW }).flowPlan).toEqual(FLOW)

@@ -3,6 +3,7 @@
 // OfficeSettingsFile and returns a new one, so the screen keeps one draft and saves it through the existing
 // onSave(settings) IPC. All of it is unit-tested in officeEditorLogic.test.ts.
 
+import { recoveryOn, withRecovery, type OfficeRecoveryKey } from '../../shared/officeRecovery'
 import type {
   BuiltinOfficeRole,
   CustomOfficeRole,
@@ -1009,14 +1010,17 @@ export function setJiraGuide(settings: OfficeSettingsFile, text: string): Office
   return { ...settings, jiraGuide: text }
 }
 
-/** D120: tasks paused by an app restart continue by themselves once Office is up; absent = off. */
-export function autoContinueAfterRestart(settings: OfficeSettingsFile): boolean {
-  return settings.autoContinueAfterRestart === true
+/**
+ * D143: one Auto recovery switch (continue after a restart, API retries, hang check, quiet PM round, auto fresh
+ * advisers); absent = on. D120's own autoContinueAfterRestart field is no longer read.
+ */
+export function recoverySwitch(settings: OfficeSettingsFile, key: OfficeRecoveryKey): boolean {
+  return recoveryOn(settings.recovery, key)
 }
 
-export function setAutoContinueAfterRestart(settings: OfficeSettingsFile, on: boolean): OfficeSettingsFile {
-  if (autoContinueAfterRestart(settings) === on) return settings
-  return { ...settings, autoContinueAfterRestart: on }
+export function setRecoverySwitch(settings: OfficeSettingsFile, key: OfficeRecoveryKey, on: boolean): OfficeSettingsFile {
+  if (recoverySwitch(settings, key) === on) return settings
+  return { ...settings, recovery: withRecovery(settings.recovery, key, on) }
 }
 
 // D121: the person's own flow. Absent in the settings = the built-in flow; these helpers keep the draft's flowPlan in

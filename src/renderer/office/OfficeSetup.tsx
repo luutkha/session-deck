@@ -7,7 +7,7 @@
 // and its base are kept when the dialog closes (officeKeptState), and onChangedChange tells the header about unsaved edits.
 
 import { useEffect, useState, type ReactElement } from 'react'
-import { CheckCircle2, Download, Layers, RefreshCw, Sparkles, Upload } from 'lucide-react'
+import { CheckCircle2, Download, Layers, Sparkles, Upload } from 'lucide-react'
 import type { OfficeConfigImportPreview, OfficeRepoView, OfficeSettingsFile } from '../../shared/officeTypes'
 import { WORKFLOW_PRESETS } from '../../shared/officeWorkflow'
 import { Badge } from '@/components/ui/badge'
@@ -20,25 +20,22 @@ import {
   DialogHeader,
   DialogTitle
 } from '@/components/ui/dialog'
-import { Label } from '@/components/ui/label'
-import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/utils'
 import { OfficePipeline } from './OfficePipeline'
 import { OfficeRoleCards } from './OfficeRoleCards'
 import { OfficeSetupFlow } from './OfficeSetupFlow'
 import { OfficeSetupJira } from './OfficeSetupJira'
 import { OfficeSetupRepoCommands } from './OfficeSetupRepoCommands'
+import { OfficeSetupRecovery } from './OfficeSetupRecovery'
 import { OfficeWorkflowPrompt } from './OfficeWorkflowPrompt'
 import {
   applyImportedConfig,
   applyPreset,
-  autoContinueAfterRestart,
   currentPreset,
   discardDraft,
   editorProblems,
   nextDraftOnSnapshot,
-  sameOfficeSettings,
-  setAutoContinueAfterRestart
+  sameOfficeSettings
 } from './officeEditorLogic'
 import { validateSettingsForm } from './officeLogic'
 import { useKeptRef, useKeptState } from './officeKeptState'
@@ -261,38 +258,8 @@ export function OfficeSetup({
         {/* D121: the person's own flow, compiled once into routes of steps. */}
         <OfficeSetupFlow settings={draft} onChange={setDraft} />
 
-        {/* D120: what happens to the tasks an app restart paused. */}
-        <section
-          data-office-restart=""
-          aria-labelledby="office-restart-title"
-          className="rounded-xl border border-border bg-card/20"
-        >
-          <div className="flex flex-wrap items-center gap-2 border-b border-border/60 px-3 py-2">
-            <RefreshCw className="size-4 text-muted-foreground" aria-hidden="true" />
-            <h2 id="office-restart-title" className="text-[13px] font-semibold tracking-tight">
-              After a restart
-            </h2>
-          </div>
-          <div className="flex items-start gap-2 p-3">
-            <Switch
-              id="office-auto-continue"
-              checked={autoContinueAfterRestart(draft)}
-              aria-label="Continue paused tasks by themselves after a restart"
-              data-office-auto-continue=""
-              onCheckedChange={(checked): void =>
-                setDraft(setAutoContinueAfterRestart(draft, checked === true))
-              }
-            />
-            <span className="flex flex-col gap-0.5">
-              <Label htmlFor="office-auto-continue" className="text-[12px] font-normal leading-snug">
-                Continue paused tasks by themselves after a restart
-              </Label>
-              <span className="text-[10px] leading-snug text-muted-foreground">
-                Off: they wait until you press Continue all.
-              </span>
-            </span>
-          </div>
-        </section>
+        {/* D143: Auto recovery (D120's "After a restart" switch is one of its rows). */}
+        <OfficeSetupRecovery settings={draft} onChange={setDraft} />
 
         <OfficeSetupRepoCommands settings={draft} repos={repos} onChange={setDraft} />
 

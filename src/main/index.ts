@@ -532,6 +532,8 @@ if (!gotTheLock) {
         // D105: a turn cut by the usage limit also pauses its Office task (and explains a stuck adviser ask).
         officeRef?.onUsageLimit(id)
       },
+      // D143: a turn that ended on a temporary API failure is retried by Office's watchdog (Office sessions only).
+      onAgentError: (id, reason) => officeRef?.onAgentError(id, reason),
       // Only Jarvis (D53) and the Office roles (D101) get extra arguments; both are created below, before any session can start.
       launchExtras: (session) => (session.officeRole !== undefined ? office.launchExtrasFor(session) : jarvis.launchExtrasFor(session))
     })
@@ -796,7 +798,13 @@ if (!gotTheLock) {
         return result.stdout
       },
       turnsOf: (id) => features.timeline.get(id),
-      askJarvis: (message) => jarvis.ask(message)
+      askJarvis: (message) => jarvis.ask(message),
+      // D143: the hang check reads when a session last printed; quota pauses resume on Claude's 5-hour window.
+      lastOutputAt: (id) => ptyLastOutputAt.get(id),
+      claudeResetAt: () => {
+        const resetsAt = usage.getState().account?.fiveHour?.resetsAt
+        return typeof resetsAt === 'number' ? resetsAt * 1000 : null
+      }
     })
     officeRef = office
 

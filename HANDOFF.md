@@ -3,7 +3,7 @@
 Current state of the product and the code, in one page. Updated 2026-12-12.
 
 Where the details live:
-- **What the user decided:** `docs/DECISIONS.md` (D01–D142, working rules W01–W13).
+- **What the user decided:** `docs/DECISIONS.md` (D01–D143, working rules W01–W13).
 - **Every feature (rules, code path, tests):** `docs/FEATURES.md`.
 - **How to build a change:** `docs/IMPLEMENTATION.md`.
 - **Which file does what:** `docs/CODEMAP.md`.
@@ -14,6 +14,7 @@ Where the details live:
 
 ## 1. State
 
+- **Office auto recovery (D143, 2026-12-12):** a stuck task climbs nudge -> resend its last step -> PM (or the person) -> 30-minute slow checks, and its card says when it tries next; turns that end on a temporary API error are retried after 1/3/10 minutes; a frozen working turn gets Esc + continue once; a session waiting for input is never typed into; quota pauses resume without the reset notice; the PM round is sent only when the board changed; an idle adviser with 40+ turns is summarized and started fresh; auto-continue after a restart is on by default. Office setup > Auto recovery has the switches. Verified: `e2e-recovery.cjs` 12/12, `e2e-office.cjs` 285/285, 7,127 unit tests.
 - **Comfort round (D142, 2026-12-12):** New session is a quick form (Recent folders, More options folded and remembered, a disabled Create says why); the Code empty screen offers Add repository when there is none; `Ctrl+/` opens a keyboard shortcuts sheet (also in the palette); Settings has a search box across all sections; plainer status-bar and Activity wording. Verified: `e2e-comfort.cjs` 31/31, `e2e-presets` 11/11, `e2e-remote` 8/8, `e2e-usage-refresh` 10/10, 7,086 unit tests.
 - **Office forms in dialogs (D141, 2026-12-12):** New task, Setup (now with Repositories) and Settings open from header buttons; the Team screen keeps live work only (about 1,650px -> 900px tall on an empty office); Advisers & developers folds. Drafts survive closing. Verified: `e2e-office.cjs` 285/285, 7,065 unit tests, before/after screenshots.
 - **Jarvis Keep cache (D139, 2026-12-12):** `set_keep_cache` + bulk; 117 tools. Gap-fill for D137 (not full UI parity).

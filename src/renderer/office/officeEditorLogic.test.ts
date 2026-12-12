@@ -45,7 +45,6 @@ import {
   applyEconomyPreset,
   applyImportedConfig,
   applyPreset,
-  autoContinueAfterRestart,
   autoFlowOn,
   autoLandOn,
   configAgent,
@@ -83,7 +82,8 @@ import {
   setAdvisorModel,
   setAlwaysConsult,
   setApprovePlan,
-  setAutoContinueAfterRestart,
+  recoverySwitch,
+  setRecoverySwitch,
   setAutoFlow,
   setAutoLand,
   setBudgets,
@@ -170,7 +170,7 @@ function d120State(settings: OfficeSettingsFile): Record<string, unknown> {
     maxParallelDevelopers: maxParallelDevelopers(settings),
     repoCommands: settings.repoCommands,
     jiraGuide: settings.jiraGuide,
-    autoContinueAfterRestart: settings.autoContinueAfterRestart
+    recovery: settings.recovery
   }
 }
 
@@ -1061,7 +1061,9 @@ describe('D120 defaults', () => {
     expect(settings.repoCommands).toBeUndefined()
     expect(repoCommandsFor(settings, 'repo-1')).toBe(EMPTY_REPO_COMMANDS)
     expect(jiraGuide(settings)).toBe('')
-    expect(autoContinueAfterRestart(settings)).toBe(false)
+    // D143: every Auto recovery switch is on in a file that never mentioned them.
+    expect(recoverySwitch(settings, 'autoContinueAfterRestart')).toBe(true)
+    expect(recoverySwitch(settings, 'quietPmRound')).toBe(true)
   })
 
   it('leaves an old file untouched when a D120 switch is already at its default', () => {
@@ -1070,7 +1072,7 @@ describe('D120 defaults', () => {
     expect(setLandMode(settings, DEFAULT_LAND_MODE)).toBe(settings)
     expect(setAutoLand(settings, false)).toBe(settings)
     expect(setMaxParallelDevelopers(settings, 0)).toBe(settings)
-    expect(setAutoContinueAfterRestart(settings, false)).toBe(settings)
+    expect(setRecoverySwitch(settings, 'autoContinueAfterRestart', true)).toBe(settings)
     expect(setJiraGuide(settings, '')).toBe(settings)
   })
 
@@ -1313,12 +1315,13 @@ describe('D120 Jira guide and restart', () => {
     )
   })
 
-  it('turns auto continue after a restart on and off', () => {
-    expect(autoContinueAfterRestart(makeSettings())).toBe(false)
-    const on = setAutoContinueAfterRestart(makeSettings(), true)
-    expect(on.autoContinueAfterRestart).toBe(true)
-    expect(autoContinueAfterRestart(on)).toBe(true)
-    expect(setAutoContinueAfterRestart(on, false).autoContinueAfterRestart).toBe(false)
+  it('turns an Auto recovery switch off and on without touching the others (D143)', () => {
+    expect(recoverySwitch(makeSettings(), 'hangCheck')).toBe(true)
+    const off = setRecoverySwitch(makeSettings(), 'hangCheck', false)
+    expect(off.recovery).toEqual({ hangCheck: false })
+    expect(recoverySwitch(off, 'hangCheck')).toBe(false)
+    expect(recoverySwitch(off, 'retryApiErrors')).toBe(true)
+    expect(setRecoverySwitch(off, 'hangCheck', true).recovery).toEqual({ hangCheck: true })
   })
 })
 
@@ -1334,7 +1337,7 @@ describe('D120 draft round-trips', () => {
     settings = setRepoCommand(settings, 'repo-1', 'build', 'npm run build')
     settings = setRepoCopyFiles(settings, 'repo-1', '.env\nweb/.env.local')
     settings = setJiraGuide(settings, 'jira view ABC-1; jira comment ABC-1 "QA ok"')
-    return setAutoContinueAfterRestart(settings, true)
+    return setRecoverySwitch(settings, 'autoContinueAfterRestart', false)
   }
 
   it('keeps every D120 field when something else is edited', () => {

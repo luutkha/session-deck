@@ -1,6 +1,7 @@
 // Office mode (D101, D102): shared shapes. A software company of AI roles: PM, BA, Solution Architect, Tech Lead, DBA
 // and user-defined advisers (advisers are mostly singleton; Tester may be ticket-bound), plus Developers (many, they do
 // the tasks). Only types and constants live here: no Node, no DOM.
+import type { OfficeRecoverySettings } from './officeRecovery'
 
 /** The roles SessionDeck ships. PM routes incoming work; Tech Lead and Developer remain fixed. D103: tester. */
 export const OFFICE_ROLES = ['pm', 'ba', 'sa', 'techlead', 'dba', 'tester', 'developer'] as const
@@ -626,6 +627,8 @@ export interface OfficeTaskView {
   readonly testStale?: boolean
   /** Adviser handoff timed out/failed; task needs reroute/escalation. */
   readonly stuck?: OfficeTaskStuck
+  /** D143: when the stuck watchdog takes its next automatic step (absent = no step left, or not stuck). */
+  readonly autoCheckAt?: number
   /** D106: every repo of a task that spans several (repoId is the first). Absent = only repoId (or none). */
   readonly repoIds?: readonly string[]
   /** D120 */
@@ -714,8 +717,13 @@ export interface OfficeSettingsFile {
    * '' or absent = Jira is off: no Jira import, no "post the Jira QA comment?" question.
    */
   readonly jiraGuide?: string
-  /** D120: tasks paused by an app restart continue by themselves once Office is up. Absent = off. */
+  /**
+   * D120: tasks paused by an app restart continue by themselves once Office is up. D143: superseded by
+   * `recovery.autoContinueAfterRestart` (absent = on); this old field is kept so older files still read.
+   */
   readonly autoContinueAfterRestart?: boolean
+  /** D143: the Auto recovery switches (absent or a missing key = on). */
+  readonly recovery?: OfficeRecoverySettings
   /** D121: the person's own flow (absent = the built-in flow). */
   readonly flowPlan?: OfficeFlowPlan
 }
