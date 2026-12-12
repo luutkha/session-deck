@@ -5,8 +5,11 @@
 // Secrets (tokens, cookies, keys) stay inside the fetcher: never logged, never returned, never put in an error.
 import type { UsageProvider, UsageWindow } from '../../../shared/types'
 
-/** What the poller can ask a provider for. `provider` never includes claude / opencode-go (they have their own paths). */
+/** The four agents behind the "Show Codex, Cursor, Kimi and Grok usage" switch (D96). */
 export type PolledProvider = Extract<UsageProvider, 'codex' | 'cursor' | 'kimi' | 'grok'>
+
+/** Every provider a poller fetches: the four above plus OpenCode Go (own switch, D140). Claude has its own path. */
+export type QuotaPolledProvider = PolledProvider | 'opencode-go'
 
 /** The plan windows of one provider. resetsAt is epoch SECONDS (like every UsageWindow); percent is 0..100 USED. */
 export interface ProviderWindows {
@@ -20,6 +23,8 @@ export type ProviderUsageFailure =
   | 'not-signed-in'
   /** The login was refused (401/403, expired token): hide the bar, do not retry before the login changes. */
   | 'unauthorized'
+  /** Signed in, but this account has no plan with a quota here (OpenCode Go without a Go subscription). */
+  | 'no-plan'
   /** HTTP 429: back off for retryAfterMs (default decided by the poller). */
   | 'rate-limited'
   /** Anything else (offline, timeout, unusable body, unreadable file). */
@@ -67,6 +72,11 @@ export interface ProviderUsageDeps {
    * Used by Cursor when `~/.cursor/auth.json` is absent or only holds `storedIn: "os-secret-store"`.
    */
   readonly readKeychainPassword?: (service: string, account: string) => Promise<string | null>
+  /**
+   * Runs one FIXED read-only query through `opencode db <sql> --format json` (OpenCode's own SQLite, D140) and
+   * returns the parsed rows, or null when OpenCode is missing, the query fails or the output is not JSON. Never throws.
+   */
+  readonly opencodeDbQuery?: (sql: string) => Promise<unknown>
 }
 
 /** One fetcher. Never throws: every failure is a ProviderUsageResult with ok:false. */

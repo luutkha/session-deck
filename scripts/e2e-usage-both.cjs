@@ -4,8 +4,8 @@
 // 2) + Go 5h/Week/Month -> a labeled Go group next to Claude's, Claude's numbers unchanged, no alert.
 // 3) Settings > Quota "Show OpenCode Go usage" off -> Go disappears, Claude stays; on again -> no Go without data.
 // 4) A Go payload with no usable window adds nothing and never crashes.
-// Step 5 of the plan (real Go endpoint) is skipped: this machine has no OpenCode Go login (verified), so there is
-// nothing real to fetch; the plugin path is unit-tested with fake credentials/responses.
+// The app's own Go poller (D140) is switched off here (SESSIONDECK_E2E_GO_USAGE=off); it has its own e2e:
+// scripts/e2e-opencode-go-poll.cjs (fake server) and scripts/e2e-opencode-go-real.cjs (real login).
 // Takes ~40 s. Run: node scripts/e2e-usage-both.cjs   (E2E_SHOT_DIR=<dir> saves screenshots)
 const fs = require('node:fs')
 const os = require('node:os')
@@ -18,6 +18,8 @@ async function main() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sd-e2e-usage-both-'))
   const endpointFile = path.join(root, 'endpoint.json')
   process.env.SESSIONDECK_E2E_ENDPOINT_FILE = endpointFile
+  // The app now polls the REAL Go login itself (D140); keep it out so only the fake payloads below count.
+  process.env.SESSIONDECK_E2E_GO_USAGE = 'off'
   try {
     const proj = path.join(root, 'proj')
     fs.mkdirSync(proj)

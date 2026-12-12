@@ -1,7 +1,7 @@
 import type { AccountUsage, AgentUsageStatus, AgentUsageStatusKind, SessionUsage, UsageProvider, UsageState, UsageWindow } from '../../shared/types'
 import { USAGE_PROVIDERS } from '../../shared/types'
 import { parseStatusLine, type ParsedAccountWindows } from './statusLineParser'
-import type { PolledProvider, ProviderWindows } from './providers/providerUsageTypes'
+import type { PolledProvider, ProviderWindows, QuotaPolledProvider } from './providers/providerUsageTypes'
 
 export interface UsageServiceDeps {
   readonly now?: () => number
@@ -21,17 +21,18 @@ export interface UsageService {
    */
   setOpencodeGoEnabled(enabled: boolean): void
   /**
-   * Sets (or clears, with null) one polled provider's display bar. Ignored while agent usage is disabled.
-   * Unlike ingestAccount this deduplicates: unchanged windows leave the entry (and its identity) alone.
+   * Sets (or clears, with null) one polled provider's display bar. Ignored while that provider's switch is off
+   * (OpenCode Go: showOpencodeGo; the other four: showAgentUsage). Unlike ingestAccount this deduplicates:
+   * unchanged windows leave the entry (and its identity) alone.
    */
-  ingestProviderAccount(provider: PolledProvider, windows: ProviderWindows | null): void
+  ingestProviderAccount(provider: QuotaPolledProvider, windows: ProviderWindows | null): void
   /**
    * One switch for all four polled providers (default on). Disabling drops their entries at once and ignores
    * later ingests; enabling waits for the next ingest. Claude and OpenCode Go are never affected.
    */
   setAgentUsageEnabled(enabled: boolean): void
   /** Records (or clears, with null) the last poll outcome of one polled provider, for Settings. Ignored while disabled. */
-  setAgentStatus(provider: PolledProvider, status: { readonly kind: AgentUsageStatusKind; readonly retryAt: number | null } | null): void
+  setAgentStatus(provider: QuotaPolledProvider, status: { readonly kind: AgentUsageStatusKind; readonly retryAt: number | null } | null): void
   /** Drops a session's entry (e.g. when the session is removed). */
   forget(sessionId: string): void
   getState(): UsageState
@@ -105,7 +106,7 @@ export function createUsageService(deps: UsageServiceDeps = {}): UsageService {
   let claude: AccountUsage | null = null
   let opencodeGo: AccountUsage | null = null
   const providerAccounts = new Map<PolledProvider, AccountUsage>()
-  const agentStatuses = new Map<PolledProvider, AgentUsageStatus>()
+  const agentStatuses = new Map<QuotaPolledProvider, AgentUsageStatus>()
   let goEnabled = true
   let agentUsageEnabled = true
   const subscribers = new Set<(state: UsageState, sessionId?: string) => void>()
@@ -139,7 +140,7 @@ export function createUsageService(deps: UsageServiceDeps = {}): UsageService {
 
   function displayStatuses(): readonly AgentUsageStatus[] | undefined {
     const list = USAGE_PROVIDERS.flatMap((provider) => {
-      const status = provider === 'claude' || provider === 'opencode-go' ? undefined : agentStatuses.get(provider)
+      const status = provider === 'claude' ? undefined : agentStatuses.get(provider)
       return status === undefined ? [] : [status]
     })
     return list.length === 0 ? undefined : list
@@ -195,7 +196,20 @@ export function createUsageService(deps: UsageServiceDeps = {}): UsageService {
       commit(state.sessions)
     },
 
-    ingestProviderAccount(provider: PolledProvider, windows: ProviderWindows | null): void {
+    ingestProviderAccount(provider: QuotaPolledProvider, windows: ProviderWindows | null): void {
+      if (provider === 'opencode-go') {
+        if (!goEnabled) return
+        if (windows === null) {
+          if (opencodeGo === null) return
+          opencodeGo = null
+          commit(state.sessions)
+          return
+        }
+        if (opencodeGo !== null && sameAccountWindows(opencodeGo, windows)) return
+        opencodeGo = toAccount('opencode-go', windows, now())
+        commit(state.sessions)
+        return
+      }
       if (!agentUsageEnabled) return
       if (windows === null) {
         // Null means the login is gone. Removing nothing must not notify; removing a bar does.
@@ -211,7 +225,8 @@ export function createUsageService(deps: UsageServiceDeps = {}): UsageService {
     setOpencodeGoEnabled(enabled: boolean): void {
       if (enabled === goEnabled) return
       goEnabled = enabled
-      if (!enabled && opencodeGo !== null) {
+      const hadStatus = agentStatuses.delete('opencode-go')
+      if (!enabled && (opencodeGo !== null || hadStatus)) {
         opencodeGo = null
         commit(state.sessions)
       }
@@ -220,16 +235,17 @@ export function createUsageService(deps: UsageServiceDeps = {}): UsageService {
     setAgentUsageEnabled(enabled: boolean): void {
       if (enabled === agentUsageEnabled) return
       agentUsageEnabled = enabled
-      if (!enabled && (providerAccounts.size > 0 || agentStatuses.size > 0)) {
+      const fourStatuses = [...agentStatuses.keys()].filter((provider) => provider !== 'opencode-go')
+      if (!enabled && (providerAccounts.size > 0 || fourStatuses.length > 0)) {
         // One commit for all four bars; Claude and Go keep their entries and the Go switch stays independent.
         providerAccounts.clear()
-        agentStatuses.clear()
+        for (const provider of fourStatuses) agentStatuses.delete(provider)
         commit(state.sessions)
       }
     },
 
     setAgentStatus(provider, status): void {
-      if (!agentUsageEnabled) return
+      if (provider === 'opencode-go' ? !goEnabled : !agentUsageEnabled) return
       const previous = agentStatuses.get(provider)
       if (status === null) {
         if (agentStatuses.delete(provider)) commit(state.sessions)

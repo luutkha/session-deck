@@ -1,6 +1,6 @@
-// E2E (D95): the OpenCode Go quota bar appears with the machine's REAL OpenCode login, including a login stored under
-// the plain "opencode" integration (the main OpenCode sign-in), not only under "opencode-go". A real OpenCode session
-// starts in the built app; its plugin reads the login, asks the real Go usage endpoint and posts the allowance.
+// E2E (D95, D140): the OpenCode Go quota bar appears with the machine's REAL OpenCode login (a Go key, OPENCODE_API_KEY
+// or the OpenCode Console sign-in, OpenCode 1.x or 2.x). A real OpenCode session starts in the built app; the app's own
+// poller reads the login (through `opencode db` for the database), asks the real Go usage endpoint and shows it.
 // Needs `opencode` on PATH and an OpenCode account that can use the Go plan; skipped (exit 0) when `opencode` is absent.
 // Run: node scripts/e2e-opencode-go-real.cjs
 const fs = require('node:fs')
@@ -30,7 +30,7 @@ async function main() {
     await sleep(1500)
     const ev = (x) => app.evaluate(x)
     await ev(`window.api.createSession({ cwd: ${js(proj)}, name: 'go real', agent: 'opencode' })`)
-    // The plugin asks at setup, so no turn is needed; allow for OpenCode start-up and the network call.
+    // The poller asks as soon as the session exists, so no turn is needed; allow for `opencode db` and the network.
     const state = await waitFor(async () => {
       const u = await ev('window.api.getUsage()')
       return (u.accounts ?? []).some((a) => a.provider === 'opencode-go') ? u : null

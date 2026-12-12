@@ -88,6 +88,8 @@
     "e2e:tab-working": "node scripts/e2e-tab-working.cjs",
     "e2e:timeline-prompt": "node scripts/e2e-timeline-prompt.cjs",
     "e2e:usage-both": "node scripts/e2e-usage-both.cjs",
+    "e2e:opencode-go-poll": "node scripts/e2e-opencode-go-poll.cjs",
+    "e2e:opencode-go-real": "node scripts/e2e-opencode-go-real.cjs",
     "e2e:remote": "node scripts/e2e-remote.cjs",
     "e2e:links": "node scripts/e2e-links.cjs",
     "e2e:opencode": "node scripts/e2e-opencode.cjs",

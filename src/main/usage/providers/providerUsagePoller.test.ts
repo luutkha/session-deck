@@ -539,3 +539,45 @@ describe('providerUsagePoller status reporting', () => {
     expect(h.calls).toHaveLength(2)
   })
 })
+
+describe('providerUsagePoller with its own provider list (OpenCode Go, D140)', () => {
+  it('polls only the providers it owns, treats no-plan like not-signed-in and ignores foreign pollNow', async () => {
+    vi.useFakeTimers()
+    const calls: string[] = []
+    const ingests: { provider: string; windows: ProviderWindows | null }[] = []
+    const statuses: { provider: string; status: ProviderPollStatus | null }[] = []
+    let result: ProviderUsageResult = { ok: false, reason: 'no-plan' }
+    const wanted = new Set<'opencode-go'>(['opencode-go'])
+    const poller = createProviderUsagePoller<'opencode-go'>({
+      providers: ['opencode-go'],
+      fetchers: {
+        'opencode-go': async () => {
+          calls.push('opencode-go')
+          return result
+        }
+      },
+      makeDeps: () => ({}) as ProviderUsageDeps,
+      ingest: (provider, bars) => ingests.push({ provider, windows: bars }),
+      wanted: () => wanted,
+      now: () => Date.now(),
+      status: (provider, status) => statuses.push({ provider, status }),
+      setTimeout: (cb, ms) => setTimeout(cb, ms),
+      clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+      onError: () => undefined
+    })
+    poller.refreshWanted()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(calls).toEqual(['opencode-go'])
+    expect(ingests).toEqual([{ provider: 'opencode-go', windows: null }])
+    expect(statuses).toEqual([{ provider: 'opencode-go', status: { kind: 'no-plan', retryAt: null } }])
+
+    result = { ok: true, windows: windows(56) }
+    await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS)
+    expect(calls).toHaveLength(2)
+    expect(ingests.at(-1)).toEqual({ provider: 'opencode-go', windows: windows(56) })
+
+    await (poller as unknown as ProviderUsagePoller).pollNow('codex')
+    expect(calls).toHaveLength(2)
+    poller.stop()
+  })
+})

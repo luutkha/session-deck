@@ -9,6 +9,8 @@ import type { ProviderHttpInit, ProviderHttpResponse, ProviderUsageDeps } from '
 /** A login file is a few hundred bytes; anything bigger is not one and is not read into memory. */
 export const MAX_LOGIN_FILE_BYTES = 256 * 1024
 const DPAPI_TIMEOUT_MS = 10_000
+const OPENCODE_DB_TIMEOUT_MS = 10_000
+const OPENCODE_DB_MAX_BUFFER = 1024 * 1024
 
 /**
  * PowerShell that unprotects a DPAPI blob for the CURRENT user. The blob arrives base64 in an environment variable
@@ -85,6 +87,43 @@ function dpapiUnprotect(blob: Buffer): Promise<Buffer | null> {
   })
 }
 
+/**
+ * `opencode db <sql> --format json` (D140): OpenCode opens its own database (path, WAL, schema version), so the app
+ * needs no SQLite library. Only fixed SQL from opencodeGoUsage.ts reaches here; a double quote is refused because on
+ * Windows the command goes through cmd.exe (`opencode.cmd`). The output holds credentials: parsed, never logged.
+ */
+export function opencodeDbQuery(sql: string): Promise<unknown> {
+  return new Promise((resolve) => {
+    if (/["\r\n%^&|<>]/.test(sql)) {
+      resolve(null)
+      return
+    }
+    const shell = process.platform === 'win32'
+    const file = shell ? `opencode db "${sql}" --format json` : 'opencode'
+    const args = shell ? [] : ['db', sql, '--format', 'json']
+    try {
+      execFile(
+        file,
+        args,
+        { shell, timeout: OPENCODE_DB_TIMEOUT_MS, windowsHide: true, encoding: 'utf8', maxBuffer: OPENCODE_DB_MAX_BUFFER },
+        (error, stdout) => {
+          if (error) {
+            resolve(null)
+            return
+          }
+          try {
+            resolve(JSON.parse(String(stdout)) as unknown)
+          } catch {
+            resolve(null)
+          }
+        }
+      )
+    } catch {
+      resolve(null)
+    }
+  })
+}
+
 /** The production dependencies. `dpapiUnprotect` is Windows-only; Keychain reads are darwin-only. */
 export function createProviderUsageDeps(): ProviderUsageDeps {
   const keychain = process.platform === 'darwin' ? createMacKeychainDeps() : null
@@ -99,6 +138,7 @@ export function createProviderUsageDeps(): ProviderUsageDeps {
     },
     readBinaryFile: readLimited,
     http: httpRequest,
+    opencodeDbQuery,
     ...(process.platform === 'win32' ? { dpapiUnprotect } : {}),
     ...(keychain !== null
       ? {

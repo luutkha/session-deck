@@ -605,7 +605,7 @@ export interface SessionUsage {
 }
 
 /** Why an agent's quota bar is (not) showing (Settings > Quota): the last poll's outcome. */
-export type AgentUsageStatusKind = 'ok' | 'not-signed-in' | 'unauthorized' | 'rate-limited' | 'unavailable'
+export type AgentUsageStatusKind = 'ok' | 'not-signed-in' | 'no-plan' | 'unauthorized' | 'rate-limited' | 'unavailable'
 
 export interface AgentUsageStatus {
   readonly provider: UsageProvider
