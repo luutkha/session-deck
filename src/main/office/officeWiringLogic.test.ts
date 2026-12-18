@@ -24,7 +24,11 @@ import {
   isTesterSessionForTask,
   isTrustRefusal,
   isUnreadableAnswer,
+  isDefaultIntegrationBranch,
+  nextAutoStartBacklogTask,
   OFFICE_IDLE_REMOVE_MS,
+  OFFICE_TASK_DISK_TTL_MS,
+  officeTasksDueForLifecycleCleanup,
   officeTesterSessionName,
   officeTesterTaskSessionName,
   PM_ROUND_MS,
@@ -629,6 +633,94 @@ describe('D123 pmRoundPrompt', () => {
 
     expect(prompt).toContain('1 open task on the board')
     expect(prompt).not.toContain('x'.repeat(100))
+  })
+})
+
+describe('D145 office lifecycle cleanup selection', () => {
+  const day = 24 * 60 * 60_000
+  const now = 10 * day
+
+  it('names main and master as integration branches', () => {
+    expect(isDefaultIntegrationBranch('main')).toBe(true)
+    expect(isDefaultIntegrationBranch('Master')).toBe(true)
+    expect(isDefaultIntegrationBranch('develop')).toBe(false)
+    expect(OFFICE_TASK_DISK_TTL_MS).toBe(3 * day)
+  })
+
+  it('selects done/cancelled tasks past the 3-day TTL that still have sessions', () => {
+    const due = officeTasksDueForLifecycleCleanup(
+      [
+        task({
+          id: 'old-done',
+          title: 'Old',
+          status: 'done',
+          updatedAt: now - 3 * day,
+          developerSession: 'dev-1'
+        }),
+        task({
+          id: 'fresh-done',
+          title: 'Fresh',
+          status: 'done',
+          updatedAt: now - day,
+          developerSession: 'dev-2'
+        }),
+        task({
+          id: 'old-open',
+          title: 'Open',
+          status: 'in-progress',
+          updatedAt: now - 10 * day,
+          developerSession: 'dev-3'
+        }),
+        task({ id: 'no-session', title: 'Bare', status: 'cancelled', updatedAt: now - 10 * day })
+      ],
+      now
+    )
+    expect(due.map((item) => item.id)).toEqual(['old-done'])
+  })
+
+  it('includes tasks just merged into main/master even before the TTL', () => {
+    const due = officeTasksDueForLifecycleCleanup(
+      [
+        task({
+          id: 'merged',
+          title: 'Merged',
+          status: 'done',
+          updatedAt: now,
+          developerSession: 'dev-1'
+        })
+      ],
+      now,
+      new Set(['merged'])
+    )
+    expect(due.map((item) => item.id)).toEqual(['merged'])
+  })
+})
+
+describe('D145 nextAutoStartBacklogTask', () => {
+  it('returns undefined when auto-start is off or the board still has open work', () => {
+    const backlog = task({ id: 'b-1', title: 'Backlog', status: 'backlog', createdAt: 10 })
+    expect(nextAutoStartBacklogTask([backlog], false)).toBeUndefined()
+    expect(
+      nextAutoStartBacklogTask(
+        [backlog, task({ id: 'open', title: 'Open', status: 'planning', createdAt: 1 })],
+        true
+      )
+    ).toBeUndefined()
+  })
+
+  it('picks priority high first, then oldest createdAt within a priority (FIFO)', () => {
+    const tasks = [
+      task({ id: 'none-new', title: 'n', status: 'backlog', createdAt: 60 }),
+      task({ id: 'high-new', title: 'h', status: 'backlog', priority: 3, createdAt: 40 }),
+      task({ id: 'high-old', title: 'h', status: 'backlog', priority: 3, createdAt: 20 }),
+      task({ id: 'done', title: 'd', status: 'done', createdAt: 1 }),
+      task({ id: 'normal', title: 'm', status: 'backlog', priority: 2, createdAt: 30 })
+    ]
+    expect(nextAutoStartBacklogTask(tasks, true)?.id).toBe('high-old')
+  })
+
+  it('returns undefined when the backlog is empty', () => {
+    expect(nextAutoStartBacklogTask([task({ id: 'done', title: 'd', status: 'done' })], true)).toBeUndefined()
   })
 })
 

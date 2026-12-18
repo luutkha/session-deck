@@ -70,9 +70,17 @@ function newestFirst(a: OfficeTaskView, b: OfficeTaskView): number {
   return b.updatedAt - a.updatedAt || a.id.localeCompare(b.id)
 }
 
-/** D105: the backlog is worked off by priority (high first), newest first within one priority. */
-function backlogFirst(a: OfficeTaskView, b: OfficeTaskView): number {
-  return (b.priority ?? 0) - (a.priority ?? 0) || newestFirst(a, b)
+/** Oldest created first; the id breaks ties. */
+function oldestCreatedFirst(a: OfficeTaskView, b: OfficeTaskView): number {
+  return a.createdAt - b.createdAt || a.id.localeCompare(b.id)
+}
+
+/**
+ * D105 / D145: the backlog is worked off by priority (high first), then oldest `createdAt` first within one priority
+ * (FIFO, including tasks with no priority set).
+ */
+export function backlogFirst(a: OfficeTaskView, b: OfficeTaskView): number {
+  return (b.priority ?? 0) - (a.priority ?? 0) || oldestCreatedFirst(a, b)
 }
 
 /** The order of one column: the backlog by priority, every other column newest first. */
@@ -1028,6 +1036,47 @@ export function reportsList(tasks: readonly OfficeTaskView[]): readonly OfficeTa
 /** The user's own tasks with an unread report, newest first (the Reports badge and inbox highlight). */
 export function unreadReports(tasks: readonly OfficeTaskView[]): readonly OfficeTaskView[] {
   return reportsList(tasks).filter((task) => task.origin === 'user' && task.report?.read === false)
+}
+
+/** D145: age windows for filtering Reports / release notes by last update. `0` = all time. */
+export const REPORT_AGE_DAYS: readonly number[] = [7, 30, 90, 0]
+
+/** D145: statuses a completion report can still sit on (inbox filter chips). */
+export const REPORT_FILTER_STATUSES: readonly OfficeTaskStatus[] = [
+  'done',
+  'cancelled',
+  'review',
+  'in-progress',
+  'pending-question',
+  'assigned',
+  'planning'
+]
+
+export interface ReportsFilter {
+  /** Empty = every status. */
+  readonly statuses: readonly OfficeTaskView['status'][]
+  /** Max age in days from `now`; 0 = no age cut. */
+  readonly maxAgeDays: number
+}
+
+export const DEFAULT_REPORTS_FILTER: ReportsFilter = { statuses: [], maxAgeDays: 30 }
+
+/**
+ * D145: Reports inbox after status + age filters. Age uses `report.at` (when the report was written). An empty
+ * statuses list means every status; `maxAgeDays` 0 means no age cut.
+ */
+export function filteredReportsList(
+  tasks: readonly OfficeTaskView[],
+  filter: ReportsFilter,
+  now: number
+): readonly OfficeTaskView[] {
+  const statusSet = filter.statuses.length === 0 ? null : new Set(filter.statuses)
+  const cutoff = filter.maxAgeDays > 0 ? now - filter.maxAgeDays * 24 * 60 * 60 * 1000 : null
+  return reportsList(tasks).filter((task) => {
+    if (statusSet !== null && !statusSet.has(task.status)) return false
+    if (cutoff !== null && reportAt(task) < cutoff) return false
+    return true
+  })
 }
 
 /** The sub-tasks the Tech Lead made for one parent task, in the snapshot's order (newest first). */

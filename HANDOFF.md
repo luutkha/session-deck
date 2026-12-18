@@ -1,9 +1,9 @@
 # SessionDeck handoff
 
-Current state of the product and the code, in one page. Updated 2026-12-12.
+Current state of the product and the code, in one page. Updated 2026-12-14.
 
 Where the details live:
-- **What the user decided:** `docs/DECISIONS.md` (D01–D144, working rules W01–W13).
+- **What the user decided:** `docs/DECISIONS.md` (D01–D145, working rules W01–W13).
 - **Every feature (rules, code path, tests):** `docs/FEATURES.md`.
 - **How to build a change:** `docs/IMPLEMENTATION.md`.
 - **Which file does what:** `docs/CODEMAP.md`.
@@ -14,6 +14,7 @@ Where the details live:
 
 ## 1. State
 
+- **Jarvis autonomy + Office UX filters (D145, 2026-12-14):** local Jarvis deletes (sessions, worktrees, statuses/presets/groups, Office developer cleanup) run with no Yes/No; push/PR/merge/quit/remove-repo still confirm. Office advisers/developers never raise needs-you (Question hub + `office-question` only; no report sound). Reports/Metrics collapse behind a button with status/age filters and release-notes mark-as-read. Question hub always shows free-text. Backlog is priority then FIFO; Auto-start backlog (default on) starts one item when the board is otherwise clear. Office developer worktrees stay out of Code; done/cancelled past 3 days or merge into main/master deletes sessions + worktree folder when safe. Unit coverage in jarvis/office/mode suites; e2e extended in `e2e-office.cjs` and `e2e-jarvis-control.cjs`.
 - **Office: nothing waits silently (D144, 2026-12-12):** a day-budget pause continues on the next day; an OpenCode quota pause waits for OpenCode Go's window reset; unanswered questions remind you after 1h and 4h (Office never answers for you); work waiting behind stalled tasks is noted and notified once; briefs carry at most 8 relevant lessons; the header's "Today" chip shows spend by role with Apply Economy; a brand-new office starts on Economy. Fixed: a budget pause lost its day/task scope on read. Verified: `e2e-recovery.cjs` 15/15 + 2/2, 7,142 unit tests. Open: `e2e-office.cjs` did not finish in three runs, each stopping at a different early step (a dialog that did not open twice, the CDP socket closing once) with no failed check or app error, while the desktop was in use (a dev copy with live sessions, Remote Desktop); its dialog helper now reports what took the click. Re-run it on an idle desktop.
 - **Office auto recovery (D143, 2026-12-12):** a stuck task climbs nudge -> resend its last step -> PM (or the person) -> 30-minute slow checks, and its card says when it tries next; turns that end on a temporary API error are retried after 1/3/10 minutes; a frozen working turn gets Esc + continue once; a session waiting for input is never typed into; quota pauses resume without the reset notice; the PM round is sent only when the board changed; an idle adviser with 40+ turns is summarized and started fresh; auto-continue after a restart is on by default. Office setup > Auto recovery has the switches. Verified: `e2e-recovery.cjs` 12/12, `e2e-office.cjs` 285/285, 7,127 unit tests.
 - **Comfort round (D142, 2026-12-12):** New session is a quick form (Recent folders, More options folded and remembered, a disabled Create says why); the Code empty screen offers Add repository when there is none; `Ctrl+/` opens a keyboard shortcuts sheet (also in the palette); Settings has a search box across all sections; plainer status-bar and Activity wording. Verified: `e2e-comfort.cjs` 31/31, `e2e-presets` 11/11, `e2e-remote` 8/8, `e2e-usage-refresh` 10/10, 7,086 unit tests.

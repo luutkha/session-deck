@@ -20,7 +20,8 @@ export function wireAttentionNotices(deps: AttentionWiringDeps): () => void {
   return deps.attention.onChange((id, reason) => {
     if (reason === null || deps.isFocused?.(id) === true) return
     const session = deps.store.get().sessions.find((s) => s.id === id)
-    if (session === undefined) return
+    // D145: Office team sessions never desktop-notify; only the Question hub does.
+    if (session === undefined || session.officeRole !== undefined) return
     const notice = attentionNotice({
       name: session.name,
       reason,

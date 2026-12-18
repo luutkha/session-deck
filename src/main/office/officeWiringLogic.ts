@@ -888,6 +888,59 @@ export function isOpenOfficeTask(task: Pick<OfficeTask, 'status'>): boolean {
   return task.status !== 'done' && task.status !== 'cancelled' && task.status !== 'backlog'
 }
 
+/**
+ * D145: backlog sort for auto-start — priority high→low, then oldest `createdAt` (FIFO), id for ties.
+ * Matches the Team board's backlog column.
+ */
+export function backlogAutoStartOrder(
+  a: Pick<OfficeTask, 'id' | 'priority' | 'createdAt'>,
+  b: Pick<OfficeTask, 'id' | 'priority' | 'createdAt'>
+): number {
+  return (b.priority ?? 0) - (a.priority ?? 0) || a.createdAt - b.createdAt || a.id.localeCompare(b.id)
+}
+
+/**
+ * D145: the next backlog task to auto-start when the board has no open (non-backlog) work.
+ * Returns undefined when the setting is off, when anything outside the backlog is still unfinished, or when
+ * the backlog is empty.
+ */
+export function nextAutoStartBacklogTask(
+  tasks: readonly OfficeTask[],
+  autoStartBacklog: boolean
+): OfficeTask | undefined {
+  if (!autoStartBacklog) return undefined
+  if (tasks.some(isOpenOfficeTask)) return undefined
+  const backlog = tasks.filter((task) => task.status === 'backlog').sort(backlogAutoStartOrder)
+  return backlog[0]
+}
+
+/** D145: done/cancelled Office work is eligible for disk cleanup after this long (3 days). */
+export const OFFICE_TASK_DISK_TTL_MS = 3 * 24 * 60 * 60_000
+
+/** D145: merge into main or master triggers the same lifecycle cleanup as the TTL. */
+export function isDefaultIntegrationBranch(branch: string | undefined): boolean {
+  const name = branch?.trim().toLowerCase() ?? ''
+  return name === 'main' || name === 'master'
+}
+
+/**
+ * D145: tasks whose Office sessions/worktrees should be removed from disk — done/cancelled past the TTL, or
+ * just merged into main/master (pass those ids in `mergedTaskIds`). Skips tasks with no developer/tester session left.
+ */
+export function officeTasksDueForLifecycleCleanup(
+  tasks: readonly OfficeTask[],
+  now: number,
+  mergedTaskIds: ReadonlySet<string> = new Set()
+): readonly OfficeTask[] {
+  return tasks.filter((task) => {
+    const hasSession = task.developerSession !== undefined || task.testerSession !== undefined
+    if (!hasSession) return false
+    if (mergedTaskIds.has(task.id)) return true
+    if (task.status !== 'done' && task.status !== 'cancelled') return false
+    return now - task.updatedAt >= OFFICE_TASK_DISK_TTL_MS
+  })
+}
+
 /** D123: one board line: id, title, status, owner, minutes since the last progress and any flag that needs a look. */
 function pmRoundTaskLine(task: OfficeTask, now: number): string {
   const since = task.lastStep?.at ?? task.updatedAt

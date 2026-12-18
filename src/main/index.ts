@@ -479,7 +479,8 @@ if (!gotTheLock) {
       getReminderSettings: () => store.getSettings().reminder,
       onReminder: (id, reason) => {
         const session = store.get().sessions.find((candidate) => candidate.id === id)
-        if (session === undefined) return
+        // D145: Office team sessions never reminder-notify; only the Question hub does.
+        if (session === undefined || session.officeRole !== undefined) return
         const notice = attentionNotice({
           name: session.name,
           reason,
@@ -499,9 +500,13 @@ if (!gotTheLock) {
       return ids
     }
 
-    /** A session the user can see right now (in any open window): its bell still shows, but it never pings. */
+    /**
+     * A session the user can see right now (in any open window): its bell still shows, but it never pings.
+     * D145: Office team sessions are treated as on-screen for attention pings — only the Question hub notifies.
+     */
     function isSessionOnScreen(id: string): boolean {
-      return onScreenSessionIds().has(id)
+      if (onScreenSessionIds().has(id)) return true
+      return store.get().sessions.some((session) => session.id === id && session.officeRole !== undefined)
     }
 
     // Idle sessions are put to sleep (Claude process stopped, conversation kept) when Settings > Sleep is on.
@@ -788,6 +793,9 @@ if (!gotTheLock) {
       mergeWorktree: (id) => code.git.merge(id),
       // D105: Clean up stops the worktree's sessions and forgets it (the folder and branch stay on disk).
       removeWorktree: (id) => code.removeWorktree(id),
+      // D145: TTL / merge cleanup deletes the folder and branch when safe (never the repo folder).
+      removeWorktreeFromDisk: (id) =>
+        code.git.remove(id, { deleteFromDisk: true, discardChanges: false, deleteUnmergedBranch: false }),
       closeSession: (id) => controller.closeSession(id),
       removeSession: (id) => controller.removeSession(id),
       // D105: gh issue list for the issue import; an e2e run can answer with a file instead of the network.

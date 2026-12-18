@@ -178,6 +178,9 @@ import {
   isUnreadableAnswer,
   LESSONS_FILE,
   LESSONS_MAX,
+  isDefaultIntegrationBranch,
+  nextAutoStartBacklogTask,
+  officeTasksDueForLifecycleCleanup,
   officeTesterSessionName,
   officeTesterTaskSessionName,
   OFFICE_TRUST_SEND_RETRIES,
@@ -463,6 +466,15 @@ export interface OfficeWiringDeps {
   readonly mergeWorktree: (worktreeId: string) => Promise<MergeResult>
   /** D105: closes a clean developer's worktree sessions and forgets the worktree; the folder and branch stay. */
   readonly removeWorktree: (worktreeId: string) => void
+  /**
+   * D145: removes a worktree from SessionDeck and deletes its folder/branch when safe (same guards as D60).
+   * Absent = forget-only (tests that do not cover disk delete).
+   */
+  readonly removeWorktreeFromDisk?: (worktreeId: string) => Promise<{
+    readonly folderDeleted: boolean
+    readonly branchDeleted: boolean
+    readonly note?: string
+  }>
   /** D105: closes a clean developer that works without a worktree. */
   readonly closeSession: (id: string) => void
   /** D105: forgets an adviser's session (a fresh conversation starts from the same hub and project memory). */
@@ -630,17 +642,20 @@ export interface OfficeReportDeps {
   readonly mkdir: (path: string) => Promise<void>
   readonly tasks: Pick<OfficeTaskStore, 'get' | 'update'>
   readonly now: () => number
+  /** Kept for callers; D145 no longer desktop-notifies on a completion report (Question hub only). */
   readonly notify: (title: string, body: string) => void
+  /** Kept for callers; D145 no longer plays office-report on save. */
   readonly reportSound: () => boolean
+  /** Kept for callers; D145 no longer plays office-report on save. */
   readonly playSound: (event: 'office-report') => void
-  /** D119: a test-only PASS with a ticket raises the Jira confirm next: its report is not announced as "task done". */
+  /** D119: a test-only PASS with a ticket raises the Jira confirm next. */
   readonly expectsJiraConfirm?: (task: OfficeTask) => boolean
 }
 
 /**
- * D102: writes the completion report to reports/<task id>.md, marks it unread on the task (the inbox dot) and
- * announces it. The summary is what the inbox shows without reading the file; a report that is only headings falls
- * back to the task title so the row is never blank.
+ * D102: writes the completion report to reports/<task id>.md and marks it unread on the task (the inbox dot).
+ * D145: does not sound or desktop-notify — only the Question hub notifies the person. The summary is what the inbox
+ * shows without reading the file; a report that is only headings falls back to the task title so the row is never blank.
  */
 export async function saveTaskReport(deps: OfficeReportDeps, taskId: string, markdown: string): Promise<void> {
   const task = await deps.tasks.get(taskId)
@@ -653,11 +668,6 @@ export async function saveTaskReport(deps: OfficeReportDeps, taskId: string, mar
     report: { summary: reportSummary(text) || task.title, at: deps.now(), read: false },
     note: 'Report ready'
   })
-  // D119: a PASS that is about to ask the Jira question gets ONE notice then (with the question), not "task done".
-  if (deps.expectsJiraConfirm?.(task) !== true) {
-    deps.notify('Office: task done', task.title)
-    if (deps.reportSound()) deps.playSound('office-report')
-  }
 }
 
 /** D102: the report's markdown, and the inbox dot goes away. A task without a report says so instead of failing. */
@@ -1125,6 +1135,8 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
       if (freedSlot || landed) {
         void drainDeveloperQueue().catch((error: unknown) => deps.onError('office developer queue', error))
       }
+      // D145: when the board has no open work, start the next backlog task (one at a time).
+      void maybeAutoStartBacklog().catch((error: unknown) => deps.onError('office auto-start backlog', error))
     }
   })
 
@@ -3185,13 +3197,34 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
   }
 
   /** D105: Start sends a backlog task to the Tech Lead with the same brief a new task gets. */
-  const startBacklogTask = async (task: OfficeTask): Promise<void> => {
+  const startBacklogTask = async (task: OfficeTask, note = 'Started by the user'): Promise<void> => {
     if (task.status !== 'backlog') {
       throw new Error(`Task ${task.id} is ${task.status}; only a backlog task can be started.`)
     }
     await service.ensureAllAdvisors()
-    const started = await officeTasks.update(task.id, { status: 'planning', note: 'Started by the user' })
+    const started = await officeTasks.update(task.id, { status: 'planning', note })
     await sendBriefToPm(briefDeps, started)
+  }
+
+  let autoStartingBacklog = false
+  /**
+   * D145: when Auto-start backlog is on and nothing outside the backlog is unfinished, start the next backlog
+   * task (priority then oldest created). One at a time — a second call sees open work after the first starts.
+   */
+  const maybeAutoStartBacklog = async (): Promise<void> => {
+    if (autoStartingBacklog) return
+    autoStartingBacklog = true
+    try {
+      const settings = readSettings()
+      const enabled = settings.workflow.autoStartBacklog !== false
+      const tasks = await officeTasks.list()
+      const next = nextAutoStartBacklogTask(tasks, enabled)
+      if (next === undefined) return
+      await startBacklogTask(next, 'Auto-started from the backlog')
+      addFlow(next.id, `Auto-started ${next.id} from the backlog`)
+    } finally {
+      autoStartingBacklog = false
+    }
   }
 
   /** D105: the person read the changes (workflow.reviewBeforeLand); only a developer's worktree has changes to read. */
@@ -3634,6 +3667,8 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
       await appendMergeReport(task.id, failure)
       throw new Error(failure)
     }
+    const landedBase =
+      deps.store.get().worktrees?.find((candidate) => candidate.id === worktreeId)?.baseBranch ?? ''
     const landed = await officeTasks.update(task.id, {
       landed: { at: io.now(), message: result.message },
       note: `Landed: ${result.message}`
@@ -3655,9 +3690,7 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
 
     // D122: every other task of this repo still being worked on now builds on an older base; ask its developer to
     // merge the base in. A send failure is reported and never stops the land.
-    const base =
-      deps.store.get().worktrees?.find((candidate) => candidate.id === worktreeId)?.baseBranch.trim() ??
-      'the base branch'
+    const base = landedBase.trim() || 'the base branch'
     const sessions = deps.store.get().sessions
     for (const other of tasks) {
       if (other.id === landed.id) continue
@@ -3676,6 +3709,11 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
       } catch (error) {
         deps.onError('office sync base', error)
       }
+    }
+
+    // D145: after sync-base nudges, a land into main/master cleans up this task's sessions and worktree.
+    if (isDefaultIntegrationBranch(landedBase)) {
+      await runLifecycleCleanup([landed], new Set([landed.id]))
     }
   }
 
@@ -3757,13 +3795,20 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
         if (status.state === 'merged') {
           const message = `Merged PR #${status.number}`
           const landed = { at: io.now(), message }
+          let closed = updated
           if (updated.status !== 'done') {
-            const done = await officeTasks.update(task.id, { status: 'done', landed, note: message })
-            sleepTaskSessions(done)
+            closed = await officeTasks.update(task.id, { status: 'done', landed, note: message })
+            sleepTaskSessions(closed)
           } else {
-            await officeTasks.update(task.id, { landed, note: message })
+            closed = await officeTasks.update(task.id, { landed, note: message })
           }
           addFlow(task.id, message)
+          // D145: a PR merged into main/master triggers the same lifecycle cleanup as a local land.
+          if (isDefaultIntegrationBranch(found.worktree.baseBranch)) {
+            void runLifecycleCleanup([closed], new Set([closed.id])).catch((error: unknown) =>
+              deps.onError('office lifecycle cleanup after PR merge', error)
+            )
+          }
           continue
         }
         if (status.state === 'closed') {
@@ -4818,12 +4863,109 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
   }
 
   /**
+   * D145: remove a task's Office sessions and delete its worktree from disk when safe (never the repo folder).
+   * Uncommitted / unsafe deletes fall back to forget-only so the TTL can try again later when the folder is clean.
+   */
+  const lifecycleCleanupTask = async (task: OfficeTask, reason: string): Promise<void> => {
+    const sessions = deps.store.get().sessions
+    const developer =
+      task.developerSession === undefined
+        ? undefined
+        : sessions.find((candidate) => candidate.id === task.developerSession)
+    const tester =
+      task.testerSession === undefined
+        ? undefined
+        : sessions.find((candidate) => candidate.id === task.testerSession)
+    const worktreeIds = new Set<string>()
+    if (developer?.worktreeId !== undefined) worktreeIds.add(developer.worktreeId)
+    if (tester?.worktreeId !== undefined) worktreeIds.add(tester.worktreeId)
+    const diskNotes: string[] = []
+    if (worktreeIds.size === 0) {
+      if (developer !== undefined) deps.removeSession(developer.id)
+      if (tester !== undefined && tester.id !== developer?.id) deps.removeSession(tester.id)
+    } else {
+      for (const worktreeId of worktreeIds) {
+        const worktree = deps.store.get().worktrees?.find((candidate) => candidate.id === worktreeId)
+        if (worktree?.main === true) {
+          // Never touch the repository folder; only drop sessions that pointed at it.
+          for (const session of sessions) {
+            if (session.worktreeId === worktreeId) deps.removeSession(session.id)
+          }
+          diskNotes.push('repo folder kept')
+          continue
+        }
+        if (deps.removeWorktreeFromDisk !== undefined) {
+          try {
+            const result = await deps.removeWorktreeFromDisk(worktreeId)
+            diskNotes.push(
+              result.folderDeleted
+                ? `folder deleted${result.branchDeleted ? ', branch deleted' : ''}`
+                : result.note !== undefined
+                  ? result.note
+                  : 'folder kept'
+            )
+          } catch (error) {
+            // Uncommitted / refusal: forget the SessionDeck entry only; the next TTL pass retries disk delete.
+            deps.removeWorktree(worktreeId)
+            diskNotes.push(`folder kept (${errorMessage(error)})`)
+          }
+        } else {
+          deps.removeWorktree(worktreeId)
+          diskNotes.push('folder kept')
+        }
+      }
+      // A tester/developer without a worktree may still remain after the trees above were removed.
+      const remaining = deps.store.get().sessions
+      if (developer !== undefined && remaining.some((session) => session.id === developer.id)) {
+        deps.removeSession(developer.id)
+      }
+      if (
+        tester !== undefined &&
+        tester.id !== developer?.id &&
+        remaining.some((session) => session.id === tester.id)
+      ) {
+        deps.removeSession(tester.id)
+      }
+    }
+    const diskNote = diskNotes.length > 0 ? `; ${diskNotes.join('; ')}` : ''
+    if (task.developerSession !== undefined) await forgetDeveloperOverride(task.developerSession)
+    try {
+      await officeTasks.update(task.id, {
+        developerSession: '',
+        testerSession: '',
+        note: `Lifecycle cleanup (${reason})${diskNote}`
+      })
+    } catch (error) {
+      deps.onError('office lifecycle cleanup note', error)
+    }
+    addFlow(task.id, `Lifecycle cleanup (${reason})${diskNote}`)
+  }
+
+  /** D145: TTL (3 days after done/cancelled) and merge-to-main/master cleanup; one failure never stops the others. */
+  const runLifecycleCleanup = async (
+    tasks: readonly OfficeTask[],
+    mergedTaskIds: ReadonlySet<string> = new Set()
+  ): Promise<void> => {
+    const due = officeTasksDueForLifecycleCleanup(tasks, io.now(), mergedTaskIds)
+    for (const task of due) {
+      try {
+        const reason = mergedTaskIds.has(task.id) ? 'merged into main/master' : 'done/cancelled for 3 days'
+        await lifecycleCleanupTask(task, reason)
+      } catch (error) {
+        deps.onError('office lifecycle cleanup', error)
+      }
+    }
+  }
+
+  /**
    * D123: one PM round. Idle sessions go first (also with no work on the board), then the PM gets ONE board summary when
    * any task is open and it is not already working; a running turn is never interrupted (the next round tries again).
    */
   const checkPmRound = async (): Promise<void> => {
     const tasks = await officeTasks.list()
     await removeIdleOfficeSessions(tasks)
+    // D145: done/cancelled past 3 days lose their sessions and worktree folder when safe.
+    await runLifecycleCleanup(tasks)
     const recovery = readSettings().recovery
     if (recoveryOn(recovery, 'autoFreshAdvisers')) await refreshLongAdviser(tasks)
     const open = tasks.filter(isOpenOfficeTask)
@@ -5175,6 +5317,8 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
 
     async startTeam() {
       await service.ensureAllAdvisors()
+      // D145: a clear board with backlog work starts the next item when Auto-start backlog is on.
+      await maybeAutoStartBacklog()
       const snapshot = await buildSnapshot()
       const lines = snapshot.advisors.map(
         (advisor) => `${advisor.title} (${advisor.role}): ${advisor.session?.state ?? 'no session'}`
@@ -5478,6 +5622,8 @@ export function createOfficeWiring(deps: OfficeWiringDeps, overrides: Partial<Of
             asked = true
             try {
               await service.ensureAllAdvisors()
+              // D145: Start team also drains the backlog when Auto-start is on and the board is clear.
+              await maybeAutoStartBacklog()
               return await buildSnapshot()
             } catch (error) {
               return fail(error)

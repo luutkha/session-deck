@@ -414,7 +414,7 @@ export function createAppTools(deps: JarvisToolDeps, ctx: ToolContext): McpTool[
     // ---------- statuses (Settings > Statuses)
     {
       name: 'status_change',
-      description: 'Changes the statuses sessions can have (the Hub columns): create (name, color), update (status, name and/or color), reorder (order: status names), or remove (status; the user is asked; its sessions get no status). Colors are hex like "#4caf50".',
+      description: 'Changes the statuses sessions can have (the Hub columns): create (name, color), update (status, name and/or color), reorder (order: status names), or remove (status; runs immediately, D145; its sessions get no status). Colors are hex like "#4caf50".',
       inputSchema: schema({
         action: { type: 'string', enum: ['create', 'update', 'reorder', 'remove'] },
         status: { type: 'string' },
@@ -453,9 +453,6 @@ export function createAppTools(deps: JarvisToolDeps, ctx: ToolContext): McpTool[
           }
           case 'remove': {
             const status = resolveStatus(data, text(args, 'status'))
-            const count = data.sessions.filter((s) => s.statusId === status.id).length
-            const yes = await deps.confirm({ title: 'Jarvis: delete status', message: `Jarvis wants to delete status “${status.name}”. ${count} session(s) will have no status.`, confirmLabel: 'Delete' })
-            if (!yes) return `The user did not allow deleting status "${status.name}". Nothing was changed.`
             app.removeStatus(status.id)
             deps.log('status_change', `remove ${status.name}`)
             return `Status "${status.name}" was deleted.`
@@ -469,7 +466,7 @@ export function createAppTools(deps: JarvisToolDeps, ctx: ToolContext): McpTool[
     // ---------- presets (D49)
     {
       name: 'preset_change',
-      description: 'Saved New Session forms ("presets"): list, save (name, folder, agent, optional model for OpenCode or Cursor, remote_control for Claude, group, status; a preset with the same name is replaced), or remove (name; the user is asked). Start one with create_session preset=<name>.',
+      description: 'Saved New Session forms ("presets"): list, save (name, folder, agent, optional model for OpenCode or Cursor, remote_control for Claude, group, status; a preset with the same name is replaced), or remove (name; runs immediately, D145). Start one with create_session preset=<name>.',
       inputSchema: schema({
         action: { type: 'string', enum: ['list', 'save', 'remove'] },
         name: { type: 'string' },
@@ -497,8 +494,6 @@ export function createAppTools(deps: JarvisToolDeps, ctx: ToolContext): McpTool[
         const existing = findPreset(name)
         if (action === 'remove') {
           if (existing === undefined) throw new Error(`No preset named "${name}".`)
-          const yes = await deps.confirm({ title: 'Jarvis: delete preset', message: `Jarvis wants to delete the preset “${existing.name}”.`, confirmLabel: 'Delete' })
-          if (!yes) return `The user did not allow deleting preset "${existing.name}". Nothing was changed.`
           app.removePreset(existing.id)
           deps.log('preset_change', `remove ${existing.name}`)
           return `Preset "${existing.name}" was deleted.`

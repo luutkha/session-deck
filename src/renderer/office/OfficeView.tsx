@@ -30,7 +30,6 @@ import { OfficeSettingsForm } from './OfficeSettingsForm'
 import { OfficeSetup } from './OfficeSetup'
 import { OfficeTasks } from './OfficeTasks'
 import { applyEconomyPreset, sameOfficeSettings } from './officeEditorLogic'
-import { reportsList } from './officeLogic'
 import { useOffice } from './useOffice'
 
 export interface OfficeViewProps {
@@ -172,7 +171,6 @@ export function OfficeView({ onOpenSession, worktrees }: OfficeViewProps): React
   if (snapshot !== null) {
     for (const advisor of snapshot.advisors) advisorTitles[advisor.role] = advisor.title
   }
-  const hasReports = snapshot !== null && reportsList(snapshot.tasks).length > 0
   const reportTask =
     snapshot !== null && reportTaskId !== null
       ? (snapshot.tasks.find((task) => task.id === reportTaskId) ?? null)
@@ -301,16 +299,14 @@ export function OfficeView({ onOpenSession, worktrees }: OfficeViewProps): React
               </div>
             ) : null}
 
-            {hasReports ? (
-              <OfficeReports
-                tasks={snapshot.tasks}
-                onOpenReport={setReportTaskId}
-                onReleaseNotes={(days): void => {
-                  void openReleaseNotes(days)
-                }}
-                releaseNotesBusy={notesLoading}
-              />
-            ) : null}
+            <OfficeReports
+              tasks={snapshot.tasks}
+              onOpenReport={setReportTaskId}
+              onReleaseNotes={(days): void => {
+                void openReleaseNotes(days)
+              }}
+              releaseNotesBusy={notesLoading}
+            />
 
             <OfficeQuestions
               questions={snapshot.questions}

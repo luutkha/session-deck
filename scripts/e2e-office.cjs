@@ -561,8 +561,15 @@ async function main() {
     snap = await ev('window.api.officeState()')
     const doneTask = snap.tasks.find((x) => x.id === sent.id)
     t.check('D102: the task is done with an unread report', doneTask?.status === 'done' && doneTask.report?.read === false)
-    const reportSound = await waitFor(() => ev(`window.__sounds.some((s) => s.event === 'office-report') ? true : null`), 8000, 200)
-    t.check('D102: the report plays the report sound', !!reportSound)
+    // D145: completion reports keep an inbox badge but no longer play the office-report sound.
+    await sleep(600)
+    const reportSounded = await ev(`window.__sounds.some((s) => s.event === 'office-report')`)
+    t.check('D145: a completion report does not play the report sound', reportSounded === false)
+    // D145: Reports/Metrics stay collapsed until the person opens them.
+    const reportsCollapsed = await ev(`document.querySelector('[data-office-reports-body]') ? false : true`)
+    t.check('D145: Reports starts collapsed', reportsCollapsed === true)
+    await click(`document.querySelector('[data-office-reports-toggle]')`, 'expand Reports')
+    await waitFor(() => ev(`document.querySelector('[data-office-reports-body]') ? true : null`), 8000, 200)
     await click(`document.querySelector('[data-office-report=${js(sent.id)}]')`, 'report row')
     const shown = await waitFor(() => ev(`(() => { const d = document.querySelector('[data-office-report-dialog]'); return d && /Added a toggle/.test(d.innerText) ? true : null })()`), 10000, 300)
     t.check('D102: the report opens in the viewer', !!shown)
@@ -2523,6 +2530,12 @@ async function main() {
 
     // ---------- 8. the two new UI controls render: the Metrics tab and Your flow's Edit / Dry run
     await d122Set({ flowPlan: d122Plan })
+    // D145: expand Reports first (collapsed by default).
+    const reportsOpen = await ev(`document.querySelector('[data-office-reports-body]') ? true : false`)
+    if (!reportsOpen) {
+      await click(`document.querySelector('[data-office-reports-toggle]')`, 'expand Reports for Metrics')
+      await waitFor(() => ev(`document.querySelector('[data-office-reports-body]') ? true : null`), 8000, 200)
+    }
     const d122MetricsTab = await waitFor(() => ev(`(() => {
       const tab = document.querySelector('[data-office-report-tab="metrics"]')
       return tab && /Metrics/.test(tab.innerText) ? true : null
@@ -2551,6 +2564,57 @@ async function main() {
 
     // ['D122'] the section leaves every setting as it found it for the rest of the suite.
     await ev(`window.api.officeSetSettings(${js(d122Start)})`)
+
+    // ---------- D145: Question hub always shows free-text; Setup has Auto-start backlog; FIFO auto-start
+    await call(byRole.techlead, 'office_raise_question', {
+      task_id: d122SizeTask.id,
+      context: 'D145 free-text check.',
+      questions: [
+        {
+          text: 'Pick a colour?',
+          kind: 'single',
+          options: [{ id: 'red', label: 'Red' }, { id: 'blue', label: 'Blue' }],
+          allow_other: false,
+          recommended: 'red'
+        }
+      ]
+    })
+    const freeText = await waitFor(() => ev(`(() => {
+      const card = document.querySelector('[data-office-questions] [data-office-question]')
+      if (!card) return null
+      const label = [...card.querySelectorAll('label')].find((el) => /Your answer/i.test(el.textContent || ''))
+      const input = card.querySelector('textarea, input[type="text"]')
+      return label && input ? true : null
+    })()`), 10000, 250)
+    t.check('D145: Question hub always shows a free-text Your answer field', !!freeText)
+
+    await openSetup()
+    const autoStartSwitch = await waitFor(() => ev(`document.querySelector('[data-office-auto-start-backlog]') ? true : null`), 8000, 200)
+    t.check('D145: Setup shows Auto-start backlog', !!autoStartSwitch)
+    await closeDialogs()
+
+    // Auto-start: clear open work, then a new backlog item starts itself when the board is clear.
+    for (const task of (await office()).tasks) {
+      if (task.status === 'backlog' || task.status === 'done' || task.status === 'cancelled') continue
+      await ev(`window.api.officeTaskAction(${js(task.id)}, 'cancel')`).catch(() => undefined)
+    }
+    const autoTitle = 'D145 auto-start backlog item'
+    const autoMade = await ev(
+      `window.api.officeSubmitTask(${js(autoTitle)}, 'Oldest first when the board is clear.', ${js(officeRepo.id)}, { backlog: true, priority: 2 })`
+    )
+    const autoId = autoMade.tasks.find((x) => x.title === autoTitle)?.id
+    const autoStarted =
+      autoId === undefined
+        ? null
+        : await waitFor(async () => {
+            const next = await taskNow(autoId)
+            return next && next.status !== 'backlog' ? next.status : null
+          }, 20000, 400)
+    t.check(
+      'D145: Auto-start backlog starts the next backlog task when the board is clear',
+      autoStarted === 'planning',
+      String(autoStarted)
+    )
 
     // ---------- screenshot
     if (process.env.E2E_SHOT_DIR) {

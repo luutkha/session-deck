@@ -47,6 +47,7 @@ import {
   applyPreset,
   autoFlowOn,
   autoLandOn,
+  autoStartBacklogOn,
   configAgent,
   currentPreset,
   customRoleId,
@@ -86,6 +87,7 @@ import {
   setRecoverySwitch,
   setAutoFlow,
   setAutoLand,
+  setAutoStartBacklog,
   setBudgets,
   setCleanupDevelopers,
   setDeveloperAgent,
@@ -1113,6 +1115,14 @@ describe('D120 flow', () => {
     expect(on.workflow.autoLand).toBe(true)
     expect(autoLandOn(on)).toBe(true)
     expect(setAutoLand(on, false).workflow.autoLand).toBe(false)
+  })
+
+  it('D145: turns auto-start backlog off and back on', () => {
+    expect(autoStartBacklogOn(makeSettings())).toBe(true)
+    const off = setAutoStartBacklog(makeSettings(), false)
+    expect(off.workflow.autoStartBacklog).toBe(false)
+    expect(autoStartBacklogOn(off)).toBe(false)
+    expect(setAutoStartBacklog(off, true).workflow.autoStartBacklog).toBe(true)
   })
 
   it('clamps the developer cap to a whole number from 0 to 20', () => {

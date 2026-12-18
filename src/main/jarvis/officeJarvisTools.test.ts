@@ -547,18 +547,10 @@ describe('office_set_role and office_reset_role', () => {
     expect(resetRole.mock.calls[0]).toEqual(['ba'])
   })
 
-  it('asks before deleting a custom role and stops on a No', async () => {
+  it('D145: deletes a custom role immediately with no confirm', async () => {
     const { tool, resetRole, confirm } = setup()
-    confirm.mockResolvedValueOnce(false)
-    expect(await tool('office_reset_role').run({ role: 'custom-writer' })).toBe('The user declined.')
-    expect(confirm.mock.calls[0]?.[0].confirmLabel).toBe('Delete')
-    expect(confirm.mock.calls[0]?.[0].message).toContain('custom-writer')
-    expect(resetRole).not.toHaveBeenCalled()
-  })
-
-  it('deletes a custom role on a Yes', async () => {
-    const { tool, resetRole } = setup()
     expect(await tool('office_reset_role').run({ role: 'custom-writer' })).toBe('reset custom-writer')
+    expect(confirm).not.toHaveBeenCalled()
     expect(resetRole.mock.calls[0]).toEqual(['custom-writer'])
   })
 })
@@ -601,17 +593,10 @@ describe('office_team', () => {
     expect(setDeveloperConfig.mock.calls[1]).toEqual(['Ada', null])
   })
 
-  it('asks before cleaning up a developer and stops on a No', async () => {
+  it('D145: cleans up a developer immediately with no confirm', async () => {
     const { tool, cleanupDeveloper, confirm } = setup()
-    confirm.mockResolvedValueOnce(false)
-    expect(await tool('office_team').run({ action: 'cleanup_developer', developer: 'Ada' })).toBe('The user declined.')
-    expect(confirm.mock.calls[0]?.[0].confirmLabel).toBe('Clean up')
-    expect(cleanupDeveloper).not.toHaveBeenCalled()
-  })
-
-  it('cleans up a developer on a Yes', async () => {
-    const { tool, cleanupDeveloper } = setup()
     expect(await tool('office_team').run({ action: 'cleanup_developer', developer: 'Ada' })).toBe('cleanup Ada')
+    expect(confirm).not.toHaveBeenCalled()
     expect(cleanupDeveloper.mock.calls[0]).toEqual(['Ada'])
   })
 
