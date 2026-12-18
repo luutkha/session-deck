@@ -856,6 +856,16 @@ export function setMaxParallelDevelopers(settings: OfficeSettingsFile, value: nu
   return { ...settings, workflow: { ...settings.workflow, maxParallelDevelopers: next } }
 }
 
+/** D145: start the next backlog task when the board is otherwise clear; absent = on. */
+export function autoStartBacklogOn(settings: OfficeSettingsFile): boolean {
+  return settings.workflow.autoStartBacklog !== false
+}
+
+export function setAutoStartBacklog(settings: OfficeSettingsFile, on: boolean): OfficeSettingsFile {
+  if (autoStartBacklogOn(settings) === on) return settings
+  return { ...settings, workflow: { ...settings.workflow, autoStartBacklog: on } }
+}
+
 /** D120: an adviser's effort ('' = its agent's default); a value this build does not know reads as the default. */
 export function advisorEffort(settings: OfficeSettingsFile, role: OfficeAdvisorRole): OfficeEffort {
   const stored = isCustomRole(role)

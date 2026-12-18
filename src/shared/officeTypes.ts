@@ -149,6 +149,11 @@ export interface OfficeWorkflow {
   /** D122: the model and effort for the developer and Tester of a task the PM sized 'S' ('' = as usual). */
   readonly smallTaskModel?: string
   readonly smallTaskEffort?: OfficeEffort
+  /**
+   * D145: when nothing outside the backlog is unfinished, start the next backlog task (priority then oldest created).
+   * Absent = on.
+   */
+  readonly autoStartBacklog?: boolean
 }
 
 /** D122: how big the PM judged a task: S skips the advisers and uses smallTaskModel, L consults the whole team. */

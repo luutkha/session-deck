@@ -310,6 +310,9 @@ export function parseWorkflow(value: unknown): OfficeWorkflow {
   const maxParallelDevelopers = isMaxParallelDevelopers(value.maxParallelDevelopers)
     ? value.maxParallelDevelopers
     : 0
+  // D145: absent = on (drain backlog when the board is clear).
+  const autoStartBacklog =
+    typeof value.autoStartBacklog === 'boolean' ? value.autoStartBacklog : DEFAULT_WORKFLOW.autoStartBacklog === true
   // D122: each new field is separate (a bad one is dropped alone) and an absent one stays absent, so the built-in
   // default applies without the file having to repeat it.
   const riskGate = typeof value.riskGate === 'boolean' ? value.riskGate : undefined
@@ -329,6 +332,7 @@ export function parseWorkflow(value: unknown): OfficeWorkflow {
     landMode,
     autoLand,
     maxParallelDevelopers,
+    autoStartBacklog,
     ...(riskGate === undefined ? {} : { riskGate }),
     ...(riskPatterns === undefined ? {} : { riskPatterns }),
     ...(reviewerRunsCode === undefined ? {} : { reviewerRunsCode }),
@@ -516,6 +520,8 @@ export function filterWorkflowRoles(
     landMode: workflow.landMode ?? 'merge',
     autoLand: workflow.autoLand ?? false,
     maxParallelDevelopers: workflow.maxParallelDevelopers ?? 0,
+    // D145: absent = on (same as parse).
+    autoStartBacklog: workflow.autoStartBacklog ?? true,
     // D122: none of these name a role; their presence and value pass through untouched (absent stays absent).
     ...(workflow.riskGate === undefined ? {} : { riskGate: workflow.riskGate }),
     ...(workflow.riskPatterns === undefined ? {} : { riskPatterns: workflow.riskPatterns }),
@@ -782,6 +788,13 @@ export function validateOfficeSettings(raw: unknown): OfficeSettingsFile {
     !isMaxParallelDevelopers(raw.workflow.maxParallelDevelopers)
   ) {
     throw new Error('maxParallelDevelopers must be a whole number from 0 to 20.')
+  }
+  if (
+    raw.workflow.autoStartBacklog !== undefined &&
+    raw.workflow.autoStartBacklog !== null &&
+    typeof raw.workflow.autoStartBacklog !== 'boolean'
+  ) {
+    throw new Error('autoStartBacklog must be true or false.')
   }
   // D122: the risk and small-task fields: absent means the built-in default; a present bad value is refused, not dropped.
   if (

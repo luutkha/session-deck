@@ -26,7 +26,10 @@ export function needsYouReasonText(reason: AttentionReason): string {
   }
 }
 
-/** Open (not closed) sessions with a bell, newest bell first; a bell without a time sorts last, then by name. */
+/**
+ * Open (not closed) sessions with a bell, newest bell first; a bell without a time sorts last, then by name.
+ * D145: Office team sessions (officeRole) never appear — only the Question hub notifies the person.
+ */
 export function needsYouItems(
   sessions: readonly Session[],
   runtime: ReadonlyMap<Id, RuntimeState>
@@ -34,6 +37,7 @@ export function needsYouItems(
   const items: NeedsYouItem[] = []
   for (const session of sessions) {
     if (session.closedAt !== undefined) continue
+    if (session.officeRole !== undefined) continue
     const state = runtime.get(session.id)
     if (state === undefined || state.attention === null) continue
     items.push({

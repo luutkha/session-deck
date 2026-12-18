@@ -668,7 +668,8 @@ function questionDraftArg(raw: unknown, number: number): OfficeQuestionDraft {
     kind,
     ...(options !== undefined ? { options } : {}),
     ...(recommended.length > 0 ? { recommended } : {}),
-    ...(typeof raw.allow_other === 'boolean' ? { allowOther: raw.allow_other } : {})
+    // D145: the person always gets a free-text answer path for single/multi (allow_other ignored when false).
+    ...(needsChoices ? { allowOther: true } : typeof raw.allow_other === 'boolean' ? { allowOther: raw.allow_other } : {})
   }
 }
 

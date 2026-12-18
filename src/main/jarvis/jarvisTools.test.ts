@@ -344,34 +344,20 @@ describe('jarvis tools', () => {
     expect(await call('close_session', { session: 'A' })).toBe('"A" is closed.')
   })
 
-  it('asks the user before removing; No changes nothing', async () => {
-    const refused = setup([session('a', 'API')])
-    expect(await refused.call('remove_session', { session: 'API' })).toContain('did not allow')
-    expect(refused.controller.removeSession).not.toHaveBeenCalled()
-    expect(refused.deps.confirm).toHaveBeenCalledWith(expect.objectContaining({ title: 'Jarvis: remove session', confirmLabel: 'Remove' }))
-
-    const allowed = setup([session('a', 'API')], [], { confirm: true })
-    expect(await allowed.call('remove_session', { session: 'API' })).toBe('"API" was removed.')
-    expect(allowed.controller.removeSession).toHaveBeenCalledWith('a')
+  it('D145: removes a session immediately with no confirm', async () => {
+    const { call, controller, deps } = setup([session('a', 'API')])
+    expect(await call('remove_session', { session: 'API' })).toBe('"API" was removed.')
+    expect(controller.removeSession).toHaveBeenCalledWith('a')
+    expect(deps.confirm).not.toHaveBeenCalled()
   })
 
-  it('removes several sessions with one confirm (D131)', async () => {
-    const refused = setup([session('a', 'API'), session('b', 'Web')])
-    expect(await refused.call('remove_sessions', { sessions: ['API', 'Web'] })).toContain('did not allow')
-    expect(refused.controller.removeSession).not.toHaveBeenCalled()
-    expect(refused.deps.confirm).toHaveBeenCalledTimes(1)
-    expect(refused.deps.confirm).toHaveBeenCalledWith(expect.objectContaining({
-      title: 'Jarvis: remove sessions',
-      confirmLabel: 'Remove all',
-      message: expect.stringContaining('2 session')
-    }))
-
-    const allowed = setup([session('a', 'API'), session('b', 'Web'), session('c', 'Docs')], [], { confirm: true })
-    expect(await allowed.call('remove_sessions', { sessions: ['API', 'a', 'Web'] })).toContain('Removed 2 session')
-    expect(allowed.controller.removeSession).toHaveBeenCalledTimes(2)
-    expect(allowed.controller.removeSession).toHaveBeenCalledWith('a')
-    expect(allowed.controller.removeSession).toHaveBeenCalledWith('b')
-    expect(allowed.deps.confirm).toHaveBeenCalledTimes(1)
+  it('D145: removes several sessions immediately with no confirm', async () => {
+    const { call, controller, deps } = setup([session('a', 'API'), session('b', 'Web'), session('c', 'Docs')])
+    expect(await call('remove_sessions', { sessions: ['API', 'a', 'Web'] })).toContain('Removed 2 session')
+    expect(controller.removeSession).toHaveBeenCalledTimes(2)
+    expect(controller.removeSession).toHaveBeenCalledWith('a')
+    expect(controller.removeSession).toHaveBeenCalledWith('b')
+    expect(deps.confirm).not.toHaveBeenCalled()
   })
 
   it('refuses an ambiguous name instead of guessing', async () => {
@@ -587,10 +573,11 @@ describe('jarvis tools', () => {
     expect(text).toContain('- added logo.png (+? -?)')
   })
 
-  it('removes a worktree through the Code mode path after a Yes', async () => {
-    const { call, code } = setup([], [], { confirm: true })
+  it('D145: removes a worktree through the Code mode path with no confirm', async () => {
+    const { call, code, deps } = setup([])
     expect(await call('remove_worktree', { worktree: 'checkout' })).toBe('Worktree "checkout" was removed.')
     expect(code.removeWorktree).toHaveBeenCalledWith('w1')
+    expect(deps.confirm).not.toHaveBeenCalled()
   })
 
   it('D60: branch status, commit (all uncommitted by default), push / PR / merge after a Yes', async () => {
@@ -616,12 +603,13 @@ describe('jarvis tools', () => {
     expect(code.git.merge).not.toHaveBeenCalled()
   })
 
-  it('D60: remove_worktree delete_from_disk goes through the git path and reports what stayed', async () => {
-    const { call, code } = setup([], [], { confirm: true })
+  it('D60/D145: remove_worktree delete_from_disk goes through the git path with no confirm', async () => {
+    const { call, code, deps } = setup([])
     const result = await call('remove_worktree', { worktree: 'checkout', delete_from_disk: true })
     expect(result).toBe('Worktree "checkout" was removed. Folder deleted, branch kept. The branch checkout has commits main does not have, so it was kept.')
     expect(code.git.remove).toHaveBeenCalledWith('w1', { deleteFromDisk: true, discardChanges: false, deleteUnmergedBranch: false })
     expect(code.removeWorktree).not.toHaveBeenCalled()
+    expect(deps.confirm).not.toHaveBeenCalled()
     code.git.removalInfo.mockResolvedValueOnce({ worktreeId: 'w1', repoFolder: false, branch: 'checkout', baseBranch: 'main', path: 'C:/wt/checkout', uncommitted: 2, branchMerged: true, folderExists: true })
     await expect(call('remove_worktree', { worktree: 'checkout', delete_from_disk: true })).rejects.toThrow('2 uncommitted file(s)')
   })
@@ -771,7 +759,7 @@ describe('Jarvis app tools (D55)', () => {
     expect(t.app.reorderGroups).toHaveBeenCalledWith(['g1'])
   })
 
-  it('creates, updates and reorders statuses; removing one asks first', async () => {
+  it('D145: creates, updates and reorders statuses; removing one runs immediately', async () => {
     const t = setup([session('a', 'API', { statusId: 'st1' })])
     await t.call('status_change', { action: 'create', name: 'Blocked', color: '#ff0000' })
     expect(t.app.upsertStatus).toHaveBeenCalledWith({ id: 'q1', name: 'Blocked', color: '#ff0000' })
@@ -779,11 +767,9 @@ describe('Jarvis app tools (D55)', () => {
     expect(t.app.removeStatus).toHaveBeenCalledWith('q1')
     await t.call('status_change', { action: 'update', status: 'Review', color: '#00ff00' })
     expect(t.app.upsertStatus).toHaveBeenLastCalledWith({ id: 'st1', name: 'Review', color: '#00ff00' })
-    expect(await t.call('status_change', { action: 'remove', status: 'Review' })).toContain('did not allow')
-    expect(t.app.removeStatus).toHaveBeenCalledTimes(1)
-    const yes = setup([session('a', 'API')], [], { confirm: true })
-    expect(await yes.call('status_change', { action: 'remove', status: 'Review' })).toContain('was deleted')
-    expect(yes.app.removeStatus).toHaveBeenCalledWith('st1')
+    expect(await t.call('status_change', { action: 'remove', status: 'Review' })).toContain('was deleted')
+    expect(t.app.removeStatus).toHaveBeenCalledWith('st1')
+    expect(t.deps.confirm).not.toHaveBeenCalled()
   })
 
   it('lists, saves and removes presets', async () => {

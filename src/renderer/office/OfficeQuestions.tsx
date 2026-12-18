@@ -200,18 +200,17 @@ function QuestionField({
               ))
             : null}
 
-          {(kind === 'single' || kind === 'multi') &&
-          options.length === 0 &&
-          question.allowOther !== true ? (
+          {(kind === 'single' || kind === 'multi') && options.length === 0 ? (
             <p className="text-[10px] italic text-muted-foreground/60">
               No options were given for this question.
             </p>
           ) : null}
 
-          {(kind === 'single' || kind === 'multi') && question.allowOther === true ? (
+          {/* D145: the person always has a free-text answer (single/multi/confirm). */}
+          {kind === 'single' || kind === 'multi' || kind === 'confirm' ? (
             <div className="mt-1 flex flex-col gap-1">
               <Label htmlFor={otherId} className="text-[10px] font-medium text-muted-foreground">
-                Other
+                Your answer
               </Label>
               <Input
                 id={otherId}
@@ -220,7 +219,9 @@ function QuestionField({
                 value={draft.text}
                 onChange={(event): void => onText(event.target.value)}
                 maxLength={ANSWER_MAX}
-                placeholder="Write your own answer..."
+                placeholder={
+                  kind === 'confirm' ? 'Optional note...' : 'Write your own answer...'
+                }
                 className="h-7 text-xs"
               />
             </div>

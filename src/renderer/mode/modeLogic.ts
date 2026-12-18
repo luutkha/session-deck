@@ -27,13 +27,22 @@ export interface ModeStorageKeys {
 }
 
 /**
- * A session with a worktree is a Code session (D31), even when it plays an Office role: developers in Code mode
- * stay reviewable there, as the user wants. Otherwise an Office role makes it an Office session (D101); the rest
- * are Ops sessions.
+ * An Office role is always an Office session (D101 / D145), even when it has a worktree — Office-owned developer
+ * worktrees stay out of Code mode. Otherwise a worktree is Code (D31); the rest are Ops.
  */
 export function sessionMode(session: Pick<Session, 'worktreeId' | 'officeRole'>): UiMode {
+  if (session.officeRole !== undefined) return 'office'
   if (session.worktreeId !== undefined) return 'code'
-  return session.officeRole === undefined ? 'ops' : 'office'
+  return 'ops'
+}
+
+/** Worktree ids bound to an Office-role session (D145: hide these from Code mode). */
+export function officeOwnedWorktreeIds(sessions: readonly Session[]): ReadonlySet<string> {
+  const ids = new Set<string>()
+  for (const session of sessions) {
+    if (session.officeRole !== undefined && session.worktreeId !== undefined) ids.add(session.worktreeId)
+  }
+  return ids
 }
 
 /**
@@ -54,9 +63,20 @@ export function cycleMode(mode: UiMode): UiMode {
 /**
  * The store as one mode sees it: every field kept, sessions limited to that mode. Jarvis (D53) belongs to no mode:
  * it lives in its own panel, so it is never a tab, a sidebar card, a Hub card or a needs-you item.
+ * D145: Code mode also hides worktrees owned by Office developer sessions.
  */
 export function dataForMode(data: StoreData, mode: UiMode): StoreData {
-  return { ...data, sessions: data.sessions.filter((session: Session): boolean => session.role !== 'jarvis' && sessionMode(session) === mode) }
+  const sessions = data.sessions.filter(
+    (session: Session): boolean => session.role !== 'jarvis' && sessionMode(session) === mode
+  )
+  if (mode !== 'code') return { ...data, sessions }
+  const officeTrees = officeOwnedWorktreeIds(data.sessions)
+  if (officeTrees.size === 0) return { ...data, sessions }
+  return {
+    ...data,
+    sessions,
+    worktrees: (data.worktrees ?? []).filter((worktree) => !officeTrees.has(worktree.id))
+  }
 }
 
 /** Ops keeps the base key (so existing users keep their state); Code and Office each get their own key. */

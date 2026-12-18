@@ -135,7 +135,7 @@ export function ModeWorkspace(props: ModeWorkspaceProps): ReactElement {
   const barIds = useMemo(() => projectTabIds(ids, sessions ?? [], activeId, runtime), [ids, sessions, activeId, runtime])
   const tabModels = useMemo(() => buildTabModels(barIds, sessions ?? [], runtime), [barIds, sessions, runtime])
   const needsYou = useMemo(() => needsYouItems(sessions ?? [], runtime), [sessions, runtime])
-  // D101: a developer may be started in a Code-mode worktree; OfficeView gets "repo / worktree" labels (rule 4).
+  // D101 / D145: OfficeView gets "repo / worktree" labels for developer cards (Office-owned trees stay out of Code).
   const officeWorktrees = useMemo(
     (): readonly { readonly id: string; readonly label: string }[] => {
       const repos = data?.repos ?? []

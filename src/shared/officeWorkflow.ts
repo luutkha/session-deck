@@ -36,7 +36,9 @@ export const DEFAULT_WORKFLOW: OfficeWorkflow = {
   autoFlow: true,
   landMode: 'merge',
   autoLand: false,
-  maxParallelDevelopers: 0
+  maxParallelDevelopers: 0,
+  // D145: drain the backlog one-at-a-time when the board is otherwise clear.
+  autoStartBacklog: true
 }
 
 /** The D102 default intake: a v2 file that still holds exactly this was never chosen by the person (D103 migration). */

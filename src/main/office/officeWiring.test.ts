@@ -1559,7 +1559,7 @@ describe('createOfficeWiring reports', () => {
 
   const MARKDOWN = '# Report\n\n## Summary\nImplemented the dark theme.\n\n## Tests\n48 unit tests pass.'
 
-  it('writes reports/<id>.md, marks the report unread, notes it and announces it with the sound', async () => {
+  it('D145: writes reports/<id>.md, marks unread and notes it, without sound or desktop notice', async () => {
     const { deps, files, notices, sounds, tasks } = reportHarness()
 
     await saveTaskReport(deps, 't-1', MARKDOWN)
@@ -1569,13 +1569,7 @@ describe('createOfficeWiring reports', () => {
     const task = await tasks.get('t-1')
     expect(task?.report).toEqual({ summary: 'Implemented the dark theme. 48 unit tests pass.', at: 2_000, read: false })
     expect(task?.notes).toContain('Report ready')
-    expect(notices).toEqual([{ title: 'Office: task done', body: 'Add dark mode' }])
-    expect(sounds).toEqual(['office-report'])
-  })
-
-  it('does not play the report sound when the setting is off', async () => {
-    const { deps, sounds } = reportHarness()
-    await saveTaskReport({ ...deps, reportSound: () => false }, 't-1', MARKDOWN)
+    expect(notices).toEqual([])
     expect(sounds).toEqual([])
   })
 

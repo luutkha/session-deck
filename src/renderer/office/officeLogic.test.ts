@@ -226,26 +226,26 @@ describe('groupTasks', () => {
     expect(withCancelled.at(-1)?.tasks.map((task) => task.id)).toEqual(['gone'])
   })
 
-  it('D105: sorts the backlog by priority (high first) and then newest first', () => {
+  it('D145: sorts the backlog by priority (high first) then oldest createdAt (FIFO)', () => {
     const columns = groupTasks(
       [
-        makeTask({ id: 'none-old', status: 'backlog', updatedAt: 10 }),
-        makeTask({ id: 'low-new', status: 'backlog', priority: 1, updatedAt: 50 }),
-        makeTask({ id: 'high-old', status: 'backlog', priority: 3, updatedAt: 20 }),
-        makeTask({ id: 'normal', status: 'backlog', priority: 2, updatedAt: 30 }),
-        makeTask({ id: 'high-new', status: 'backlog', priority: 3, updatedAt: 40 }),
-        makeTask({ id: 'none-new', status: 'backlog', updatedAt: 60 })
+        makeTask({ id: 'none-old', status: 'backlog', createdAt: 10, updatedAt: 10 }),
+        makeTask({ id: 'low-new', status: 'backlog', priority: 1, createdAt: 50, updatedAt: 50 }),
+        makeTask({ id: 'high-old', status: 'backlog', priority: 3, createdAt: 20, updatedAt: 20 }),
+        makeTask({ id: 'normal', status: 'backlog', priority: 2, createdAt: 30, updatedAt: 30 }),
+        makeTask({ id: 'high-new', status: 'backlog', priority: 3, createdAt: 40, updatedAt: 40 }),
+        makeTask({ id: 'none-new', status: 'backlog', createdAt: 60, updatedAt: 60 })
       ],
       false
     )
     expect(columns[0]?.status).toBe('backlog')
     expect(columns[0]?.tasks.map((task) => task.id)).toEqual([
-      'high-new',
       'high-old',
+      'high-new',
       'normal',
       'low-new',
-      'none-new',
-      'none-old'
+      'none-old',
+      'none-new'
     ])
   })
 

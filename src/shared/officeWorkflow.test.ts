@@ -69,7 +69,8 @@ describe('officeWorkflow', () => {
       autoFlow: true,
       landMode: 'merge',
       autoLand: false,
-      maxParallelDevelopers: 0
+      maxParallelDevelopers: 0,
+      autoStartBacklog: true
     })
     expect(defaultOfficeSettingsFile()).toMatchObject({
       repoCommands: {},

@@ -201,6 +201,10 @@ function newWorkflowChanges(current: OfficeWorkflow, next: OfficeWorkflow): stri
       maxDevelopers > 0 ? `At most ${maxDevelopers} developers at once` : 'No limit on parallel developers'
     )
   }
+  const autoStartBacklog = next.autoStartBacklog ?? true
+  if ((current.autoStartBacklog ?? true) !== autoStartBacklog) {
+    lines.push(`Auto-start backlog turned ${autoStartBacklog ? 'on' : 'off'}`)
+  }
   return lines
 }
 

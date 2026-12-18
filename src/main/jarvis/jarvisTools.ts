@@ -880,12 +880,10 @@ ${result.text}`
     },
     {
       name: 'remove_session',
-      description: 'PERMANENTLY removes one session from SessionDeck (its process is stopped). The user confirms once. For several sessions use remove_sessions so the user confirms only once.',
+      description: 'PERMANENTLY removes one session from SessionDeck (its process is stopped). Runs immediately (D145: no confirm for local cleanup). For several sessions use remove_sessions.',
       inputSchema: schema({ session: SESSION_PROP }, ['session']),
       run: async (args) => {
         const session = resolveSession(deps.getData(), args.session)
-        const yes = await deps.confirm({ title: 'Jarvis: remove session', message: `Jarvis wants to remove session “${session.name}”. This cannot be undone.`, confirmLabel: 'Remove' })
-        if (!yes) return `The user did not allow removing "${session.name}". Nothing was changed.`
         deps.controller.removeSession(session.id)
         deps.log('remove_session', session.name)
         return `"${session.name}" was removed.`
@@ -893,19 +891,12 @@ ${result.text}`
     },
     {
       name: 'remove_sessions',
-      description: 'PERMANENTLY removes several sessions at once with ONE confirm dialog listing them all. Prefer this over calling remove_session repeatedly. Pass exact names or ids from list_sessions (1–50). Never includes Jarvis.',
+      description: 'PERMANENTLY removes several sessions at once. Runs immediately (D145: no confirm for local cleanup). Prefer this over calling remove_session repeatedly. Pass exact names or ids from list_sessions (1–50). Never includes Jarvis.',
       inputSchema: schema({
         sessions: { type: 'array', items: { type: 'string' }, description: 'Session names or ids (1 to 50).' }
       }, ['sessions']),
       run: async (args) => {
         const sessions = resolveSessions(deps.getData(), args.sessions)
-        const listed = sessions.map((s) => `“${s.name}”`).join(', ')
-        const yes = await deps.confirm({
-          title: 'Jarvis: remove sessions',
-          message: `Jarvis wants to remove ${String(sessions.length)} session(s): ${listed}. This cannot be undone.`,
-          confirmLabel: 'Remove all'
-        })
-        if (!yes) return `The user did not allow removing those sessions. Nothing was changed.`
         for (const session of sessions) {
           deps.controller.removeSession(session.id)
         }
@@ -1018,7 +1009,7 @@ ${result.text}`
     },
     {
       name: 'remove_worktree',
-      description: 'Code mode: PERMANENTLY removes a worktree from SessionDeck with all its sessions. By default the folder and branch stay on disk; delete_from_disk also deletes the folder (git worktree remove) and its branch (D60; never the repository folder). Uncommitted files block that unless discard_changes; a branch with commits the base lacks is kept unless delete_unmerged_branch. The user is asked to confirm.',
+      description: 'Code mode: PERMANENTLY removes a worktree from SessionDeck with all its sessions. Runs immediately (D145: no confirm for local cleanup). By default the folder and branch stay on disk; delete_from_disk also deletes the folder (git worktree remove) and its branch (D60; never the repository folder). Uncommitted files block that unless discard_changes; a branch with commits the base lacks is kept unless delete_unmerged_branch. Prefer this over remove_session when the user asks to remove a worktree or its folder.',
       inputSchema: schema({
         worktree: { type: 'string', description: 'Worktree name, branch or id.' },
         delete_from_disk: { type: 'boolean' },
@@ -1027,22 +1018,17 @@ ${result.text}`
       }, ['worktree']),
       run: async (args) => {
         const worktree = resolveWorktree(deps.getData(), text(args, 'worktree'))
-        const count = deps.getData().sessions.filter((s) => s.worktreeId === worktree.id).length
         const fromDisk = optionalBool(args, 'delete_from_disk') === true
         const options = {
           deleteFromDisk: fromDisk,
           discardChanges: optionalBool(args, 'discard_changes') === true,
           deleteUnmergedBranch: optionalBool(args, 'delete_unmerged_branch') === true
         }
-        let what = 'The folder on disk is kept.'
         if (fromDisk) {
           if (worktree.main === true) throw new Error('This worktree is the repository folder itself; it is never deleted from disk. Remove it without delete_from_disk.')
           const info = await deps.code.git.removalInfo(worktree.id)
           if (info.uncommitted > 0 && !options.discardChanges) throw new Error(`"${worktree.name}" has ${info.uncommitted} uncommitted file(s). Commit them, or pass discard_changes after the user agreed to lose them.`)
-          what = `Its folder ${worktree.path} is DELETED${info.uncommitted > 0 ? ` with ${info.uncommitted} uncommitted file(s)` : ''}, and branch ${worktree.branch} ${info.branchMerged || options.deleteUnmergedBranch ? `is deleted${info.branchMerged ? '' : ' although it has commits ' + worktree.baseBranch + ' lacks'}` : 'is kept (it has commits ' + worktree.baseBranch + ' lacks)'}.`
         }
-        const yes = await deps.confirm({ title: 'Jarvis: remove worktree', message: `Jarvis wants to remove worktree “${worktree.name}” and its ${count} session(s) from SessionDeck. ${what}`, confirmLabel: fromDisk ? 'Delete' : 'Remove' })
-        if (!yes) return `The user did not allow removing worktree "${worktree.name}". Nothing was changed.`
         if (!fromDisk) {
           deps.code.removeWorktree(worktree.id)
           deps.log('remove_worktree', worktree.name)
@@ -1180,12 +1166,10 @@ ${result.text}`
     },
     {
       name: 'remove_group',
-      description: 'Deletes a group (its sessions become ungrouped). The user is asked to confirm.',
+      description: 'Deletes a group (its sessions become ungrouped). Runs immediately (D145: no confirm for local cleanup).',
       inputSchema: schema({ group: { type: 'string' } }, ['group']),
       run: async (args) => {
         const group = resolveGroup(deps.getData(), text(args, 'group'))
-        const yes = await deps.confirm({ title: 'Jarvis: delete group', message: `Jarvis wants to delete group “${group.name}”. Its sessions become ungrouped.`, confirmLabel: 'Delete' })
-        if (!yes) return `The user did not allow deleting group "${group.name}". Nothing was changed.`
         deps.store.removeGroup(group.id)
         deps.log('remove_group', group.name)
         return `Group "${group.name}" was deleted.`

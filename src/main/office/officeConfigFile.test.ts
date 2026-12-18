@@ -132,7 +132,9 @@ describe('officeConfigFile', () => {
       autoFlow: true,
       landMode: 'merge',
       autoLand: false,
-      maxParallelDevelopers: 0
+      maxParallelDevelopers: 0,
+      // D145: auto-start backlog defaults on.
+      autoStartBacklog: true
     })
   })
 
@@ -468,11 +470,13 @@ describe('officeConfigFile', () => {
       autoFlow: true,
       landMode: 'merge',
       autoLand: false,
-      maxParallelDevelopers: 0
+      maxParallelDevelopers: 0,
+      autoStartBacklog: true
     })
     for (const value of ['yes', 3, null]) {
       expect(parseOfficeSettings({ workflow: { autoFlow: value } }).workflow.autoFlow).toBe(true)
       expect(parseOfficeSettings({ workflow: { autoLand: value } }).workflow.autoLand).toBe(false)
+      expect(parseOfficeSettings({ workflow: { autoStartBacklog: value } }).workflow.autoStartBacklog).toBe(true)
     }
     expect(parseOfficeSettings({ workflow: { landMode: 'squash' } }).workflow.landMode).toBe('merge')
     for (const value of [-1, 21, 2.5, '3', Number.NaN, null]) {

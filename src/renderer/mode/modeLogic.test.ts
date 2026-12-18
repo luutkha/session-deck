@@ -60,8 +60,8 @@ describe('sessionMode', () => {
     expect(sessionMode(session({ id: 'b', officeRole: 'ba' }))).toBe('office')
   })
 
-  it('keeps an Office role session with a worktree in Code mode (developers stay reviewable there)', () => {
-    expect(sessionMode(session({ id: 'a', officeRole: 'developer', worktreeId: 'w1' }))).toBe('code')
+  it('D145: keeps an Office role session with a worktree in Office mode (not Code)', () => {
+    expect(sessionMode(session({ id: 'a', officeRole: 'developer', worktreeId: 'w1' }))).toBe('office')
   })
 })
 
@@ -125,17 +125,44 @@ describe('dataForMode', () => {
     expect(codeIds).toEqual(['code1', 'code2'])
   })
 
-  it('keeps only Office roles in Office mode (a worktree developer stays in Code)', () => {
+  it('D145: keeps Office roles (including worktree developers) in Office mode and out of Code', () => {
     const data = store([
       session({ id: 'o1', officeRole: 'ba' }),
       session({ id: 'dev1', officeRole: 'developer' }),
       session({ id: 'dev2', officeRole: 'developer', worktreeId: 'w1' }),
+      session({ id: 'code1', worktreeId: 'w2' }),
       session({ id: 'plain' }),
       session({ id: 'j', role: 'jarvis', officeRole: 'techlead' })
     ])
-    expect(dataForMode(data, 'office').sessions.map((s: Session): string => s.id)).toEqual(['o1', 'dev1'])
-    expect(dataForMode(data, 'code').sessions.map((s: Session): string => s.id)).toEqual(['dev2'])
+    expect(dataForMode(data, 'office').sessions.map((s: Session): string => s.id)).toEqual(['o1', 'dev1', 'dev2'])
+    expect(dataForMode(data, 'code').sessions.map((s: Session): string => s.id)).toEqual(['code1'])
     expect(dataForMode(data, 'ops').sessions.map((s: Session): string => s.id)).toEqual(['plain'])
+  })
+
+  it('D145: hides Office-owned worktrees from Code mode', () => {
+    const tree = (
+      id: string,
+      name: string
+    ): NonNullable<StoreData['worktrees']>[number] => ({
+      id,
+      name,
+      path: `/${id}`,
+      repoId: 'r1',
+      branch: name,
+      baseBranch: 'main',
+      baseCommit: 'a'.repeat(40),
+      createdAt: 1,
+      collapsed: false
+    })
+    const data: StoreData = {
+      ...store([
+        session({ id: 'dev2', officeRole: 'developer', worktreeId: 'w1' }),
+        session({ id: 'code1', worktreeId: 'w2' })
+      ]),
+      worktrees: [tree('w1', 'office-dev'), tree('w2', 'code')]
+    }
+    expect(dataForMode(data, 'code').worktrees?.map((w) => w.id)).toEqual(['w2'])
+    expect(dataForMode(data, 'office').worktrees?.map((w) => w.id)).toEqual(['w1', 'w2'])
   })
 })
 
@@ -305,7 +332,8 @@ describe('needsYouCounts', () => {
       ['dev1', { ...bell, sessionId: 'dev1' }],
       ['dev2', { ...bell, sessionId: 'dev2' }]
     ])
-    expect(needsYouCounts(data, runtime)).toEqual({ ops: 1, code: 1, office: 2 })
+    // D145: Office developers with worktrees stay in Office (Wave 2 also mutes officeRole needs-you).
+    expect(needsYouCounts(data, runtime)).toEqual({ ops: 1, code: 0, office: 0 })
   })
 
   it('does not count closed sessions', () => {
