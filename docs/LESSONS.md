@@ -11,6 +11,10 @@ Things that cost time once. Read the section for the area before touching it. Ad
 - **2026-12-11 · Shell has no image-paste key.** Sending Alt+V/Ctrl+V into a plain shell or extra CLI agent does nothing useful. Treat shell like Cursor: paste a temp PNG path (D129).
 
 ## Claude Code inside the app
+
+- **A skip guard that checks `result.error` misses a shell that exists but cannot run.** The `is valid bash` test in `src/main/attention/claudeSettings.test.ts` skipped with `if (result.error !== undefined) return`, which only covers a missing `bash`. On a PC whose `bash` is a broken WSL stub the process starts, exits 3 and prints a relay error on stderr - `result.error` is undefined, so the early return never fired and the suite failed on a PC where nothing was wrong (D150). Probe the shell itself first (`bash -n -c 'exit 0'`); if THAT fails, the shell cannot run and the test must `context.skip()` - a real syntax error in the command still fails the test on a PC with a working bash.
+
+
 - **Fullscreen UI grabs the mouse.** In `tui: fullscreen`, Claude turns on mouse reporting (`?1000h ?1002h ?1003h ?1006h`) and pastes a reported right-click by itself. Anything SessionDeck does with a mouse button must stop xterm from reporting it (D21, `isRightButton`). Claude may switch fullscreen on by itself, so assume it can be on.
 - **Test sessions use the user's real `~/.claude`.** Slash commands persist (`/tui fullscreen` wrote settings.json). For a per-session setting pass `claudeArgs: ['--settings', <temp json file>]`; inline JSON is rejected by the arg validator. A test that must not touch it at all sets `CLAUDE_CONFIG_DIR` to a temp folder (that Claude is then not logged in).
 - **Trust prompt per git root.** A folder Claude has not seen as a git root asks "Yes, I trust this folder / No, exit" with **No** preselected.

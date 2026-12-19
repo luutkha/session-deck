@@ -19,6 +19,8 @@
 4. Check the **cross-cutting maps** (§3) when the change touches IPC, storage, shortcuts, settings or e2e.
 5. Follow `docs/IMPLEMENTATION.md` for the change itself (§4 points there); respect the **invariants** (§5).
 
+**D150 (2026-12-20) - the code paths in this file still work.** The oversized files were split into small modules; each one keeps its OLD PATH as a barrel that re-exports the same names, so every path below stays true. The new folders are: `src/shared/types/` (the shared shapes by domain), `src/renderer/office/logic/` and `src/renderer/office/editorLogic/` (the Office screen logic), `src/main/office/tools/` (the Office MCP tools), `src/main/office/taskRules/` (the task rules), `src/main/office/wiring/` (the Office wiring), `src/main/jarvis/tools/` (the Jarvis MCP tools), `src/main/app/session/` (the session controller), `src/main/app/startup/` (the app startup). See `docs/CODEMAP.md` for what each folder holds.
+
 **Status legend**
 
 | Status | Meaning |
