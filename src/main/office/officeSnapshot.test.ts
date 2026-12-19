@@ -252,7 +252,7 @@ describe('buildOfficeSnapshot', () => {
       input({
         tasks: [
           task({ id: 'old', updatedAt: 10 }),
-          task({ id: 'new', updatedAt: 30, status: 'review', developerSession: 'dev', notes: ['n'] }),
+          task({ id: 'new', updatedAt: 30, status: 'review', developerSession: 'dev', notes: ['n'], heldFrom: 'in-progress' }),
           task({ id: 'mid', updatedAt: 20 })
         ]
       })
@@ -265,10 +265,11 @@ describe('buildOfficeSnapshot', () => {
       status: 'review',
       developerSession: 'dev',
       notes: ['n'],
+      createdAt: NOW,
       updatedAt: 30,
       origin: 'user'
     })
-    expect('createdAt' in snapshot.tasks[0]).toBe(false)
+    expect('heldFrom' in snapshot.tasks[0]).toBe(false)
   })
 
   it('copies the consulted advisers (only when there are some) and the Tester verdict', () => {

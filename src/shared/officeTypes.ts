@@ -585,6 +585,8 @@ export interface OfficeTaskView {
   /** Current adviser owner after PM handoff (absent = still with PM / unowned). */
   readonly ownerRole?: OfficeAdvisorRole
   readonly notes: readonly string[]
+  /** D145: the board sorts the backlog oldest-created first (FIFO). */
+  readonly createdAt: number
   readonly updatedAt: number
   /** D102 */
   readonly origin: OfficeTaskOrigin

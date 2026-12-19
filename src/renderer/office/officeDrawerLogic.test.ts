@@ -60,6 +60,7 @@ function makeTask(overrides: Partial<OfficeTaskView> = {}): OfficeTaskView {
     description: '',
     status: 'in-progress',
     notes: [],
+    createdAt: 1,
     updatedAt: 1,
     origin: 'user',
     ...overrides

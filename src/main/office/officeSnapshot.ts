@@ -185,6 +185,8 @@ function taskView(task: OfficeTask, ctx: TaskViewContext): OfficeTaskView {
     ...(task.testRef !== undefined ? { testRef: task.testRef } : {}),
     ...(task.ownerRole !== undefined ? { ownerRole: task.ownerRole } : {}),
     notes: task.notes,
+    // D145: the renderer sorts the backlog by createdAt (FIFO).
+    createdAt: task.createdAt,
     updatedAt: task.updatedAt,
     origin: task.origin,
     ...(task.parentId !== undefined ? { parentId: task.parentId } : {}),

@@ -2908,6 +2908,8 @@ describe('createOfficeWiring D105 backlog', () => {
 
   it('saves a backlog task without sending anything', async () => {
     const { wiring, files, toolCalls, created } = setup()
+    // D145: auto-start is on by default; this D105 test covers the off switch (Auto-start backlog).
+    files.set(CONFIG_PATH, settingsText({ workflow: { ...defaultOfficeSettingsFile().workflow, autoStartBacklog: false } }))
     await wiring.start()
 
     await invoke(IPC.officeSubmitTask, 'Later idea', 'Try it next week.', null, { backlog: true, priority: 2 })
@@ -3081,7 +3083,8 @@ describe('createOfficeWiring D105 GitHub issues', () => {
       ghStdout: options.ghStdout ?? ISSUES,
       ...(options.failGh !== undefined ? { failGh: options.failGh } : {})
     })
-    harness.files.set(CONFIG_PATH, settingsText({ repoIds: ['r1'] }))
+    // D145: auto-start is on by default; keep imported issues in the backlog for these D105/D120 tests.
+    harness.files.set(CONFIG_PATH, settingsText({ repoIds: ['r1'], workflow: { ...defaultOfficeSettingsFile().workflow, autoStartBacklog: false } }))
     return harness
   }
 
@@ -4020,7 +4023,10 @@ describe('createOfficeWiring D119 Jira go closes a test-only task', () => {
     await harness.wiring.start()
     await expect(invoke(IPC.officeImportJira, ['ABC-1'], null)).rejects.toThrow('Write a Jira guide in Office setup first.')
 
-    harness.files.set(CONFIG_PATH, settingsText({ jiraGuide: 'Read with jira-cli.' }))
+    harness.files.set(
+      CONFIG_PATH,
+      settingsText({ jiraGuide: 'Read with jira-cli.', workflow: { ...defaultOfficeSettingsFile().workflow, autoStartBacklog: false } })
+    )
     await invoke(IPC.officeImportJira, ['ABC-1', 'ABC-2'], null)
     await invoke(IPC.officeImportJira, ['ABC-1'], null)
 

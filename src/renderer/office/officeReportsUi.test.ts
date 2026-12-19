@@ -23,7 +23,6 @@ function memoryStorage(seed: Record<string, string> = {}): ReportsUiStorage & { 
 
 function task(overrides: Partial<OfficeTaskView> & { readonly id: string; readonly reportAt: number }): OfficeTaskView {
   return {
-    id: overrides.id,
     title: overrides.title ?? overrides.id,
     description: '',
     status: overrides.status ?? 'done',

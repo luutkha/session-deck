@@ -1042,7 +1042,7 @@ export function unreadReports(tasks: readonly OfficeTaskView[]): readonly Office
 export const REPORT_AGE_DAYS: readonly number[] = [7, 30, 90, 0]
 
 /** D145: statuses a completion report can still sit on (inbox filter chips). */
-export const REPORT_FILTER_STATUSES: readonly OfficeTaskStatus[] = [
+export const REPORT_FILTER_STATUSES = [
   'done',
   'cancelled',
   'review',
@@ -1050,7 +1050,7 @@ export const REPORT_FILTER_STATUSES: readonly OfficeTaskStatus[] = [
   'pending-question',
   'assigned',
   'planning'
-]
+] as const satisfies readonly OfficeTaskStatus[]
 
 export interface ReportsFilter {
   /** Empty = every status. */

@@ -90,6 +90,7 @@ function makeTask(overrides: Partial<OfficeTaskView> = {}): OfficeTaskView {
     status: 'planning',
     origin: 'user',
     notes: [],
+    createdAt: 0,
     updatedAt: 0,
     ...overrides
   }
