@@ -961,7 +961,7 @@ The step-by-step checklists (new IPC call, setting, store field, main service, U
 | Light theme | Deferred | Dark only. |
 | Sound / taskbar flash human verification | Gap | Code paths tested; not heard/seen by a human. |
 | Real-mouse drag and drop | Gap | Pure logic tested; HTML5 DnD events not simulated. |
-| Packaged installer freshness | Shipped (2026-11-01) | `release/SessionDeck-Setup-0.0.3.exe` built from `84bf042` (everything through D54); `e2e:packaged` 15/15, `e2e-spaces` 4/4 on the exe. Unsigned; version not bumped. Rebuild only on request (W09). |
+| Packaged installer freshness | Shipped (2026-12-19) | `release/SessionDeckVer_19122026.exe` (86.9 MB) built from the D145 tree; name is `SessionDeckVer_<DDMMYYYY>` by local build date (D146); `e2e:packaged` 15/15 on `release/win-unpacked`. Unsigned. Rebuild only on request (W09). |
 | Code signing | Deferred | SmartScreen warns on install. |
 | OpenCode Go usage, real endpoint | Verified (D140) | `e2e:opencode-go-real` passes on the dev PC with an OpenCode 1.19 Console sign-in (5h 0% / Week 56% / Month 100%). OpenCode 2.x `credential` rows are unit-tested only. |
 | Jarvis voice languages | Gap | Only the speech recognizers Windows has installed (en-US, zh-CN on the dev PC). |

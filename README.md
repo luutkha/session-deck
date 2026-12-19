@@ -41,7 +41,7 @@ A Windows desktop app for running and managing many [Claude Code](https://claude
 npm install          # also rebuilds node-pty for Electron
 npm run dev          # development
 npm run preview      # run the production build
-npm run dist         # installer in release/ (unsigned)
+npm run dist         # release/SessionDeckVer_<DDMMYYYY>.exe (unsigned)
 ```
 
 Requires Node 22+, Windows (primary target) and the `claude` CLI on PATH, logged in. The `opencode` CLI is optional (OpenCode sessions, Jarvis on OpenCode).

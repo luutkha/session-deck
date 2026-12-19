@@ -38,7 +38,8 @@ win:
       arch:
         - x64
   icon: build/icon.ico
-  artifactName: SessionDeck-Setup-${version}.${ext}
+  # Named by local build date (D146): scripts/dist-win.mjs sets BUILD_DATE=DDMMYYYY.
+  artifactName: SessionDeckVer_${env.BUILD_DATE}.${ext}
 nsis:
   oneClick: false
   perMachine: false

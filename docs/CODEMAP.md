@@ -66,7 +66,7 @@ Where things live. One line per folder, plus the files you usually need. Feature
 - `e2e-lib.cjs`: launches the built app with a temp user-data dir and drives it over CDP (`evaluate`, `send`); `stopOpencodeService()` stops a stale OpenCode background service so cold-spawned children inherit the run's env.
 - `run-e2e-detached.cjs`: runs an e2e script DETACHED (`detached: true`, own process group, log `scripts/<name>-last.log`) so an OpenCode server restart in the driving agent's session cannot abort the run; `vitest-full.cjs`: full unit suite via the same launcher.
 - `e2e-<feature>.cjs`: one real-app suite per feature (list and purpose in `HANDOFF.md`; many have `npm run e2e:<name>`).
-- `smoke-*.cjs`: manual checks with real Claude / OpenCode. `probe-*.cjs`: one-off investigations. `make-icons.cjs`, `patch-node-pty.mjs`: build helpers.
+- `smoke-*.cjs`: manual checks with real Claude / OpenCode. `probe-*.cjs`: one-off investigations. `make-icons.cjs`, `patch-node-pty.mjs`: build helpers; `dist-win.mjs`: sets `BUILD_DATE=DDMMYYYY` (local build date) and runs electron-builder --win, so the installer is `release/SessionDeckVer_<DDMMYYYY>.exe` (D146).
 
 ## Reference
 - `reference/orca/`: Orca's source (MIT). Copy its components and look from here; keep the attribution header.
