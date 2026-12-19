@@ -30,10 +30,11 @@ A Windows desktop app for running and managing many [Claude Code](https://claude
 **Jarvis** (Ctrl+Shift+J, or the Jarvis button in the tab bar)
 - A right-side panel over every session, in both modes. Ask in plain words: create, close, sleep, wake, restart or fork sessions; send prompts and wait for results; read a session's screen or last answer; manage groups, statuses and notes; create worktrees; check usage. It controls the whole app: what is on screen (mode, Hub, grid, split, sidebar, side panel, dialogs, zoom), settings, prompt queues, checklists, presets, bulk actions, the quota autopilot, costs, diffs and review comments.
 - Also the rest of the app: sounds, the sidebar list and Code tree, a changed file's diff or preview on screen, terminal search, tabs, files and images into a session, links in a terminal, the window (hide, start on login, quit after asking) and restarting itself.
-- Removals ask you first in the app. An Undo button reverts Jarvis's last actions.
+- Local cleanup (removing sessions, worktrees, statuses, Office developer cleanup) runs immediately; push, pull request, merge and quit still ask you first in the app. An Undo button reverts Jarvis's last actions.
 - Scheduled instructions, e.g. "every weekday at 9:00, wake API and run the tests".
 - Voice: a mic button (Windows speech recognition, offline) and replies read aloud.
 - Runs on Claude (Sonnet by default) or on OpenCode with cheaper or free models (Settings > Agents).
+- An always-on MCP endpoint for outside agents: any MCP client (Claude Code, OpenCode, Cursor) can control SessionDeck like Jarvis with the outside token. Settings > MCP shows the URL and token, copyable setup snippets, the port, and which actions (tools) that token may call: Allow all, Read-only, None, or a hand-picked list. Jarvis's own token always keeps full access.
 
 ## Run
 
@@ -61,6 +62,7 @@ Requires Node 22+, Windows (primary target) and the `claude` CLI on PATH, logged
 | `npm run e2e:termmenu` | The terminal right-click menu (D59): rows, paste once, copy, find, split, close pane, clear, the copy/paste choice |
 | `npm run e2e:jarvis-app` | Jarvis's D58 tools: sounds, sidebar list, tabs, terminal search, files, links, window, Code tree, file on screen |
 | `npm run e2e:jarvis-control` | Jarvis controls the whole app (D55): screen, settings, queue, checklist, groups, statuses, presets, bulk |
+| `npm run e2e:external-mcp` | Outside-agent MCP endpoint and Settings > MCP (D147): tokens, port, allow list, token rotation, restart |
 | `npm run e2e:packaged` | the packaged app (`release/win-unpacked`), including Jarvis |
 | `npm run e2e:spaces` | the app and Jarvis with paths that contain spaces |
 

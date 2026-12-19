@@ -8,7 +8,7 @@ import { MAX_LINK_TEXTS } from '../links'
 import { createAppLinkService } from '../links/appLinks'
 import { readFileView, readPdfRange, statFileView } from '../preview'
 import { getOpencodeInfo, recheckOpencode } from '../opencode'
-import type { AppSettings, ConversationSearchResult, Id, StoreData, RuntimeState, Session, Group, LoginItemState, UsageRefreshResult, UsageState, WorkerInfo, WindowRole, WindowState, GpuInfo, GpuPref, FileViewResult, FileViewRangeResult, FileViewStat, OpencodeInfo, DiagnosticsReport } from '../../shared/types'
+import type { AppSettings, ConversationSearchResult, Id, StoreData, RuntimeState, Session, Group, LoginItemState, SettingsPatch, UsageRefreshResult, UsageState, WorkerInfo, WindowRole, WindowState, GpuInfo, GpuPref, FileViewResult, FileViewRangeResult, FileViewStat, OpencodeInfo, DiagnosticsReport } from '../../shared/types'
 import type { PtyReplay } from '../../shared/ipc'
 import { IPC } from '../../shared/ipc'
 import { FILE_VIEW_PDF_STREAM_MAX_BYTES } from '../../shared/types'
@@ -100,6 +100,8 @@ export interface IpcHandlersDeps {
   readonly onUserActivity: () => void
   /** D61: the user typed into a session's terminal (validated id + data); absent = ignored. */
   readonly onUserInput?: (id: Id, data: string) => void
+  /** D147: called after a settings patch is saved (Settings > MCP uses it to rebind the MCP port). */
+  readonly onSettingsUpdated?: (patch: SettingsPatch, next: AppSettings) => void
 }
 
 /**
@@ -122,7 +124,7 @@ function onFireAndForget(channel: string, userDataDir: string, listener: (...arg
 }
 
 export function registerIpcHandlers(deps: IpcHandlersDeps): void {
-  const { store, controller, pty, attention, runtime, usage, usageRefresher, workers, promptQueue, conversationSearch, broadcast, windowForSender, roleOfSender, activeSessions, windowState, popOutCode, dockCode, openFileViewer, openChangesWindow, attachChangesWindow, getDiagnostics, userDataDir, loginItem, onUserActivity } = deps
+  const { store, controller, pty, attention, runtime, usage, usageRefresher, workers, promptQueue, conversationSearch, broadcast, windowForSender, roleOfSender, activeSessions, windowState, popOutCode, dockCode, openFileViewer, openChangesWindow, attachChangesWindow, getDiagnostics, userDataDir, loginItem, onUserActivity, onSettingsUpdated } = deps
 
   // A burst of store changes (notes, status, rename...) must not send the whole store per change:
   // the first change goes out at once, the rest at most once per interval with the latest state.
@@ -330,7 +332,10 @@ export function registerIpcHandlers(deps: IpcHandlersDeps): void {
   })
 
   ipcMain.handle(IPC.settingsUpdate, async (_event, raw: unknown): Promise<AppSettings> => {
-    return store.updateSettings(asSettingsPatch(raw))
+    const patch = asSettingsPatch(raw)
+    const next = store.updateSettings(patch)
+    onSettingsUpdated?.(patch, next)
+    return next
   })
 
   const links = createAppLinkService((id) => store.get().sessions.find((s) => s.id === id)?.cwd ?? null)

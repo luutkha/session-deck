@@ -5,6 +5,7 @@ import type {
   AwaySettings,
   CodeSettings,
   Id,
+  McpSettings,
   QuotaSettings,
   ReminderSettings,
   SettingsPatch,
@@ -24,8 +25,15 @@ import {
 } from '../../shared/types'
 import { MAX_OPENCODE_MODEL_LENGTH, OPENCODE_MODEL_RE } from '../opencode/values'
 import { isCursorModel } from './cursorValues'
+import {
+  isMcpAllowedTools,
+  isMcpPort,
+  MCP_ALLOWED_TOOLS_MAX,
+  MCP_PORT_MAX,
+  MCP_PORT_MIN
+} from '../../shared/externalMcp'
 
-export const SETTINGS_SECTIONS = ['autoStatus', 'tray', 'quota', 'sleep', 'agents', 'hub', 'launch', 'away', 'reminder', 'code', 'jarvis'] as const
+export const SETTINGS_SECTIONS = ['autoStatus', 'tray', 'quota', 'sleep', 'agents', 'hub', 'launch', 'away', 'reminder', 'code', 'jarvis', 'mcp'] as const
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number]
 
 const AUTO_STATUS_KEYS = ['working', 'needsInput', 'finished'] as const
@@ -60,6 +68,8 @@ const isOpencodeModelString: FieldCheck = (value) =>
 
 const isJarvisModel: FieldCheck = (value) =>
   typeof value === 'string' && value.length <= JARVIS_MODEL_MAX && JARVIS_MODEL_RE.test(value)
+
+const isAllowedTools: FieldCheck = (value) => isMcpAllowedTools(value)
 
 const FIELD_CHECKS: { readonly [S in SettingsSection]: Readonly<Record<string, FieldCheck>> } = {
   autoStatus: {
@@ -121,6 +131,11 @@ const FIELD_CHECKS: { readonly [S in SettingsSection]: Readonly<Record<string, F
     watchEnabled: isBoolean,
     watchEveryMinutes: isInteger,
     plansEnabled: isBoolean
+  },
+  mcp: {
+    port: isInteger,
+    allowAll: isBoolean,
+    allowedTools: isAllowedTools
   }
 }
 
@@ -241,6 +256,16 @@ function codeProblem(code: CodeSettings): string | null {
   return null
 }
 
+/** First problem in the mcp section (D147), or null. */
+function mcpProblem(mcp: McpSettings): string | null {
+  if (!isMcpPort(mcp.port)) return `mcp.port must be a whole number from ${MCP_PORT_MIN} to ${MCP_PORT_MAX}`
+  if (typeof mcp.allowAll !== 'boolean') return 'mcp.allowAll must be a boolean'
+  if (!isMcpAllowedTools(mcp.allowedTools)) {
+    return `mcp.allowedTools must be a list of at most ${MCP_ALLOWED_TOOLS_MAX} tool names`
+  }
+  return null
+}
+
 /** Trims the worktrees folder (surrounding spaces are never meaningful). */
 function normalizeCode(code: CodeSettings): CodeSettings {
   return { ...code, worktreesRoot: code.worktreesRoot.trim() }
@@ -256,6 +281,8 @@ export function settingsProblem(settings: AppSettings): string | null {
   if (reminderIssue !== null) return reminderIssue
   const codeIssue = codeProblem(settings.code)
   if (codeIssue !== null) return codeIssue
+  const mcpIssue = mcpProblem(settings.mcp)
+  if (mcpIssue !== null) return mcpIssue
 
   const auto = settings.autoStatus
   if (typeof auto.enabled !== 'boolean') return 'autoStatus.enabled must be a boolean'
@@ -354,6 +381,7 @@ export function parseStoredSettings(raw: unknown, statuses: readonly StatusDef[]
   const reminder = pickSectionFields('reminder', raw.reminder)
   const code = pickSectionFields('code', raw.code)
   const jarvis = pickSectionFields('jarvis', raw.jarvis)
+  const mcp = pickSectionFields('mcp', raw.mcp)
   if (
     autoStatus === null ||
     tray === null ||
@@ -365,7 +393,8 @@ export function parseStoredSettings(raw: unknown, statuses: readonly StatusDef[]
     away === null ||
     reminder === null ||
     code === null ||
-    jarvis === null
+    jarvis === null ||
+    mcp === null
   ) {
     return undefined
   }
@@ -381,7 +410,8 @@ export function parseStoredSettings(raw: unknown, statuses: readonly StatusDef[]
     away: away as Partial<AwaySettings>,
     reminder: reminder as Partial<ReminderSettings>,
     code: code as Partial<CodeSettings>,
-    jarvis: jarvis as Partial<AppSettings['jarvis']>
+    jarvis: jarvis as Partial<AppSettings['jarvis']>,
+    mcp: mcp as Partial<McpSettings>
   })
   const merged = { ...resolved, code: normalizeCode(resolved.code) }
   if (settingsProblem(merged) !== null) return undefined
@@ -418,7 +448,8 @@ export function updateSettings(data: StoreData, patch: SettingsPatch): StoreData
     away: { ...current.away, ...definedFields(patch.away) },
     reminder: { ...current.reminder, ...definedFields(patch.reminder) },
     code: { ...current.code, ...definedFields(patch.code) },
-    jarvis: { ...current.jarvis, ...definedFields(patch.jarvis) }
+    jarvis: { ...current.jarvis, ...definedFields(patch.jarvis) },
+    mcp: { ...current.mcp, ...definedFields(patch.mcp) }
   }
   const next: AppSettings = { ...merged, code: normalizeCode(merged.code) }
 

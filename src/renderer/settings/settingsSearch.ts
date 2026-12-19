@@ -7,6 +7,7 @@
 export const SECTION_KEYWORDS: Readonly<Record<string, string>> = {
   general: 'theme dark light tray startup login notifications',
   agents: 'claude opencode cursor jarvis model engine',
+  mcp: 'external agent outside endpoint token port allow actions tools',
   code: 'git worktree repository branch',
   terminal: 'font graphics renderer zoom scrollback',
   sound: 'audio volume reminder bell',

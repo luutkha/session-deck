@@ -45,7 +45,12 @@ function requestId(value: unknown): JsonRpcId | undefined {
  * Answers one JSON-RPC message. Returns null for a notification (no id), which gets no response.
  * A tool that throws gives a normal result with `isError: true`, as MCP asks, so the model sees the message.
  */
-export async function handleMcpMessage(message: unknown, tools: readonly McpTool[], version = '0.0.0'): Promise<JsonRpcResponse | null> {
+export async function handleMcpMessage(
+  message: unknown,
+  tools: readonly McpTool[],
+  version = '0.0.0',
+  denied?: ReadonlySet<string>
+): Promise<JsonRpcResponse | null> {
   if (!isRecord(message) || message.jsonrpc !== '2.0' || typeof message.method !== 'string') {
     return failure(requestId(isRecord(message) ? message.id : undefined) ?? null, INVALID_REQUEST, 'Invalid request')
   }
@@ -71,7 +76,14 @@ export async function handleMcpMessage(message: unknown, tools: readonly McpTool
       })
     case 'tools/call': {
       const tool = tools.find((candidate) => candidate.name === params.name)
-      if (tool === undefined) return failure(id, INVALID_PARAMS, `Unknown tool: ${String(params.name)}`)
+      if (tool === undefined) {
+        const name = String(params.name)
+        // D147: a tool the caller's token may not use (Settings > MCP) gets a clear refusal, not "Unknown tool".
+        if (denied?.has(name) === true) {
+          return failure(id, INVALID_PARAMS, `This action is not allowed for external MCP: ${name}. Allow it in SessionDeck Settings > MCP.`)
+        }
+        return failure(id, INVALID_PARAMS, `Unknown tool: ${name}`)
+      }
       const args = isRecord(params.arguments) ? params.arguments : {}
       try {
         const text = await tool.run(args)
@@ -86,7 +98,12 @@ export async function handleMcpMessage(message: unknown, tools: readonly McpTool
 }
 
 /** Answers a request body: one message or a batch. Null = nothing to send back (only notifications). */
-export async function handleMcpBody(body: string, tools: readonly McpTool[], version?: string): Promise<JsonRpcResponse | JsonRpcResponse[] | null> {
+export async function handleMcpBody(
+  body: string,
+  tools: readonly McpTool[],
+  version?: string,
+  denied?: ReadonlySet<string>
+): Promise<JsonRpcResponse | JsonRpcResponse[] | null> {
   let parsed: unknown
   try {
     parsed = JSON.parse(body)
@@ -97,10 +114,10 @@ export async function handleMcpBody(body: string, tools: readonly McpTool[], ver
     if (parsed.length === 0) return failure(null, INVALID_REQUEST, 'Empty batch')
     const answers: JsonRpcResponse[] = []
     for (const item of parsed) {
-      const answer = await handleMcpMessage(item, tools, version)
+      const answer = await handleMcpMessage(item, tools, version, denied)
       if (answer !== null) answers.push(answer)
     }
     return answers.length === 0 ? null : answers
   }
-  return handleMcpMessage(parsed, tools, version)
+  return handleMcpMessage(parsed, tools, version, denied)
 }

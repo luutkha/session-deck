@@ -186,19 +186,17 @@ async function main() {
     t.check('D109: office_update_settings refuses a negative budget and leaves the settings unchanged',
       r.error && afterBadPatch.settings.budget.perTaskUsd === 3, r.text)
 
-    // ---- a custom role, then its delete through the person's Yes/No dialog
+    // ---- a custom role, then its delete (D145: a custom delete is local cleanup and runs with no Yes/No)
     r = await tool('office_set_role', { role: 'custom-security', title: 'Security Reviewer', agent: 'opencode' })
     const customRole = (await officeState()).settings.customRoles.find((x) => x.id === 'custom-security')
     t.check('D109: office_set_role creates a custom role on opencode',
       !r.error && customRole?.title === 'Security Reviewer' && customRole?.agent === 'opencode', `${r.text} | ${JSON.stringify(customRole)}`)
-    const deletion = tool('office_reset_role', { role: 'custom-security' })
-    const deleteDialog = await waitFor(() => ev(`(() => { const d = document.querySelector('[role=alertdialog]'); return d && /custom-security/.test(d.innerText) ? d.innerText : null })()`), 8000, 200)
-    await ev(`[...document.querySelectorAll('[role=alertdialog] button')].find((b) => b.innerText.trim() === 'Delete')?.click()`)
-    const deleted = await deletion
+    const deleted = await tool('office_reset_role', { role: 'custom-security' })
+    const deleteDialogOpen = await ev('!!document.querySelector("[role=alertdialog]")')
     const customGone = await waitFor(async () => (!(await officeState()).settings.customRoles.some((x) => x.id === 'custom-security') ? true : null), 8000, 200)
-    t.check('D109: office_reset_role asks Yes/No first; Delete deletes the custom role',
-      !!deleteDialog && !deleted.error && customGone === true,
-      `${String(deleteDialog ?? '').replace(/\s+/g, ' ').slice(0, 160)} | ${deleted.text}`)
+    t.check('D145: office_reset_role deletes a custom role immediately with no confirm',
+      deleteDialogOpen === false && !deleted.error && customGone === true,
+      `dialog=${String(deleteDialogOpen)} | ${deleted.text}`)
 
     // ---- export to a temp path, then preview the same file: nothing left to change
     const configPath = path.join(folder, 'office-config.json')

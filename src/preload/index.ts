@@ -36,6 +36,7 @@ import type {
   JarvisUiCommand,
   JarvisSchedule,
   JarvisVoiceResult,
+  JarvisMcpInfo,
   QueuedPrompt,
   SessionPreset,
   ConversationSearchResult,
@@ -253,6 +254,18 @@ const api: Api = {
 
   jarvisUiReply(commandId: string, ok: boolean, text: string): Promise<void> {
     return ipcRenderer.invoke(IPC.jarvisUiReply, commandId, ok, text)
+  },
+
+  jarvisMcpInfo(): Promise<JarvisMcpInfo> {
+    return ipcRenderer.invoke(IPC.jarvisMcpInfo)
+  },
+
+  jarvisMcpApply(): Promise<JarvisMcpInfo> {
+    return ipcRenderer.invoke(IPC.jarvisMcpApply)
+  },
+
+  jarvisMcpRotateToken(): Promise<JarvisMcpInfo> {
+    return ipcRenderer.invoke(IPC.jarvisMcpRotateToken)
   },
 
   officeState(): Promise<OfficeSnapshot> {

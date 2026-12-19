@@ -1,6 +1,6 @@
 // IPC contract. Renderer -> main via invoke (request/response); main -> renderer via events.
 import type {
-  AppSettings, ChecklistItem, JarvisConfirmRequest, JarvisUiCommand, JarvisSchedule, JarvisVoiceResult, QueuedPrompt, SessionPreset, ConversationSearchResult, CreateSessionInput, Group, Id, RuntimeState, Session, StatusDef, StoreData, LoginItemState, OpenLinkResult, QuotaAlert, ResolvedLink, SettingsPatch, SoundEvent, UsageRefreshResult, UsageState, WorkerInfo, TimelineTurn, AwaySummary, QuotaAutopilotState,
+  AppSettings, ChecklistItem, JarvisConfirmRequest, JarvisUiCommand, JarvisSchedule, JarvisVoiceResult, JarvisMcpInfo, QueuedPrompt, SessionPreset, ConversationSearchResult, CreateSessionInput, Group, Id, RuntimeState, Session, StatusDef, StoreData, LoginItemState, OpenLinkResult, QuotaAlert, ResolvedLink, SettingsPatch, SoundEvent, UsageRefreshResult, UsageState, WorkerInfo, TimelineTurn, AwaySummary, QuotaAutopilotState,
   Repo, RepoBranches, CreateWorktreeInput, CreateWorktreeResult, WorktreeChanges, FileDiff, DiscardResult, DiagnosticsReport, FilePreview, FileViewResult, FileViewRangeResult, FileViewStat, OpencodeInfo, WindowState, WindowRole,
   BranchStatus, CommitInput, CommitResult, OpenInEditorResult, PushResult, PullResult, PullRequestInput, PullRequestResult, MergeResult, WorktreeRemovalInfo, WorktreeRemoveOptions, WorktreeRemoveResult,
   GpuInfo, GpuPref
@@ -37,6 +37,9 @@ export const IPC = {
   jarvisVoice: 'jarvis:voice', // () -> JarvisVoiceResult: listen for one sentence and send it to Jarvis (D54)
   jarvisVoiceCancel: 'jarvis:voiceCancel', // () stops listening (D54)
   jarvisUndo: 'jarvis:undo', // () -> string: undoes Jarvis's last reversible action (D54)
+  jarvisMcpInfo: 'jarvis:mcpInfo', // () -> JarvisMcpInfo: the always-on MCP endpoint outside agents use (D147)
+  jarvisMcpApply: 'jarvis:mcpApply', // () -> JarvisMcpInfo: rebinds the MCP server to the port saved in settings (D147)
+  jarvisMcpRotateToken: 'jarvis:mcpRotateToken', // () -> JarvisMcpInfo: gives outside agents a new token (D147)
   jarvisConfirmReply: 'jarvis:confirmReply', // (requestId, yes boolean): the user's answer to an evJarvisConfirm (D53)
   officeState: 'office:state', // () -> OfficeSnapshot: advisers, developers, tasks, questions, settings (D101)
   officeStartAdvisors: 'office:startAdvisors', // () -> OfficeSnapshot: makes sure each adviser role has its ONE main session (D101)
@@ -251,6 +254,12 @@ export interface Api {
   /** D55: Jarvis changes what is on screen; the window answers with jarvisUiReply. */
   onJarvisUi(cb: (command: JarvisUiCommand) => void): () => void
   jarvisUiReply(commandId: string, ok: boolean, text: string): Promise<void>
+  /** D147: the always-on MCP endpoint outside agents use (Settings > MCP). */
+  jarvisMcpInfo(): Promise<JarvisMcpInfo>
+  /** D147: rebinds the MCP server to the port saved in settings; returns the live state. */
+  jarvisMcpApply(): Promise<JarvisMcpInfo>
+  /** D147: rotates the outside agents' token (Jarvis's own token is unchanged). */
+  jarvisMcpRotateToken(): Promise<JarvisMcpInfo>
   /** D101: Office mode. */
   officeState(): Promise<OfficeSnapshot>
   officeStartAdvisors(): Promise<OfficeSnapshot>

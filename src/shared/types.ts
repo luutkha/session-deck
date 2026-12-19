@@ -1,5 +1,6 @@
 // SessionDeck shared contract. Do not edit from worker tasks; report mismatches instead.
 import type { OfficeRole } from './officeTypes'
+import { MCP_DEFAULT_PORT } from './externalMcp'
 
 export type Id = string
 
@@ -122,6 +123,40 @@ export interface JarvisSchedule {
 export interface JarvisVoiceResult {
   readonly heard: string | null
   readonly result: string | null
+}
+
+/** D147: one tool the MCP endpoint offers (the same set for Jarvis and outside agents). */
+export interface McpToolInfo {
+  readonly name: string
+  readonly description: string
+}
+
+/** D147: live state of the MCP endpoint, shown in Settings > MCP. */
+export interface JarvisMcpInfo {
+  /** True once the server listens (from app launch until shutdown). */
+  readonly running: boolean
+  /** Endpoint URL, e.g. http://127.0.0.1:47321/mcp; empty while not running. */
+  readonly url: string
+  /** The outside agents' bearer token (stable between launches); Jarvis has its own per-run token. */
+  readonly token: string
+  /** The port the server actually listens on (0 while not running). */
+  readonly port: number
+  /** The port chosen in Settings > MCP (the one the server tries to listen on). */
+  readonly configuredPort: number
+  /** True when the configured port was busy and another one is in use. */
+  readonly portBusy: boolean
+  /** Every tool the endpoint can offer. */
+  readonly tools: readonly McpToolInfo[]
+}
+
+/** D147: MCP endpoint settings (Settings > MCP). */
+export interface McpSettings {
+  /** Port the endpoint tries first (1024..65535); a busy port falls back to a free one. */
+  readonly port: number
+  /** True = every tool is allowed for outside agents (the default, full Jarvis permission). */
+  readonly allowAll: boolean
+  /** Tool names outside agents may call when allowAll is false. */
+  readonly allowedTools: readonly string[]
 }
 
 /** D53: Jarvis asks the user before a destructive action; the renderer answers with jarvisConfirmReply(id, yes). */
@@ -802,6 +837,7 @@ export interface AppSettings {
   readonly reminder: ReminderSettings
   readonly code: CodeSettings
   readonly jarvis: JarvisSettings
+  readonly mcp: McpSettings
 }
 
 export interface SettingsPatch {
@@ -816,6 +852,7 @@ export interface SettingsPatch {
   readonly reminder?: Partial<ReminderSettings>
   readonly code?: Partial<CodeSettings>
   readonly jarvis?: Partial<JarvisSettings>
+  readonly mcp?: Partial<McpSettings>
 }
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
@@ -839,7 +876,9 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
     watchEnabled: false,
     watchEveryMinutes: 10,
     plansEnabled: false
-  }
+  },
+  // D147: always on while the app runs; full Jarvis permission until Settings > MCP restricts it.
+  mcp: { port: MCP_DEFAULT_PORT, allowAll: true, allowedTools: [] }
 }
 
 export const MIN_SLEEP_MINUTES = 1
@@ -861,7 +900,8 @@ export function resolveSettings(stored: Partial<{ [K in keyof AppSettings]: Part
     away: { ...DEFAULT_APP_SETTINGS.away, ...(stored?.away ?? {}) },
     reminder: { ...DEFAULT_APP_SETTINGS.reminder, ...(stored?.reminder ?? {}) },
     code: { ...DEFAULT_APP_SETTINGS.code, ...(stored?.code ?? {}) },
-    jarvis: { ...DEFAULT_APP_SETTINGS.jarvis, ...(stored?.jarvis ?? {}) }
+    jarvis: { ...DEFAULT_APP_SETTINGS.jarvis, ...(stored?.jarvis ?? {}) },
+    mcp: { ...DEFAULT_APP_SETTINGS.mcp, ...(stored?.mcp ?? {}) }
   }
 }
 

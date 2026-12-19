@@ -64,7 +64,8 @@ describe('parseStoredSettings / parseStoreData settings', () => {
         watchEnabled: true,
         watchEveryMinutes: 15,
         plansEnabled: true
-      }
+      },
+      mcp: { port: 48000, allowAll: false, allowedTools: ['list_sessions'] }
     }
     const data = parseStoreData(storeWith(settings))
     expect(data.settings).toEqual(settings)

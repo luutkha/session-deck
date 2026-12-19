@@ -4,14 +4,15 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import { appendFile, mkdir, readFile, stat, truncate, writeFile } from 'node:fs/promises'
 import { ipcMain } from 'electron'
-import type { HookEvent, JarvisConfirmRequest, JarvisSchedule, JarvisSettings, JarvisUiAction, JarvisUiCommand, JarvisVoiceResult, Session, UiMode } from '../../shared/types'
+import type { HookEvent, JarvisConfirmRequest, JarvisMcpInfo, JarvisSchedule, JarvisSettings, JarvisUiAction, JarvisUiCommand, JarvisVoiceResult, Session, UiMode } from '../../shared/types'
 import { IPC } from '../../shared/ipc'
 import { assertBoolean, assertNonEmptyString } from '../app/ipcValidation'
 import { sessionModelProblem, type SessionController } from '../app/sessionController'
 import type { SessionStore } from '../store'
-import { createMcpHttpServer } from './mcpHttpServer'
+import { createMcpHttpServer, type McpCaller } from './mcpHttpServer'
 import type { McpTool } from './mcpProtocol'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { controlMcpUrl, externalToolsFor, isMcpToken, MCP_DEFAULT_PORT, MCP_TOKEN_FILE } from '../../shared/externalMcp'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import {
   CONFIRM_TIMEOUT_MS,
   JARVIS_CURSOR_MCP_FILE,
@@ -90,6 +91,12 @@ export interface JarvisWiring {
   ask(message: string): Promise<void>
   /** D54: a hook event of any session; a finished Jarvis turn (Claude) sends its reply text to the windows. */
   onHookEvent(event: HookEvent): void
+  /** D147: the always-on MCP endpoint's live state, as shown in Settings > MCP. */
+  mcpInfo(): JarvisMcpInfo
+  /** D147: rebinds the MCP server to settings.mcp.port (after a port change or to retry a busy port). */
+  applyMcpSettings(): Promise<JarvisMcpInfo>
+  /** D147: gives outside agents a new token (Jarvis's own token is untouched). */
+  rotateMcpToken(): Promise<JarvisMcpInfo>
   registerIpc(): void
   stop(): Promise<void>
 }
@@ -123,12 +130,45 @@ export function jarvisSwitchPlan(current: Session | undefined, settings: JarvisS
   return { kind: 'none' }
 }
 
+/**
+ * D147: the outside agents' token file holds 64 lowercase hex characters. Returns the token when the file is valid,
+ * otherwise null (missing or unreadable file, or a damaged value that has to be replaced).
+ */
+export function readMcpToken(file: string): string | null {
+  try {
+    const value = readFileSync(file, 'utf-8').trim()
+    return isMcpToken(value) ? value : null
+  } catch {
+    return null
+  }
+}
+
 export function createJarvisWiring(deps: JarvisWiringDeps): JarvisWiring {
   const paths = jarvisPaths(deps.userDataDir)
+  // D53/D147: Jarvis's own token is per run and only written to its mcp.json; outside agents use their own token,
+  // kept in <userData>/jarvis/mcp-token so their setup survives restarts (Settings > MCP shows and rotates it).
   const token = randomBytes(32).toString('hex')
+  const externalTokenFile = join(paths.dir, MCP_TOKEN_FILE)
+  const storedExternalToken = readMcpToken(externalTokenFile)
+  let externalToken = storedExternalToken ?? randomBytes(32).toString('hex')
+  let externalTokenSaved = storedExternalToken !== null
   const pending = new Map<string, { resolve: (yes: boolean) => void; timer: ReturnType<typeof setTimeout> }>()
   let started = false
   let port = 0
+
+  function configuredMcpPort(): number {
+    const configured = deps.store.getSettings().mcp?.port
+    return typeof configured === 'number' && Number.isInteger(configured) ? configured : MCP_DEFAULT_PORT
+  }
+
+  async function saveExternalToken(): Promise<void> {
+    try {
+      await writeFile(externalTokenFile, `${externalToken}\n`, 'utf-8')
+      externalTokenSaved = true
+    } catch (error) {
+      deps.onError('jarvis mcp token', error)
+    }
+  }
 
   function confirm(request: ConfirmRequest): Promise<boolean> {
     const id = randomUUID()
@@ -341,7 +381,89 @@ export function createJarvisWiring(deps: JarvisWiringDeps): JarvisWiring {
     restartTool,
     ...createOfficeJarvisTools(() => deps.office?.(), confirm)
   ]
-  const server = createMcpHttpServer({ token, tools: () => served, version: deps.appVersion })
+  // D147: the always-on server accepts Jarvis's token (every tool) and the outside agents' token (the tools
+  // Settings > MCP allows). The allow list is read on every request, so toggles apply at once.
+  function toolsForCaller(caller: McpCaller | undefined): readonly McpTool[] {
+    if (caller !== 'external') return served
+    const mcp = deps.store.getSettings().mcp
+    return externalToolsFor(served, mcp ?? { allowAll: true, allowedTools: [] })
+  }
+  function deniedToolsForCaller(caller: McpCaller | undefined): ReadonlySet<string> {
+    if (caller !== 'external') return new Set()
+    const allowed = new Set(toolsForCaller('external').map((tool) => tool.name))
+    return new Set(served.filter((tool) => !allowed.has(tool.name)).map((tool) => tool.name))
+  }
+  const server = createMcpHttpServer({
+    token,
+    externalToken: () => externalToken,
+    tools: (_headers, caller) => toolsForCaller(caller),
+    deniedTools: (_headers, caller) => deniedToolsForCaller(caller),
+    version: deps.appVersion
+  })
+
+  function mcpInfo(): JarvisMcpInfo {
+    const running = started && port > 0
+    const configuredPort = configuredMcpPort()
+    return {
+      running,
+      url: running ? controlMcpUrl(port) : '',
+      token: externalToken,
+      port: running ? port : 0,
+      configuredPort,
+      portBusy: running && port !== configuredPort,
+      tools: served.map((tool) => ({ name: tool.name, description: tool.description }))
+    }
+  }
+
+  // D147: changing the port (or retrying a busy one) rebinds the server without restarting the app. One at a time,
+  // so two quick changes cannot race two binds.
+  let mcpQueue: Promise<unknown> = Promise.resolve()
+  function serialMcp<T>(task: () => Promise<T>): Promise<T> {
+    const run = mcpQueue.then(task, task)
+    mcpQueue = run.catch(() => undefined)
+    return run
+  }
+
+  async function rebindOn(wanted: number): Promise<JarvisMcpInfo> {
+    const previous = port
+    await server.stop()
+    try {
+      port = (await server.start(wanted, false)).port
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EADDRINUSE') throw error
+      // The chosen port is taken: keep the endpoint working on the port it had before.
+      try {
+        port = (await server.start(previous > 0 ? previous : 0, false)).port
+      } catch {
+        port = (await server.start(0)).port
+      }
+    }
+    await writeFile(paths.mcpConfig, mcpConfigText(port, token), 'utf-8')
+    return mcpInfo()
+  }
+
+  function applyMcpSettings(): Promise<JarvisMcpInfo> {
+    return serialMcp(async (): Promise<JarvisMcpInfo> => {
+      if (!started) return mcpInfo()
+      const wanted = configuredMcpPort()
+      if (port === wanted) return mcpInfo()
+      try {
+        return await rebindOn(wanted)
+      } catch (error) {
+        deps.onError('jarvis mcp port', error)
+        return mcpInfo()
+      }
+    })
+  }
+
+  function rotateMcpToken(): Promise<JarvisMcpInfo> {
+    return serialMcp(async (): Promise<JarvisMcpInfo> => {
+      externalToken = randomBytes(32).toString('hex')
+      externalTokenSaved = false
+      await saveExternalToken()
+      return mcpInfo()
+    })
+  }
 
   function findJarvis(): Session | undefined {
     return deps.store.get().sessions.find(isJarvis)
@@ -402,15 +524,21 @@ export function createJarvisWiring(deps: JarvisWiringDeps): JarvisWiring {
       return tool.run(args)
     },
     ask: (message: string): Promise<void> => deliverToJarvis(message),
+    mcpInfo,
+    applyMcpSettings,
+    rotateMcpToken,
     async start(): Promise<void> {
+      if (started) return
       await mkdir(paths.dir, { recursive: true })
+      // D147: the outside agents' token lives in a file so it stays the same between launches.
+      if (!externalTokenSaved) await saveExternalToken()
       // The log is a convenience: keep it bounded by starting over when it grows past the limit.
       try {
         if ((await stat(paths.log)).size > ACTION_LOG_MAX_BYTES) await truncate(paths.log, 0)
       } catch {
         // no log yet
       }
-      port = (await server.start()).port
+      port = (await server.start(configuredMcpPort())).port
       await writeFile(paths.mcpConfig, mcpConfigText(port, token), 'utf-8')
       await writeFile(paths.prompt, jarvisSystemPrompt(served.map((tool) => tool.name)), 'utf-8')
       started = true
@@ -478,6 +606,10 @@ export function createJarvisWiring(deps: JarvisWiringDeps): JarvisWiring {
         const text = typeof rawText === 'string' ? rawText.slice(0, 20_000) : ''
         uiAnswer(assertNonEmptyString(rawId, 'command id'), assertBoolean(rawOk, 'ok'), text)
       })
+      // D147: Settings > MCP (the endpoint state, a port change, a new token).
+      ipcMain.handle(IPC.jarvisMcpInfo, (): JarvisMcpInfo => mcpInfo())
+      ipcMain.handle(IPC.jarvisMcpApply, (): Promise<JarvisMcpInfo> => applyMcpSettings())
+      ipcMain.handle(IPC.jarvisMcpRotateToken, (): Promise<JarvisMcpInfo> => rotateMcpToken())
     },
 
     async stop(): Promise<void> {
@@ -489,6 +621,8 @@ export function createJarvisWiring(deps: JarvisWiringDeps): JarvisWiring {
       for (const [id] of pending) answer(id, false)
       for (const [id] of pendingUi) uiAnswer(id, false, 'SessionDeck is closing.')
       await server.stop()
+      started = false
+      port = 0
     }
   }
 }

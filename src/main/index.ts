@@ -672,7 +672,13 @@ if (!gotTheLock) {
         // D55: the rest of the app, through the same functions (and validation) as the IPC handlers.
         app: {
           getSettings: () => store.getSettings(),
-          updateSettings: (raw) => store.updateSettings(asSettingsPatch(raw)),
+          updateSettings: (raw) => {
+            const patch = asSettingsPatch(raw)
+            const next = store.updateSettings(patch)
+            // D147: a changed MCP port rebinds the endpoint right away (also when Jarvis changes it itself).
+            if (patch.mcp?.port !== undefined) void jarvis.applyMcpSettings()
+            return next
+          },
           setChecklist: (id, raw) => store.setSessionChecklist(id, asChecklist(raw)),
           sendQueuedNow: (id, promptId) => promptQueue.sendNow(id, promptId),
           renameGroup: (id, name) => store.renameGroup(id, assertNonEmptyString(name, 'group name')),
@@ -1030,7 +1036,11 @@ if (!gotTheLock) {
         sleepScheduler.noteUserInput()
         features.onUserActivity()
       },
-      onUserInput: (id, data) => lastActive.onUserInput(id, data)
+      onUserInput: (id, data) => lastActive.onUserInput(id, data),
+      // D147: Settings > MCP saves the port first; rebinding here keeps the open page and mcp.json in step.
+      onSettingsUpdated: (patch) => {
+        if (patch.mcp?.port !== undefined) void jarvis.applyMcpSettings()
+      }
     })
     // Start loading first so the quota handlers can wait for it; they are registered before the renderer asks.
     const autopilotLoaded = features.startAutopilot()

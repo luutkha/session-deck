@@ -1,6 +1,7 @@
 // Jarvis launch details (D53), pure so they can be tested without Electron: where its files live, the Claude
 // arguments it starts with, the MCP config it is given and the instructions appended to its system prompt.
 import { join } from 'node:path'
+import { controlMcpUrl, mcpClientConfigText } from '../../shared/externalMcp'
 import { MCP_PATH } from './mcpHttpServer'
 import { MCP_SERVER_NAME } from './mcpProtocol'
 
@@ -76,11 +77,7 @@ export function jarvisOpencodeConfig(port: number, token: string, promptPath: st
 }
 
 export function mcpConfigText(port: number, token: string): string {
-  return JSON.stringify({
-    mcpServers: {
-      [MCP_SERVER_NAME]: { type: 'http', url: `http://127.0.0.1:${port}${MCP_PATH}`, headers: { Authorization: `Bearer ${token}` } }
-    }
-  }, null, 2)
+  return mcpClientConfigText(controlMcpUrl(port), token)
 }
 
 /** Cursor project MCP entry for Jarvis (Authorization only; no Office role headers). */

@@ -1,5 +1,5 @@
 import { useState, type ReactElement } from 'react'
-import { Bot, Search, X, Gauge, GitBranch, Settings2, Stethoscope, Tags, TerminalSquare, Volume2, Wand2 } from 'lucide-react'
+import { Bot, Plug, Search, X, Gauge, GitBranch, Settings2, Stethoscope, Tags, TerminalSquare, Volume2, Wand2 } from 'lucide-react'
 import type { AppSettings, StatusDef } from '../../shared/types'
 import type { SessionActions } from '../state/useSessionStore'
 import { cn } from '@/lib/utils'
@@ -16,6 +16,7 @@ import { Input } from '@/components/ui/input'
 import { SettingsSearchResults } from './SettingsSearchResults'
 import { GeneralSection } from './GeneralSection'
 import { AgentsSection } from './AgentsSection'
+import { McpSection } from './McpSection'
 import { SoundSection } from './SoundSection'
 import { ReminderBlock } from './ReminderBlock'
 import { AutomationSection } from './AutomationSection'
@@ -25,7 +26,7 @@ import { DiagnosticsSection } from './DiagnosticsSection'
 import { CodeSection } from './CodeSection'
 import { TerminalSection } from './TerminalSection'
 
-export type SettingsSection = 'general' | 'agents' | 'code' | 'terminal' | 'sound' | 'automation' | 'quota' | 'statuses' | 'diagnostics'
+export type SettingsSection = 'general' | 'agents' | 'mcp' | 'code' | 'terminal' | 'sound' | 'automation' | 'quota' | 'statuses' | 'diagnostics'
 
 export type SettingsActions = Pick<
   SessionActions,
@@ -78,6 +79,7 @@ const NAV_ITEMS: readonly {
 }[] = [
   { id: 'general', label: 'General', icon: <Settings2 className="size-4 shrink-0" aria-hidden="true" /> },
   { id: 'agents', label: 'Agents', icon: <Bot className="size-4 shrink-0" aria-hidden="true" /> },
+  { id: 'mcp', label: 'MCP', icon: <Plug className="size-4 shrink-0" aria-hidden="true" /> },
   { id: 'code', label: 'Code', icon: <GitBranch className="size-4 shrink-0" aria-hidden="true" /> },
   { id: 'terminal', label: 'Terminal', icon: <TerminalSquare className="size-4 shrink-0" aria-hidden="true" /> },
   { id: 'sound', label: 'Sound', icon: <Volume2 className="size-4 shrink-0" aria-hidden="true" /> },
@@ -103,6 +105,8 @@ function SettingsPane({
       return <GeneralSection settings={settings} actions={actions} />
     case 'agents':
       return <AgentsSection settings={settings} actions={actions} />
+    case 'mcp':
+      return <McpSection settings={settings} actions={actions} />
     case 'code':
       return <CodeSection settings={settings} actions={actions} />
     case 'terminal':
@@ -167,7 +171,7 @@ export function SettingsDialog({
           <div className="min-w-0 space-y-1">
             <DialogTitle className="text-sm">Settings</DialogTitle>
             <DialogDescription className="text-xs">
-              Agents, Code, notifications, automation, quota and statuses.
+              Agents, MCP, Code, notifications, automation, quota and statuses.
             </DialogDescription>
           </div>
           <div className="relative w-56 shrink-0">
