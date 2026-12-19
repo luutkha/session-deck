@@ -65,6 +65,7 @@ Things that cost time once. Read the section for the area before touching it. Ad
 - Radix `Slot` forwards `onContextMenu` into child props; components must accept and spread it.
 - A hard kill loses localStorage writes Chromium has not committed; e2e restarts use `window.api.quitApp()`.
 - electron-builder needs the winCodeSign cache seeded without symlinks (no Developer Mode). In the packaged app a bare `conhost.exe` can outlive a closed session until quit.
+- **2026-12-19 · Never add a negative-only `win.files` / `mac.files` block next to the top-level `files` whitelist in electron-builder 25.1.8.** The whitelist becomes a FileSet object after config normalization, while the platform's ignore string lands in the default matcher, which is unshifted first; `getMainFileMatchers` sees an ignore-only matcher, prepends `**/*` and packs the whole project (old `release/` installers included) into `app.asar`: an 820 MB installer instead of ~87 MB. After changing packaging, check `builder-debug.yml` `firstOrDefaultFilePatterns` starts with `!**/node_modules` then `out/**`, or that `app.asar` is ~14 MB. Cost of removing the platform blocks: the Windows package carries `node-pty/prebuilds/darwin-arm64` (133 KB).
 - A background job cannot send real OS mouse input; use CDP `Input.dispatchMouseEvent`. CDP screenshots do show the terminal canvas.
 
 ## Attention, timeline, quota

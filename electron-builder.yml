@@ -8,8 +8,9 @@ files:
   - out/**
   - package.json
   # D87: node-pty ships build leftovers and other platforms/architectures.
-  # This global list excludes only prebuilds no target needs (darwin-x64, win32-arm64).
-  # Platform lists below drop the rest: win keeps win32-x64, mac keeps darwin-arm64.
+  # This list excludes only prebuilds no target needs (darwin-x64, win32-arm64).
+  # Do not add per-platform `win.files`/`mac.files` blocks here: electron-builder 25.1.8 unshifts an
+  # ignore-only platform matcher ahead of this whitelist, which then packs the whole project into app.asar.
   - "!**/node_modules/node-pty/build/**/*.{iobj,ipdb,pdb,exp,lib,obj,tlog}"
   - "!**/node_modules/node-pty/build/deps/**"
   - "!**/node_modules/node-pty/build/Release/obj/**"
@@ -32,9 +33,6 @@ extraResources:
       - tray.png
       - tray-attention.png
 win:
-  # Windows only needs win32-x64 prebuilds; drop the unused mac one.
-  files:
-    - "!**/node_modules/node-pty/prebuilds/darwin-arm64/**"
   target:
     - target: nsis
       arch:
@@ -50,11 +48,6 @@ nsis:
   shortcutName: SessionDeck
   deleteAppDataOnUninstall: false
 mac:
-  # mac (arm64) only needs darwin-arm64 prebuilds. third_party/ holds only
-  # conpty Windows helpers (OpenConsole.exe, conpty.dll), so drop it too.
-  files:
-    - "!**/node_modules/node-pty/prebuilds/win32-x64/**"
-    - "!**/node_modules/node-pty/third_party/**"
   target:
     - target: dmg
       arch:
