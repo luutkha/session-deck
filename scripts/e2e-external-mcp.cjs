@@ -13,7 +13,7 @@ const { sleep, waitFor, makeChecker, launchApp } = require('./e2e-lib.cjs')
 
 const PORT = 9525
 const DEFAULT_MCP_PORT = 47321
-const TOOL_COUNT = 117
+const TOOL_COUNT = 120
 
 function listen(server, port) {
   return new Promise((resolve, reject) => {
@@ -114,8 +114,8 @@ async function main() {
     t.check('initialize answers with the tools capability', init.json && init.json.result && init.json.result.capabilities && init.json.result.capabilities.tools !== undefined, init.text.slice(0, 160))
     let extNames = await toolNames(cfg.url, externalToken)
     const jarvisNames = await toolNames(cfg.url, jarvisToken)
-    t.check('the outside token gets the full Jarvis tool set (117)', extNames.length === TOOL_COUNT && ['create_session', 'get_screen_state', 'set_view', 'office_submit_task', 'restart_jarvis'].every((name) => extNames.includes(name)), String(extNames.length))
-    t.check('Jarvis own token gets the same 117 tools', jarvisNames.length === TOOL_COUNT, String(jarvisNames.length))
+    t.check('the outside token gets the full Jarvis tool set (120)', extNames.length === TOOL_COUNT && ['create_session', 'get_screen_state', 'set_view', 'office_submit_task', 'restart_jarvis'].every((name) => extNames.includes(name)), String(extNames.length))
+    t.check('Jarvis own token gets the same 120 tools', jarvisNames.length === TOOL_COUNT, String(jarvisNames.length))
 
     // ---- real control of the app over the outside endpoint
     const created = await toolCall(cfg.url, externalToken, 'create_session', { folder, name: 'ext shell', agent: 'shell', prompt: 'echo EXTERNAL_MCP_WAS_HERE' })
@@ -182,7 +182,7 @@ async function main() {
     t.check('the Claude Code command carries the URL and the outside token', snippet.trim() === 'claude mcp add --transport http sessiondeck ' + cfg.url + ' --header "Authorization: Bearer ' + externalToken + '" --scope user', snippet.slice(0, 120))
     const summary = (await textOf('[data-mcp-summary]')).trim()
     const allowAllPressed = await attrOf('[data-mcp-preset="all"]', 'aria-pressed')
-    t.check('default allow list: all 117 actions allowed and Allow all pressed', summary === 'All ' + TOOL_COUNT + ' actions allowed.' && allowAllPressed === 'true', summary + ' / ' + allowAllPressed)
+    t.check('default allow list: all 120 actions allowed and Allow all pressed', summary === 'All ' + TOOL_COUNT + ' actions allowed.' && allowAllPressed === 'true', summary + ' / ' + allowAllPressed)
 
     // ---- port: apply a free port live, then a busy port is refused
     const newPort = await freePort()
@@ -198,7 +198,7 @@ async function main() {
     const newUrl = 'http://127.0.0.1:' + newPort + '/mcp'
     t.check('jarvis/mcp.json is rewritten with the new URL', readConfig(userData).url === newUrl, readConfig(userData).url)
     const newNames = await toolNames(newUrl, externalToken)
-    t.check('the new port answers the outside token with all 117 tools', newNames.length === TOOL_COUNT, String(newNames.length))
+    t.check('the new port answers the outside token with all 120 tools', newNames.length === TOOL_COUNT, String(newNames.length))
     const oldUrlGone = await waitFor(async () => { try { await fetch(cfg.url, { method: 'POST', body: '{}', signal: AbortSignal.timeout(1500) }); return null } catch { return true } }, 6000, 300)
     t.check('the old port no longer answers', !!oldUrlGone, cfg.url)
 
@@ -227,12 +227,12 @@ async function main() {
     await click(pick('[data-mcp-tool="create_session"]'), 'create_session checkbox')
     const restricted = await waitFor(async () => { const s = await mcpSettings(); return s.allowAll === false && !s.allowedTools.includes('create_session') && s.allowedTools.includes('list_sessions') ? s : null }, 6000, 200)
     extNames = await toolNames(newUrl, externalToken)
-    t.check('unchecking create_session stores an explicit allow list of 116 tools', !!restricted && restricted.allowedTools.length === TOOL_COUNT - 1 && extNames.length === TOOL_COUNT - 1 && !extNames.includes('create_session'), (restricted ? restricted.allowedTools.length : 'null') + ' / ' + extNames.length)
+    t.check('unchecking create_session stores an explicit allow list of 119 tools', !!restricted && restricted.allowedTools.length === TOOL_COUNT - 1 && extNames.length === TOOL_COUNT - 1 && !extNames.includes('create_session'), (restricted ? restricted.allowedTools.length : 'null') + ' / ' + extNames.length)
     const refused = await toolCall(newUrl, externalToken, 'create_session', { folder, name: 'blocked one', agent: 'shell' })
     const blockedMade = (await store()).data.sessions.some((s) => s.name === 'blocked one')
     t.check('a blocked action is refused with a clear message and changes nothing', refused.error && refused.text.includes('not allowed for external MCP: create_session') && !blockedMade, refused.text)
     const jarvisStill = await toolNames(newUrl, jarvisToken)
-    t.check('Jarvis own token still gets all 117 tools', jarvisStill.length === TOOL_COUNT && jarvisStill.includes('create_session'), String(jarvisStill.length))
+    t.check('Jarvis own token still gets all 120 tools', jarvisStill.length === TOOL_COUNT && jarvisStill.includes('create_session'), String(jarvisStill.length))
     await click(pick('[data-mcp-preset="readonly"]'), 'Read-only preset')
     const readOnly = await waitFor(async () => { const s = await mcpSettings(); return s.allowAll === false && s.allowedTools.length > 0 && s.allowedTools.length < TOOL_COUNT ? s : null }, 6000, 200)
     extNames = await toolNames(newUrl, externalToken)
@@ -281,7 +281,7 @@ async function main() {
     const namesAfter = await toolNames(newUrl, tokenAfter)
     t.check('after a restart the outside token still works and is still limited to the read-only actions', namesAfter.length === roCount && !namesAfter.includes('create_session'), namesAfter.length + '/' + roCount)
     const jarvisAfter = await toolNames(newUrl, tokenOf(readConfig(userData)))
-    t.check('after a restart Jarvis own token still gets all 117 tools', jarvisAfter.length === TOOL_COUNT, String(jarvisAfter.length))
+    t.check('after a restart Jarvis own token still gets all 120 tools', jarvisAfter.length === TOOL_COUNT, String(jarvisAfter.length))
     await openMcpSettings('Settings button (after restart)')
     const uiAfter = await waitFor(async () => {
       const token = await valueOf('[data-mcp-token]')

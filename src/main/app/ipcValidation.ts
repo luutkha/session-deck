@@ -1,6 +1,7 @@
 import { isCliAgentId } from '../../shared/cliAgents'
 import { WORKTREE_NAME_MAX } from '../../shared/types'
-import type { AgentKind, ChecklistItem, QueuedPrompt, SessionPreset, CreateSessionInput, CreateWorktreeInput, Group, Id, OpencodePermissions, StatusDef, GpuPref } from '../../shared/types'
+import type { AgentKind, ChecklistItem, NoteLink, QueuedPrompt, SessionPreset, CreateSessionInput, CreateWorktreeInput, Group, Id, OpencodePermissions, StatusDef, GpuPref } from '../../shared/types'
+import { validateNextStep, validateNoteLinks } from '../../shared/noteDetails'
 import { buildLaunch } from '../pty/launch'
 import { MAX_NOTES_LENGTH, validateChecklist, validatePreset, validateQueue } from '../store'
 import { MAX_OPENCODE_MODEL_LENGTH, OPENCODE_MODEL_RE } from '../opencode/values'
@@ -327,6 +328,16 @@ export function asNotes(raw: unknown): string {
     throw new Error(`Invalid notes: must be at most ${MAX_NOTES_LENGTH} characters`)
   }
   return raw
+}
+
+/** D148: Next step payload (one line, at most 300 characters; empty clears it). */
+export function asNextStep(raw: unknown): string {
+  return validateNextStep(raw)
+}
+
+/** D148: notes link chips payload: validated by the same rules as the store (count, ids, kinds, labels, values). */
+export function asNoteLinks(raw: unknown): NoteLink[] {
+  return validateNoteLinks(raw) as NoteLink[]
 }
 
 /** Checklist payload: validated by the same rules as the store (count, unique ids, text length). */

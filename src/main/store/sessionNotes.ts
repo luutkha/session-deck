@@ -1,6 +1,17 @@
-import type { ChecklistItem, Id, QueuedPrompt, StoreData } from '../../shared/types'
+import type { ChecklistItem, Id, NoteAuthor, NoteLink, QueuedPrompt, StoreData } from '../../shared/types'
 import { QUEUE_MAX_ITEMS, QUEUE_TEXT_MAX } from '../../shared/types'
+import { validateNextStep, validateNoteLinks } from '../../shared/noteDetails'
 import { findSessionIndex } from './reducers'
+
+/** D148: who wrote the notes and when (stamped by the store on every notes / next step / links write). */
+export interface NoteMeta {
+  readonly at: number
+  readonly by: NoteAuthor
+}
+
+function freshnessFields(meta: NoteMeta | undefined): { readonly notesUpdatedAt?: number; readonly notesUpdatedBy?: NoteAuthor } {
+  return meta === undefined ? {} : { notesUpdatedAt: meta.at, notesUpdatedBy: meta.by }
+}
 
 export const MAX_NOTES_LENGTH = 20000
 export const MAX_CHECKLIST_ITEMS = 100
@@ -64,14 +75,41 @@ export function validateChecklist(items: unknown): ChecklistItem[] {
   })
 }
 
-/** Sets (or, for an empty string, removes) the session's notes. Unknown session throws. */
-export function setSessionNotes(data: StoreData, id: Id, notes: string): StoreData {
+/** Sets (or, for an empty string, removes) the session's notes. Unknown session throws. meta records who wrote it and when (D148). */
+export function setSessionNotes(data: StoreData, id: Id, notes: string, meta?: NoteMeta): StoreData {
   const index = findSessionIndex(data, id)
   const value = validateNotes(notes)
+  const stamp = freshnessFields(meta)
   const sessions = data.sessions.map((s, i) => {
     if (i !== index) return s
     const { notes: _notes, ...rest } = s
-    return value === '' ? rest : { ...rest, notes: value }
+    return value === '' ? { ...rest, ...stamp } : { ...rest, notes: value, ...stamp }
+  })
+  return { ...data, sessions }
+}
+
+/** D148: sets (or, for an empty line, removes) the session's Next step. Unknown session throws. */
+export function setSessionNextStep(data: StoreData, id: Id, nextStep: string, meta?: NoteMeta): StoreData {
+  const index = findSessionIndex(data, id)
+  const value = validateNextStep(nextStep)
+  const stamp = freshnessFields(meta)
+  const sessions = data.sessions.map((s, i) => {
+    if (i !== index) return s
+    const { nextStep: _next, ...rest } = s
+    return value === '' ? { ...rest, ...stamp } : { ...rest, nextStep: value, ...stamp }
+  })
+  return { ...data, sessions }
+}
+
+/** D148: sets (or, for an empty list, removes) the session's notes link chips. Unknown session throws. */
+export function setSessionNoteLinks(data: StoreData, id: Id, links: unknown, meta?: NoteMeta): StoreData {
+  const index = findSessionIndex(data, id)
+  const normalized = validateNoteLinks(links) as readonly NoteLink[]
+  const stamp = freshnessFields(meta)
+  const sessions = data.sessions.map((s, i) => {
+    if (i !== index) return s
+    const { noteLinks: _links, ...rest } = s
+    return normalized.length === 0 ? { ...rest, ...stamp } : { ...rest, noteLinks: normalized, ...stamp }
   })
   return { ...data, sessions }
 }

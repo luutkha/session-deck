@@ -32,6 +32,7 @@ import type {
   WorktreeRemoveResult,
   AppSettings,
   ChecklistItem,
+  NoteLink,
   JarvisConfirmRequest,
   JarvisUiCommand,
   JarvisSchedule,
@@ -171,6 +172,15 @@ const api: Api = {
   },
   setSessionNotes(id: Id, notes: string): Promise<void> {
     return ipcRenderer.invoke(IPC.sessionSetNotes, id, notes)
+  },
+  setSessionNextStep(id: Id, text: string): Promise<void> {
+    return ipcRenderer.invoke(IPC.sessionSetNextStep, id, text)
+  },
+  setSessionNoteLinks(id: Id, links: readonly NoteLink[]): Promise<void> {
+    return ipcRenderer.invoke(IPC.sessionSetNoteLinks, id, links)
+  },
+  sessionBranch(id: Id): Promise<string | null> {
+    return ipcRenderer.invoke(IPC.sessionBranch, id)
   },
   setSessionTags(id: Id, tags: readonly string[]): Promise<void> {
     return ipcRenderer.invoke(IPC.sessionSetTags, id, tags)

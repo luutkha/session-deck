@@ -107,6 +107,7 @@ export const MCP_READ_ONLY_TOOLS: readonly string[] = [
   'get_away_summary',
   'get_last_answer',
   'get_screen_state',
+  'get_session_notes',
   'get_settings',
   'get_system_info',
   'get_usage',

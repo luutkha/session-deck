@@ -18,6 +18,7 @@ import { HubView } from '../hub/HubView'
 import { OfficeView } from '../office/OfficeView'
 import { NotesPanel } from '../notes'
 import { progress } from '../notes/checklistLogic'
+import { repoLabelFor } from '../notes/noteDetailsLogic'
 import { CommandPalette } from '../palette/CommandPalette'
 import { CostDialog } from '../costs/CostDialog'
 import { ConversationSearchDialog } from '../search/ConversationSearchDialog'
@@ -695,6 +696,7 @@ export function ModeWorkspace(props: ModeWorkspaceProps): ReactElement {
                 actions={actions}
                 onClose={nav.closeNotes}
                 storageKey={keys.sidePanel}
+                repoLabel={repoLabelFor(activeSession, store.data)}
                 changesTarget={changesTarget(activeSession, activeState)}
                 runtimeState={activeState}
                 previewRequest={previewRequest}

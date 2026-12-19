@@ -6,6 +6,7 @@ import { dirname } from 'node:path'
 import type { ChecklistItem, Group, QueuedPrompt, Session, StatusDef, StoreData } from '../../shared/types'
 import { emptyStore } from './reducers'
 import { validateChecklist, validateNotes, validateQueue } from './sessionNotes'
+import { NOTE_NEXT_STEP_MAX, cleanNextStep, parseStoredNoteLinks } from '../../shared/noteDetails'
 import { parseStoredSettings } from './settings'
 import { hasUnknownWorktreeRef, parseRepos, parseWorktrees } from './codePersistence'
 import { isOpencodeSessionId, isOpencodeModel } from '../opencode/values'
@@ -87,6 +88,10 @@ function parseSession(raw: unknown, index: number): Session {
   const agentFields = parseAgentFields(raw, index)
   // Notes and checklist are optional extras: an invalid value is dropped, never failing the whole file.
   const notes = parseOptionalNotes(raw.notes)
+  const nextStep = parseOptionalNextStep(raw.nextStep)
+  const noteLinks = parseStoredNoteLinks(raw.noteLinks)
+  const notesUpdatedAt = isNonNegativeNumber(raw.notesUpdatedAt) ? raw.notesUpdatedAt : undefined
+  const notesUpdatedBy = raw.notesUpdatedBy === 'user' || raw.notesUpdatedBy === 'agent' ? raw.notesUpdatedBy : undefined
   const checklist = parseOptionalChecklist(raw.checklist)
   const queue = parseOptionalQueue(raw.queue)
 
@@ -113,6 +118,10 @@ function parseSession(raw: unknown, index: number): Session {
     ...(raw.keepAwake === true ? { keepAwake: true } : {}),
     ...(raw.keepCache === true ? { keepCache: true } : {}),
     ...(notes !== undefined ? { notes } : {}),
+    ...(nextStep !== undefined ? { nextStep } : {}),
+    ...(noteLinks !== undefined ? { noteLinks } : {}),
+    ...(notesUpdatedAt !== undefined ? { notesUpdatedAt } : {}),
+    ...(notesUpdatedBy !== undefined ? { notesUpdatedBy } : {}),
     ...(checklist !== undefined ? { checklist } : {}),
     ...(queue !== undefined ? { queue } : {}),
     // Checked by parseStoreData: a present worktreeId is a non-empty string of a stored worktree.
@@ -216,6 +225,13 @@ function parseOptionalNotes(raw: unknown): string | undefined {
   } catch {
     return undefined
   }
+}
+
+/** D148: a valid one-line Next step is kept cleaned; invalid or empty yields undefined (field absent). */
+function parseOptionalNextStep(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined
+  const value = cleanNextStep(raw)
+  return value.length === 0 || value.length > NOTE_NEXT_STEP_MAX ? undefined : value
 }
 
 /** Valid checklists are kept; invalid checklists and the empty list yield undefined (field absent). */

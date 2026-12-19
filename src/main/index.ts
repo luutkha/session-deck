@@ -47,6 +47,7 @@ import { createWorkerHub } from './workers'
 import { createPromptQueue } from './queue/promptQueue'
 import { createLaunchResume, RESUME_FILE_NAME } from './app/launchResume'
 import { createConversationSearch, lastAnswer } from './transcripts/conversationSearch'
+import { createFolderBranchReader, runGitBranch } from './notes/folderBranch'
 import { claudeConfigDir } from './app/transcript'
 import { readdir, stat } from 'node:fs/promises'
 import { IPC } from '../shared/ipc'
@@ -992,6 +993,9 @@ if (!gotTheLock) {
       return gpuInfo
     })
 
+    // D148: the Notes panel asks for the checked-out branch of the session folder (short-lived cache per folder).
+    const folderBranch = createFolderBranchReader({ run: runGitBranch, now: Date.now })
+
     registerIpcHandlers({
       store,
       controller,
@@ -1003,6 +1007,7 @@ if (!gotTheLock) {
       workers,
       promptQueue,
       conversationSearch,
+      folderBranch: (cwd) => folderBranch.read(cwd),
       broadcast: sendToWindow,
       windowForSender: (senderId) => {
         const role = windows.roleOf(senderId)

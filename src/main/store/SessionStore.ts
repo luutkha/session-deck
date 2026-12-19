@@ -6,6 +6,8 @@ import type {
   CreateSessionInput,
   Group,
   Id,
+  NoteAuthor,
+  NoteLink,
   Repo,
   SettingsPatch,
   Session,
@@ -31,7 +33,9 @@ import { removePreset as removePresetReducer, upsertPreset } from './presets'
 import {
   setSessionChecklist as setSessionChecklistReducer,
   setSessionQueue as setSessionQueueReducer,
-  setSessionNotes as setSessionNotesReducer
+  setSessionNotes as setSessionNotesReducer,
+  setSessionNextStep as setSessionNextStepReducer,
+  setSessionNoteLinks as setSessionNoteLinksReducer
 } from './sessionNotes'
 import { setSessionTags as setSessionTagsReducer } from './sessionTags'
 import {
@@ -262,8 +266,25 @@ export class SessionStore {
     this.emit(next)
   }
 
-  setSessionNotes(id: Id, notes: string): void {
-    const next = setSessionNotesReducer(this.data, id, notes)
+  /** by = who wrote them (D148): the Notes panel passes 'user' (default), Jarvis / an MCP agent 'agent'. */
+  setSessionNotes(id: Id, notes: string, by: NoteAuthor = 'user'): void {
+    const next = setSessionNotesReducer(this.data, id, notes, { at: Date.now(), by })
+    this.data = next
+    this.saver.schedule(next)
+    this.emit(next)
+  }
+
+  /** D148: the one-line Next step of the session's notes. */
+  setSessionNextStep(id: Id, nextStep: string, by: NoteAuthor = 'user'): void {
+    const next = setSessionNextStepReducer(this.data, id, nextStep, { at: Date.now(), by })
+    this.data = next
+    this.saver.schedule(next)
+    this.emit(next)
+  }
+
+  /** D148: the notes link chips (ticket, MR/PR, doc, CI, preview, log, file). */
+  setSessionNoteLinks(id: Id, links: readonly NoteLink[], by: NoteAuthor = 'user'): void {
+    const next = setSessionNoteLinksReducer(this.data, id, links, { at: Date.now(), by })
     this.data = next
     this.saver.schedule(next)
     this.emit(next)

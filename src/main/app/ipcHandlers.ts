@@ -28,6 +28,8 @@ import {
   assertStatusDef,
   asCreateSessionInput,
   asNotes,
+  asNextStep,
+  asNoteLinks,
   asChecklist,
   asPreset,
   asQueue,
@@ -66,6 +68,8 @@ export interface IpcHandlersDeps {
   readonly promptQueue: PromptQueue
   /** D52: read-only search in the saved Claude conversations. */
   readonly conversationSearch: ConversationSearch
+  /** D148: checked-out branch of a folder for the Notes panel; absent or failing = null. */
+  readonly folderBranch?: (cwd: string) => Promise<string | null>
   /** Sends to every open window (main and, when popped out, Code). */
   readonly broadcast: (channel: string, ...args: unknown[]) => void
   /** The window that sent an IPC call, used as the dialog parent. Null when it is gone: the dialog then has no parent. */
@@ -214,6 +218,25 @@ export function registerIpcHandlers(deps: IpcHandlersDeps): void {
 
   ipcMain.handle(IPC.sessionSetNotes, async (_event, rawId: unknown, rawNotes: unknown): Promise<void> => {
     store.setSessionNotes(assertId(rawId, 'session id'), asNotes(rawNotes))
+  })
+
+  ipcMain.handle(IPC.sessionSetNextStep, async (_event, rawId: unknown, rawText: unknown): Promise<void> => {
+    store.setSessionNextStep(assertId(rawId, 'session id'), asNextStep(rawText))
+  })
+
+  ipcMain.handle(IPC.sessionSetNoteLinks, async (_event, rawId: unknown, rawLinks: unknown): Promise<void> => {
+    store.setSessionNoteLinks(assertId(rawId, 'session id'), asNoteLinks(rawLinks))
+  })
+
+  ipcMain.handle(IPC.sessionBranch, async (_event, rawId: unknown): Promise<string | null> => {
+    const id = assertId(rawId, 'session id')
+    const session = store.get().sessions.find((s) => s.id === id)
+    if (session === undefined || deps.folderBranch === undefined) return null
+    try {
+      return await deps.folderBranch(session.cwd)
+    } catch {
+      return null
+    }
   })
 
   ipcMain.handle(IPC.sessionSetChecklist, async (_event, rawId: unknown, rawItems: unknown): Promise<void> => {

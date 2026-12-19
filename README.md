@@ -11,6 +11,7 @@ A Windows desktop app for running and managing many [Claude Code](https://claude
 - Close a session (it keeps its conversation and can be reopened), sleep and wake it, keep it awake, or fork a Claude conversation.
 - Presets save a New Session form for one-click starts.
 - The prompt queue sends the next prompt when the current turn finishes. Bulk-select sessions to sleep, wake, set a status, move, or send one prompt to all of them.
+- Structured session notes: each session's Notes panel has a one-line Next step, link chips (Jira/Linear tickets, MR/PR links, docs, CI, previews, files — click to open, files open in the preview tab), the checked-out branch and repo, who updated the notes and when, and Copy handoff. Cards show the ticket, link count and next step; search finds sessions by them. Jarvis and outside agents set them with the note tools.
 
 **Seeing what matters**
 - An Orca-style attention bell and a "Needs you" list, with sounds you choose and desktop notices. The alert repeats while a session stays unread.
@@ -55,7 +56,7 @@ Requires Node 22+, Windows (primary target) and the `claude` CLI on PATH, logged
 | `npm run typecheck` | strict TypeScript, main + renderer |
 | `npx electron-vite build` then `node scripts/e2e-<name>.cjs` | one real-app suite per feature, driven over CDP with a temp profile |
 | `npm run e2e` | smoke: window, create/rename/status, real `claude` in a PTY, hooks → attention, close |
-| `npm run e2e:jarvis` | Jarvis: MCP tool server, tools on real sessions, confirm dialog, panel in Ops and Code, schedules, undo |
+| `npm run e2e:jarvis` | Jarvis: MCP tool server, tools on real sessions, immediate local cleanup (D145), panel in Ops and Code, schedules, undo |
 | `npm run e2e:code-git` | Code mode commit, push, PR, merge, delete from disk (D60) |
 | `npm run e2e:sort` | Sort sessions in the sidebar, Code tree and Hub (D61) |
 | `npm run e2e:worktree-sources` | Code mode workspaces (D57): taken name gets -2, existing branch, repo folder |
@@ -63,6 +64,7 @@ Requires Node 22+, Windows (primary target) and the `claude` CLI on PATH, logged
 | `npm run e2e:jarvis-app` | Jarvis's D58 tools: sounds, sidebar list, tabs, terminal search, files, links, window, Code tree, file on screen |
 | `npm run e2e:jarvis-control` | Jarvis controls the whole app (D55): screen, settings, queue, checklist, groups, statuses, presets, bulk |
 | `npm run e2e:external-mcp` | Outside-agent MCP endpoint and Settings > MCP (D147): tokens, port, allow list, token rotation, restart |
+| `npm run e2e:note-details` | Structured session notes (D148): Next step, link chips, ticket key, branch, freshness, Copy handoff, card chips, search |
 | `npm run e2e:packaged` | the packaged app (`release/win-unpacked`), including Jarvis |
 | `npm run e2e:spaces` | the app and Jarvis with paths that contain spaces |
 

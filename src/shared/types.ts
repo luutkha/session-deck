@@ -1,6 +1,9 @@
 // SessionDeck shared contract. Do not edit from worker tasks; report mismatches instead.
 import type { OfficeRole } from './officeTypes'
 import { MCP_DEFAULT_PORT } from './externalMcp'
+import type { NoteAuthor, NoteLinkKind } from './noteDetails'
+
+export type { NoteAuthor, NoteLinkKind } from './noteDetails'
 
 export type Id = string
 
@@ -14,6 +17,14 @@ export interface ChecklistItem {
   readonly id: string // unique within the session, 1..64 chars
   readonly text: string // 1..300 chars
   readonly done: boolean
+}
+
+/** D148: a labelled link (or file reference) attached to a session's notes (Notes panel link chips). */
+export interface NoteLink {
+  readonly id: string // unique within the session, 1..64 chars
+  readonly kind: NoteLinkKind // ticket | mr | doc | ci | preview | log | file | other
+  readonly label: string // 1..NOTE_LINK_LABEL_MAX chars after trimming
+  readonly url: string // http(s) URL, or a path for kind 'file'
 }
 
 /** A prompt waiting to be typed into a session when its current turn finishes (prompt queue, D47). */
@@ -81,6 +92,14 @@ export interface Session {
   readonly keepCache?: boolean
   /** Free-text notes for this session (max 20000 chars). Absent = none. */
   readonly notes?: string
+  /** D148: one-line Next step shown at the top of the Notes panel and on the card tooltip; absent = none. */
+  readonly nextStep?: string
+  /** D148: link chips shown in the Notes panel (ticket, MR/PR, doc, CI, preview, log, file); absent or empty = none. */
+  readonly noteLinks?: readonly NoteLink[]
+  /** D148: epoch ms of the last notes / next step / links write. Absent = never recorded. */
+  readonly notesUpdatedAt?: number
+  /** D148: who made that write (the Notes panel = user, Jarvis / an outside MCP agent = agent). Absent = unknown. */
+  readonly notesUpdatedBy?: NoteAuthor
   /** D86: short labels the user put on this session (max SESSION_TAGS_MAX, each up to SESSION_TAG_MAX_LENGTH chars, case-insensitively unique). Absent or empty = none. */
   readonly tags?: readonly string[]
   /** Work-in-progress checklist (max 100 items). Absent or empty = none. */

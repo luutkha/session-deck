@@ -1,5 +1,5 @@
 import { useSyncExternalStore, useCallback, useRef, useEffect, useMemo } from 'react'
-import type { StoreData, RuntimeState, Session, Group, StatusDef, ChecklistItem, QueuedPrompt, SessionPreset, CreateSessionInput, Id, AppSettings, SettingsPatch } from '../../shared/types'
+import type { StoreData, RuntimeState, Session, Group, StatusDef, ChecklistItem, NoteLink, QueuedPrompt, SessionPreset, CreateSessionInput, Id, AppSettings, SettingsPatch } from '../../shared/types'
 import type { Api } from '../../shared/ipc'
 import { errorMessage } from '../../shared/guards'
 import { shareStructure } from './shareStructure'
@@ -37,6 +37,10 @@ export interface SessionActions {
   removeStatus: (id: Id) => Promise<void>
   reorderStatuses: (order: readonly Id[]) => Promise<void>
   setSessionNotes: (id: Id, notes: string) => Promise<void>
+  /** D148: the one-line Next step of the notes. */
+  setSessionNextStep: (id: Id, text: string) => Promise<void>
+  /** D148: the notes link chips. */
+  setSessionNoteLinks: (id: Id, links: readonly NoteLink[]) => Promise<void>
   setSessionChecklist: (id: Id, items: readonly ChecklistItem[]) => Promise<void>
   setSessionQueue: (id: Id, items: readonly QueuedPrompt[]) => Promise<void>
   sendQueuedNow: (id: Id, promptId: string) => Promise<void>
@@ -189,6 +193,8 @@ export function useSessionStore(): UseSessionStoreResult {
       removeStatus: (id) => call((api) => api.removeStatus(id)),
       reorderStatuses: (order) => call((api) => api.reorderStatuses(order)),
       setSessionNotes: (id, notes) => call((api) => api.setSessionNotes(id, notes)),
+      setSessionNextStep: (id, text) => call((api) => api.setSessionNextStep(id, text)),
+      setSessionNoteLinks: (id, links) => call((api) => api.setSessionNoteLinks(id, links)),
       setSessionChecklist: (id, items) => call((api) => api.setSessionChecklist(id, items)),
       setSessionQueue: (id, items) => call((api) => api.setSessionQueue(id, items)),
       sendQueuedNow: (id, promptId) => call((api) => api.sendQueuedNow(id, promptId)),

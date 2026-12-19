@@ -11,6 +11,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '../components/ui/toolti
 import { InlineEdit } from './InlineEdit'
 import { lastPathSegment } from './uiLogic'
 import { ChecklistChip } from '../notes/ChecklistChip'
+import { NoteChips } from '../notes/NoteChips'
+import { sameNoteChipData } from '../notes/noteDetailsLogic'
 import { AttentionBell } from '../attention/AttentionBell'
 import { TagChips } from '../tags/TagChips'
 
@@ -350,6 +352,7 @@ export function SessionCardView(props: SessionCardProps): ReactElement {
           </span>
         )}
         <ChecklistChip checklist={session.checklist} hasNotes={!!session.notes?.trim()} queued={session.queue?.length ?? 0} />
+        <NoteChips session={session} />
       </div>
       <div className="flex min-w-0 items-start justify-between text-[11px] text-muted-foreground/80">
         <span className="min-w-0 flex-1">
@@ -390,6 +393,7 @@ function sameSession(prev: Session, next: Session): boolean {
   if ((prev.keepAwake === true) !== (next.keepAwake === true)) return false
   if ((prev.keepCache === true) !== (next.keepCache === true)) return false
   if (hasNotes(prev) !== hasNotes(next)) return false
+  if (!sameNoteChipData(prev, next)) return false
   if (!sameTags(prev.tags, next.tags)) return false
   if ((prev.queue?.length ?? 0) !== (next.queue?.length ?? 0)) return false
   const before = progress(prev.checklist ?? [])

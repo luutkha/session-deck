@@ -61,7 +61,7 @@ async function main() {
     t.check('initialize answers with the tools capability', init.body?.result?.capabilities?.tools !== undefined, js(init.body))
     const list = await rpc('tools/list', {})
     const names = list.body.result.tools.map((x) => x.name)
-    t.check('every tool is offered (117)', names.length === 117, names.join(','))
+    t.check('every tool is offered (120)', names.length === 120, names.join(','))
 
     // ---- the pinned sidebar entry before Jarvis exists
     t.check('the tab bar has the Jarvis button, the panel is not open yet', (await waitFor(() => ev(`!!document.querySelector('[data-jarvis-toggle]') || null`), 5000, 200)) === true &&
@@ -111,19 +111,11 @@ async function main() {
     const ambiguous = await tool('close_session', { session: 'jv shell' })
     t.check('an ambiguous name is refused with the candidates', ambiguous.error && /matches 2 sessions/.test(ambiguous.text), ambiguous.text)
 
-    // ---- destructive: the user answers in the app
-    const pendingNo = tool('remove_session', { session: 'jv shell two' })
-    const dialog = await waitFor(() => ev(`document.querySelector('[role=alertdialog]')?.innerText ?? null`), 8000, 200)
-    t.check('remove_session asks the user in the app', !!dialog && dialog.includes('Jarvis wants to remove session “jv shell two”'), String(dialog))
-    await shot('jarvis-confirm')
-    await click(button('Cancel'), 'Cancel')
-    const no = await pendingNo
-    t.check('Cancel = nothing removed, Jarvis is told', /did not allow/.test(no.text) && !!(await byName('jv shell two')), no.text)
-    const pendingYes = tool('remove_session', { session: 'jv shell two' })
-    await waitFor(() => ev(`!!document.querySelector('[role=alertdialog]')`), 8000, 200)
-    await click(button('Remove'), 'Remove')
-    const yes = await pendingYes
-    t.check('Remove = the session is removed', yes.text === '"jv shell two" was removed.' && !(await byName('jv shell two')), yes.text)
+    // ---- destructive: local cleanup runs at once (D145: no confirm for local deletes)
+    const removedShell = await tool('remove_session', { session: 'jv shell two' })
+    t.check('remove_session removes the session at once (D145: no confirm)', removedShell.text === '"jv shell two" was removed.' && !(await byName('jv shell two')), removedShell.text)
+    const dialogAfterRemove = await ev(`!!document.querySelector('[role=alertdialog]')`)
+    t.check('D145: no confirm dialog was shown for the local delete', dialogAfterRemove === false, String(dialogAfterRemove))
 
     // ---- prompts into a sleeping session wake it first
     await tool('sleep_session', { session: 'jv shell one' })
@@ -153,11 +145,8 @@ async function main() {
     fs.writeFileSync(path.join(wt.path, 'README.md'), 'hello\nworld\n')
     const changed = await tool('worktree_changes', { worktree: 'jv feature' })
     t.check('worktree_changes lists the new and the modified file with line counts', /2 file\(s\), \+3 -0/.test(changed.text) && /README\.md \(\+1 -0\)/.test(changed.text) && /feature\.txt \(\+2 -0\)/.test(changed.text), changed.text)
-    const pendingWt = tool('remove_worktree', { worktree: 'jv feature' })
-    await waitFor(() => ev(`!!document.querySelector('[role=alertdialog]') || null`), 8000, 200)
-    await click(button('Remove'), 'Remove worktree')
-    const removedWt = await pendingWt
-    t.check('remove_worktree (after Yes) removes it from SessionDeck, the folder stays', /was removed/.test(removedWt.text) && !(await store()).data.worktrees.some((w) => w.name === 'jv feature') && fs.existsSync(wt.path), removedWt.text)
+    const removedWt = await tool('remove_worktree', { worktree: 'jv feature' })
+    t.check('remove_worktree runs at once (D145) and removes it from SessionDeck, the folder stays', /was removed/.test(removedWt.text) && !(await store()).data.worktrees.some((w) => w.name === 'jv feature') && fs.existsSync(wt.path), removedWt.text)
 
 
     // ---- D54: schedules through the tools and the panel list (no run: the time is hours away)

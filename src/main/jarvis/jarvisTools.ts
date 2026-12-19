@@ -12,6 +12,8 @@ import type {
   CreateWorktreeResult,
   Id,
   JarvisSchedule,
+  NoteAuthor,
+  NoteLink,
   QueuedPrompt,
   Repo,
   RepoBranches,
@@ -52,6 +54,8 @@ import type { CodeGitOps } from '../app/codeGitOps'
 import { sessionModelProblem } from '../app/sessionController'
 import { isCursorModel } from '../store/cursorValues'
 import { retryWhileStopping } from '../app/retryWhileStopping'
+import { NOTE_LINK_KINDS, cleanNextStep, guessLinkKind, validateNoteLinks } from '../../shared/noteDetails'
+import { errorMessage } from '../../shared/guards'
 
 /** A session counts as ready for typing once it has run this long and its screen has been quiet this long. */
 export const READY_MIN_RUN_MS = 3000
@@ -108,7 +112,11 @@ export interface JarvisToolDeps {
     renameSession(id: Id, name: string): void
     setSessionStatus(id: Id, statusId: Id | null): void
     moveSession(id: Id, groupId: Id | null, index: number): void
-    setSessionNotes(id: Id, notes: string): void
+    setSessionNotes(id: Id, notes: string, by?: NoteAuthor): void
+    /** D148: the one-line Next step of the session's notes. */
+    setSessionNextStep(id: Id, nextStep: string, by?: NoteAuthor): void
+    /** D148: the notes link chips. */
+    setSessionNoteLinks(id: Id, links: readonly NoteLink[], by?: NoteAuthor): void
     setSessionTags(id: Id, tags: readonly string[]): void
     setKeepAwake(id: Id, keepAwake: boolean): void
     /** D139: Keep cache (warm prompt cache + never auto-sleep). */
@@ -230,6 +238,7 @@ function sessionLine(data: StoreData, session: Session, deps: JarvisToolDeps): s
   const last = deps.timeline(session.id).at(-1)
   if (last !== undefined && last.prompt.length > 0) parts.push(`last prompt ${minutesAgo(deps.now(), last.startedAt)}: "${clip(last.prompt, 80)}"`)
   if (session.notes !== undefined && session.notes.trim().length > 0) parts.push(`notes: "${clip(session.notes.replace(/\s+/g, ' ').trim(), NOTES_PREVIEW_CHARS)}"`)
+  if (session.nextStep !== undefined && session.nextStep.trim().length > 0) parts.push(`next step: "${clip(session.nextStep, NOTES_PREVIEW_CHARS)}"`)
   parts.push(`folder ${session.cwd}`)
   return `- ${parts.join(' · ')}`
 }
@@ -1177,17 +1186,107 @@ ${result.text}`
     },
     {
       name: 'set_notes',
-      description: "Sets (or appends to) a session's notes.",
+      description: "Sets (or appends to) a session's free-text notes (the Notes box in the side panel). For the one-line Next step use set_next_step; for ticket / MR / doc link chips use set_note_links. Read them first with get_session_notes.",
       inputSchema: schema({ session: SESSION_PROP, notes: { type: 'string' }, append: { type: 'boolean', description: 'Add to the end instead of replacing.' } }, ['session', 'notes']),
       run: async (args) => {
         const session = resolveSession(deps.getData(), args.session)
         const given = typeof args.notes === 'string' ? args.notes : ''
         const next = optionalBool(args, 'append') === true && session.notes ? `${session.notes}\n${given}` : given
         if (next.length > NOTES_MAX) throw new Error(`Notes are limited to ${NOTES_MAX} characters.`)
-        deps.store.setSessionNotes(session.id, next)
-        pushUndo(`change the notes of "${session.name}" (restore them)`, () => deps.store.setSessionNotes(session.id, session.notes ?? ''))
+        deps.store.setSessionNotes(session.id, next, 'agent')
+        pushUndo(`change the notes of "${session.name}" (restore them)`, () => deps.store.setSessionNotes(session.id, session.notes ?? '', 'agent'))
         deps.log('set_notes', session.name)
         return `Updated the notes of "${session.name}".`
+      }
+    },
+    {
+      name: 'get_session_notes',
+      description: "Shows a session's notes: the Next step line, the link chips (kind, label, URL), the checklist, the free-text notes and who last updated them and when. Read it when you pick up work on a session or before changing its notes.",
+      inputSchema: schema({ session: SESSION_PROP }, ['session']),
+      run: async (args) => {
+        const session = resolveSession(deps.getData(), args.session)
+        const lines: string[] = [`Notes of "${session.name}":`]
+        lines.push(`Next step: ${session.nextStep ?? '(none)'}`)
+        const links = session.noteLinks ?? []
+        if (links.length === 0) lines.push('Links: (none)')
+        else {
+          lines.push(`Links (${links.length}):`)
+          for (const link of links) lines.push(`- [${link.kind}] ${link.label}: ${link.url}`)
+        }
+        const checklist = session.checklist ?? []
+        if (checklist.length === 0) lines.push('Checklist: (none)')
+        else {
+          const done = checklist.filter((item) => item.done).length
+          lines.push(`Checklist (${done}/${checklist.length} done):`)
+          checklist.forEach((item, index) => lines.push(`${index + 1}. [${item.done ? 'x' : ' '}] ${item.text}`))
+        }
+        lines.push(`Notes: ${session.notes !== undefined && session.notes.trim().length > 0 ? session.notes : '(none)'}`)
+        if (session.notesUpdatedAt !== undefined) {
+          const by = session.notesUpdatedBy === 'agent' ? 'agent' : session.notesUpdatedBy === 'user' ? 'user' : 'unknown'
+          lines.push(`Updated by ${by} ${minutesAgo(deps.now(), session.notesUpdatedAt)}.`)
+        }
+        return lines.join('\n')
+      }
+    },
+    {
+      name: 'set_next_step',
+      description: "Sets the one-line Next step at the top of a session's Notes panel (the user sees it there and in the session card tooltip). Use it after each turn so the user knows where the work stands; an empty text clears it. Max 300 characters. Undoable with undo_last_action.",
+      inputSchema: schema({ session: SESSION_PROP, text: { type: 'string', description: 'The next step, one line; empty clears it.' } }, ['session', 'text']),
+      run: async (args) => {
+        const session = resolveSession(deps.getData(), args.session)
+        if (typeof args.text !== 'string') throw new Error('"text" must be a string.')
+        const previous = session.nextStep ?? ''
+        try {
+          deps.store.setSessionNextStep(session.id, args.text, 'agent')
+        } catch (error) {
+          throw new Error(errorMessage(error))
+        }
+        const next = cleanNextStep(args.text)
+        pushUndo(`change the next step of "${session.name}" (restore it)`, () => deps.store.setSessionNextStep(session.id, previous, 'agent'))
+        deps.log('set_next_step', `${session.name}: ${next}`)
+        return next === '' ? `Cleared the next step of "${session.name}".` : `Next step of "${session.name}": ${next}`
+      }
+    },
+    {
+      name: 'set_note_links',
+      description: 'Replaces the link chips in a session\'s Notes panel (Jira ticket, GitLab MR / GitHub PR, doc, CI run, preview URL, log or a file path). Each link has a label (1-60 chars), a value (http/https URL, or a workspace path when kind is "file") and an optional kind: ticket, mr, doc, ci, preview, log, file, other (guessed from the value when omitted). An empty list clears them; max 20 links. Undoable with undo_last_action.',
+      inputSchema: schema({
+        session: SESSION_PROP,
+        links: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              label: { type: 'string', description: 'Short label shown on the chip, e.g. "JIRA-142" or "MR !87".' },
+              url: { type: 'string', description: 'http(s) URL, or a workspace path for kind "file".' },
+              kind: { type: 'string', enum: [...NOTE_LINK_KINDS], description: 'Optional; guessed from the value when omitted.' }
+            },
+            required: ['label', 'url']
+          }
+        }
+      }, ['session', 'links']),
+      run: async (args) => {
+        const session = resolveSession(deps.getData(), args.session)
+        if (!Array.isArray(args.links)) throw new Error('"links" must be a list of {label, url, kind?} objects.')
+        const base = deps.newId().replace(/[^a-zA-Z0-9]/g, '').slice(0, 12)
+        const raw = args.links.map((item: unknown, index: number) => {
+          if (typeof item !== 'object' || item === null || Array.isArray(item)) return item
+          const obj = item as Record<string, unknown>
+          const urlValue = typeof obj.url === 'string' ? obj.url.trim() : ''
+          const kind = obj.kind === undefined ? guessLinkKind(urlValue) : obj.kind
+          return { id: `l${base}${index}`, kind, label: obj.label, url: obj.url }
+        })
+        let links: readonly NoteLink[]
+        try {
+          links = validateNoteLinks(raw) as readonly NoteLink[]
+        } catch (error) {
+          throw new Error(errorMessage(error))
+        }
+        const previous = session.noteLinks ?? []
+        deps.store.setSessionNoteLinks(session.id, links, 'agent')
+        pushUndo(`change the links of "${session.name}" (restore them)`, () => deps.store.setSessionNoteLinks(session.id, previous, 'agent'))
+        deps.log('set_note_links', `${session.name}: ${links.length}`)
+        return links.length === 0 ? `Cleared the links of "${session.name}".` : `Set ${links.length} link(s) on "${session.name}": ${links.map((link) => `${link.label} (${link.kind})`).join(', ')}.`
       }
     },
     {

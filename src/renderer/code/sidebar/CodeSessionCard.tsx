@@ -8,6 +8,8 @@ import { AgentBadge, sessionAgent } from '../../components/AgentBadge'
 import { progress } from '../../notes/checklistLogic'
 import { AttentionBell } from '../../attention/AttentionBell'
 import { ChecklistChip } from '../../notes/ChecklistChip'
+import { NoteChips } from '../../notes/NoteChips'
+import { sameNoteChipData } from '../../notes/noteDetailsLogic'
 import { TagChips } from '../../tags/TagChips'
 import { Badge } from '../../components/ui/badge'
 import { Button } from '../../components/ui/button'
@@ -203,6 +205,7 @@ export function CodeSessionCardView(props: CodeSessionCardProps): ReactElement {
           <span className="truncate text-[11px] text-muted-foreground/70" title={session.cwd}>{folder}</span>
         )}
         <ChecklistChip checklist={session.checklist} hasNotes={!!session.notes?.trim()} queued={session.queue?.length ?? 0} />
+        <NoteChips session={session} />
       </div>
       <div className="flex min-w-0 items-start justify-between text-[11px] text-muted-foreground/80">
         <span className="min-w-0 flex-1">
@@ -230,6 +233,7 @@ export function sameCodeSession(a: Session, b: Session): boolean {
   if ((a.keepAwake === true) !== (b.keepAwake === true)) return false
   if ((a.keepCache === true) !== (b.keepCache === true)) return false
   if ((a.notes ?? '').trim() !== (b.notes ?? '').trim()) return false
+  if (!sameNoteChipData(a, b)) return false
   if ((a.queue?.length ?? 0) !== (b.queue?.length ?? 0)) return false
   const tagsA = a.tags ?? []
   const tagsB = b.tags ?? []

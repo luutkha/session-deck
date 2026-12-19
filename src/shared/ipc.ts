@@ -1,6 +1,6 @@
 // IPC contract. Renderer -> main via invoke (request/response); main -> renderer via events.
 import type {
-  AppSettings, ChecklistItem, JarvisConfirmRequest, JarvisUiCommand, JarvisSchedule, JarvisVoiceResult, JarvisMcpInfo, QueuedPrompt, SessionPreset, ConversationSearchResult, CreateSessionInput, Group, Id, RuntimeState, Session, StatusDef, StoreData, LoginItemState, OpenLinkResult, QuotaAlert, ResolvedLink, SettingsPatch, SoundEvent, UsageRefreshResult, UsageState, WorkerInfo, TimelineTurn, AwaySummary, QuotaAutopilotState,
+  AppSettings, ChecklistItem, JarvisConfirmRequest, JarvisUiCommand, JarvisSchedule, JarvisVoiceResult, JarvisMcpInfo, QueuedPrompt, SessionPreset, ConversationSearchResult, CreateSessionInput, Group, Id, NoteLink, RuntimeState, Session, StatusDef, StoreData, LoginItemState, OpenLinkResult, QuotaAlert, ResolvedLink, SettingsPatch, SoundEvent, UsageRefreshResult, UsageState, WorkerInfo, TimelineTurn, AwaySummary, QuotaAutopilotState,
   Repo, RepoBranches, CreateWorktreeInput, CreateWorktreeResult, WorktreeChanges, FileDiff, DiscardResult, DiagnosticsReport, FilePreview, FileViewResult, FileViewRangeResult, FileViewStat, OpencodeInfo, WindowState, WindowRole,
   BranchStatus, CommitInput, CommitResult, OpenInEditorResult, PushResult, PullResult, PullRequestInput, PullRequestResult, MergeResult, WorktreeRemovalInfo, WorktreeRemoveOptions, WorktreeRemoveResult,
   GpuInfo, GpuPref
@@ -86,6 +86,9 @@ export const IPC = {
   sessionSetKeepCache: 'session:setKeepCache', // (id, keepCache boolean) D137: warm prompt cache + never auto-sleep
   sessionSetTags: 'session:setTags', // (id, tags string[]) -> void; normalised and capped by main (D86)
   sessionSetNotes: 'session:setNotes', // (id, notes string <= 20000 chars)
+  sessionSetNextStep: 'session:setNextStep', // (id, text <= 300 chars; empty clears) D148 next step of the session notes
+  sessionSetNoteLinks: 'session:setNoteLinks', // (id, links <= 20; each {id, kind, label, url}) D148 notes link chips
+  sessionBranch: 'session:branch', // (id) -> string | null: checked-out branch of the session folder (D148; null = not a git repo / detached)
   sessionSetChecklist: 'session:setChecklist', // (id, items <= 100; ids unique; text 1..300)
   sessionSetQueue: 'session:setQueue', // (id, prompts <= 20; ids unique; text 1..4000) D47 prompt queue
   presetSave: 'preset:save', // (preset) D49: add or replace a saved New Session form (max 30)
@@ -222,6 +225,12 @@ export interface Api {
   removeStatus(id: Id): Promise<void>
   reorderStatuses(order: readonly Id[]): Promise<void>
   setSessionNotes(id: Id, notes: string): Promise<void>
+  /** D148: replaces the session's Next step line (one line, max 300 chars; empty clears it). */
+  setSessionNextStep(id: Id, text: string): Promise<void>
+  /** D148: replaces the session's notes link chips (max 20; http(s) URLs, or a path for kind 'file'). */
+  setSessionNoteLinks(id: Id, links: readonly NoteLink[]): Promise<void>
+  /** D148: the checked-out branch of the session's folder; null when it is not a git repo or is detached. */
+  sessionBranch(id: Id): Promise<string | null>
   /** D86: replaces the session's tags (trimmed, deduped case-insensitively, capped; an empty list clears them). */
   setSessionTags(id: Id, tags: readonly string[]): Promise<void>
   setKeepAwake(id: Id, keepAwake: boolean): Promise<void>

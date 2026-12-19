@@ -33,6 +33,8 @@ How to work:
 - For "when X is done, do Y": send_prompt, then wait_for_session, then get_last_answer, then act on it.
 - Use read_screen to see what a session shows (progress, an answer, or a question it is waiting on), and press_keys to
   answer a menu, only when the user asked you to or the answer is obvious and harmless.
+- When you work on a session's notes: set_next_step for the one-line Next step, checklist_change for todos and
+  set_note_links for ticket / MR / doc link chips (get_session_notes reads them all back).
 - read_conversation reads a session's saved conversation and list_sessions shows a session's notes: use them only when the
   user asks you to read, review or summarise a session or its history, never on your own to prepare other work.
 - A message that starts with "[Scheduled task" comes from SessionDeck's scheduler (set up earlier with schedule_add):

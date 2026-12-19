@@ -14,6 +14,8 @@ import { Badge } from '../components/ui/badge'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../components/ui/tooltip'
 import { cn } from '../lib/utils'
 import { ChecklistChip } from '../notes/ChecklistChip'
+import { NoteChips } from '../notes/NoteChips'
+import { sameNoteChipData } from '../notes/noteDetailsLogic'
 import { progress } from '../notes/checklistLogic'
 import { AttentionBell } from '../attention/AttentionBell'
 import { lastPathSegment } from '../Sidebar/uiLogic'
@@ -232,6 +234,7 @@ export function HubCardView(props: HubCardProps): ReactElement {
           </span>
         )}
         <ChecklistChip checklist={session.checklist} hasNotes={!!session.notes?.trim()} queued={session.queue?.length ?? 0} />
+        <NoteChips session={session} />
         {usage !== undefined ? <UsageChip usage={usage} /> : null}
         {groupName !== null && (
           <Badge variant="hostContext" className="h-4 px-1.5 text-[10px] leading-none">
@@ -275,6 +278,7 @@ function sameSession(prev: Session, next: Session): boolean {
     (prev.keepAwake === true) === (next.keepAwake === true) &&
     (prev.keepCache === true) === (next.keepCache === true) &&
     hasNotes(prev) === hasNotes(next) &&
+    sameNoteChipData(prev, next) &&
     (prev.queue?.length ?? 0) === (next.queue?.length ?? 0) &&
     before.done === after.done &&
     before.total === after.total
