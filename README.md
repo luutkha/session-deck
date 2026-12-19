@@ -11,7 +11,7 @@ A Windows desktop app for running and managing many [Claude Code](https://claude
 - Close a session (it keeps its conversation and can be reopened), sleep and wake it, keep it awake, or fork a Claude conversation.
 - Presets save a New Session form for one-click starts.
 - The prompt queue sends the next prompt when the current turn finishes. Bulk-select sessions to sleep, wake, set a status, move, or send one prompt to all of them.
-- Structured session notes: each session's Notes panel has a one-line Next step, link chips (Jira/Linear tickets, MR/PR links, docs, CI, previews, files — click to open, files open in the preview tab), the checked-out branch and repo, who updated the notes and when, and Copy handoff. Cards show the ticket, link count and next step; search finds sessions by them. Jarvis and outside agents set them with the note tools.
+- Structured session notes: each session's Notes panel has a one-line Next step, link chips (Jira/Linear tickets, MR/PR links, docs, CI, previews, files — click to open, files open in the preview tab), the checked-out branch and repo, who updated the notes and when, and Copy handoff. Cards show the ticket, link count and next step; search finds sessions by them. PR (GitHub) and MR (GitLab) links show a live badge (Open / Draft / Merged / Closed, checks passing / failing / running) when `gh` / `glab` is signed in. Jarvis and outside agents set the notes with the note tools.
 
 **Seeing what matters**
 - An Orca-style attention bell and a "Needs you" list, with sounds you choose and desktop notices. The alert repeats while a session stays unread.
@@ -65,6 +65,7 @@ Requires Node 22+, Windows (primary target) and the `claude` CLI on PATH, logged
 | `npm run e2e:jarvis-control` | Jarvis controls the whole app (D55): screen, settings, queue, checklist, groups, statuses, presets, bulk |
 | `npm run e2e:external-mcp` | Outside-agent MCP endpoint and Settings > MCP (D147): tokens, port, allow list, token rotation, restart |
 | `npm run e2e:note-details` | Structured session notes (D148): Next step, link chips, ticket key, branch, freshness, Copy handoff, card chips, search |
+| `npm run e2e:pr-status` | Live PR/MR status on the notes link chips (D149): badge states, checks marks, tooltips, refresh, unavailable note |
 | `npm run e2e:packaged` | the packaged app (`release/win-unpacked`), including Jarvis |
 | `npm run e2e:spaces` | the app and Jarvis with paths that contain spaces |
 

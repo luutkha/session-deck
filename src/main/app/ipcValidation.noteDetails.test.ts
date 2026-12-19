@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { asNextStep, asNoteLinks } from './ipcValidation'
+import { asNextStep, asNoteLinks, asStatusUrls } from './ipcValidation'
 
 const link = (extra: Record<string, unknown> = {}) => ({
   id: 'a',
@@ -31,5 +31,23 @@ describe('asNoteLinks', () => {
     expect(() => asNoteLinks('x')).toThrow('Invalid links: must be an array')
     expect(() => asNoteLinks([link({ kind: 'nope' })])).toThrow('item 0 kind')
     expect(() => asNoteLinks([link({ url: 'javascript:alert(1)' })])).toThrow('URL must start with http')
+  })
+})
+
+describe('asStatusUrls', () => {
+  it('trims and returns http(s) URLs', () => {
+    expect(asStatusUrls([' https://github.com/a/b/pull/1 ', 'https://gitlab.com/a/b/-/merge_requests/2'])).toEqual([
+      'https://github.com/a/b/pull/1',
+      'https://gitlab.com/a/b/-/merge_requests/2'
+    ])
+    expect(asStatusUrls([])).toEqual([])
+  })
+
+  it('rejects malformed payloads', () => {
+    expect(() => asStatusUrls('x')).toThrow('Invalid urls: must be an array')
+    expect(() => asStatusUrls(Array.from({ length: 21 }, (_, i) => `https://github.com/a/b/pull/${String(i + 1)}`))).toThrow('at most 20')
+    expect(() => asStatusUrls([1])).toThrow('item 0 must be a string')
+    expect(() => asStatusUrls([''])).toThrow('item 0 has a bad length')
+    expect(() => asStatusUrls(['javascript:alert(1)'])).toThrow('item 0 must start with http')
   })
 })

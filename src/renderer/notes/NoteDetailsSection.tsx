@@ -3,6 +3,7 @@
 import { Copy, ExternalLink, FileText, GitBranch, Plus, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react'
 import type { NoteLink, Session } from '../../shared/types'
+import { prChecksMark, prStateLabel, prStatusTitle, prTargetOf, type NoteLinkStatus } from '../../shared/prLink'
 import {
   NOTE_LINK_KINDS,
   NOTE_LINK_KIND_LABELS,
@@ -23,6 +24,7 @@ import type { NewNoteLink } from './useSessionNotes'
 
 const CLOCK_TICK_MS = 30_000
 const COPIED_MS = 1500
+const LINK_STATUS_POLL_MS = 60_000
 
 export interface NoteDetailsSectionProps {
   readonly session: Session
@@ -47,6 +49,8 @@ export function NoteDetailsSection(props: NoteDetailsSectionProps): ReactElement
   const [error, setError] = useState<string | null>(null)
   const [copied, setCopied] = useState<'handoff' | 'branch' | null>(null)
   const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const [statuses, setStatuses] = useState<Record<string, NoteLinkStatus>>({})
+  const statusRequest = useRef(0)
 
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), CLOCK_TICK_MS)
@@ -57,10 +61,54 @@ export function NoteDetailsSection(props: NoteDetailsSectionProps): ReactElement
     if (copiedTimer.current !== null) clearTimeout(copiedTimer.current)
   }, [])
 
+  // D149: live PR / MR status for the link chips that point at a GitHub PR or a GitLab MR. Polled every minute while
+  // the panel is open, refreshed when the links change, when the window regains focus and when a badge is clicked.
+  const prKey = Array.from(new Set(links.filter((link) => prTargetOf(link.url) !== null).map((link) => link.url))).join('\n')
+
+  const refreshStatuses = useCallback(async (): Promise<void> => {
+    const urls = prKey.length === 0 ? [] : prKey.split('\n')
+    if (urls.length === 0) {
+      statusRequest.current++
+      setStatuses((prev) => (Object.keys(prev).length === 0 ? prev : {}))
+      return
+    }
+    const ticket = ++statusRequest.current
+    try {
+      const list = await window.api.sessionLinkStatus(session.id, urls)
+      if (statusRequest.current !== ticket) return
+      const next: Record<string, NoteLinkStatus> = {}
+      for (const status of list) next[status.url] = status
+      setStatuses(next)
+    } catch {
+      // Keep the last known badges; the next refresh tries again.
+    }
+  }, [session.id, prKey])
+
+  useEffect(() => {
+    void refreshStatuses()
+    if (prKey.length === 0) return
+    const timer = setInterval(() => { void refreshStatuses() }, LINK_STATUS_POLL_MS)
+    return () => clearInterval(timer)
+  }, [refreshStatuses, prKey])
+
+  useEffect(() => {
+    const onFocus = (): void => { void refreshStatuses() }
+    window.addEventListener('focus', onFocus)
+    return () => window.removeEventListener('focus', onFocus)
+  }, [refreshStatuses])
+
   const freshness = noteFreshnessText(session, now)
   const stale = isNotesStale(session)
   const ticket = ticketKeyOf(session)
   const handoffReady = hasHandoffContent(session)
+  const statusNote = (() => {
+    if (prKey.length === 0) return null
+    for (const url of prKey.split('\n')) {
+      const status = statuses[url]
+      if (status !== undefined && !status.ok) return `Live PR/MR status unavailable: ${status.reason ?? 'unknown reason'}`
+    }
+    return null
+  })()
 
   const changeUrl = useCallback((value: string): void => {
     setUrl(value)
@@ -234,6 +282,7 @@ export function NoteDetailsSection(props: NoteDetailsSectionProps): ReactElement
                   <span className="truncate">{link.label}</span>
                   {link.kind !== 'file' ? <ExternalLink className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" /> : null}
                 </button>
+                <PrStatusBadge status={statuses[link.url]} onRefresh={(): void => { void refreshStatuses() }} />
                 <Button
                   type="button"
                   variant="ghost"
@@ -303,6 +352,11 @@ export function NoteDetailsSection(props: NoteDetailsSectionProps): ReactElement
             </div>
           </form>
         ) : null}
+        {statusNote !== null ? (
+          <p data-note-link-status-note="" title={statusNote} className="truncate text-[11px] text-muted-foreground/80">
+            {statusNote}
+          </p>
+        ) : null}
       </div>
 
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted-foreground">
@@ -334,5 +388,42 @@ export function NoteDetailsSection(props: NoteDetailsSectionProps): ReactElement
 
       {error !== null ? <p role="alert" data-note-open-error="" className="text-[11px] text-destructive">{error}</p> : null}
     </section>
+  )
+}
+
+/** D149: the badge colour: a merge is green, failing checks red, running checks amber, anything else muted. */
+function prBadgeClass(status: NoteLinkStatus): string {
+  if (status.state === 'merged') return 'border-[var(--attn-done)]/50 text-[var(--attn-done)]'
+  if (status.checks === 'failing') return 'border-destructive/50 text-destructive'
+  if (status.checks === 'pending') return 'border-[var(--status-warning-border)] text-[var(--status-warning)]'
+  return 'border-sidebar-border text-muted-foreground'
+}
+
+/** D149: live state of one PR / MR link (Open / Draft / Merged / Closed, plus a checks mark); a click refreshes. */
+function PrStatusBadge(props: { readonly status: NoteLinkStatus | undefined; readonly onRefresh: () => void }): ReactElement | null {
+  const { status, onRefresh } = props
+  if (status === undefined || !status.ok || status.state === undefined) return null
+  const title = prStatusTitle(status)
+  const checks = status.checks ?? 'none'
+  return (
+    <button
+      type="button"
+      data-note-link-status=""
+      data-pr-state={status.state}
+      data-pr-checks={checks}
+      title={title}
+      aria-label={`${title}. Refresh status`}
+      className={cn(
+        'inline-flex h-4 shrink-0 items-center gap-0.5 rounded border px-1 text-[10px] font-medium leading-none',
+        prBadgeClass(status)
+      )}
+      onClick={(event): void => {
+        event.stopPropagation()
+        onRefresh()
+      }}
+    >
+      {prStateLabel(status.state)}
+      {checks !== 'none' ? <span aria-hidden="true">{prChecksMark(checks)}</span> : null}
+    </button>
   )
 }

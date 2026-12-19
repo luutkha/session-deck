@@ -5,6 +5,7 @@ import type {
   BranchStatus, CommitInput, CommitResult, OpenInEditorResult, PushResult, PullResult, PullRequestInput, PullRequestResult, MergeResult, WorktreeRemovalInfo, WorktreeRemoveOptions, WorktreeRemoveResult,
   GpuInfo, GpuPref
 } from './types'
+import type { NoteLinkStatus } from './prLink'
 import type {
   OfficeAdvisorRole,
   OfficeAnswerInput,
@@ -89,6 +90,7 @@ export const IPC = {
   sessionSetNextStep: 'session:setNextStep', // (id, text <= 300 chars; empty clears) D148 next step of the session notes
   sessionSetNoteLinks: 'session:setNoteLinks', // (id, links <= 20; each {id, kind, label, url}) D148 notes link chips
   sessionBranch: 'session:branch', // (id) -> string | null: checked-out branch of the session folder (D148; null = not a git repo / detached)
+  sessionLinkStatus: 'session:linkStatus', // (id, urls <= 20) -> NoteLinkStatus[]: live GitHub / GitLab PR status for the notes links (D149; gh / glab optional)
   sessionSetChecklist: 'session:setChecklist', // (id, items <= 100; ids unique; text 1..300)
   sessionSetQueue: 'session:setQueue', // (id, prompts <= 20; ids unique; text 1..4000) D47 prompt queue
   presetSave: 'preset:save', // (preset) D49: add or replace a saved New Session form (max 30)
@@ -231,6 +233,8 @@ export interface Api {
   setSessionNoteLinks(id: Id, links: readonly NoteLink[]): Promise<void>
   /** D148: the checked-out branch of the session's folder; null when it is not a git repo or is detached. */
   sessionBranch(id: Id): Promise<string | null>
+  /** D149: live GitHub PR / GitLab MR status for the notes link URLs (other URLs are skipped); gh / glab are optional. */
+  sessionLinkStatus(id: Id, urls: readonly string[]): Promise<NoteLinkStatus[]>
   /** D86: replaces the session's tags (trimmed, deduped case-insensitively, capped; an empty list clears them). */
   setSessionTags(id: Id, tags: readonly string[]): Promise<void>
   setKeepAwake(id: Id, keepAwake: boolean): Promise<void>

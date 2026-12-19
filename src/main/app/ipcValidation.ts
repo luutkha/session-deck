@@ -1,7 +1,7 @@
 import { isCliAgentId } from '../../shared/cliAgents'
 import { WORKTREE_NAME_MAX } from '../../shared/types'
 import type { AgentKind, ChecklistItem, NoteLink, QueuedPrompt, SessionPreset, CreateSessionInput, CreateWorktreeInput, Group, Id, OpencodePermissions, StatusDef, GpuPref } from '../../shared/types'
-import { validateNextStep, validateNoteLinks } from '../../shared/noteDetails'
+import { isHttpUrl, validateNextStep, validateNoteLinks, NOTE_LINK_URL_MAX } from '../../shared/noteDetails'
 import { buildLaunch } from '../pty/launch'
 import { MAX_NOTES_LENGTH, validateChecklist, validatePreset, validateQueue } from '../store'
 import { MAX_OPENCODE_MODEL_LENGTH, OPENCODE_MODEL_RE } from '../opencode/values'
@@ -338,6 +338,19 @@ export function asNextStep(raw: unknown): string {
 /** D148: notes link chips payload: validated by the same rules as the store (count, ids, kinds, labels, values). */
 export function asNoteLinks(raw: unknown): NoteLink[] {
   return validateNoteLinks(raw) as NoteLink[]
+}
+
+/** D149: PR/MR URLs the Notes panel asks live status for (max 20, http(s) only). */
+export function asStatusUrls(raw: unknown): string[] {
+  if (!Array.isArray(raw)) throw new Error('Invalid urls: must be an array')
+  if (raw.length > 20) throw new Error('Invalid urls: at most 20')
+  return raw.map((item, index) => {
+    if (typeof item !== 'string') throw new Error(`Invalid urls: item ${String(index)} must be a string`)
+    const value = item.trim()
+    if (value.length === 0 || value.length > NOTE_LINK_URL_MAX) throw new Error(`Invalid urls: item ${String(index)} has a bad length`)
+    if (!isHttpUrl(value)) throw new Error(`Invalid urls: item ${String(index)} must start with http:// or https://`)
+    return value
+  })
 }
 
 /** Checklist payload: validated by the same rules as the store (count, unique ids, text length). */

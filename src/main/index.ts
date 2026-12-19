@@ -48,6 +48,7 @@ import { createPromptQueue } from './queue/promptQueue'
 import { createLaunchResume, RESUME_FILE_NAME } from './app/launchResume'
 import { createConversationSearch, lastAnswer } from './transcripts/conversationSearch'
 import { createFolderBranchReader, runGitBranch } from './notes/folderBranch'
+import { createLinkStatusReader, createLinkStatusRun, e2eLinkStatusRun } from './notes/linkStatus'
 import { claudeConfigDir } from './app/transcript'
 import { readdir, stat } from 'node:fs/promises'
 import { IPC } from '../shared/ipc'
@@ -996,6 +997,15 @@ if (!gotTheLock) {
     // D148: the Notes panel asks for the checked-out branch of the session folder (short-lived cache per folder).
     const folderBranch = createFolderBranchReader({ run: runGitBranch, now: Date.now })
 
+    // D149: live PR / MR status for the notes link chips (gh / glab when installed; an e2e run answers from a file
+    // with no cache, so a rewrite of the file is seen on the next refresh).
+    const linkStatusFile = process.env.SESSIONDECK_E2E_LINK_STATUS_FILE
+    const linkStatus = createLinkStatusReader({
+      run: linkStatusFile !== undefined && linkStatusFile !== '' ? e2eLinkStatusRun(linkStatusFile) : createLinkStatusRun(),
+      now: Date.now,
+      ...(linkStatusFile !== undefined && linkStatusFile !== '' ? { ttlMs: 0 } : {})
+    })
+
     registerIpcHandlers({
       store,
       controller,
@@ -1008,6 +1018,7 @@ if (!gotTheLock) {
       promptQueue,
       conversationSearch,
       folderBranch: (cwd) => folderBranch.read(cwd),
+      linkStatus: (urls, cwd) => linkStatus.read(urls, cwd),
       broadcast: sendToWindow,
       windowForSender: (senderId) => {
         const role = windows.roleOf(senderId)

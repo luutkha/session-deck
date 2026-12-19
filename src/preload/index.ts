@@ -78,6 +78,7 @@ import type {
   GpuInfo,
   GpuPref
 } from '../shared/types'
+import type { NoteLinkStatus } from '../shared/prLink'
 import type { PtyReplay } from '../shared/ipc'
 import { CHANGES_WINDOW_ARG_PREFIX, CODE_WINDOW_ARG, VIEWER_WINDOW_ARG_PREFIX } from '../shared/ipc'
 
@@ -181,6 +182,9 @@ const api: Api = {
   },
   sessionBranch(id: Id): Promise<string | null> {
     return ipcRenderer.invoke(IPC.sessionBranch, id)
+  },
+  sessionLinkStatus(id: Id, urls: readonly string[]): Promise<NoteLinkStatus[]> {
+    return ipcRenderer.invoke(IPC.sessionLinkStatus, id, urls)
   },
   setSessionTags(id: Id, tags: readonly string[]): Promise<void> {
     return ipcRenderer.invoke(IPC.sessionSetTags, id, tags)

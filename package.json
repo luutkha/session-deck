@@ -111,6 +111,7 @@
     "e2e:jarvis-control": "node scripts/e2e-jarvis-control.cjs",
     "e2e:external-mcp": "node scripts/e2e-external-mcp.cjs",
     "e2e:note-details": "node scripts/e2e-note-details.cjs",
+    "e2e:pr-status": "node scripts/e2e-pr-status.cjs",
     "e2e:jarvis-app": "node scripts/e2e-jarvis-app.cjs",
     "e2e:worktree-sources": "node scripts/e2e-worktree-sources.cjs",
     "e2e:jarvis-real": "node scripts/e2e-jarvis-real.cjs",

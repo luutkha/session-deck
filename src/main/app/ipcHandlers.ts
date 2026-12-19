@@ -11,6 +11,7 @@ import { getOpencodeInfo, recheckOpencode } from '../opencode'
 import type { AppSettings, ConversationSearchResult, Id, StoreData, RuntimeState, Session, Group, LoginItemState, SettingsPatch, UsageRefreshResult, UsageState, WorkerInfo, WindowRole, WindowState, GpuInfo, GpuPref, FileViewResult, FileViewRangeResult, FileViewStat, OpencodeInfo, DiagnosticsReport } from '../../shared/types'
 import type { PtyReplay } from '../../shared/ipc'
 import { IPC } from '../../shared/ipc'
+import type { NoteLinkStatus } from '../../shared/prLink'
 import { FILE_VIEW_PDF_STREAM_MAX_BYTES } from '../../shared/types'
 import type { SessionController } from './sessionController'
 import type { ActiveSessions } from './activeSessions'
@@ -30,6 +31,7 @@ import {
   asNotes,
   asNextStep,
   asNoteLinks,
+  asStatusUrls,
   asChecklist,
   asPreset,
   asQueue,
@@ -70,6 +72,8 @@ export interface IpcHandlersDeps {
   readonly conversationSearch: ConversationSearch
   /** D148: checked-out branch of a folder for the Notes panel; absent or failing = null. */
   readonly folderBranch?: (cwd: string) => Promise<string | null>
+  /** D149: live GitHub / GitLab PR status for the Notes links; absent or failing = no badges. */
+  readonly linkStatus?: (urls: readonly string[], cwd: string) => Promise<NoteLinkStatus[]>
   /** Sends to every open window (main and, when popped out, Code). */
   readonly broadcast: (channel: string, ...args: unknown[]) => void
   /** The window that sent an IPC call, used as the dialog parent. Null when it is gone: the dialog then has no parent. */
@@ -236,6 +240,18 @@ export function registerIpcHandlers(deps: IpcHandlersDeps): void {
       return await deps.folderBranch(session.cwd)
     } catch {
       return null
+    }
+  })
+
+  ipcMain.handle(IPC.sessionLinkStatus, async (_event, rawId: unknown, rawUrls: unknown): Promise<NoteLinkStatus[]> => {
+    const id = assertId(rawId, 'session id')
+    const urls = asStatusUrls(rawUrls)
+    const session = store.get().sessions.find((s) => s.id === id)
+    if (session === undefined || urls.length === 0 || deps.linkStatus === undefined) return []
+    try {
+      return await deps.linkStatus(urls, session.cwd)
+    } catch {
+      return []
     }
   })
 

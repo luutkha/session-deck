@@ -1,6 +1,7 @@
 // D120: Office pushes a developer's branch, opens the pull request and reads its CI checks (landMode 'pr'). git and gh
 // are injected; createPullRequest is reused so Office and the Changes panel open PRs the same way.
 import { isRecord } from '../../shared/guards'
+import { summarizeCheckRollup } from '../git/checkRollup'
 import type { OfficeTaskPr } from '../../shared/officeTypes'
 import type { GhRun } from '../git/pullRequest'
 import { createPullRequest } from '../git/pullRequest'
@@ -10,9 +11,6 @@ export type GitRun = (
   args: readonly string[],
   cwd: string
 ) => Promise<{ code: number; stdout: string; stderr: string }>
-
-/** The gh conclusions that mean the checks failed; anything else finished is a pass. */
-const FAIL_CONCLUSIONS = new Set(['FAILURE', 'CANCELLED', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE'])
 
 function firstLine(text: string): string {
   return text.split(/\r?\n/).map((line) => line.trim()).find((line) => line.length > 0) ?? ''
@@ -67,18 +65,6 @@ export async function readPrStatus(
   return prStatusFromJson(json, now())
 }
 
-/** How one rolled-up check stands: a failed conclusion/state wins over a still-running one. */
-function checkVerdict(item: Record<string, unknown>): 'fail' | 'pending' | 'pass' {
-  const conclusion = typeof item.conclusion === 'string' ? item.conclusion.toUpperCase() : undefined
-  const state = typeof item.state === 'string' ? item.state.toUpperCase() : undefined
-  if (conclusion !== undefined && FAIL_CONCLUSIONS.has(conclusion)) return 'fail'
-  if (state === 'FAILURE' || state === 'ERROR') return 'fail'
-  // CheckRun: anything not COMPLETED is still running. StatusContext: PENDING/EXPECTED is still running.
-  if (typeof item.status === 'string' && item.status.toUpperCase() !== 'COMPLETED') return 'pending'
-  if (state === 'PENDING' || state === 'EXPECTED') return 'pending'
-  return 'pass'
-}
-
 /** D120: the stored shape from `gh pr view --json url,number,state,statusCheckRollup`. A bad shape throws. */
 export function prStatusFromJson(json: unknown, now: number): OfficeTaskPr {
   if (!isRecord(json)) throw new Error('gh pr view returned no pull request.')
@@ -93,35 +79,13 @@ export function prStatusFromJson(json: unknown, now: number): OfficeTaskPr {
   if (rollup !== undefined && rollup !== null && !Array.isArray(rollup)) {
     throw new Error('The pull request checks have a bad shape.')
   }
-  const items = Array.isArray(rollup) ? rollup : []
-
-  const failing: string[] = []
-  let failed = false
-  let pending = false
-  for (const item of items) {
-    if (!isRecord(item)) continue
-    const verdict = checkVerdict(item)
-    if (verdict === 'fail') {
-      failed = true
-      const name =
-        typeof item.name === 'string' && item.name.trim().length > 0
-          ? item.name.trim()
-          : typeof item.context === 'string' && item.context.trim().length > 0
-            ? item.context.trim()
-            : ''
-      if (name.length > 0) failing.push(name)
-    } else if (verdict === 'pending') {
-      pending = true
-    }
-  }
-
-  const checks = failed ? 'fail' : pending ? 'pending' : items.length === 0 ? 'none' : 'pass'
+  const summary = summarizeCheckRollup(rollup)
   return {
     url: json.url.trim(),
     number: json.number,
     state,
-    checks,
-    ...(failed && failing.length > 0 ? { failing } : {}),
+    checks: summary.checks,
+    ...(summary.checks === 'fail' && summary.failing.length > 0 ? { failing: [...summary.failing] } : {}),
     checkedAt: now
   }
 }
