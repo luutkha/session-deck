@@ -136,6 +136,7 @@ export const IPC = {
   quotaAutopilotGet: 'quota:autopilotGet', // -> QuotaAutopilotState (D30)
   crashReportGet: 'crash:reportGet', // -> CrashReport | null: the last run did not quit cleanly (D123 #22)
   crashReportDismiss: 'crash:reportDismiss', // () -> void: hide the crash notice
+  uiThemeReport: 'ui:themeReport', // renderer -> main (send): 'dark' | 'light', for the native window background (D123)
   crashRestore: 'crash:restore', // () -> number: start the sessions of the crash report in the background
   quotaSleepIdle: 'quota:sleepIdle', // -> Id[] slept: open, running, not-working sessions except Keep awake / Remote Control
   quotaWake: 'quota:wake', // ({ sendContinue: boolean }) -> Id[] woken: the sessions held by the autopilot, in the background
@@ -334,6 +335,8 @@ export interface Api {
   pathForFile(file: File): string
   /** D123 (#33): the interface size of this window (Electron page zoom; 0.5..2, 1 = 100 %). */
   setInterfaceZoom(factor: number): void
+  /** D123: tells main the theme, so windows open on its background colour (no dark flash in Light). */
+  reportTheme(theme: 'dark' | 'light'): void
   /** Puts a session to sleep now (same as the idle timer would). */
   sleepSession(id: Id): Promise<void>
   quitApp(): Promise<void>

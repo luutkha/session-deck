@@ -46,6 +46,7 @@ import { createWorkerHub } from './workers'
 import { createPromptQueue } from './queue/promptQueue'
 import { createLaunchResume, RESUME_FILE_NAME } from './app/launchResume'
 import { createCrashRestore, RUN_MARKER_FILE } from './app/crashRestore'
+import { isWindowTheme, parseWindowTheme, serializeWindowTheme, setWindowTheme, windowBackground, windowTheme, WINDOW_THEME_FILE } from './app/windowTheme'
 import { applyLoginPath } from './app/loginPath'
 import { createConversationSearch, lastAnswer } from './transcripts/conversationSearch'
 import { claudeConfigDir } from './app/transcript'
@@ -201,6 +202,21 @@ if (!gotTheLock) {
     } catch (error) {
       logMainError(userData, 'login PATH', error)
     }
+    // D123: windows open on the last theme's background (the renderer reports changes over IPC.uiThemeReport).
+    const windowThemeFile = path.join(userData, WINDOW_THEME_FILE)
+    try {
+      setWindowTheme(parseWindowTheme(readFileSync(windowThemeFile, 'utf-8')))
+    } catch {
+      setWindowTheme('dark') // no file yet: the default theme
+    }
+    ipcMain.on(IPC.uiThemeReport, (_event, raw: unknown): void => {
+      if (!isWindowTheme(raw) || raw === windowTheme()) return
+      setWindowTheme(raw)
+      for (const win of BrowserWindow.getAllWindows()) {
+        if (!win.isDestroyed()) win.setBackgroundColor(windowBackground(raw))
+      }
+      writeFile(windowThemeFile, serializeWindowTheme(raw), 'utf-8').catch((error: unknown) => logMainError(userData, 'window theme', error))
+    })
     const storePath = storeFilePath(userData)
     const attentionSettingsDir = attentionDir(userData)
     const onError = (where: string, error: unknown): void => logMainError(userData, where, error)

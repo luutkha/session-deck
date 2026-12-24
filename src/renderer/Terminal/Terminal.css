@@ -222,3 +222,30 @@
   background: #2a2a2a;
   color: #ffffff;
 }
+
+/* D123: the search widget in the light theme (D89 kept it dark): the same layout in light colours. */
+:root:not(.dark) .terminal-search {
+  border-color: #d0d0d0;
+  background: #ffffff;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 14%);
+  color: #333333;
+}
+
+:root:not(.dark) .terminal-search .terminal-search__input {
+  background: #f0f0f0;
+  color: #222222;
+}
+
+:root:not(.dark) .terminal-search .terminal-search__input::placeholder {
+  color: #8a8a8a;
+}
+
+:root:not(.dark) .terminal-search__count,
+:root:not(.dark) .terminal-search__close {
+  color: #6b6b6b;
+}
+
+:root:not(.dark) .terminal-search__close:hover {
+  background: #e8e8e8;
+  color: #111111;
+}

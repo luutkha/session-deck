@@ -7,10 +7,10 @@ import { IPC, CHANGES_WINDOW_ARG_PREFIX, CODE_WINDOW_ARG, VIEWER_WINDOW_ARG_PREF
 import type { WindowRole } from '../../shared/types'
 
 import type { WindowLike } from './windowRegistry'
+import { windowBackground } from './windowTheme'
 
 export type { WindowLike } from './windowRegistry'
 
-const WINDOW_BACKGROUND = '#0a0a0a'
 const WINDOW_MIN_WIDTH = 900
 const WINDOW_MIN_HEIGHT = 600
 const SHOW_AFTER_LOAD_MS = 250
@@ -138,7 +138,8 @@ export function createMainWindow(deps: MainWindowDeps): MainWindow {
 
   const mainWindow = new BrowserWindow({
     ...size,
-    backgroundColor: WINDOW_BACKGROUND,
+    // D123: the last theme the renderer reported, so a Light user never sees a dark frame first.
+    backgroundColor: windowBackground(),
     icon: loadIcon(iconPath),
     ...titleBarOptions(),
     ...placement,

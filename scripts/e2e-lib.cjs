@@ -227,4 +227,28 @@ function hasCommand(name) {
   }
 }
 
-module.exports = { ROOT, sleep, strip, waitFor, makeChecker, launchApp, stopOpencodeService, writeShim, SELECT_MOD, selectAll, SHELL_PROMPT, SH, JARVIS_TOOL_COUNT, installIdleAgents, emulateFocus, electronBinary, killApp, hasCommand }
+/**
+ * Drives the app's MAIN process through Node's inspector (launch with extraArgs ['--inspect=<port>']). Returns
+ * { main(expression), close() }; `require('electron')` works inside the expression.
+ */
+async function connectMain(inspectPort) {
+  const target = await waitFor(async () => (await (await fetch(`http://127.0.0.1:${inspectPort}/json`)).json())[0] ?? null, 10000, 200)
+  if (!target) throw new Error('no inspector target on port ' + inspectPort)
+  const ws = new WebSocket(target.webSocketDebuggerUrl)
+  await new Promise((resolve, reject) => { ws.addEventListener('open', resolve); ws.addEventListener('error', () => reject(new Error('inspector ws error'))) })
+  let next = 0
+  const pending = new Map()
+  ws.addEventListener('message', (m) => { const d = JSON.parse(m.data); if (pending.has(d.id)) { pending.get(d.id)(d); pending.delete(d.id) } })
+  const main = async (expression) => {
+    const reply = await new Promise((resolve) => {
+      next += 1
+      pending.set(next, resolve)
+      ws.send(JSON.stringify({ id: next, method: 'Runtime.evaluate', params: { expression, includeCommandLineAPI: true, awaitPromise: true, returnByValue: true } }))
+    })
+    if (reply.result.exceptionDetails) throw new Error(JSON.stringify(reply.result.exceptionDetails).slice(0, 300))
+    return reply.result.result.value
+  }
+  return { main, close: () => { try { ws.close() } catch { /* closed */ } } }
+}
+
+module.exports = { ROOT, sleep, strip, waitFor, makeChecker, launchApp, stopOpencodeService, writeShim, SELECT_MOD, selectAll, SHELL_PROMPT, SH, JARVIS_TOOL_COUNT, installIdleAgents, emulateFocus, electronBinary, killApp, hasCommand, connectMain }

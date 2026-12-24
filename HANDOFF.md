@@ -104,7 +104,7 @@ Feature domains (IDs in `FEATURES.md`):
 |---|---|
 | Release | Unsigned installer, version 0.0.6 (bumped by hand on request); no auto-update (D25 deferred). macOS builds are ad-hoc signed only (no Developer ID, no notarization: Gatekeeper warns on another Mac; D123 keeps signing on hold). |
 | macOS / Linux (D123) | Linux is untested. On macOS: app shortcuts are still Ctrl-based (Cmd shortcuts belong to the Wave 4 shortcut editor); live microphone input is not yet tried by a person; OpenCode and Cursor are not installed on the dev Mac, so their real-CLI suites SKIP there. |
-| Look | Dark by default; optional light theme (D89) with a few surfaces still dark (worker log views, terminal search popup, start-up flash). |
+| Look | Dark by default; optional light theme (D89); since D123 every surface follows it (worker views, terminal search, the start-up background). |
 | Human checks | Sound and taskbar flash are verified through code paths and fakes, not by ear/eye; real-mouse drag-and-drop is covered by pure logic, not simulated drag events. |
 | Quota | `USAGE_LIMIT_PATTERNS` may need new wording (the first real match per process is logged). The OpenCode Go usage path is tested with fakes only (no Go connection on the dev machine). |
 | Code mode | Commit, push, PR, merge and delete-from-disk exist (D60); Pull button (fetch + fast-forward only; "behind" is as of the last fetch otherwise), no PR without a GitHub/GitLab/Bitbucket remote, gh only for GitHub. Claude still asks "trust this folder" once per new worktree unless Settings > Code opts in (D43). |

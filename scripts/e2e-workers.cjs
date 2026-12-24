@@ -79,6 +79,17 @@ async function main() {
     const live = await waitFor(async () => { const v = await viewText(); return v && v.includes('npm test') && v.includes('4.2k') ? v : null }, 5000, 300)
     t.check('new output streams into the open view live', !!live, String(live).slice(0, 140))
 
+    // D123: the view follows the Light theme (it was always dark before).
+    await app.evaluate(`document.documentElement.classList.remove('dark'); true`)
+    await sleep(300)
+    const light = await app.evaluate(`(() => { const v = document.querySelector('[data-worker-view]'); const st = getComputedStyle(v); return { bg: st.backgroundColor, color: st.color } })()`)
+    t.check('in the Light theme the worker view is light', light.bg === 'rgb(255, 255, 255)' && light.color !== 'rgb(229, 229, 229)', JSON.stringify(light))
+    if (process.env.E2E_SHOT_DIR) {
+      const shot = await app.send('Page.captureScreenshot', { format: 'png' })
+      fs.writeFileSync(path.join(process.env.E2E_SHOT_DIR, 'worker-light.png'), Buffer.from(shot.result.data, 'base64'))
+    }
+    await app.evaluate(`document.documentElement.classList.add('dark'); true`)
+
     await send('session.idle', { sessionID: OC })
     const done = await waitFor(async () => ((await chips())[0] || '').startsWith('done:'), 5000, 300)
     t.check('the tab flips to done when the worker goes idle', !!done, JSON.stringify(await chips()))

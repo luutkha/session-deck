@@ -21,10 +21,10 @@ function useClock(running: boolean): number {
 
 function LineRow({ line }: { readonly line: WorkerLine }): ReactElement {
   if (line.kind === 'text') {
-    return <p className="whitespace-pre-wrap break-words py-1 text-[13px] font-normal leading-relaxed text-neutral-200">{line.text}</p>
+    return <p className="whitespace-pre-wrap break-words py-1 text-[13px] font-normal leading-relaxed text-foreground">{line.text}</p>
   }
   if (line.kind === 'error') {
-    return <p className="whitespace-pre-wrap break-words py-1 text-[12px] text-red-400">{line.text}</p>
+    return <p className="whitespace-pre-wrap break-words py-1 text-[12px] text-destructive">{line.text}</p>
   }
   return (
     <div className="flex items-baseline gap-2 py-0.5 text-[12px]">
@@ -32,11 +32,11 @@ function LineRow({ line }: { readonly line: WorkerLine }): ReactElement {
         aria-hidden="true"
         className={cn(
           'mt-[3px] size-1.5 shrink-0 self-start rounded-full',
-          line.state === 'error' ? 'bg-red-400' : line.state === 'running' ? 'animate-pulse bg-amber-400' : 'bg-emerald-500/80'
+          line.state === 'error' ? 'bg-destructive' : line.state === 'running' ? 'animate-pulse bg-amber-400' : 'bg-emerald-500/80'
         )}
       />
-      <span className="shrink-0 rounded bg-white/10 px-1.5 py-px font-medium text-neutral-300">{line.tool}</span>
-      <span className={cn('min-w-0 flex-1 truncate', line.state === 'error' ? 'text-red-300' : 'text-neutral-400')} title={line.text}>
+      <span className="shrink-0 rounded bg-muted px-1.5 py-px font-medium text-foreground/80">{line.tool}</span>
+      <span className={cn('min-w-0 flex-1 truncate', line.state === 'error' ? 'text-destructive' : 'text-muted-foreground')} title={line.text}>
         {line.text}
       </span>
     </div>
@@ -67,17 +67,17 @@ export function WorkerView({ worker }: { readonly worker: WorkerInfo }): ReactEl
   }
 
   return (
-    <section aria-label={`OpenCode worker ${worker.name}`} data-worker-view={worker.id} className="absolute inset-0 flex flex-col bg-black text-neutral-200">
-      <header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-white/10 bg-neutral-950 px-3 py-2">
+    <section aria-label={`OpenCode worker ${worker.name}`} data-worker-view={worker.id} className="absolute inset-0 flex flex-col bg-background text-foreground">
+      <header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border bg-card px-3 py-2">
         <WorkerStatusIcon status={worker.status} className="size-4" />
-        <h2 className="text-[13px] font-semibold text-neutral-50">{worker.name}</h2>
+        <h2 className="text-[13px] font-semibold text-foreground">{worker.name}</h2>
         <Badge variant="hostContext" className="h-4 px-1.5 text-[10px] font-medium leading-none">{shortModel(worker.model)}</Badge>
-        <span className={cn('text-xs', worker.status === 'failed' ? 'text-red-400' : 'text-neutral-400')}>{statusText(worker)}</span>
-        <span className="ml-auto flex items-center gap-3 text-[11px] tabular-nums text-neutral-400">
+        <span className={cn('text-xs', worker.status === 'failed' ? 'text-destructive' : 'text-muted-foreground')}>{statusText(worker)}</span>
+        <span className="ml-auto flex items-center gap-3 text-[11px] tabular-nums text-muted-foreground">
           <span>{formatElapsed(elapsed)}</span>
           <span>{formatTokens(worker.tokens)} tokens</span>
           <span>{formatCost(worker.costUsd)}</span>
-          <span className="flex items-center gap-1 rounded bg-white/10 px-1.5 py-0.5 text-neutral-300" title="You can watch this worker here; Claude controls it.">
+          <span className="flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-foreground/80" title="You can watch this worker here; Claude controls it.">
             <Eye className="size-3" aria-hidden="true" />
             Read-only
           </span>
@@ -86,8 +86,8 @@ export function WorkerView({ worker }: { readonly worker: WorkerInfo }): ReactEl
       <div ref={scroller} onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto px-4 py-3 font-mono font-normal">
         {worker.lines.length === 0 ? (
           <div className="flex flex-col gap-1">
-            <p className="text-xs text-neutral-500">{running ? 'Waiting for the worker’s first output…' : 'This worker wrote no output.'}</p>
-            <p className="text-xs text-neutral-600">
+            <p className="text-xs text-foreground0">{running ? 'Waiting for the worker’s first output…' : 'This worker wrote no output.'}</p>
+            <p className="text-xs text-muted-foreground/70">
               OpenCode processes started from this session appear here. If one should be visible, restart the session
               (or run it without --pure) so SessionDeck can connect.
             </p>

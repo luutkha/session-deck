@@ -505,6 +505,10 @@ const api: Api = {
     return webUtils.getPathForFile(file)
   },
 
+  reportTheme(theme: 'dark' | 'light'): void {
+    ipcRenderer.send(IPC.uiThemeReport, theme)
+  },
+
   setInterfaceZoom(factor: number): void {
     if (typeof factor !== 'number' || !Number.isFinite(factor)) return
     webFrame.setZoomFactor(Math.min(2, Math.max(0.5, factor)))
