@@ -1,4 +1,5 @@
 import { Settings, Tag } from 'lucide-react'
+import { removeInTurn } from './closedLogic'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import type { Id, RuntimeState, Session, StoreData } from '../../shared/types'
 import type { SessionActions } from '../state/useSessionStore'
@@ -523,6 +524,8 @@ export function Sidebar(props: SidebarProps): ReactElement {
           onToggle={(): void => setClosedCollapsed((v) => !v)}
           onResume={onReopen}
           onRequestDelete={requestRemoveClosedSession}
+          onResumeMany={(ids): void => { for (const id of ids) onReopen(id) }}
+          onDeleteMany={(ids): void => { ignoreRejection(removeInTurn(ids, actions.removeSession)) }}
         />
       )}
       {selectedSessions.length > 0 && (

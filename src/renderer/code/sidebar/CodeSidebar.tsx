@@ -1,6 +1,8 @@
 // Code mode sidebar (D31): repo > worktree > sessions, in Orca's look. Reuses the Ops nav, error banner, Closed
 // section, confirm dialog and keyboard hook; see CodeSessionCard for the one local equivalent.
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
+import { removeInTurn } from '../../Sidebar/closedLogic'
+import { ignoreRejection } from '../../Sidebar/ignoreRejection'
 import { registerSidebarView, type SidebarViewControl } from '../../jarvis/sidebarView'
 import type { Id, RuntimeState, StoreData } from '../../../shared/types'
 import type { SessionActions } from '../../state/useSessionStore'
@@ -165,6 +167,8 @@ export function CodeSidebar(props: CodeSidebarProps): ReactElement | null {
           onToggle={(): void => setClosedCollapsed((collapsed) => !collapsed)}
           onResume={onReopen}
           onRequestDelete={controller.handlers.onRequestRemoveSession}
+          onResumeMany={(ids): void => { for (const id of ids) onReopen(id) }}
+          onDeleteMany={(ids): void => { ignoreRejection(removeInTurn(ids, actions.removeSession)) }}
         />
       )}
       <CodeSidebarFooter onEditStatuses={props.onEditStatuses} onOpenSettings={props.onOpenSettings} />
