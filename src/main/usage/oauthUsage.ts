@@ -26,7 +26,16 @@ export interface CredentialsDeps {
   readonly readFile: (path: string) => Promise<string>
   readonly env: Readonly<Record<string, string | undefined>>
   readonly homedir: () => string
+  /**
+   * D123: macOS keeps Claude Code's login in the Keychain (service "Claude Code-credentials"), not in the file. Returns
+   * the stored JSON; only asked on macOS, only for the default config folder, and only when the file is missing.
+   */
+  readonly readKeychain?: () => Promise<string>
+  readonly platform?: NodeJS.Platform
 }
+
+/** D123: the Keychain service Claude Code uses on macOS for the default config folder. */
+export const CLAUDE_KEYCHAIN_SERVICE = 'Claude Code-credentials'
 
 export type TokenResult =
   | { readonly ok: true; readonly token: string }
@@ -84,7 +93,15 @@ export async function readClaudeAccessToken(deps: CredentialsDeps): Promise<Toke
   try {
     raw = await deps.readFile(join(claudeConfigDir(deps.env, deps.homedir), CREDENTIALS_FILE))
   } catch {
-    return noCredentials
+    // D123: on macOS the login lives in the Keychain. A custom CLAUDE_CONFIG_DIR has its own (differently named)
+    // entry, so only the default folder is looked up there; tests with a temp config dir never reach the Keychain.
+    const customDir = (deps.env.CLAUDE_CONFIG_DIR ?? '').trim().length > 0
+    if (deps.platform !== 'darwin' || customDir || deps.readKeychain === undefined) return noCredentials
+    try {
+      raw = await deps.readKeychain()
+    } catch {
+      return noCredentials
+    }
   }
 
   const token = extractToken(raw)

@@ -15,6 +15,8 @@ import { createRuntimeRegistry } from './app/runtimeRegistry'
 import { createSessionController } from './app/sessionController'
 import { createSoundRelay } from './app/soundRelay'
 import { createUsageService, createUsageRefresher, type UsageRefresher, readClaudeAccessToken, fetchOAuthUsage } from './usage'
+import { CLAUDE_KEYCHAIN_SERVICE } from './usage/oauthUsage'
+import { readKeychainPassword } from './usage/keychain'
 import { registerIpcHandlers } from './app/ipcHandlers'
 import { createMainWindow, focusSessionInWindow, showMainWindow, CHANGES_DEFAULT_SIZE } from './app/window'
 import { createViewerWindowSet } from './app/viewerWindows'
@@ -395,7 +397,10 @@ if (!gotTheLock) {
       readToken: () => readClaudeAccessToken({
         readFile: (filePath) => readFile(filePath, 'utf-8'),
         env: process.env,
-        homedir
+        homedir,
+        platform: process.platform,
+        // D123: macOS Keychain; the secret goes from `security`'s stdout straight back here, never to a log or IPC.
+        readKeychain: () => readKeychainPassword(CLAUDE_KEYCHAIN_SERVICE)
       }),
       fetchUsage: (token) => fetchOAuthUsage(token, {
         fetch: (url, init) => fetch(url, init),

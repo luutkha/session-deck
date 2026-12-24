@@ -363,3 +363,39 @@ describe('fetchOAuthUsage', () => {
     }
   })
 })
+
+describe('readClaudeAccessToken on macOS (D123)', () => {
+  const keychainJson = JSON.stringify({ claudeAiOauth: { accessToken: 'tok-from-keychain' } })
+  const noFile = async (): Promise<string> => { throw new Error('ENOENT') }
+
+  it('reads the Keychain when the credentials file is missing', async () => {
+    const readKeychain = vi.fn(async () => keychainJson)
+    const result = await readClaudeAccessToken({ readFile: noFile, env: {}, homedir: () => '/Users/me', platform: 'darwin', readKeychain })
+    expect(result).toEqual({ ok: true, token: 'tok-from-keychain' })
+    expect(readKeychain).toHaveBeenCalledTimes(1)
+  })
+
+  it('prefers the file when it exists', async () => {
+    const readKeychain = vi.fn(async () => keychainJson)
+    const result = await readClaudeAccessToken({ readFile: async () => JSON.stringify({ claudeAiOauth: { accessToken: 'file-tok' } }), env: {}, homedir: () => '/Users/me', platform: 'darwin', readKeychain })
+    expect(result).toEqual({ ok: true, token: 'file-tok' })
+    expect(readKeychain).not.toHaveBeenCalled()
+  })
+
+  it('never reads the Keychain for a custom CLAUDE_CONFIG_DIR (tests use one) or off macOS', async () => {
+    const readKeychain = vi.fn(async () => keychainJson)
+    const custom = await readClaudeAccessToken({ readFile: noFile, env: { CLAUDE_CONFIG_DIR: '/tmp/x' }, homedir: () => '/Users/me', platform: 'darwin', readKeychain })
+    const linux = await readClaudeAccessToken({ readFile: noFile, env: {}, homedir: () => '/home/me', platform: 'linux', readKeychain })
+    expect(custom.ok).toBe(false)
+    expect(linux.ok).toBe(false)
+    expect(readKeychain).not.toHaveBeenCalled()
+  })
+
+  it('reports no credentials without detail when the Keychain read fails or holds no token', async () => {
+    const failed = await readClaudeAccessToken({ readFile: noFile, env: {}, homedir: () => '/Users/me', platform: 'darwin', readKeychain: async () => { throw new Error('secret-ish detail') } })
+    const empty = await readClaudeAccessToken({ readFile: noFile, env: {}, homedir: () => '/Users/me', platform: 'darwin', readKeychain: async () => '{}' })
+    expect(failed.ok).toBe(false)
+    expect(empty.ok).toBe(false)
+    expect(JSON.stringify(failed)).not.toContain('secret-ish')
+  })
+})
