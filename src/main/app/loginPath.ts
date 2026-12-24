@@ -9,13 +9,18 @@ export const LOGIN_PATH_TIMEOUT_MS = 4000
 
 export type RunShell = (file: string, args: readonly string[], timeoutMs: number) => string
 
+/** The PATH an app opened from the macOS Dock gets; the probe starts from it. */
+export const PROBE_PATH = '/usr/bin:/bin:/usr/sbin:/sbin'
+
 const realRun: RunShell = (file, args, timeoutMs) =>
   execFileSync(file, [...args], {
     encoding: 'utf8',
     timeout: timeoutMs,
     stdio: ['ignore', 'pipe', 'ignore'],
-    // A profile that checks for these must not start tmux/screen or a prompt theme's background job.
-    env: { ...process.env, SESSIONDECK_LOGIN_PATH_PROBE: '1' }
+    // A profile that checks for these must not start tmux/screen or a prompt theme's background job. The probe starts
+    // from the plain system PATH, so it reports only what the user's profile adds (macOS path_helper would otherwise
+    // reorder the inherited folders and a launcher's own shim folder would lose its place).
+    env: { ...process.env, PATH: PROBE_PATH, SESSIONDECK_LOGIN_PATH_PROBE: '1' }
   })
 
 /** The PATH between the markers (a profile may print banners around it); null when it is missing or empty. */
@@ -28,16 +33,21 @@ export function parseLoginPath(stdout: string): string | null {
   return value.length > 0 ? value : null
 }
 
-/** The login shell's entries first, then the current ones it lacks; empty and repeated entries are dropped. */
+/** The folders every macOS/Linux PATH starts with (the whole PATH of an app opened from the Dock). */
+const SYSTEM_DIRS = new Set(['/usr/bin', '/bin', '/usr/sbin', '/sbin'])
+
+/**
+ * The merged PATH. A folder the launcher added on purpose (a tool shim, a custom bin) and the login shell lacks
+ * stays first, so it still wins; then the login shell's entries in its own order; then the standard system folders
+ * it lacks. Empty and repeated entries are dropped.
+ */
 export function mergePath(loginPath: string, currentPath: string | undefined): string {
-  const seen = new Set<string>()
-  const out: string[] = []
-  for (const entry of [...loginPath.split(':'), ...(currentPath ?? '').split(':')]) {
-    if (entry.length === 0 || seen.has(entry)) continue
-    seen.add(entry)
-    out.push(entry)
-  }
-  return out.join(':')
+  const login = loginPath.split(':').filter((entry) => entry.length > 0)
+  const known = new Set(login)
+  const current = (currentPath ?? '').split(':').filter((entry) => entry.length > 0 && !known.has(entry))
+  const added = current.filter((entry) => !SYSTEM_DIRS.has(entry))
+  const system = current.filter((entry) => SYSTEM_DIRS.has(entry))
+  return [...new Set([...added, ...login, ...system])].join(':')
 }
 
 /** Asks the login shell for its PATH (interactive + login, so .zshrc/.bashrc additions count). Null on any failure. */

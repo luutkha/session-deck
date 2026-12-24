@@ -21,6 +21,16 @@ describe('mergePath', () => {
       .toBe('/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin')
   })
 
+  it('keeps a folder the launcher added (a tool shim) in front, so it still wins over the login shell (D123)', () => {
+    expect(mergePath('/opt/homebrew/bin:/usr/bin:/bin', '/tmp/shims:/opt/homebrew/bin:/usr/bin:/bin'))
+      .toBe('/tmp/shims:/opt/homebrew/bin:/usr/bin:/bin')
+  })
+
+  it('keeps the login order for an app opened from the Dock (only system folders inherited)', () => {
+    expect(mergePath('/Users/me/.nvm/bin:/opt/homebrew/bin:/usr/bin:/bin', '/usr/bin:/bin:/usr/sbin:/sbin'))
+      .toBe('/Users/me/.nvm/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin')
+  })
+
   it('works without a current PATH', () => {
     expect(mergePath('/a:/b', undefined)).toBe('/a:/b')
   })
