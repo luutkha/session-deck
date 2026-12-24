@@ -7,6 +7,7 @@ const os = require('node:os')
 const fs = require('node:fs')
 
 const ROOT = path.resolve(__dirname, '..')
+const { electronBinary, killApp } = require('./e2e-lib.cjs')
 const PORT = 9333
 const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'sessiondeck-e2e-'))
 const results = []
@@ -44,7 +45,7 @@ async function connect() {
 }
 
 async function main() {
-  const electron = path.join(ROOT, 'node_modules', 'electron', 'dist', 'electron.exe')
+  const electron = electronBinary()
   const logFile = path.join(userData, 'app.log')
   const out = fs.openSync(logFile, 'w')
   const app = spawn(electron, [ROOT, `--remote-debugging-port=${PORT}`, `--user-data-dir=${userData}`], { stdio: ['ignore', out, out], cwd: ROOT })
@@ -139,7 +140,7 @@ async function main() {
     check('test run completed without exception', false, String(e.message || e))
   } finally {
     try { page && page.close() } catch { /* ignore */ }
-    try { execSync(`taskkill /PID ${app.pid} /T /F`, { stdio: 'ignore' }) } catch { /* ignore */ }
+    try { killApp(app.pid) } catch { /* ignore */ }
     await sleep(1500)
     const log = fs.readFileSync(logFile, 'utf8').split('\n').filter((l) => /error|exception|unhandled/i.test(l) && !/network_service|Autofill|dbus|GPU process|gpu_process/i.test(l))
     console.log('\napp stderr/stdout error lines:', log.length ? '\n' + log.slice(0, 8).join('\n') : 'none')

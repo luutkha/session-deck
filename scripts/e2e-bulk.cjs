@@ -3,11 +3,11 @@
 // group menus apply to the whole selection, drag-and-drop still works (D20 guard), and the Hub board
 // shares the same selection rules.
 // Run: node scripts/e2e-bulk.cjs
-const { ROOT, sleep, waitFor, makeChecker, launchApp } = require('./e2e-lib.cjs')
+const { ROOT, sleep, waitFor, makeChecker, launchApp, SELECT_MOD } = require('./e2e-lib.cjs')
 
 const PORT = 9458
 const js = (value) => JSON.stringify(value)
-const CTRL = 2
+const CTRL = SELECT_MOD // Cmd on macOS
 const SHIFT = 8
 
 const runtimeOf = async (app, id) => (await app.evaluate('window.api.getStore()')).runtime.find((r) => r.sessionId === id)

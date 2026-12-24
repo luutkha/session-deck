@@ -6,14 +6,14 @@
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const { sleep, waitFor, makeChecker, launchApp } = require('./e2e-lib.cjs')
+const { sleep, waitFor, makeChecker, launchApp, writeShim, SELECT_MOD } = require('./e2e-lib.cjs')
 
 const PORT = 9435
 
 function writeFakeClaude(binDir) {
   const events = path.join(binDir, 'events.log')
   fs.writeFileSync(events, '')
-  fs.writeFileSync(path.join(binDir, 'claude.cmd'), '@echo off\r\nnode "%~dp0fake-claude.js" %*\r\n')
+  writeShim(binDir, 'claude', 'fake-claude.js')
   fs.writeFileSync(
     path.join(binDir, 'fake-claude.js'),
     `const fs = require('node:fs')
@@ -82,9 +82,9 @@ async function main() {
     await sleep(500)
 
     // Ctrl+click selects all three (2 = Ctrl modifier in CDP)
-    await click(card('bc-idle'), 'idle card', 2)
-    await click(card('bc-busy'), 'busy card', 2)
-    await click(card('bc-shell'), 'shell card', 2)
+    await click(card('bc-idle'), 'idle card', SELECT_MOD)
+    await click(card('bc-busy'), 'busy card', SELECT_MOD)
+    await click(card('bc-shell'), 'shell card', SELECT_MOD)
     const count = await waitFor(() => ev(`document.querySelector('[data-testid="bulk-selection-count"]')?.innerText ?? null`), 5000, 200)
     t.check('three sessions are selected', count === '3 selected', String(count))
     t.check('the bulk bar has a Prompt button', !!(await ev(`!![...document.querySelectorAll('[data-testid="bulk-action-bar"] button')].find((b) => b.innerText.trim() === 'Prompt')`)))

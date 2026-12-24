@@ -21,7 +21,7 @@ const http = require('node:http')
 const net = require('node:net')
 const os = require('node:os')
 const path = require('node:path')
-const { sleep, waitFor, makeChecker, launchApp } = require('./e2e-lib.cjs')
+const { sleep, waitFor, makeChecker, launchApp, writeShim } = require('./e2e-lib.cjs')
 
 const PORT = 9471
 const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=e2e', '-c', 'user.email=e2e@example.com', ...args], { cwd, encoding: 'utf8' }).trim()
@@ -81,7 +81,7 @@ function makeRepo(root, name = 'my-app') {
 }
 
 function writeFakeClaude(binDir, argsDir) {
-  fs.writeFileSync(path.join(binDir, 'claude.cmd'), '@echo off\r\nnode "%~dp0fake-claude.js" %*\r\n')
+  writeShim(binDir, 'claude', 'fake-claude.js')
   // Behaves like the real TUI at start: it shows the folder-trust menu ("No, exit" preselected) and only continues after
   // Down and Enter arrive as SEPARATE writes (LESSONS: an Enter glued to the arrow is dropped). Raw mode like the real one.
   // After that it echoes what is typed, so the e2e can read the typed prompt from the terminal replay.
@@ -121,7 +121,7 @@ setInterval(() => {}, 1 << 30)
  * stays up like the TUI. Cursor is not signed in on this PC, and what Cursor itself does is out of scope for this suite.
  */
 function writeFakeCursor(binDir, logFile) {
-  fs.writeFileSync(path.join(binDir, 'cursor-agent.cmd'), '@echo off\r\nnode "%~dp0fake-cursor.js" %*\r\n')
+  writeShim(binDir, 'cursor-agent', 'fake-cursor.js')
   fs.writeFileSync(
     path.join(binDir, 'fake-cursor.js'),
     String.raw`const fs = require('node:fs')
@@ -1466,8 +1466,10 @@ async function main() {
       baSessions.map((s) => `${s.id}:${s.agent ?? 'claude'}:${s.closedAt === undefined ? 'open' : 'closed'}`).join(', ') || '(none)')
     const baFolder = typeof baCursor?.cwd === 'string' ? path.normalize(baCursor.cwd) : ''
     const baWorkspace = path.join(app.userData, 'office', 'workspace', 'ba')
+    // macOS: /var is /private/var, so compare real paths.
+    const realOr = (p) => { try { return fs.realpathSync(p) } catch { return path.normalize(p) } }
     t.check('D108: the Cursor BA runs in the BA hub folder under the Office workspace',
-      baFolder !== '' && baFolder.toLowerCase() === path.normalize(baWorkspace).toLowerCase(), `${baFolder || '(none)'} (expected ${baWorkspace})`)
+      baFolder !== '' && realOr(baFolder).toLowerCase() === realOr(baWorkspace).toLowerCase(), `${baFolder || '(none)'} (expected ${baWorkspace})`)
     const baFiles = baFolder === '' ? null : await waitFor(() => {
       try {
         return {

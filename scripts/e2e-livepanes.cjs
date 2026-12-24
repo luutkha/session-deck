@@ -6,6 +6,8 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const { sleep, waitFor, makeChecker, launchApp } = require('./e2e-lib.cjs')
+// D123: print a line in the session's shell (PowerShell on Windows, the login shell elsewhere).
+const SAY = process.platform === 'win32' ? 'Write-Host' : 'echo'
 
 const PORT = 9497
 const SESSIONS = 16
@@ -62,7 +64,7 @@ async function main() {
     // ---- open every session once, leaving a marker in each
     for (let i = 0; i < SESSIONS; i += 1) {
       await select(ids[i])
-      await ev(`window.api.ptyWrite(${js(ids[i])}, "Write-Host 'LIVE-MARK-${i}'\\r")`)
+      await ev(`window.api.ptyWrite(${js(ids[i])}, "${SAY} 'LIVE-MARK-${i}'\\r")`)
       await replayHas(ids[i], `LIVE-MARK-${i}`)
     }
     await sleep(1000)
@@ -78,7 +80,7 @@ async function main() {
     t.check('still within the cap after bringing it back', (await liveTerminals()) <= CAP, String(await liveTerminals()))
 
     // ---- and it takes live output afterwards
-    await ev(`window.api.ptyWrite(${js(ids[0])}, "Write-Host 'LIVE-AFTER-EVICT'\\r")`)
+    await ev(`window.api.ptyWrite(${js(ids[0])}, "${SAY} 'LIVE-AFTER-EVICT'\\r")`)
     await replayHas(ids[0], 'LIVE-AFTER-EVICT')
     await sleep(600)
     const after = await searchIn('LIVE-AFTER-EVICT')

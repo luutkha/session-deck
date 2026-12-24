@@ -5,6 +5,8 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const { ROOT, sleep, waitFor, makeChecker, launchApp } = require('./e2e-lib.cjs')
+// D123: print a line in the session's shell (PowerShell on Windows, the login shell elsewhere).
+const SAY = process.platform === 'win32' ? 'Write-Host' : 'echo'
 
 const PORT = 9453
 
@@ -40,7 +42,8 @@ async function main() {
     const rowsBefore = await canvasMetric()
     /** The pty's real width as the shell sees it (proves the zoom reached the process through ptyResize). */
     const shellWidth = async () => {
-      await ev(`window.api.ptyWrite(${js(s.id)}, 'Write-Host ("W=" + [Console]::WindowWidth)\\r')`)
+      const widthLine = process.platform === 'win32' ? 'Write-Host ("W=" + [Console]::WindowWidth)' : 'echo "W=$(tput cols)"'
+      await ev(`window.api.ptyWrite(${js(s.id)}, ${js(widthLine + '\r')})`)
       await sleep(700)
       const text = await ev(`window.api.ptyReplay(${js(s.id)}).then((r) => r.data)`)
       const matches = [...String(text).matchAll(/W=(\d+)/g)]
@@ -72,7 +75,7 @@ async function main() {
 
     // ---- Terminal search (W3): Ctrl+Shift+F, typed query, count, Enter/Shift+Enter, Esc refocus.
     // Put a known line in the buffer first (twice one word, once another).
-    await ev(`window.api.ptyWrite(${js(s.id)}, "Write-Host 'SEARCH-ONE SEARCH-TWO SEARCH-ONE'\\r")`)
+    await ev(`window.api.ptyWrite(${js(s.id)}, "${SAY} 'SEARCH-ONE SEARCH-TWO SEARCH-ONE'\\r")`)
     const echoed = await waitFor(
       async () => String(await ev(`window.api.ptyReplay(${js(s.id)}).then((r) => r.data)`)).includes('SEARCH-TWO'),
       6000,

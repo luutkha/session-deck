@@ -8,6 +8,8 @@
 | `grid-focused.png` | same, with the second cell focused (primary focus ring) |
 | `grid-narrow.png` | same focus at a 900px-wide viewport |
 
+Those are the Windows baselines. Fonts render differently per system, so macOS and Linux keep their own copies with the platform in the name (`grid-default.darwin.png`, `grid-default.linux.png`), made the same way on that system (D123).
+
 Generate or refresh them against the built app:
 
 ```

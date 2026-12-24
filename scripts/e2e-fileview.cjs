@@ -6,7 +6,7 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const JSZip = require('jszip')
-const { sleep, strip, waitFor, makeChecker, launchApp } = require('./e2e-lib.cjs')
+const { sleep, strip, waitFor, makeChecker, launchApp, SHELL_PROMPT, SH } = require('./e2e-lib.cjs')
 
 const PORT = 9411
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEklEQVR4nGP4z8CAFWEXHbQSACj/P8Fu7N9hAAAAAElFTkSuQmCC'
@@ -63,7 +63,7 @@ async function main() {
     const id = JSON.stringify(s.id)
     await sleep(1500)
     await app.evaluate(`[...document.querySelectorAll('[role="treeitem"]')].find((n) => n.innerText.includes('view probe')).click()`)
-    await waitFor(async () => /PS .*>/.test(strip((await app.evaluate(`window.api.ptyReplay(${id})`)).data)), 40000, 500)
+    await waitFor(async () => SHELL_PROMPT.test(strip((await app.evaluate(`window.api.ptyReplay(${id})`)).data)), 40000, 500)
     await sleep(1000)
 
     // ---- main process: the reader behind the panel
@@ -78,19 +78,19 @@ async function main() {
     // positions), then the five names printed by a SHORT command so the rows are the same with the panel open or closed.
     const names = ['notes.md', 'photo.png', 'data.csv', 'sheet.xlsx', 'doc.docx']
     const type = async (text) => app.evaluate(`window.api.ptyWrite(${id}, ${JSON.stringify(text + '\r')})`)
-    await type("function prompt { '> ' }; Clear-Host")
+    await type(SH.shortPrompt)
     await sleep(1200)
-    await type('"ROWS=" + $Host.UI.RawUI.WindowSize.Height')
+    await type(SH.rows)
     const rowsText = await waitFor(async () => /ROWS=(\d+)/.exec(strip((await app.evaluate(`window.api.ptyReplay(${id})`)).data).replace(/\r/g, ''))?.[1] ?? null, 10000, 300)
     const rows = Number(rowsText)
     t.check('the shell reports its row count', rows > 5, String(rowsText))
     const resolvedAll = await app.evaluate(`window.api.resolveLinks(${id}, ${JSON.stringify(names)})`)
     t.check('main resolves all five names as files', resolvedAll.every((r) => r?.kind === 'file'), JSON.stringify(resolvedAll.map((r) => r && r.kind)))
-    await type("$f = " + names.map((n) => `'${n}'`).join(',') + '; Clear-Host')
+    await type(SH.defineLines(names))
     await sleep(1200)
-    await type('$f')
-    const printed = await waitFor(async () => /doc\.docx\s*\r?\n> $/.test(strip((await app.evaluate(`window.api.ptyReplay(${id})`)).data)), 15000, 300)
-    t.check('the five names are printed', !!printed)
+    await type(SH.callLines)
+    const printed = await waitFor(async () => /doc\.docx\s*\r?\n\r?> $/.test(strip((await app.evaluate(`window.api.ptyReplay(${id})`)).data)), 15000, 300)
+    t.check("the five names are printed", !!printed, printed ? "" : JSON.stringify(strip((await app.evaluate(`window.api.ptyReplay(${id})`)).data).slice(-160)))
     await sleep(500)
     const geo = () => app.evaluate(`(() => { const r = document.querySelector('.xterm-screen').getBoundingClientRect(); return { left: r.left, top: r.top, w: r.width, h: r.height } })()`)
     const seen = {}

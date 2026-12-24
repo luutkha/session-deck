@@ -32,14 +32,17 @@ async function main() {
     await ev(`document.querySelector('[data-session-card="${s.id}"]').click()`)
     await waitFor(() => ev(`!!document.querySelector('[data-session-id=${js(s.id)}] .xterm-screen')`), 15000, 300)
     await sleep(1500)
-    await ev(`window.api.ptyWrite(${js(s.id)}, "1..300 | ForEach-Object { 'LINE-' + $_ }\\r")`)
+    // D123: PowerShell on Windows, the login shell (zsh/bash) elsewhere.
+    const win = process.platform === 'win32'
+    const lines = win ? "1..300 | ForEach-Object { 'LINE-' + $_ }" : 'for i in $(seq 1 300); do echo LINE-$i; done'
+    await ev(`window.api.ptyWrite(${js(s.id)}, ${js(lines + '\r')})`)
     await sleep(3000)
     const scrollInfo = () => ev(`(() => { const v = document.querySelector('[data-session-id=${js(s.id)}] .xterm-viewport'); return { scrollHeight: v.scrollHeight, clientHeight: v.clientHeight } })()`)
     const before = await scrollInfo()
     t.check('before: the terminal has scrollback', before.scrollHeight > before.clientHeight * 2, js(before))
 
     // ---- the program leaves the alternate screen switched on (what a failed full-screen start does)
-    const enter = "[Console]::Write(([char]27)+'[?1049h'+([char]27)+'[?1000h'+([char]27)+'[?1006h')"
+    const enter = win ? "[Console]::Write(([char]27)+'[?1049h'+([char]27)+'[?1000h'+([char]27)+'[?1006h')" : "printf '\\033[?1049h\\033[?1000h\\033[?1006h'"
     await ev(`window.api.ptyWrite(${js(s.id)}, ${js(enter + String.fromCharCode(13))})`)
     await sleep(1500)
     const stuck = await scrollInfo()

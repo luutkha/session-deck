@@ -3,7 +3,7 @@
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const { ROOT, sleep, strip, waitFor, makeChecker, launchApp } = require('./e2e-lib.cjs')
+const { ROOT, sleep, strip, waitFor, makeChecker, launchApp, emulateFocus } = require('./e2e-lib.cjs')
 
 // 8x8 red PNG
 const PNG_B64 = 'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEklEQVR4nGP4z8CAFWEXHbQSACj/P8Fu7N9hAAAAAElFTkSuQmCC'
@@ -15,6 +15,7 @@ async function main() {
     const png = path.join(os.tmpdir(), 'sessiondeck drop test.png')
     fs.writeFileSync(png, Buffer.from(PNG_B64, 'base64'))
     app = await launchApp({ port: 9393 })
+    await emulateFocus(app)
     await sleep(1500)
     const s = await app.evaluate(`window.api.createSession({ cwd: ${JSON.stringify(ROOT)}, name: 'image probe' })`)
     await sleep(1500)

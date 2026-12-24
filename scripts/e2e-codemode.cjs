@@ -119,9 +119,10 @@ async function main() {
     const shell = await ev(`window.api.createSession({ cwd: ${js(wt.path)}, agent: 'shell', worktreeId: ${js(wt.id)} })`)
     t.check('a Shell session is created in the worktree', shell.agent === 'shell' && shell.worktreeId === wt.id && shell.name === 'Shell', js(shell))
     await waitFor(async () => (await ev(`window.api.ptyReplay(${js(shell.id)})`)).data.includes('>'), 15000, 300)
-    await ev(`window.api.ptyWrite(${js(shell.id)}, 'Set-Content -Path shell-made.txt -Value made-by-shell\\r')`)
+    const makeFile = process.platform === 'win32' ? 'Set-Content -Path shell-made.txt -Value made-by-shell' : 'echo made-by-shell > shell-made.txt'
+    await ev(`window.api.ptyWrite(${js(shell.id)}, ${js(makeFile + '\r')})`)
     const shellFile = await waitFor(() => fs.existsSync(path.join(wt.path, 'shell-made.txt')), 10000, 300)
-    t.check('the Shell (PowerShell) runs inside the worktree folder', !!shellFile)
+    t.check('the Shell runs inside the worktree folder', !!shellFile)
     fs.writeFileSync(path.join(wt.path, 'src', 'app.txt'), 'line one\nline two changed\nline three\n')
 
     // ---- changes + diff in the Changes tab

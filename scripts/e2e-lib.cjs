@@ -36,18 +36,25 @@ function makeChecker() {
  * `extraArgs` are extra Chromium/Electron switches (e.g. to imitate a PC without a GPU).
  * Returns { evaluate, send, kill, userData, pid }.
  */
+/** The local Electron binary for this system (electron.exe, the macOS app bundle, or the Linux binary). */
+function electronBinary() {
+  if (process.platform === 'win32') return path.join(ROOT, 'node_modules', 'electron', 'dist', 'electron.exe')
+  const mac = path.join(ROOT, 'node_modules', 'electron', 'dist', 'Electron.app', 'Contents', 'MacOS', 'Electron')
+  return fs.existsSync(mac) ? mac : require('electron')
+}
+
+/** Stops a launched app: taskkill /T on Windows, SIGKILL elsewhere (the app's own pty children die with their pty). */
+function killApp(pid) {
+  try {
+    if (process.platform === 'win32') execSync(`taskkill /PID ${pid} /T /F`, { stdio: 'ignore' })
+    else process.kill(pid, 'SIGKILL')
+  } catch { /* already gone */ }
+}
+
 async function launchApp({ port, userData, exePath, extraArgs = [] } = {}) {
   const debugPort = port ?? 9340
   const dataDir = userData ?? fs.mkdtempSync(path.join(os.tmpdir(), 'sessiondeck-e2e-'))
-  const electronWin = path.join(ROOT, 'node_modules', 'electron', 'dist', 'electron.exe')
-  const electronMac = path.join(ROOT, 'node_modules', 'electron', 'dist', 'Electron.app', 'Contents', 'MacOS', 'Electron')
-  const electron =
-    exePath ??
-    (process.platform === 'win32'
-      ? electronWin
-      : fs.existsSync(electronMac)
-        ? electronMac
-        : require('electron'))
+  const electron = exePath ?? electronBinary()
   // A stale app on this port would make the new run attach to the wrong window (and mix two suites' state).
   try {
     await fetch(`http://127.0.0.1:${debugPort}/json`, { signal: AbortSignal.timeout(3000) })
@@ -107,6 +114,8 @@ async function launchApp({ port, userData, exePath, extraArgs = [] } = {}) {
       /* already gone */
     }
   }
+  // A suite that exits early (process.exit, an uncaught error) must not leave its app running and holding the port.
+  process.once('exit', kill)
   await waitFor(() => evaluate('typeof window.api.getStore === "function"'), 15000)
   return { evaluate, send, kill, userData: dataDir, logFile: log, pid: app.pid }
 }
@@ -124,4 +133,98 @@ function stopOpencodeService() {
   } catch { /* nothing running or opencode missing */ }
 }
 
-module.exports = { ROOT, sleep, strip, waitFor, makeChecker, launchApp, stopOpencodeService }
+/**
+ * D123: a fake CLI first on PATH. Windows gets `<name>.cmd`, macOS/Linux an executable `<name>` shell script; both
+ * run `<script>` (next to the shim) with this process's Node and pass every argument through.
+ */
+function writeShim(dir, name, script) {
+  if (process.platform === 'win32') {
+    fs.writeFileSync(path.join(dir, `${name}.cmd`), `@echo off\r\nnode "%~dp0${script}" %*\r\n`)
+    return
+  }
+  const file = path.join(dir, name)
+  fs.writeFileSync(file, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} "$(dirname "$0")/${script}" "$@"\n`)
+  fs.chmodSync(file, 0o755)
+}
+
+/** CDP modifier for "add to the selection" clicks: Ctrl on Windows/Linux, Cmd on macOS (Ctrl+click is a right click there). */
+const SELECT_MOD = process.platform === 'darwin' ? 4 : 2
+
+/** Select all in the focused field like a person: Ctrl+A, or Cmd+A on macOS (CDP needs the editing command there). */
+async function selectAll(app) {
+  const mac = process.platform === 'darwin'
+  const base = { key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, modifiers: mac ? 4 : 2 }
+  await app.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...base, ...(mac ? { commands: ['selectAll'] } : {}) })
+  await app.send('Input.dispatchKeyEvent', { type: 'keyUp', ...base })
+}
+
+/** D123: the end of a ready shell prompt in a Shell session: PowerShell's `PS C:\x>` on Windows, zsh/bash `%`/`$` elsewhere. */
+const SHELL_PROMPT = process.platform === 'win32' ? /PS [^\n]*>\s*$/ : /[%$#>]\s*$/
+
+/**
+ * D123: shell lines a suite types into a Shell session, per system (PowerShell on Windows, zsh/bash elsewhere), so a
+ * suite drives the same screen layout everywhere.
+ */
+const SH = process.platform === 'win32'
+  ? {
+      shortPrompt: "function prompt { '> ' }; Clear-Host",
+      clear: 'Clear-Host',
+      rows: '"ROWS=" + $Host.UI.RawUI.WindowSize.Height',
+      size: '"SIZE=" + $Host.UI.RawUI.WindowSize.Width + "x" + $Host.UI.RawUI.WindowSize.Height',
+      /** Stores the lines as `$f`, clears; `SH.callLines` prints them one per row. */
+      defineLines: (lines) => '$f = ' + lines.map((l) => `'${l}'`).join(',') + '; Clear-Host',
+      callLines: '$f'
+    }
+  : {
+      // zsh marks a missing final newline with "%" (PROMPT_SP), which would shift the rows a suite clicks.
+      shortPrompt: "PS1='> '; PROMPT='> '; RPROMPT=''; [ -n \"$ZSH_VERSION\" ] && unsetopt PROMPT_SP; clear",
+      clear: 'clear',
+      rows: 'echo "ROWS=$(tput lines)"',
+      size: 'echo "SIZE=$(tput cols)x$(tput lines)"',
+      defineLines: (lines) => "f() { printf '%s\\n' " + lines.map((l) => `'${l}'`).join(' ') + '; }; clear',
+      callLines: 'f'
+    }
+
+/** How many tools Jarvis's MCP server lists; one number for every suite that checks it (update when a tool is added). */
+const JARVIS_TOOL_COUNT = 115
+
+/**
+ * D123: fake agent CLIs that only start and wait (answering --version/--help), first on PATH, for suites that need a
+ * running session of that kind but never its real behaviour (no OpenCode/Cursor install needed, no real model run).
+ * Returns the folder.
+ */
+function installIdleAgents(names = ['opencode']) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sd-e2e-idle-agents-'))
+  fs.writeFileSync(path.join(dir, 'idle-agent.js'), [
+    'const argv = process.argv.slice(2)',
+    "if (argv.includes('--help')) { process.stdout.write('fake agent help\\n'); process.exit(0) }",
+    "if (argv.includes('--version')) { process.stdout.write('9.9.9\\n'); process.exit(0) }",
+    "process.stdout.write('fake agent ready\\r\\n')",
+    'process.stdin.resume()',
+    'setInterval(() => {}, 1 << 30)'
+  ].join('\n') + '\n')
+  for (const name of names) writeShim(dir, name, 'idle-agent.js')
+  process.env.PATH = dir + path.delimiter + process.env.PATH
+  return dir
+}
+
+/**
+ * D123: makes the page act as focused. macOS does not hand focus to a window started in the background, and the
+ * clipboard API refuses an unfocused document ("Document is not focused"); Windows focuses the new window anyway.
+ */
+async function emulateFocus(app) {
+  await app.send('Page.bringToFront').catch(() => undefined)
+  await app.send('Emulation.setFocusEmulationEnabled', { enabled: true })
+}
+
+/** True when a command is on PATH (`where` on Windows, `command -v` elsewhere). */
+function hasCommand(name) {
+  try {
+    execSync(process.platform === 'win32' ? `where ${name}` : `command -v ${name}`, { stdio: 'ignore' })
+    return true
+  } catch {
+    return false
+  }
+}
+
+module.exports = { ROOT, sleep, strip, waitFor, makeChecker, launchApp, stopOpencodeService, writeShim, SELECT_MOD, selectAll, SHELL_PROMPT, SH, JARVIS_TOOL_COUNT, installIdleAgents, emulateFocus, electronBinary, killApp, hasCommand }

@@ -6,14 +6,14 @@
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const { sleep, waitFor, makeChecker, launchApp } = require('./e2e-lib.cjs')
+const { sleep, waitFor, makeChecker, launchApp, writeShim, selectAll } = require('./e2e-lib.cjs')
 
 const PORT = 9437
 const CTRL = 2
 const SHIFT = 8
 
 function writeFakeClaude(binDir) {
-  fs.writeFileSync(path.join(binDir, 'claude.cmd'), '@echo off\r\nnode "%~dp0fake-claude.js" %*\r\n')
+  writeShim(binDir, 'claude', 'fake-claude.js')
   fs.writeFileSync(path.join(binDir, 'fake-claude.js'), "process.stdout.write('fake claude\\r\\n> ')\nprocess.stdin.resume()\nsetInterval(() => {}, 1 << 30)\n")
 }
 
@@ -52,7 +52,8 @@ async function main() {
     }
     const replaceText = async (selector, text) => {
       await click(`document.querySelector(${js(selector)})`, selector)
-      await key('a', 'KeyA', 65, CTRL)
+      await selectAll(app)
+      await sleep(150)
       await key('Backspace', 'Backspace', 8)
       await app.send('Input.insertText', { text })
       await sleep(200)

@@ -7,14 +7,14 @@
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const { sleep, waitFor, makeChecker, launchApp } = require('./e2e-lib.cjs')
+const { sleep, waitFor, makeChecker, launchApp, writeShim } = require('./e2e-lib.cjs')
 
 const PORT = 9431
 
 function writeFakeClaude(binDir) {
   const events = path.join(binDir, 'events.log')
   fs.writeFileSync(events, '')
-  fs.writeFileSync(path.join(binDir, 'claude.cmd'), '@echo off\r\nnode "%~dp0fake-claude.js" %*\r\n')
+  writeShim(binDir, 'claude', 'fake-claude.js')
   fs.writeFileSync(
     path.join(binDir, 'fake-claude.js'),
     `const fs = require('node:fs')

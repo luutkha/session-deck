@@ -11,7 +11,7 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const { execFileSync } = require('node:child_process')
-const { sleep, waitFor, strip, makeChecker, launchApp } = require('./e2e-lib.cjs')
+const { sleep, waitFor, strip, makeChecker, launchApp, SHELL_PROMPT } = require('./e2e-lib.cjs')
 
 const PORT = 9515
 const js = (value) => JSON.stringify(value)
@@ -193,9 +193,9 @@ async function main() {
     await sleep(800)
     await ev(`document.querySelector('[data-session-card=${js(c.id)}]')?.click()`)
     // PowerShell drops keystrokes typed while it is still starting: wait for its prompt first.
-    const prompted = await waitFor(async () => /PS [^\n]*>\s*$/.test(strip((await ev(`window.api.ptyReplay(${js(c.id)})`)).data)) || null, 30000, 400)
+    const prompted = await waitFor(async () => SHELL_PROMPT.test(strip((await ev(`window.api.ptyReplay(${js(c.id)})`)).data)) || null, 30000, 400)
     t.check('C0: the shell showed its prompt', !!prompted, JSON.stringify(strip((await ev(`window.api.ptyReplay(${js(c.id)})`)).data).slice(-120)))
-    await ev(`window.api.ptyWrite(${js(c.id)}, 'type n.txt\\r')`)
+    await ev(`window.api.ptyWrite(${js(c.id)}, ${js((process.platform === 'win32' ? 'type' : 'cat') + ' n.txt\r')})`)
     const printed = await waitFor(async () => strip((await ev(`window.api.ptyReplay(${js(c.id)})`)).data).includes('needleperf 400') || null, 20000, 400)
     t.check('C0b: the 400 needle lines were printed', !!printed, JSON.stringify(strip((await ev(`window.api.ptyReplay(${js(c.id)})`)).data).replace(/(\r?\n)+/g, '|').slice(-260)))
     await sleep(1000)

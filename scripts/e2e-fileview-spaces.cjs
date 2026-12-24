@@ -5,14 +5,14 @@
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const { sleep, strip, waitFor, makeChecker, launchApp } = require('./e2e-lib.cjs')
+const { sleep, strip, waitFor, makeChecker, launchApp, SHELL_PROMPT, SH } = require('./e2e-lib.cjs')
 
 const PORT = 9424
 const CR = String.fromCharCode(13)
 const pdf = Buffer.from('%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 100]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n')
 
 function makeRoot() {
-  for (const base of ['C:' + path.sep, os.tmpdir()]) {
+  for (const base of process.platform === 'win32' ? ['C:' + path.sep, os.tmpdir()] : [fs.realpathSync('/tmp')]) { // short: a long path would wrap once the side panel narrows the terminal
     try {
       const dir = path.join(base, 'sd-sp')
       try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 }) } catch { /* a shell or the app may still hold the folder: leave it to the OS temp cleanup */ }
@@ -41,19 +41,21 @@ async function main() {
     const id = JSON.stringify(s.id)
     await sleep(1500)
     await app.evaluate(`[...document.querySelectorAll('[role="treeitem"]')].find((n) => n.innerText.includes('spaces')).click()`)
-    await waitFor(async () => /PS .*>/.test(strip((await app.evaluate(`window.api.ptyReplay(${id})`)).data)), 40000, 500)
+    await waitFor(async () => SHELL_PROMPT.test(strip((await app.evaluate(`window.api.ptyReplay(${id})`)).data)), 40000, 500)
     await sleep(800)
     const type = (text) => app.evaluate(`window.api.ptyWrite(${id}, ${JSON.stringify(text + CR)})`)
-    await type("function prompt { '> ' }; Clear-Host")
+    await type(SH.shortPrompt)
     await sleep(1200)
-    await type('"SIZE=" + $Host.UI.RawUI.WindowSize.Width + "x" + $Host.UI.RawUI.WindowSize.Height')
+    await type(SH.size)
     const size = await waitFor(async () => /SIZE=(\d+)x(\d+)/.exec(strip((await app.evaluate(`window.api.ptyReplay(${id})`)).data).split(CR).join(''))?.slice(1, 3) ?? null, 10000, 300)
     const [cols, rows] = (size ?? ['0', '0']).map(Number)
     t.check('the shell reports its size', cols > 20 && rows > 5, `${cols}x${rows}`)
-    await type('Clear-Host')
+    await type(SH.clear)
     await sleep(800)
     // Four absolute paths inside a sentence, then one RELATIVE path with a space and accents.
-    const cmd = "$a = Get-ChildItem -Recurse -File | ForEach-Object { 'saved ' + $_.FullName + ' ok' }; $b = Get-ChildItem docs -File | ForEach-Object { 'See docs/' + $_.Name + ' for details' }; Clear-Host; $a; $b"
+    const cmd = process.platform !== 'win32'
+      ? `a=$(find "$PWD" -type f | sort | sed 's/^/saved /; s/$/ ok/'); b=$(for x in docs/*; do [ -f "$x" ] && echo "See docs/\${x#docs/} for details"; done); clear; echo "$a"; echo "$b"`
+      : "$a = Get-ChildItem -Recurse -File | ForEach-Object { 'saved ' + $_.FullName + ' ok' }; $b = Get-ChildItem docs -File | ForEach-Object { 'See docs/' + $_.Name + ' for details' }; Clear-Host; $a; $b"
     await type(cmd)
     const printed = await waitFor(async () => /for details/.test(strip((await app.evaluate(`window.api.ptyReplay(${id})`)).data)), 15000, 300)
     t.check('the five lines are printed', !!printed)
@@ -86,7 +88,7 @@ async function main() {
     t.check('a path with Vietnamese letters and spaces opens its PDF', names.includes('Báo cáo tháng 10.pdf'))
     t.check('a path through a folder with a space and accents opens its PDF', names.includes('plan.pdf'))
     const md = results.filter((r) => r.link && r.name === 'Báo cáo.md')
-    t.check('an absolute spaced path to a .md opens it', md.some((r) => /^[A-Za-z]:/.test(r.text)), JSON.stringify(md.map((r) => r.text)))
+    t.check('an absolute spaced path to a .md opens it', md.some((r) => path.isAbsolute(r.text)), JSON.stringify(md.map((r) => r.text)))
     t.check('a RELATIVE path with a space and accents opens it (docs/Báo cáo.md)', md.some((r) => !/^[A-Za-z]:/.test(r.text)), JSON.stringify(md.map((r) => r.text)))
     t.check('every opened file is shown in the Preview (no external window needed)', await app.evaluate(`document.querySelector('[data-side-tab="preview"]')?.getAttribute('aria-selected') === 'true'`))
   } catch (error) {

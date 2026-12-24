@@ -6,6 +6,8 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const { sleep, waitFor, makeChecker, launchApp } = require('./e2e-lib.cjs')
+// D123: print a line in the session's shell (PowerShell on Windows, the login shell elsewhere).
+const SAY = process.platform === 'win32' ? 'Write-Host' : 'echo'
 
 const PORT = 9496
 const js = (value) => JSON.stringify(value)
@@ -58,7 +60,7 @@ async function main() {
     await select(b.id)
 
     // ---- normal case: a few lines printed while A is hidden
-    await ev(`window.api.ptyWrite(${js(a.id)}, "Write-Host 'HIDDEN-MARK-ONE'\\r")`)
+    await ev(`window.api.ptyWrite(${js(a.id)}, "${SAY} 'HIDDEN-MARK-ONE'\\r")`)
     t.check('A printed its line while hidden (main replay has it)', !!(await replayHas(a.id, 'HIDDEN-MARK-ONE')))
     await select(a.id)
     const small = await searchIn(a.id, 'HIDDEN-MARK-ONE')
@@ -74,7 +76,7 @@ async function main() {
     t.check('after the flood the marker is in the terminal (rehydrated from replay)', typeof tail === 'string' && /^\d+\/\d+$/.test(tail), String(tail))
 
     // ---- the pane still works live afterwards
-    await ev(`window.api.ptyWrite(${js(a.id)}, "Write-Host 'LIVE-AFTER-HIDDEN'\\r")`)
+    await ev(`window.api.ptyWrite(${js(a.id)}, "${SAY} 'LIVE-AFTER-HIDDEN'\\r")`)
     await replayHas(a.id, 'LIVE-AFTER-HIDDEN')
     await sleep(500)
     const live = await searchIn(a.id, 'LIVE-AFTER-HIDDEN')

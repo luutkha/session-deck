@@ -75,8 +75,10 @@ async function main() {
     // ---- 3. the shell really restarted in the new folder
     // PowerShell drops keystrokes typed while it starts: wait for its prompt, then ask for the folder (long form: the temp path may be 8.3).
     const longWt = fs.realpathSync.native(worktree.path).toLowerCase()
-    await waitFor(async () => /PS [^\n]*target>\s*$/.test(strip((await ev(`window.api.ptyReplay(${js(session.id)})`)).data)) || null, 30000, 400)
-    await ev(`window.api.ptyWrite(${js(session.id)}, 'Write-Output ("cwd=" + (Get-Location).Path)\\r')`)
+    const promptAt = process.platform === 'win32' ? /PS [^\n]*target>\s*$/ : /target[^\n]*[%$#>]\s*$/
+    await waitFor(async () => promptAt.test(strip((await ev(`window.api.ptyReplay(${js(session.id)})`)).data)) || null, 30000, 400)
+    const cwdLine = process.platform === 'win32' ? 'Write-Output ("cwd=" + (Get-Location).Path)' : 'echo "cwd=$(pwd -P)"'
+    await ev(`window.api.ptyWrite(${js(session.id)}, ${js(cwdLine + '\r')})`)
     let tail = ''
     const shown = await waitFor(async () => {
       tail = strip((await ev(`window.api.ptyReplay(${js(session.id)})`)).data)
@@ -135,15 +137,18 @@ async function main() {
     // ---- 8. "Move to Code mode: new worktree…": the New worktree dialog, and the session moves in (no extra session)
     await ev(`document.querySelector('[data-mode-switch] [data-mode="ops"]')?.click()`)
     await waitFor(() => ev('document.querySelector("[data-ui-mode]")?.dataset.uiMode === "ops" || null'), 5000, 200)
+    // The card comes back after the undo; wait for it, and open the palette again if the first Ctrl+K was lost.
+    await waitFor(() => ev(`!!document.querySelector('[data-session-card=${js(second.id)}]') || null`), 8000, 200)
     await ev(`document.querySelector('[data-session-card=${js(second.id)}]')?.click()`)
     await sleep(1200)
     const sessionsBefore = (await store()).sessions.length
-    await ev('document.activeElement && document.activeElement.blur(); true')
-    await key('k', 'KeyK', 75, CTRL)
-    await waitFor(() => ev('!!document.querySelector("[cmdk-input]") || null'), 3000, 100)
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      await ev('document.activeElement && document.activeElement.blur(); true')
+      await key('k', 'KeyK', 75, CTRL)
+      if (await waitFor(() => ev('!!document.querySelector("[cmdk-input]") || null'), 3000, 100)) break
+    }
     await app.send('Input.insertText', { text: 'new worktree' })
-    await sleep(400)
-    const newItems = await items()
+    const newItems = (await waitFor(async () => { const list = await items(); return list.some((i) => i.includes('Move to Code mode: new worktree')) ? list : null }, 5000, 200)) ?? await items()
     t.check('the palette offers "Move to Code mode: new worktree…"', newItems.some((i) => i.includes('Move to Code mode: new worktree')), newItems.join(' | '))
     await key('Enter', 'Enter', 13)
     const dialogOpen = await waitFor(() => ev('!!document.querySelector("[data-testid=new-worktree-dialog]") || null'), 5000, 200)

@@ -12,7 +12,7 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const { execFileSync } = require('node:child_process')
-const { ROOT, sleep, waitFor, makeChecker, launchApp } = require('./e2e-lib.cjs')
+const { ROOT, sleep, waitFor, makeChecker, launchApp, writeShim } = require('./e2e-lib.cjs')
 
 const PORT = 9515
 const HARNESS = path.join(ROOT, 'out', 'main', 'index.js')
@@ -86,7 +86,7 @@ rl.on('close', () => {
 function writeFakeAgent(shimDir) {
   fs.mkdirSync(shimDir, { recursive: true })
   fs.writeFileSync(path.join(shimDir, 'fake-cursor.cjs'), FAKE_AGENT_SOURCE, 'utf8')
-  fs.writeFileSync(path.join(shimDir, 'cursor-agent.cmd'), '@node "%~dp0fake-cursor.cjs" %*\r\n', 'utf8')
+  writeShim(shimDir, 'cursor-agent', 'fake-cursor.cjs')
 }
 
 function fileState(file) {

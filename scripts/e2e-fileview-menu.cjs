@@ -6,14 +6,14 @@
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const { sleep, strip, waitFor, makeChecker, launchApp } = require('./e2e-lib.cjs')
+const { sleep, strip, waitFor, makeChecker, launchApp, SHELL_PROMPT, SH } = require('./e2e-lib.cjs')
 
 const PORT = 9426
 const BS = String.fromCharCode(92)
 const CR = String.fromCharCode(13)
 
 function makeRoot() {
-  for (const base of ['C:' + BS, os.tmpdir()]) {
+  for (const base of process.platform === 'win32' ? ['C:' + BS, os.tmpdir()] : [fs.realpathSync('/tmp')]) { // short: a long path would wrap once the side panel narrows the terminal
     try {
       const dir = path.join(base, 'sd-mn')
       try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 }) } catch { /* a shell or the app may still hold the folder: leave it to the OS temp cleanup */ }
@@ -38,17 +38,17 @@ async function main() {
     const id = JSON.stringify(s.id)
     await sleep(1500)
     await app.evaluate(`[...document.querySelectorAll('[role="treeitem"]')].find((n) => n.innerText.includes('menu')).click()`)
-    await waitFor(async () => /PS .*>/.test(strip((await app.evaluate(`window.api.ptyReplay(${id})`)).data)), 40000, 500)
+    await waitFor(async () => SHELL_PROMPT.test(strip((await app.evaluate(`window.api.ptyReplay(${id})`)).data)), 40000, 500)
     await sleep(800)
     const type = (text) => app.evaluate(`window.api.ptyWrite(${id}, ${JSON.stringify(text + CR)})`)
-    await type("function prompt { '> ' }; Clear-Host")
+    await type(SH.shortPrompt)
     await sleep(1200)
-    await type('"SIZE=" + $Host.UI.RawUI.WindowSize.Width + "x" + $Host.UI.RawUI.WindowSize.Height')
+    await type(SH.size)
     const size = await waitFor(async () => /SIZE=(\d+)x(\d+)/.exec(strip((await app.evaluate(`window.api.ptyReplay(${id})`)).data).split(CR).join(''))?.slice(1, 3) ?? null, 10000, 300)
     const [cols, rows] = (size ?? ['0', '0']).map(Number)
     t.check('the shell reports its size', cols > 20 && rows > 5, `${cols}x${rows}`)
 
-    const abs = (name) => root + BS + name
+    const abs = (name) => path.join(root, name)
     const lines = [
       'see notes.md here',
       'saved ' + abs('My Report.pdf') + ' ok',
@@ -56,7 +56,7 @@ async function main() {
       'go https://example.com/page now',
       'plain words only'
     ]
-    await type('$f = ' + lines.map((l) => `'${l}'`).join(',') + '; Clear-Host; $f')
+    await type(SH.defineLines(lines) + '; ' + SH.callLines)
     const printed = await waitFor(async () => /plain words only/.test(strip((await app.evaluate(`window.api.ptyReplay(${id})`)).data)), 15000, 300)
     t.check('the five lines are printed', !!printed)
     await sleep(800)

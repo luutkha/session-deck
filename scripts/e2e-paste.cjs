@@ -5,7 +5,7 @@
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const { ROOT, sleep, strip, makeChecker, launchApp } = require('./e2e-lib.cjs')
+const { ROOT, sleep, strip, makeChecker, launchApp, emulateFocus } = require('./e2e-lib.cjs')
 
 async function rightClick(app, x, y) {
   await app.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none' })
@@ -61,6 +61,7 @@ async function main() {
     const settings = path.join(dir, 'tui-fullscreen.json')
     fs.writeFileSync(settings, JSON.stringify({ tui: 'fullscreen' }))
     app = await launchApp({ port: 9391 })
+    await emulateFocus(app)
     await sleep(1500)
 
     // The paste probes need a working OS clipboard. In some remote/headless Windows sessions the clipboard API

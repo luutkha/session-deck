@@ -10,6 +10,7 @@ const os = require('node:os')
 const fs = require('node:fs')
 
 const ROOT = path.resolve(__dirname, '..')
+const { electronBinary, killApp } = require('./e2e-lib.cjs')
 const PORT = 9334
 const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'sessiondeck-resume-'))
 const CODEWORD = `PINEAPPLE${Math.floor(Math.random() * 90000 + 10000)}`
@@ -28,7 +29,7 @@ async function waitFor(fn, timeoutMs, stepMs = 500) {
 }
 
 async function launch() {
-  const electron = path.join(ROOT, 'node_modules', 'electron', 'dist', 'electron.exe')
+  const electron = electronBinary()
   const log = fs.openSync(path.join(userData, `app-${Date.now()}.log`), 'w')
   const app = spawn(electron, [ROOT, `--remote-debugging-port=${PORT}`, `--user-data-dir=${userData}`], { stdio: ['ignore', log, log], cwd: ROOT })
   const target = await waitFor(async () => (await (await fetch(`http://127.0.0.1:${PORT}/json`)).json()).find((t) => t.type === 'page' && !t.url.startsWith('devtools')) ?? null, 30000)
@@ -39,7 +40,7 @@ async function launch() {
   ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.id && pending.has(d.id)) { pending.get(d.id)(d); pending.delete(d.id) } }
   const send = (method, params = {}) => new Promise((res) => { const i = ++n; pending.set(i, res); ws.send(JSON.stringify({ id: i, method, params })) })
   const evaluate = async (expression) => { const r = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }); if (r.result.exceptionDetails) throw new Error(r.result.exceptionDetails.exception?.description ?? 'eval failed'); return r.result.result.value }
-  const kill = () => { try { ws.close() } catch { /* ignore */ } try { execSync(`taskkill /PID ${app.pid} /T /F`, { stdio: 'ignore' }) } catch { /* ignore */ } }
+  const kill = () => { try { ws.close() } catch { /* ignore */ } try { killApp(app.pid) } catch { /* ignore */ } }
   return { evaluate, kill }
 }
 

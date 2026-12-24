@@ -7,7 +7,10 @@
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const { sleep, waitFor, makeChecker, launchApp } = require('./e2e-lib.cjs')
+const { sleep, waitFor, makeChecker, launchApp, installIdleAgents } = require('./e2e-lib.cjs')
+
+// The OpenCode sessions here only need to run idle: a fake on PATH, never the real CLI (D123).
+installIdleAgents(['opencode'])
 
 const RESET_IN_SEC = 45
 const LIMIT_PHRASE = 'You have hit your usage limit, your limit will reset at 5pm'

@@ -59,7 +59,9 @@ async function main() {
       await waitFor(async () => /[A-Za-z]{6,}/.test((await app.evaluate(`window.api.ptyReplay(${js(s.id)})`)).data.replace(/\x1b\[[0-9;?<>]*[A-Za-z]/g, '')), 40000, 1000)
       await sleep(1500)
       const screen = await app.evaluate(`window.api.ptyReplay(${js(s.id)}).then((r) => r.data.slice(-4000))`)
-      if (/Yes, I trust this folder/.test(screen) && /No, exit/.test(screen)) {
+      // Newer Claude versions draw spaces as cursor moves: compare the text without escapes and spaces.
+      const flat = screen.replace(/\x1b\[[0-9;?<>]*[A-Za-z]/g, '').replace(/\s+/g, '')
+      if (/Yes,Itrustthisfolder/.test(flat) && /No,exit/.test(flat)) {
         await app.evaluate(`window.api.ptyWrite(${js(s.id)}, '\\x1b[B')`); await sleep(500)
         await app.evaluate(`window.api.ptyWrite(${js(s.id)}, '\\r')`); await sleep(2500)
       }

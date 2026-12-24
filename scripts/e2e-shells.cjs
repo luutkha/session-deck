@@ -8,7 +8,7 @@ const path = require('node:path')
 const { execFileSync } = require('node:child_process')
 const { sleep, waitFor, strip, makeChecker, launchApp } = require('./e2e-lib.cjs')
 
-const PORT = 9471
+const PORT = 9531 // 9471 belongs to e2e-office
 const js = (v) => JSON.stringify(v)
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
 const WIN = process.platform === 'win32'

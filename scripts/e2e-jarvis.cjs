@@ -7,7 +7,7 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const { execFileSync } = require('node:child_process')
-const { sleep, strip, waitFor, makeChecker, launchApp } = require('./e2e-lib.cjs')
+const { sleep, strip, waitFor, makeChecker, launchApp, JARVIS_TOOL_COUNT } = require('./e2e-lib.cjs')
 
 const PORT = 9462
 const CTRL = 2
@@ -61,7 +61,7 @@ async function main() {
     t.check('initialize answers with the tools capability', init.body?.result?.capabilities?.tools !== undefined, js(init.body))
     const list = await rpc('tools/list', {})
     const names = list.body.result.tools.map((x) => x.name)
-    t.check('every tool is offered (96)', names.length === 96, names.join(','))
+    t.check(`every tool is offered (${JARVIS_TOOL_COUNT})`, names.length === JARVIS_TOOL_COUNT, names.join(','))
 
     // ---- the pinned sidebar entry before Jarvis exists
     t.check('the tab bar has the Jarvis button, the panel is not open yet', (await waitFor(() => ev(`!!document.querySelector('[data-jarvis-toggle]') || null`), 5000, 200)) === true &&
@@ -187,7 +187,7 @@ async function main() {
     await pressJ()
     t.check('Ctrl+Shift+J opens the Jarvis panel', (await waitFor(async () => (await panelState()) === 'open' || null, 5000, 200)) === true)
     const jarvis = await waitFor(async () => (await store()).data.sessions.find((s) => s.role === 'jarvis') ?? null, 10000, 300)
-    t.check('...creating the Jarvis session (named Jarvis, in <userData>/jarvis)', !!jarvis && jarvis.name === 'Jarvis' && jarvis.cwd === path.join(app.userData, 'jarvis'))
+    t.check('...creating the Jarvis session (named Jarvis, in <userData>/jarvis)', !!jarvis && jarvis.name === 'Jarvis' && fs.realpathSync(jarvis.cwd) === fs.realpathSync(path.join(app.userData, 'jarvis')), jarvis && jarvis.cwd) // macOS: /var is /private/var
     const panelBox = await waitFor(() => ev(`(() => { const p = document.querySelector('[data-jarvis-panel=open]'); const x = p?.querySelector('.xterm'); if (!p || !x) return null; const a = p.getBoundingClientRect(); const b = x.getBoundingClientRect(); return { right: Math.round(a.right), left: Math.round(a.left), win: window.innerWidth, xw: Math.round(b.width), xh: Math.round(b.height) } })()`), 10000, 300)
     t.check('...on the right side, over the page, with a sized terminal', !!panelBox && panelBox.right === panelBox.win && panelBox.left > panelBox.win / 4 && panelBox.xw > 200 && panelBox.xh > 200, js(panelBox))
     t.check('...without opening a tab: the session on screen stays the same', (await ev(`document.querySelector('[role=tab][aria-selected=true]')?.getAttribute('data-tab-id') ?? null`)) === tabBefore)

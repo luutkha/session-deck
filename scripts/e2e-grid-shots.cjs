@@ -16,6 +16,9 @@ const { sleep, waitFor, makeChecker, launchApp } = require('./e2e-lib.cjs')
 
 const ROOT = path.resolve(__dirname, '..')
 const BASE_DIR = path.join(__dirname, 'baselines')
+// D123: fonts render differently per system, so macOS/Linux keep their own baselines (grid-default.darwin.png).
+const BASE_SUFFIX = process.platform === 'win32' ? '' : '.' + process.platform
+const baselineFile = (name) => path.join(BASE_DIR, name + BASE_SUFFIX + '.png')
 const ACTUAL_DIR = path.join(BASE_DIR, 'actual')
 const PORT = 9521 // dedicated: no other e2e suite uses this port
 const WIDE = { width: 1400, height: 900 }
@@ -257,7 +260,7 @@ function writeFailure(name, png, expected) {
 
 async function compareShot(app, t, name, box) {
   const png = await captureShot(app, box)
-  const baselinePath = path.join(BASE_DIR, name + '.png')
+  const baselinePath = baselineFile(name)
   if (process.env.UPDATE_BASELINES === '1') {
     fs.mkdirSync(BASE_DIR, { recursive: true })
     fs.writeFileSync(baselinePath, png)
@@ -285,7 +288,7 @@ async function compareShot(app, t, name, box) {
 
 async function main() {
   const update = process.env.UPDATE_BASELINES === '1'
-  const missing = SHOTS.filter((shot) => !fs.existsSync(path.join(BASE_DIR, shot.name + '.png'))).map((shot) => shot.name)
+  const missing = SHOTS.filter((shot) => !fs.existsSync(baselineFile(shot.name))).map((shot) => shot.name)
   if (!update && missing.length === SHOTS.length) {
     console.log('SKIP no baseline: ' + missing.join(', '))
     console.log('Generate them with UPDATE_BASELINES=1 node scripts/e2e-grid-shots.cjs on a machine that can launch the built app.')

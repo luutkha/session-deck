@@ -4,7 +4,15 @@ const { execSync } = require('node:child_process')
 const { ROOT, sleep, waitFor, strip, launchApp } = require('./e2e-lib.cjs')
 
 const marker = `127.0.0.${Math.floor(Math.random() * 200 + 20)}`
+const WIN = process.platform === 'win32'
+/** pid|ppid|name|command line of every claude process and every process naming the marker (Electron excluded). */
 function procs() {
+  if (!WIN) {
+    const rows = execSync('ps -A -o pid=,ppid=,comm=,args=', { encoding: 'utf8' }).split('\n')
+    return rows.map((l) => l.trim().match(/^(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/)).filter(Boolean)
+      .filter((m) => (m[3].split('/').pop() === 'claude' || m[4].split(' ')[0].split('/').pop() === 'claude' || m[4].includes(marker)) && !/probe-busy|ps -A/.test(m[4]) && !/electron/i.test(m[3]))
+      .map((m) => `${m[1]}|${m[2]}|${m[3].split('/').pop()}|${m[4].slice(0, 100)}`)
+  }
   const out = execSync(
     `powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { ($_.CommandLine -match 'claude' -or $_.CommandLine -match '${marker.replace(/\./g, '\\.')}') -and $_.CommandLine -notmatch 'probe-busy|Get-CimInstance' -and $_.Name -notmatch 'electron' } | ForEach-Object { ('{0}|{1}|{2}|{3}' -f $_.ProcessId, $_.ParentProcessId, $_.Name, $_.CommandLine.Substring(0, [Math]::Min(100, $_.CommandLine.Length))) }"`,
     { encoding: 'utf8' }
@@ -28,7 +36,7 @@ async function main() {
     await clickAt(app, await waitFor(() => centerOf(app, `[...document.querySelectorAll('[role="treeitem"]')].find((n) => n.innerText.includes('busy probe'))`), 8000))
     await waitFor(async () => /[A-Za-z]{6,}/.test(strip((await app.evaluate(`window.api.ptyReplay(${id})`)).data)), 40000, 1000)
     for (let i = 0; i < 3; i += 1) { await app.evaluate(`window.api.ptyWrite(${id}, '\\r')`); await sleep(2500) }
-    await app.evaluate(`window.api.ptyWrite(${id}, 'Run this shell command and wait for it: ping -n 600 ${marker}')`)
+    await app.evaluate(`window.api.ptyWrite(${id}, 'Run this shell command and wait for it: ${WIN ? 'ping -n 600' : 'ping -c 600'} ${marker}')`)
     await sleep(500)
     await app.evaluate(`window.api.ptyWrite(${id}, '\\r')`)
     const pinging = await waitFor(() => procs().some((l) => !baseline.has(l.split('|')[0]) && /ping/i.test(l.split('|')[2])), 120000, 2000)
@@ -50,7 +58,10 @@ async function main() {
     console.log(after.length === 0 ? 'RESULT: everything was terminated' : 'RESULT: LEAK - processes survived closing the tab')
     process.exitCode = after.length === 0 && pinging ? 0 : 1
     // clean up any leak so it does not keep running
-    for (const l of after) { try { execSync(`taskkill /PID ${l.split('|')[0]} /T /F`, { stdio: 'ignore' }) } catch { /* gone */ } }
+    for (const l of after) {
+      const pid = l.split('|')[0]
+      try { if (WIN) execSync(`taskkill /PID ${pid} /T /F`, { stdio: 'ignore' }); else process.kill(Number(pid), 'SIGKILL') } catch { /* gone */ }
+    }
   } finally {
     app.kill()
   }

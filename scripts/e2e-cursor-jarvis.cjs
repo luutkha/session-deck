@@ -15,7 +15,7 @@
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const { sleep, waitFor, makeChecker, launchApp } = require('./e2e-lib.cjs')
+const { sleep, waitFor, makeChecker, launchApp, writeShim } = require('./e2e-lib.cjs')
 
 const PORT = 9516
 const HARNESS = path.join(__dirname, '..', 'out', 'main', 'index.js')
@@ -99,9 +99,9 @@ setInterval(() => {}, 1 << 30)
 function writeFakes(shimDir) {
   fs.mkdirSync(shimDir, { recursive: true })
   fs.writeFileSync(path.join(shimDir, 'fake-cursor.cjs'), FAKE_AGENT_SOURCE, 'utf8')
-  fs.writeFileSync(path.join(shimDir, 'cursor-agent.cmd'), '@node "%~dp0fake-cursor.cjs" %*\r\n', 'utf8')
+  writeShim(shimDir, 'cursor-agent', 'fake-cursor.cjs')
   fs.writeFileSync(path.join(shimDir, 'fake-claude.cjs'), FAKE_CLAUDE_SOURCE, 'utf8')
-  fs.writeFileSync(path.join(shimDir, 'claude.cmd'), '@node "%~dp0fake-claude.cjs" %*\r\n', 'utf8')
+  writeShim(shimDir, 'claude', 'fake-claude.cjs')
 }
 
 function readJson(file) {
