@@ -1,16 +1,21 @@
 import type { Terminal } from '@xterm/xterm'
 import type { AgentKind } from '../../shared/types'
 import { formatDroppedPaths } from './dropPaths'
+import { rendererPlatform, type DesktopPlatform } from '../platform'
 
-/** Claude Code reads an image from the system clipboard when it receives Alt+V (ESC v). */
+/** Claude Code on Windows reads an image from the system clipboard when it receives Alt+V (ESC v). */
 export const CLAUDE_PASTE_IMAGE_KEYS = '\x1bv'
+
+/** D123: Claude Code on macOS/Linux reads the clipboard image on Ctrl+V instead. */
+export const CLAUDE_PASTE_IMAGE_KEYS_POSIX = '\x16'
 
 /** OpenCode reads an image from the system clipboard on Ctrl+V (it ignores Alt+V). */
 export const OPENCODE_PASTE_IMAGE_KEYS = '\x16'
 
 /** The keys that make the session's agent attach the clipboard image (D81: Cursor uses Claude's keys). */
-export function pasteImageKeysFor(agent: AgentKind | undefined): string {
-  return agent === 'opencode' ? OPENCODE_PASTE_IMAGE_KEYS : CLAUDE_PASTE_IMAGE_KEYS
+export function pasteImageKeysFor(agent: AgentKind | undefined, platform: DesktopPlatform = rendererPlatform()): string {
+  if (agent === 'opencode') return OPENCODE_PASTE_IMAGE_KEYS
+  return platform === 'win32' ? CLAUDE_PASTE_IMAGE_KEYS : CLAUDE_PASTE_IMAGE_KEYS_POSIX
 }
 
 /** True when the clipboard holds an image and no text (the case where a plain paste would do nothing). */
