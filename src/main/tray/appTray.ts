@@ -1,5 +1,6 @@
 import { Menu, Tray, type MenuItemConstructorOptions } from 'electron'
 import { buildTrayModel, type TrayItem, type TrayModelInput } from './trayModel'
+import { trayImageFor } from './trayImage'
 
 const DEFAULT_DEBOUNCE_MS = 100
 
@@ -46,7 +47,7 @@ function toTemplate(item: TrayItem, deps: AppTrayDeps): MenuItemConstructorOptio
 export function createAppTray(deps: AppTrayDeps): AppTray | null {
   let tray: Tray
   try {
-    tray = new Tray(deps.iconPath)
+    tray = new Tray(trayImageFor(deps.iconPath))
   } catch (error) {
     deps.onError('tray create', error)
     return null
@@ -70,7 +71,7 @@ export function createAppTray(deps: AppTrayDeps): AppTray | null {
       const model = buildTrayModel(deps.snapshot())
       tray.setToolTip(model.tooltip)
       const icon = model.hasAttention && deps.attentionIconPath !== null ? deps.attentionIconPath : deps.iconPath
-      tray.setImage(icon)
+      tray.setImage(trayImageFor(icon))
       tray.setContextMenu(Menu.buildFromTemplate(model.items.map((item) => toTemplate(item, deps))))
     })
   }

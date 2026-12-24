@@ -1060,6 +1060,11 @@ if (!gotTheLock) {
       })
     })
 
+    // D123: macOS keeps the app in the Dock after its window is closed to the tray; clicking the Dock icon brings it back.
+    app.on('activate', () => {
+      showMainWindow(mainWindow)
+    })
+
     app.on('window-all-closed', () => {
       if (process.platform !== 'darwin' && !isQuitting()) {
         app.quit()
