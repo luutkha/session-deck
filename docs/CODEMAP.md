@@ -60,6 +60,9 @@ Where things live. One line per folder, plus the files you usually need. Feature
 - `settings/`: Settings dialog and its sections. `sound/`: built-in and custom sounds. `usage/`: usage chips, quota toast with autopilot buttons (`QuotaToast*`, `quotaToastLogic.ts`, `quotaActions.ts`), held-for-reset chip (`QuotaHeldChip`, `useQuotaAutopilot`).
 - `workers/`: OpenCode worker tabs. `grid/`: the grid view (D32) — `gridLogic.ts` (presets, cells, swap/overflow maths, persist format), `useGridLayout.ts` (reducer + per-mode storage), `GridCells.tsx` (empty cell, picker choices, grid mode type) + `GridCellHeader.tsx` (session picker); the cells are drawn by `Terminal/TerminalWorkspace.tsx` itself. `components/ui/`: shadcn/Orca primitives (dialog, command, select...). `styles/`: Orca theme tokens.
 
+## Native helpers (`native/`)
+- `native/mac-voice/`: `sd-listen.swift` + `Info.plist`, the macOS speech helper for Jarvis voice input (D123); `scripts/build-mac-voice.cjs` builds it into `build/mac-voice/sd-listen` (git-ignored). `src/renderer/platform.ts`: `rendererPlatform` and `voiceInputLabel` (which system the UI runs on).
+
 ## Scripts (`scripts/`)
 - `e2e-lib.cjs`: launches the built app with a temp user-data dir and drives it over CDP (`evaluate`, `send`); `stopOpencodeService()` stops a stale OpenCode background service so cold-spawned children inherit the run's env.
 - `run-e2e-detached.cjs`: runs an e2e script DETACHED (`detached: true`, own process group, log `scripts/<name>-last.log`) so an OpenCode server restart in the driving agent's session cannot abort the run; `vitest-full.cjs`: full unit suite via the same launcher.

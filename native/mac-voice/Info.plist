@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key>
+  <string>dev.sessiondeck.listen</string>
+  <key>CFBundleName</key>
+  <string>SessionDeck Voice</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>SessionDeck listens to one sentence for Jarvis when you press the microphone button.</string>
+  <key>NSSpeechRecognitionUsageDescription</key>
+  <string>SessionDeck turns what you say to Jarvis into text, on this Mac when it can.</string>
+</dict>
+</plist>

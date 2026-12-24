@@ -3,7 +3,8 @@
 // the jarvis:* IPC. Only the Jarvis session gets the MCP config; the user's ~/.claude is never touched.
 import { randomBytes, randomUUID } from 'node:crypto'
 import { appendFile, mkdir, readFile, stat, truncate, writeFile } from 'node:fs/promises'
-import { ipcMain } from 'electron'
+import { app, ipcMain } from 'electron'
+import { MAC_VOICE_HELPER, resolveBuildFile } from '../app/iconPaths'
 import type { HookEvent, JarvisConfirmRequest, JarvisSchedule, JarvisSettings, JarvisUiAction, JarvisUiCommand, JarvisVoiceResult, Session, UiMode } from '../../shared/types'
 import { IPC } from '../../shared/ipc'
 import { assertBoolean, assertNonEmptyString } from '../app/ipcValidation'
@@ -202,8 +203,11 @@ export function createJarvisWiring(deps: JarvisWiringDeps): JarvisWiring {
     log('schedule_run', `${scheduleWhen(schedule)}: ${result}`)
   }
 
-  // D54: voice input (Windows speech recognition) -> the same sender as send_prompt, into Jarvis.
-  const voice = createVoiceListener({ wavFile: () => process.env.SESSIONDECK_VOICE_WAV ?? null, platform: process.platform })
+  // D54: voice input -> the same sender as send_prompt, into Jarvis. Windows speech recognition; D123: the macOS helper.
+  const macHelper = (): string | null => process.platform === 'darwin'
+    ? resolveBuildFile(MAC_VOICE_HELPER, { isPackaged: app.isPackaged, resourcesPath: process.resourcesPath, appPath: app.getAppPath(), exists: existsSync })
+    : null
+  const voice = createVoiceListener({ wavFile: () => process.env.SESSIONDECK_VOICE_WAV ?? null, platform: process.platform, macHelper })
   async function voiceCommand(): Promise<JarvisVoiceResult> {
     const heard = await voice.listen()
     if (heard === null) return { heard: null, result: null }

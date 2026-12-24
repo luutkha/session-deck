@@ -15,3 +15,6 @@ coverage
 
 # third-party Orca source kept only as local reference
 reference/
+
+# D123: built by scripts/build-mac-voice.cjs from native/mac-voice
+build/mac-voice/

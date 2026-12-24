@@ -60,6 +60,15 @@ mac:
       arch:
         - arm64
   icon: build/icon.icns
+  # D123: the speech helper for Jarvis voice input (npm run build:mac-voice builds it; dist:mac runs that first).
+  extraResources:
+    - from: build/mac-voice
+      to: build/mac-voice
+      filter:
+        - sd-listen
+  extendInfo:
+    NSMicrophoneUsageDescription: SessionDeck listens to one sentence for Jarvis when you press the microphone button.
+    NSSpeechRecognitionUsageDescription: SessionDeck turns what you say to Jarvis into text, on this Mac when it can.
   category: public.app-category.developer-tools
   artifactName: SessionDeck-${version}-mac-${arch}.${ext}
   # Local/dev builds are unsigned (no Developer ID on this machine).

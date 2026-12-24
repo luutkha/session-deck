@@ -22,6 +22,7 @@ import {
 } from './jarvisPanelStore'
 import { JarvisSchedules } from './JarvisSchedules'
 import { onSpeakSettingChange, readSpeakSetting, writeSpeakSetting } from './JarvisSpeaker'
+import { rendererPlatform, voiceInputLabel } from '../platform'
 
 const NO_IDS: readonly Id[] = []
 const NOTICE_MS = 5000
@@ -38,7 +39,8 @@ export function JarvisPanel({ data, runtime }: JarvisPanelProps): ReactElement |
   const width = useJarvisPanelWidth()
   // D54: the last Undo result, shown under the header for a few seconds.
   const [notice, setNotice] = useState<string | null>(null)
-  // D54: voice input (listening now) and reading replies aloud.
+  // D54: voice input (listening now) and reading replies aloud. D123: no mic button where there is no recognizer (Linux).
+  const talkLabel = voiceInputLabel(rendererPlatform())
   const [listening, setListening] = useState(false)
   const [speak, setSpeak] = useState<boolean>(readSpeakSetting)
   const jarvis = findJarvis(data)
@@ -190,22 +192,24 @@ export function JarvisPanel({ data, runtime }: JarvisPanelProps): ReactElement |
         </div>
         <span className="truncate text-[11px] text-muted-foreground" data-jarvis-state="">{jarvisRowState(jarvis, state)}</span>
         <div className="ml-auto flex items-center gap-0.5">
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                className={cn('text-muted-foreground', listening && 'bg-destructive/15 text-destructive motion-safe:animate-pulse')}
-                aria-label={listening ? 'Stop listening' : 'Talk to Jarvis'}
-                aria-pressed={listening}
-                data-jarvis-mic=""
-                onClick={talk}
-              >
-                {listening ? <Square size={12} aria-hidden="true" /> : <Mic size={13} aria-hidden="true" />}
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent side="bottom" sideOffset={6}>{listening ? 'Stop listening' : 'Talk to Jarvis (Windows speech recognition)'}</TooltipContent>
-          </Tooltip>
+          {talkLabel !== null && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  className={cn('text-muted-foreground', listening && 'bg-destructive/15 text-destructive motion-safe:animate-pulse')}
+                  aria-label={listening ? 'Stop listening' : 'Talk to Jarvis'}
+                  aria-pressed={listening}
+                  data-jarvis-mic=""
+                  onClick={talk}
+                >
+                  {listening ? <Square size={12} aria-hidden="true" /> : <Mic size={13} aria-hidden="true" />}
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="bottom" sideOffset={6}>{listening ? 'Stop listening' : talkLabel}</TooltipContent>
+            </Tooltip>
+          )}
           <Tooltip>
             <TooltipTrigger asChild>
               <Button variant="ghost" size="icon-xs" className="text-muted-foreground" aria-label="Read Jarvis's replies aloud" aria-pressed={speak} data-jarvis-speak="" onClick={toggleSpeak}>

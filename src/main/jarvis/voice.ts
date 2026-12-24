@@ -1,6 +1,9 @@
-// Jarvis voice input (D54): one spoken sentence -> text, with Windows' built-in offline recognizer (System.Speech,
-// through PowerShell). No cloud service, no key. Test seam: SESSIONDECK_VOICE_WAV makes it read a WAV file instead
-// of the microphone (the e2e creates one with Windows' own text-to-speech).
+// Jarvis voice input (D54): one spoken sentence -> text, offline, no cloud service, no key.
+// - Windows: the built-in recognizer (System.Speech, through PowerShell).
+// - macOS (D123): the bundled helper `sd-listen` (native/mac-voice), Apple's on-device SpeechAnalyzer on macOS 26+.
+// - Linux: not available (the mic button is hidden there).
+// Both print a JSON string (the words) or null. Test seam: SESSIONDECK_VOICE_WAV makes them read a WAV file instead of
+// the microphone (the e2e creates one with the system's own text-to-speech).
 import { spawn, type ChildProcess } from 'node:child_process'
 
 /** Seconds of silence before giving up when nothing is said, and the longest sentence. */
@@ -36,6 +39,21 @@ export function parseListenOutput(stdout: string): string | null {
   return text.length === 0 ? null : text
 }
 
+/** A user-readable reason for a failed macOS helper run (its stderr starts with a code, see sd-listen.swift). */
+export function macListenErrorMessage(stderr: string): string {
+  if (/^not-authorized:/m.test(stderr)) return 'Speech recognition is not allowed. Allow "SessionDeck Voice" in System Settings > Privacy & Security > Speech Recognition.'
+  if (/^no-microphone:/m.test(stderr)) return 'No microphone could be used. Allow "SessionDeck Voice" in System Settings > Privacy & Security > Microphone.'
+  if (/^dictation-off:/m.test(stderr)) return 'Turn on Dictation in System Settings > Keyboard > Dictation (needed before macOS 26).'
+  if (/^no-recognizer:/m.test(stderr)) return `No speech model for your language: ${(/^no-recognizer:\s*(.*)$/m.exec(stderr)?.[1] ?? '').trim()}`
+  const line = stderr.split(/\r?\n/).find((l) => l.trim().length > 0) ?? 'unknown error'
+  return `Speech recognition failed: ${line.replace(/^failed:\s*/, '').trim().slice(0, 200)}`
+}
+
+/** Whether voice input exists on this system: Windows, and macOS when the helper is there. */
+export function voiceInputSupported(platform: NodeJS.Platform, macHelper: string | null): boolean {
+  return platform === 'win32' || (platform === 'darwin' && macHelper !== null)
+}
+
 /** A user-readable reason for a failed recognition (PowerShell's error text). */
 export function listenErrorMessage(stderr: string): string {
   if (/no recognizer/i.test(stderr)) return 'Windows has no speech recognizer for your language. Add one in Settings > Time & language > Speech.'
@@ -50,17 +68,46 @@ export interface VoiceListener {
   cancel(): void
 }
 
-export function createVoiceListener(options: { readonly wavFile: () => string | null; readonly platform: NodeJS.Platform }): VoiceListener {
+export interface VoiceListenerOptions {
+  readonly wavFile: () => string | null
+  readonly platform: NodeJS.Platform
+  /** D123: absolute path of the macOS helper (sd-listen), null when it was not built/bundled. Asked at each listen. */
+  readonly macHelper?: () => string | null
+}
+
+/** The program, arguments and error mapper for one listen on this system; throws when there is none. */
+export function listenCommand(options: VoiceListenerOptions): { file: string; args: string[]; errorMessage: (stderr: string) => string } {
+  const wav = options.wavFile()
+  if (options.platform === 'win32') {
+    return { file: 'powershell.exe', args: ['-NoProfile', '-NonInteractive', '-Command', listenScript(wav)], errorMessage: listenErrorMessage }
+  }
+  if (options.platform === 'darwin') {
+    const helper = options.macHelper?.() ?? null
+    if (helper === null) {
+      throw new Error('Voice input needs the macOS speech helper, which is missing from this build (npm run build:mac-voice).')
+    }
+    const args = ['--initial-silence', String(LISTEN_INITIAL_SILENCE_S), '--max', String(LISTEN_MAX_S), ...(wav !== null ? ['--wav', wav] : [])]
+    return { file: helper, args, errorMessage: macListenErrorMessage }
+  }
+  throw new Error('Voice input works on Windows and macOS only.')
+}
+
+export function createVoiceListener(options: VoiceListenerOptions): VoiceListener {
   let current: ChildProcess | null = null
   let cancelled = false
 
   return {
     listen(): Promise<string | null> {
-      if (options.platform !== 'win32') return Promise.reject(new Error('Voice input uses Windows speech recognition and works on Windows only.'))
+      let command: ReturnType<typeof listenCommand>
+      try {
+        command = listenCommand(options)
+      } catch (error) {
+        return Promise.reject(error)
+      }
       if (current !== null) return Promise.reject(new Error('Already listening.'))
       cancelled = false
       return new Promise((resolve, reject) => {
-        const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', listenScript(options.wavFile())], { windowsHide: true })
+        const child = spawn(command.file, command.args, { windowsHide: true })
         current = child
         let out = ''
         let err = ''
@@ -73,11 +120,11 @@ export function createVoiceListener(options: { readonly wavFile: () => string | 
         child.on('close', (code) => {
           current = null
           if (cancelled) return resolve(null)
-          if (code !== 0) return reject(new Error(listenErrorMessage(err)))
+          if (code !== 0) return reject(new Error(command.errorMessage(err)))
           try {
             resolve(parseListenOutput(out))
           } catch {
-            reject(new Error(listenErrorMessage(err || out)))
+            reject(new Error(command.errorMessage(err || out)))
           }
         })
       })

@@ -1,11 +1,12 @@
 // Pure helpers for Settings > Code: the shell choices, the folder value and the message of a failed save.
 import type { ShellKind } from '../../shared/types'
 import { errorMessage } from '../../shared/guards'
+import { rendererPlatform, type DesktopPlatform } from '../platform'
+
+export { rendererPlatform, type DesktopPlatform }
 
 export const WORKTREES_PLACEHOLDER = '~/SessionDeck/worktrees (default)'
 const ERROR_MARKER = 'Error: '
-
-export type DesktopPlatform = 'win32' | 'darwin' | 'linux'
 
 export interface ShellOption {
   readonly value: ShellKind
@@ -30,13 +31,6 @@ const POSIX_SHELLS: readonly ShellOption[] = [
 /** D123: the shells this system can run. */
 export function shellOptionsFor(platform: DesktopPlatform): readonly ShellOption[] {
   return platform === 'win32' ? WINDOWS_SHELLS : POSIX_SHELLS
-}
-
-/** The system the renderer runs on, from the user agent (Electron's Chromium names Windows, Macintosh or Linux). */
-export function rendererPlatform(userAgent: string = typeof navigator === 'undefined' ? '' : navigator.userAgent): DesktopPlatform {
-  if (/Windows/i.test(userAgent)) return 'win32'
-  if (/Macintosh|Mac OS X/i.test(userAgent)) return 'darwin'
-  return 'linux'
 }
 
 /** The choice to show: a stored shell this system cannot run (PowerShell 5 saved on a Mac) shows as the default it falls back to. */

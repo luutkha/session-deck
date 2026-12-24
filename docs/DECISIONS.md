@@ -546,7 +546,7 @@ The user answered: open in editor = "VS Code else default; line number click" (c
   - Platforms: "Mac + Linux". Code-mode shells add zsh/bash/fish with a per-OS default; Windows stays primary.
   - CI: "No CI" (rejected for now; tests stay local).
   - Auto-update and code signing: "Keep on hold" (D25 still deferred).
-  - Voice off Windows: "Native Mac voice": macOS `say` + Apple speech recognition; Linux read-aloud only, mic hidden.
+  - Voice off Windows: "Native Mac voice". Built as: talk = a bundled Swift helper on Apple's on-device recognizer (SpeechAnalyzer on macOS 26+, works with Dictation off; SFSpeechRecognizer before, which needs Dictation on); read aloud = Chromium speech synthesis, which already uses the macOS system voices (same voices as `say`, so no `say` call was needed). Linux: read-aloud only, mic hidden.
   - Larger bets in: "Task board, PR + CI status, Remote status page". Plugin API not picked.
   - Remote status page: "LAN, token, read-only": off by default, random token in a QR link, read-only.
   - Jarvis bulk confirm: "More than 1 session" (threshold in Settings).
