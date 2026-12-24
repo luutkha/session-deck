@@ -57,7 +57,9 @@ async function main() {
     const shown = await waitFor(() => ev(`document.querySelector('[data-preview-name]')?.textContent === 'prices.csv' && /widget/.test(document.querySelector('[data-file-view]')?.innerText ?? '') || null`), 10000, 300)
     t.check('the eye button previews the changed csv in the side panel', !!shown, await ev(`document.querySelector('[data-preview-name]')?.textContent ?? 'no preview'`))
     const full = await ev(`document.querySelector('[data-preview-name]')?.getAttribute('title') ?? ''`)
-    t.check('it is the file inside the worktree (absolute path, backslashes)', full.toLowerCase().startsWith(wt.path.toLowerCase().replace(/\//g, '\\')), full)
+    // Windows: backslashes; macOS/Linux: the POSIX path as is (D123).
+    const expected = process.platform === 'win32' ? wt.path.toLowerCase().replace(/\//g, '\\') : path.join(wt.path, 'prices.csv').toLowerCase()
+    t.check('it is the file inside the worktree (absolute path in the system style)', full.toLowerCase().startsWith(expected), full)
   } catch (error) {
     t.check('run completed without exception', false, String((error && error.stack) || error))
   } finally {

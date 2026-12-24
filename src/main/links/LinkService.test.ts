@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest'
+import { posix, win32 } from 'node:path'
+import { describe, expect, it, vi } from 'vitest'
 import { createLinkService, MAX_LINK_TEXTS, type LinkServiceDeps, type LinkStat } from './LinkService'
 
 interface Harness {
@@ -27,6 +28,7 @@ function harness(files: ReadonlyMap<string, LinkStat>): Harness {
   const statCalls: string[] = []
   const openErrors = new Map<string, string>()
   const deps: LinkServiceDeps = {
+    pathApi: win32,
     getSessionCwd: (id) => (id === 's1' ? CWD : null),
     stat: async (path) => {
       statCalls.push(path)
@@ -223,5 +225,36 @@ describe('LinkService.open', () => {
     // A path that is not a link and a stale absolute path both fail on re-resolve.
     expect(await service.open('s1', 'hello world', false)).toEqual({ ok: false, error: 'File not found' })
     expect(await service.open('nope', 'src/a.ts', false)).toEqual({ ok: false, error: 'File not found' })
+  })
+})
+
+describe('LinkService on macOS/Linux (D123)', () => {
+  const posixDeps = (files: ReadonlyMap<string, LinkStat>): LinkServiceDeps => ({
+    pathApi: posix,
+    getSessionCwd: (id) => (id === 's1' ? '/Users/me/proj' : null),
+    stat: async (p) => files.get(p) ?? null,
+    openPath: async () => '',
+    openExternal: async () => undefined,
+    showItemInFolder: () => undefined,
+    homedir: () => '/Users/me'
+  })
+
+  it('resolves a relative name against the session folder with POSIX rules', async () => {
+    const service = createLinkService(posixDeps(new Map([['/Users/me/proj/src/app.ts', file()]])))
+    expect(await service.resolve('s1', 'src/app.ts')).toEqual({ kind: 'file', target: '/Users/me/proj/src/app.ts' })
+  })
+
+  it('keeps an absolute path and expands ~/', async () => {
+    const service = createLinkService(posixDeps(new Map([['/etc/hosts', file()], ['/Users/me/notes.md', file()]])))
+    expect(await service.resolve('s1', '/etc/hosts')).toEqual({ kind: 'file', target: '/etc/hosts' })
+    expect(await service.resolve('s1', '~/notes.md')).toEqual({ kind: 'file', target: '/Users/me/notes.md' })
+  })
+
+  it('never resolves a network path', async () => {
+    const stat = vi.fn(async () => file())
+    const service = createLinkService({ ...posixDeps(new Map()), stat })
+    expect(await service.resolve('s1', '//server/share/x.txt')).toBeNull()
+    expect(await service.resolve('s1', '\\\\server\\share\\x.txt')).toBeNull()
+    expect(stat).not.toHaveBeenCalled()
   })
 })

@@ -1,4 +1,4 @@
-import { win32 } from 'node:path'
+import nativePath, { type PlatformPath } from 'node:path'
 import type { OpenLinkResult, ResolvedLink } from '../../shared/types'
 import { parseLinkText, type ParsedPathLink } from './linkText'
 import { errorMessage } from '../../shared/guards'
@@ -19,6 +19,8 @@ export interface LinkServiceDeps {
   readonly openExternal: (url: string) => Promise<void>
   readonly showItemInFolder: (path: string) => void
   readonly homedir: () => string
+  /** D123: the path rules of this system (Windows drive paths, or POSIX on macOS/Linux). Tests pin one. */
+  readonly pathApi?: PlatformPath
 }
 
 export interface LinkService {
@@ -54,16 +56,19 @@ function withPosition(link: { kind: 'file' | 'folder'; target: string }, parsed:
 }
 
 export function createLinkService(deps: LinkServiceDeps): LinkService {
+  const paths = deps.pathApi ?? nativePath
   function resolveTarget(parsed: ParsedPathLink, sessionId: string): string | null {
+    // A UNC path (\\server\share, //server/share) is never resolved, on any system.
+    if (/^(\\\\|\/\/)/.test(parsed.path)) return null
     if (parsed.home) {
-      return win32.normalize(win32.join(deps.homedir(), parsed.path))
+      return paths.normalize(paths.join(deps.homedir(), parsed.path))
     }
-    if (win32.isAbsolute(parsed.path)) {
-      return win32.normalize(parsed.path)
+    if (paths.isAbsolute(parsed.path)) {
+      return paths.normalize(parsed.path)
     }
     const cwd = deps.getSessionCwd(sessionId)
     if (cwd === null) return null
-    return win32.resolve(cwd, parsed.path)
+    return paths.resolve(cwd, parsed.path)
   }
 
   async function resolve(sessionId: string, text: string): Promise<ResolvedLink | null> {
@@ -74,7 +79,7 @@ export function createLinkService(deps: LinkServiceDeps): LinkService {
     const target = resolveTarget(parsed, sessionId)
     if (target === null) return null
     // A UNC path makes Windows contact the remote host just to stat it (credential-leak vector): never resolve those.
-    if (target.startsWith('\\')) return null
+    if (target.startsWith('\\') || target.startsWith('//')) return null
 
     let info: LinkStat | null
     try {
@@ -129,7 +134,7 @@ export function createLinkService(deps: LinkServiceDeps): LinkService {
         return message === '' ? { ok: true, kind: 'folder' } : { ok: false, error: `Could not open: ${message}` }
       }
 
-      if (reveal || DANGEROUS_EXTENSIONS.has(win32.extname(link.target).toLowerCase())) {
+      if (reveal || DANGEROUS_EXTENSIONS.has(paths.extname(link.target).toLowerCase())) {
         deps.showItemInFolder(link.target)
         return { ok: true, kind: 'file', revealed: true }
       }

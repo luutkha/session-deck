@@ -31,3 +31,10 @@ describe('canOpenInViewer', () => {
     expect(canOpenInViewer({ path: 'src/main.ts', kind: 'modified' })).toBe(false)
   })
 })
+
+describe('absoluteChangedPath on macOS/Linux (D123)', () => {
+  it('joins a POSIX worktree root with slashes', () => {
+    expect(absoluteChangedPath('/Users/me/wt/shop/fix/', 'src/prices.csv')).toBe('/Users/me/wt/shop/fix/src/prices.csv')
+    expect(absoluteChangedPath('/Users/me/wt', '/already/absolute.txt')).toBe('/already/absolute.txt')
+  })
+})

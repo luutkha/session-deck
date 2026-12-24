@@ -78,12 +78,18 @@ describe('pickBaseBranch', () => {
 })
 
 describe('worktreePathHint', () => {
+  it('uses slashes for a macOS/Linux root and for the default root there (D123)', () => {
+    expect(worktreePathHint('/Users/me/wt/', 'billing', 'fix', 'darwin')).toBe('/Users/me/wt/billing/fix')
+    expect(worktreePathHint('', 'billing', 'fix', 'darwin')).toBe('~/SessionDeck/worktrees/billing/fix')
+    expect(worktreePathHint('D:\\wt', 'billing', 'fix', 'darwin')).toBe('D:\\wt\\billing\\fix')
+  })
+
   it('joins the worktrees root, repo and name with backslashes', () => {
     expect(worktreePathHint('D:\\wt', 'billing', 'fix-login')).toBe('D:\\wt\\billing\\fix-login')
   })
 
   it('uses the default root when none is set', () => {
-    expect(worktreePathHint('', 'billing', 'fix')).toBe('~/SessionDeck/worktrees\\billing\\fix')
+    expect(worktreePathHint('', 'billing', 'fix', 'win32')).toBe('~/SessionDeck/worktrees\\billing\\fix')
   })
 
   it('drops a trailing separator from the root', () => {
@@ -91,7 +97,7 @@ describe('worktreePathHint', () => {
   })
 
   it('shows a placeholder while the name is empty', () => {
-    expect(worktreePathHint('', 'billing', '  ')).toBe('~/SessionDeck/worktrees\\billing\\<name>')
+    expect(worktreePathHint('', 'billing', '  ', 'win32')).toBe('~/SessionDeck/worktrees\\billing\\<name>')
   })
 })
 

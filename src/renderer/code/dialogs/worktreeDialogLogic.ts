@@ -1,11 +1,11 @@
 // Pure rules for the Code mode dialogs (name checks, base branch default, path hint, agent and model). No React.
 import { WORKTREE_NAME_MAX, type AgentKind, type CreateSessionInput, type Id, type Worktree } from '../../../shared/types'
 import { validateCursorModel, validateOpenCodeModel } from '../../Sidebar/dialogLogic'
+import { rendererPlatform, type DesktopPlatform } from '../../platform'
 
 /** Session names follow the Ops rule (validateName in Sidebar/inlineEditValidation). */
 export const SESSION_NAME_MAX = 100
 const DEFAULT_WORKTREES_ROOT_HINT = '~/SessionDeck/worktrees'
-const PATH_SEPARATOR = '\\'
 const TRAILING_SEPARATORS = /[\\/]+$/
 const NAME_PLACEHOLDER = '<name>'
 /** Base branches tried, in order, after the repo's current branch. */
@@ -63,12 +63,24 @@ export function pickBaseBranch(current: string | null, branches: readonly string
   return branches[0] ?? null
 }
 
-/** Indicative folder for the new worktree: <worktreesRoot or default>\<repo>\<name>. */
-export function worktreePathHint(worktreesRoot: string, repoName: string, name: string): string {
+/** D123: a Windows root (drive letter or backslash) joins with \, a POSIX root with /, the default root per system. */
+function separatorFor(root: string, platform: DesktopPlatform): string {
+  if (/^[a-zA-Z]:|\\/.test(root)) return '\\'
+  if (root.startsWith('/')) return '/'
+  return platform === 'win32' ? '\\' : '/'
+}
+
+/** Indicative folder for the new worktree: <worktreesRoot or default>/<repo>/<name>, in the root's path style. */
+export function worktreePathHint(
+  worktreesRoot: string,
+  repoName: string,
+  name: string,
+  platform: DesktopPlatform = rendererPlatform()
+): string {
   const root = worktreesRoot.trim().replace(TRAILING_SEPARATORS, '')
   const base = root.length > 0 ? root : DEFAULT_WORKTREES_ROOT_HINT
   const folder = name.trim().length > 0 ? name.trim() : NAME_PLACEHOLDER
-  return [base, repoName, folder].join(PATH_SEPARATOR)
+  return [base, repoName, folder].join(separatorFor(root, platform))
 }
 
 /** Placeholder for the optional session name, per agent. */

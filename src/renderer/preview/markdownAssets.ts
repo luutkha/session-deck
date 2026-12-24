@@ -1,6 +1,6 @@
 // D75: relative images and relative links inside a Markdown preview. The renderer never touches the
 // disk, so this only turns a relative reference in the document into the absolute Windows path main
-// will read (assets) or open (links). Anything that is not a plain local relative path stays inert:
+// will read (assets) or open (links): a Windows path, or a POSIX one for a macOS/Linux document (D123). Anything that is not a plain local relative path stays inert:
 // remote images must not load (privacy: no tracking pixels) and schemes never reach the app.
 //
 // No React, no DOM, no IPC: unit-tested in Node (markdownAssets.test.ts).
@@ -33,6 +33,8 @@ export function resolveRelativeAsset(baseFilePath: string, href: string): string
 
   // `//host/x` is protocol-relative and `\\host\share` is a UNC path: both reach the network.
   if (/^[\\/]{2}/.test(decoded)) return null
+  // D123: a macOS/Linux document resolves with slashes against its own folder.
+  if (baseFilePath.startsWith('/')) return resolvePosix(baseFilePath, decoded)
   if (DRIVE_ABSOLUTE.test(decoded)) return normalizeAbsolute(decoded)
   if (SCHEME.test(decoded)) return null
   // A single leading separator is "root of the current drive", which is not a plain relative path.
@@ -84,4 +86,24 @@ function joinSegments(drive: string, base: readonly string[], reference: string)
     out.push(segment)
   }
   return out.length === 0 ? `${drive}\\` : `${drive}\\${out.join('\\')}`
+}
+
+/**
+ * D123: the POSIX form. Only a plain relative reference counts (a scheme, an absolute `/x` or a drive path stays
+ * inert, as on Windows); `..` never climbs above `/`.
+ */
+function resolvePosix(baseFilePath: string, reference: string): string | null {
+  if (SCHEME.test(reference) || DRIVE_ABSOLUTE.test(reference) || /^[\\/]/.test(reference)) return null
+  const out = baseFilePath.split('/').filter((segment) => segment !== '' && segment !== '.')
+  // The last segment is the Markdown file itself; assets resolve against its folder.
+  out.pop()
+  for (const segment of reference.split('/')) {
+    if (segment === '' || segment === '.') continue
+    if (segment === '..') {
+      out.pop()
+      continue
+    }
+    out.push(segment)
+  }
+  return `/${out.join('/')}`
 }

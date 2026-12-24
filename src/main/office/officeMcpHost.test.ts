@@ -14,7 +14,7 @@ import {
 } from './officeLaunch'
 import { createOfficeMcpHost, type OfficeLaunchOptions, type OfficeMcpHostDeps } from './officeMcpHost'
 import type { McpTool } from '../jarvis/mcpProtocol'
-import { W } from '../../testPaths'
+import { W } from '../testPaths'
 
 const FAKE_TOOLS: readonly McpTool[] = [
   { name: 'office_ask', description: 'Ask another role.', inputSchema: { type: 'object' }, run: async () => 'ok' }

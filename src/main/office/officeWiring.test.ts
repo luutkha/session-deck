@@ -27,7 +27,7 @@ import { createOfficeTasks } from './officeTasks'
 import { buildConfigExport } from './officeConfigTransfer'
 import { OFFICE_ROLE_HEADER, OFFICE_SESSION_HEADER } from './officeContract'
 import type { McpTool } from '../jarvis/mcpProtocol'
-import { W } from '../../testPaths'
+import { W } from '../testPaths'
 
 /**
  * The IPC handlers register through a mocked ipcMain, so the tests drive the same channel → handler path the window
