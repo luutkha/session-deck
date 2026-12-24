@@ -34,6 +34,7 @@ Things that cost time once. Read the section for the area before touching it. Ad
 - Quoting `--dir "…"` through `cmd /s /c` breaks OpenCode; use the process cwd. `opencode run --pure` disables plugins (invisible to worker tabs).
 
 ## Electron / xterm / Windows
+- **macOS apps opened from the Dock get a bare PATH (D123).** `/usr/bin:/bin:/usr/sbin:/sbin` only, so Homebrew/nvm tools (`claude`, `gh`, `node`) are "not found" although they work in Terminal; `npm run preview` from a terminal hides it. `loginPath.ts` asks `$SHELL -ilc` once at startup; to reproduce, start the app with `PATH=/usr/bin:/bin:/usr/sbin:/sbin` (`e2e-login-path.cjs`).
 - `ready-to-show` did not fire with the hidden title bar; the window is shown explicitly.
 - **"On screen" is per window role, and a closed window must clear its role.** Read the union of all roles; clear a role when its window goes away.
 - **A pane has exactly ONE host element.** xterm opens into one DOM element for life; a second component rendering its own `TerminalPane` for the same session gets an empty viewport. Render every layout through `TerminalWorkspace` (or one dedicated owner, like the Jarvis panel) and assert `.xterm` has a size.

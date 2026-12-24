@@ -43,6 +43,7 @@ import { createSleepScheduler } from './sleep/SleepScheduler'
 import { createWorkerHub } from './workers'
 import { createPromptQueue } from './queue/promptQueue'
 import { createLaunchResume, RESUME_FILE_NAME } from './app/launchResume'
+import { applyLoginPath } from './app/loginPath'
 import { createConversationSearch, lastAnswer } from './transcripts/conversationSearch'
 import { claudeConfigDir } from './app/transcript'
 import { readdir, stat } from 'node:fs/promises'
@@ -191,6 +192,12 @@ if (!gotTheLock) {
 
   app.whenReady().then(async () => {
     const userData = userDataDir()
+    // D123: before anything is spawned, give an app opened from the Dock/Finder the login shell's PATH (macOS/Linux).
+    try {
+      applyLoginPath(process.platform, process.env)
+    } catch (error) {
+      logMainError(userData, 'login PATH', error)
+    }
     const storePath = storeFilePath(userData)
     const attentionSettingsDir = attentionDir(userData)
     const onError = (where: string, error: unknown): void => logMainError(userData, where, error)
