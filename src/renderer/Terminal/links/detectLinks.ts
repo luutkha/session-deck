@@ -101,6 +101,7 @@ function looksLikePath(value: string, allowSpaces: boolean): boolean {
   if (value.length === 0) return false
   if (/^\p{L}:[\\/]/u.test(value)) return true // C:\... or C:/...
   if (/^\\\\[^\\/]+[\\/]/.test(value)) return true // \\server\share\...
+  if (/^\/[^\\/\s]+\/[^\\/\s]/.test(value)) return true // D123: /Users/me/x, /tmp/a/docs (two or more folders)
   if (/^(?:~|\.{1,2})[\\/]/.test(value)) return true // ~/ ./ ../
   if (/[\\/]/.test(value)) {
     if (/\.[\p{L}][\p{L}\p{N}]*$/u.test(value)) return true // src/main/index.ts
@@ -186,7 +187,7 @@ function select(matches: readonly RawMatch[]): readonly LinkCandidate[] {
 
 /**
  * Finds clickable targets in one terminal line. URL schemes, Windows absolute
- * paths, `~/` `./` `../` paths, relative paths with an extension or trailing
+ * paths, POSIX absolute paths of two or more parts, `~/` `./` `../` paths, relative paths with an extension or trailing
  * separator, and bare filenames are matched; quoted/backticked targets may
  * contain spaces. A trailing `:12`, `:12:5`, `(12)` or `(12,5)` position stays
  * part of the matched text.

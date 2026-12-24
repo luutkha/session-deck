@@ -181,3 +181,14 @@ describe('detectLinkCandidates: caps', () => {
     expect(detectLinkCandidates(line)).toEqual([])
   })
 })
+
+describe('POSIX absolute paths (D123)', () => {
+  it('finds an absolute folder or file path of two or more parts', () => {
+    expect(detectLinkCandidates('dir /private/tmp/sd-mn/docs ok').map((c) => c.text)).toEqual(['/private/tmp/sd-mn/docs'])
+    expect(detectLinkCandidates('see /Users/me/app/src/main.ts:12 now').map((c) => c.text)).toEqual(['/Users/me/app/src/main.ts:12'])
+  })
+
+  it('ignores a one-part path and fractions', () => {
+    expect(detectLinkCandidates('use /tmp and 1/2')).toEqual([])
+  })
+})
