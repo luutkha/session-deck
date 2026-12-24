@@ -2,7 +2,7 @@
 // worker tabs. Main resolves names to ids and picks the mode; the window runs the action with the same hooks its
 // buttons use and answers with what it did (jarvisWiring's ui round trip).
 import { stat } from 'node:fs/promises'
-import { win32 } from 'node:path'
+import { isAbsolute, normalize, resolve } from 'node:path'
 import type { Id, JarvisUiAction, Session, UiMode } from '../../shared/types'
 import { fileViewKindFor } from '../../shared/fileViewKind'
 import type { McpTool } from './mcpProtocol'
@@ -251,8 +251,10 @@ export function createUiTools(deps: JarvisToolDeps): McpTool[] {
         const named = optionalText(args, 'session') !== undefined ? openSession(args) : undefined
         const target = named ?? await onScreenSession()
         // Say so when the file is not there (the tool used to answer "Showing ..." for a path that does not exist).
-        const absolute = win32.isAbsolute(filePath) ? win32.normalize(filePath) : win32.resolve(target.cwd, filePath)
-        if (absolute.startsWith('\\')) throw new Error('Network paths (UNC) are not previewed.')
+        // Network shares (\\server\share or //server/share) are never touched, not even a stat, on any system.
+        // The system's own path rules: win32 on Windows, POSIX on macOS/Linux (win32 everywhere broke every path on a Mac).
+        const absolute = isAbsolute(filePath) ? normalize(filePath) : resolve(target.cwd, filePath)
+        if ([filePath, absolute].some((p) => /^(\\\\|\/\/)/.test(p))) throw new Error('Network paths (UNC) are not previewed.')
         const info = await stat(absolute).catch((): null => null)
         if (info === null) throw new Error(`File not found: ${absolute}`)
         if (!info.isFile()) throw new Error(`Not a file: ${absolute}`)

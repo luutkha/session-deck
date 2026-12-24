@@ -542,3 +542,16 @@ The user answered: open in editor = "VS Code else default; line number click" (c
   - Wave 5, measuring: `officeMetrics(days)` and a Metrics view (first-pass rate, rework, cost and minutes per task, minutes per step, review findings by severity and acted on, person touches); a fixed set of practice tasks runs through the flow with fake agents in the unit suite.
   - Wave 6, "4. yes": real-run checks with real Claude and GitHub spend: a real PM Compile and a route followed by real sessions, a real PR and CI poll, OpenCode as a developer (Cursor only if its CLI is signed in).
   - Closed (2026-12-06): after Wave 6 passed 23/23 with real Claude and OpenCode, the user said "push. consider done this phases". D122 is done; the real GitHub PR/CI poll and the Cursor run are left as known gaps, not open work.
+- D123 Enhancement round (2026-12-24). Asked for a deep analysis of what to enhance; shown a list. User: "skip for office-mode enhance, show me again the plan", then "i want all. any question that need me answer, ask now". Office mode is out of this round (real-agent Office runs, budget memory across restarts, phone page binding, the `officeWiring.ts` split stay known gaps). Answers:
+  - Platforms: "Mac + Linux". Code-mode shells add zsh/bash/fish with a per-OS default; Windows stays primary.
+  - CI: "No CI" (rejected for now; tests stay local).
+  - Auto-update and code signing: "Keep on hold" (D25 still deferred).
+  - Voice off Windows: "Native Mac voice": macOS `say` + Apple speech recognition; Linux read-aloud only, mic hidden.
+  - Larger bets in: "Task board, PR + CI status, Remote status page". Plugin API not picked.
+  - Remote status page: "LAN, token, read-only": off by default, random token in a QR link, read-only.
+  - Jarvis bulk confirm: "More than 1 session" (threshold in Settings).
+  - Morning brief: "From local data, no tokens", at app start and on demand.
+  - Interactive OpenCode worker terminal: "Keep on hold".
+  - Quiet hours: "Off, I set them".
+  - Conversation export: "Markdown + HTML".
+  - Pace: "Waves, push per wave": one commit per feature, verified in the built app, push when a wave ends.

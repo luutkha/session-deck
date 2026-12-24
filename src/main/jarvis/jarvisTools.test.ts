@@ -372,7 +372,7 @@ describe('jarvis tools', () => {
   it('rejects a relative or missing folder', async () => {
     const { call } = setup([])
     await expect(call('create_session', { folder: 'relative/path' })).rejects.toThrow('Use a full folder path')
-    await expect(call('create_session', { folder: 'C:/definitely/not/here/xyz' })).rejects.toThrow('Folder not found')
+    await expect(call('create_session', { folder: join(tmpdir(), 'sd-definitely-not-here-xyz') })).rejects.toThrow('Folder not found')
   })
 
   it('presses named keys one by one', async () => {

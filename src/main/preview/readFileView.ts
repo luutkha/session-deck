@@ -85,9 +85,9 @@ function extensionOf(name: string): string {
 /** The shared refusals of both entry points: same rules, same messages, no disk touched. */
 export function checkPath(absPath: string): PathCheck {
   if (typeof absPath !== 'string' || absPath.length === 0) return { ok: false, error: 'No file path' }
-  if (!isAbsolute(absPath)) return { ok: false, error: 'Not an absolute path' }
-  // UNC paths are network shares: never touched, not even a stat.
+  // UNC paths are network shares: never touched, not even a stat. Checked first so every system says the same.
   if (absPath.startsWith('\\\\') || absPath.startsWith('//')) return { ok: false, error: 'Network paths are not supported' }
+  if (!isAbsolute(absPath)) return { ok: false, error: 'Not an absolute path' }
   const kind = fileViewKindFor(absPath)
   if (kind === null) return { ok: false, error: 'This file type cannot be shown' }
   return { ok: true, kind }

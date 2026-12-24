@@ -14,6 +14,7 @@ import {
 } from './officeLaunch'
 import { createOfficeMcpHost, type OfficeLaunchOptions, type OfficeMcpHostDeps } from './officeMcpHost'
 import type { McpTool } from '../jarvis/mcpProtocol'
+import { W } from '../../testPaths'
 
 const FAKE_TOOLS: readonly McpTool[] = [
   { name: 'office_ask', description: 'Ask another role.', inputSchema: { type: 'object' }, run: async () => 'ok' }
@@ -50,7 +51,7 @@ function setup(overrides: Partial<OfficeMcpHostDeps> = {}): {
   let stopCalls = 0
 
   const deps: OfficeMcpHostDeps = {
-    userDataDir: 'C:/data',
+    userDataDir: W('C:/data'),
     join,
     newToken: () => {
       tokenCalls += 1
@@ -122,8 +123,8 @@ describe('office MCP host', () => {
     const fake = setup()
     const host = createOfficeMcpHost(fake.deps)
 
-    expect(host.launchExtrasFor({ id: 'tl-1', role: 'techlead', agent: 'claude', cwd: 'C:/work/tl' })).toEqual({})
-    expect(host.launchExtrasFor({ id: 'dev-1', role: 'developer', agent: 'opencode', cwd: 'C:/work/dev-1' })).toEqual({})
+    expect(host.launchExtrasFor({ id: 'tl-1', role: 'techlead', agent: 'claude', cwd: W('C:/work/tl') })).toEqual({})
+    expect(host.launchExtrasFor({ id: 'dev-1', role: 'developer', agent: 'opencode', cwd: W('C:/work/dev-1') })).toEqual({})
     expect(fake.files.size).toBe(0)
   })
 
@@ -133,9 +134,9 @@ describe('office MCP host', () => {
     await host.start()
 
     const args = host.launchArgsFor({ id: 'dev 1', role: 'developer' })
-    const paths = officePaths('C:/data', join)
-    const promptPath = join('C:/data', 'office', 'prompts', 'dev_1.md')
-    const configPath = join('C:/data', 'office', 'mcp', 'dev_1.json')
+    const paths = officePaths(W('C:/data'), join)
+    const promptPath = join(W('C:/data'), 'office', 'prompts', 'dev_1.md')
+    const configPath = join(W('C:/data'), 'office', 'mcp', 'dev_1.json')
     expect(paths.promptFor('dev 1')).toBe(promptPath)
     expect(args).toEqual(['--mcp-config', configPath, '--append-system-prompt-file', promptPath, '--model', 'sonnet'])
     expect(fake.sessions).toEqual([{ id: 'dev 1', role: 'developer' }])
@@ -143,13 +144,13 @@ describe('office MCP host', () => {
     expect(fake.writesTo(promptPath)).toBe(composeOfficePrompt('Template for developer.', 'developer', templateOf('developer')))
     const config = JSON.parse(fake.writesTo(configPath) ?? '') as unknown
     expect(config).toEqual(JSON.parse(officeMcpConfigText(4321, 'tok-1', { role: 'developer', sessionId: 'dev 1' })))
-    expect(fake.dirs).toEqual([join('C:/data', 'office', 'prompts'), join('C:/data', 'office', 'mcp')])
+    expect(fake.dirs).toEqual([join(W('C:/data'), 'office', 'prompts'), join(W('C:/data'), 'office', 'mcp')])
   })
 
   it('gives each session its own model, extra instructions and readable folders', async () => {
     const options = new Map<string, OfficeLaunchOptions>([
-      ['dev-1', { model: 'opus', extraInstructions: 'Use tabs.', addDirs: ['C:/repos/one'] }],
-      ['tl-1', { model: '', extraInstructions: '', addDirs: ['C:/repos/one', 'C:/repos/two'] }]
+      ['dev-1', { model: 'opus', extraInstructions: 'Use tabs.', addDirs: [W('C:/repos/one')] }],
+      ['tl-1', { model: '', extraInstructions: '', addDirs: [W('C:/repos/one'), W('C:/repos/two')] }]
     ])
     const fake = setup({ launchOptionsFor: (session) => options.get(session.id) ?? { model: '', extraInstructions: '', addDirs: [] } })
     const host = createOfficeMcpHost(fake.deps)
@@ -158,14 +159,14 @@ describe('office MCP host', () => {
     const developer = host.launchArgsFor({ id: 'dev-1', role: 'developer' })
     expect(developer).toContain('--model')
     expect(developer[developer.indexOf('--model') + 1]).toBe('opus')
-    expect(developer.slice(-2)).toEqual(['--add-dir', 'C:/repos/one'])
-    const prompt = fake.writesTo(officePaths('C:/data', join).promptFor('dev-1')) ?? ''
+    expect(developer.slice(-2)).toEqual(['--add-dir', W('C:/repos/one')])
+    const prompt = fake.writesTo(officePaths(W('C:/data'), join).promptFor('dev-1')) ?? ''
     expect(prompt.endsWith('\n\nExtra instructions from the user:\nUse tabs.')).toBe(true)
 
     const techlead = host.launchArgsFor({ id: 'tl-1', role: 'techlead' })
     expect(techlead).not.toContain('--model')
-    expect(techlead.slice(-4)).toEqual(['--add-dir', 'C:/repos/one', '--add-dir', 'C:/repos/two'])
-    const leadPrompt = fake.writesTo(officePaths('C:/data', join).promptFor('tl-1')) ?? ''
+    expect(techlead.slice(-4)).toEqual(['--add-dir', W('C:/repos/one'), '--add-dir', W('C:/repos/two')])
+    const leadPrompt = fake.writesTo(officePaths(W('C:/data'), join).promptFor('tl-1')) ?? ''
     expect(leadPrompt).not.toContain('Extra instructions')
   })
 
@@ -174,23 +175,23 @@ describe('office MCP host', () => {
     const host = createOfficeMcpHost(fake.deps)
     await host.start()
 
-    const extras = host.launchExtrasFor({ id: 'tl-1', role: 'techlead', agent: 'claude', cwd: 'C:/work/tl' })
+    const extras = host.launchExtrasFor({ id: 'tl-1', role: 'techlead', agent: 'claude', cwd: W('C:/work/tl') })
 
     expect(extras).toEqual({ claudeArgs: host.launchArgsFor({ id: 'tl-1', role: 'techlead' }) })
     expect(extras.claudeArgs).toContain('--mcp-config')
-    expect(fake.writesTo(officePaths('C:/data', join).mcpConfigFor('tl-1'))).not.toBeUndefined()
+    expect(fake.writesTo(officePaths(W('C:/data'), join).mcpConfigFor('tl-1'))).not.toBeUndefined()
   })
 
   it('gives an OpenCode session the prompt file as instructions and the server config', async () => {
     const fake = setup({
-      launchOptionsFor: () => ({ model: 'anthropic/claude-sonnet-4', extraInstructions: 'Use tabs.', addDirs: ['C:/repos/one'] })
+      launchOptionsFor: () => ({ model: 'anthropic/claude-sonnet-4', extraInstructions: 'Use tabs.', addDirs: [W('C:/repos/one')] })
     })
     const host = createOfficeMcpHost(fake.deps)
     await host.start()
 
-    const extras = host.launchExtrasFor({ id: 'dev 1', role: 'developer', agent: 'opencode', cwd: 'C:/work/dev-1' })
+    const extras = host.launchExtrasFor({ id: 'dev 1', role: 'developer', agent: 'opencode', cwd: W('C:/work/dev-1') })
 
-    const paths = officePaths('C:/data', join)
+    const paths = officePaths(W('C:/data'), join)
     const promptPath = paths.promptFor('dev 1')
     expect(extras).toEqual({
       opencodeConfig: officeOpencodeConfig(4321, 'tok-1', { role: 'developer', sessionId: 'dev 1' }, promptPath, 'anthropic/claude-sonnet-4')
@@ -200,9 +201,9 @@ describe('office MCP host', () => {
       composeOfficePrompt('Template for developer.', 'developer', templateOf('developer'), 'Use tabs.')
     )
     expect(fake.writesTo(paths.mcpConfigFor('dev 1'))).toBeUndefined()
-    expect(fake.dirs).toEqual([join('C:/data', 'office', 'prompts')])
+    expect(fake.dirs).toEqual([join(W('C:/data'), 'office', 'prompts')])
     // OpenCode has no --add-dir: the folders are a Claude launch detail.
-    expect(JSON.stringify(extras.opencodeConfig)).not.toContain('C:/repos/one')
+    expect(JSON.stringify(extras.opencodeConfig)).not.toContain(W('C:/repos/one'))
   })
 
   it('leaves the model out of an OpenCode config when the session has none', async () => {
@@ -210,7 +211,7 @@ describe('office MCP host', () => {
     const host = createOfficeMcpHost(fake.deps)
     await host.start()
 
-    const extras = host.launchExtrasFor({ id: 'dev-2', role: 'developer', agent: 'opencode', cwd: 'C:/work/dev-2' })
+    const extras = host.launchExtrasFor({ id: 'dev-2', role: 'developer', agent: 'opencode', cwd: W('C:/work/dev-2') })
 
     expect(extras.opencodeConfig).not.toHaveProperty('model')
   })
@@ -224,7 +225,7 @@ describe('office MCP host', () => {
     const host = createOfficeMcpHost(fake.deps)
     await host.start()
 
-    expect(host.launchExtrasFor({ id: 'dev-1', role: 'developer', agent: 'opencode', cwd: 'C:/work/dev-1' })).toEqual({})
+    expect(host.launchExtrasFor({ id: 'dev-1', role: 'developer', agent: 'opencode', cwd: W('C:/work/dev-1') })).toEqual({})
     expect(fake.errors).toHaveLength(1)
     expect(fake.errors[0]).toContain('dev-1')
     expect(fake.errors[0]).toContain('disk full')
@@ -239,7 +240,7 @@ describe('office MCP host', () => {
     const host = createOfficeMcpHost(fake.deps)
     await host.start()
 
-    const extras = host.launchExtrasFor({ id: 'dev-3', role: 'developer', agent: 'opencode', cwd: 'C:/work/dev-3' })
+    const extras = host.launchExtrasFor({ id: 'dev-3', role: 'developer', agent: 'opencode', cwd: W('C:/work/dev-3') })
 
     expect(extras.opencodeConfig).not.toHaveProperty('model')
     expect(extras.opencodeConfig).toHaveProperty('instructions')
@@ -254,15 +255,15 @@ describe('office MCP host', () => {
     const host = createOfficeMcpHost(fake.deps)
     await host.start()
 
-    const extras = host.launchExtrasFor({ id: 'dev-1', role: 'developer', agent: 'cursor', cwd: 'C:/wt/ada' })
+    const extras = host.launchExtrasFor({ id: 'dev-1', role: 'developer', agent: 'cursor', cwd: W('C:/wt/ada') })
 
     expect(extras).toEqual({ cursorArgs: ['--approve-mcps', '--model', 'gpt-5'] })
     // The same composed prompt Claude and OpenCode get, extra instructions included.
-    const rulePath = join('C:/wt/ada', '.cursor', 'rules', 'sessiondeck-office.mdc')
+    const rulePath = join(W('C:/wt/ada'), '.cursor', 'rules', 'sessiondeck-office.mdc')
     expect(fake.writesTo(rulePath)).toBe(
       cursorRuleText(composeOfficePrompt('Template for developer.', 'developer', templateOf('developer'), 'Use tabs.'))
     )
-    expect(fake.writesTo(join('C:/wt/ada', '.cursor', 'mcp.json'))).toBe(
+    expect(fake.writesTo(join(W('C:/wt/ada'), '.cursor', 'mcp.json'))).toBe(
       `${JSON.stringify(
         {
           mcpServers: {
@@ -273,9 +274,9 @@ describe('office MCP host', () => {
         2
       )}\n`
     )
-    expect(fake.dirs).toEqual([join('C:/wt/ada', '.cursor', 'rules')])
+    expect(fake.dirs).toEqual([join(W('C:/wt/ada'), '.cursor', 'rules')])
     // No Claude-only file is written for a Cursor session.
-    expect(fake.writesTo(officePaths('C:/data', join).mcpConfigFor('dev-1'))).toBeUndefined()
+    expect(fake.writesTo(officePaths(W('C:/data'), join).mcpConfigFor('dev-1'))).toBeUndefined()
   })
 
   it('leaves the model out of the Cursor arguments when the session has none', async () => {
@@ -283,14 +284,14 @@ describe('office MCP host', () => {
     const host = createOfficeMcpHost(fake.deps)
     await host.start()
 
-    const extras = host.launchExtrasFor({ id: 'dev-2', role: 'developer', agent: 'cursor', cwd: 'C:/wt/grace' })
+    const extras = host.launchExtrasFor({ id: 'dev-2', role: 'developer', agent: 'cursor', cwd: W('C:/wt/grace') })
 
     expect(extras).toEqual({ cursorArgs: ['--approve-mcps'] })
   })
 
   it('passes the readable folders to a Cursor session as --add-dir arguments (D108)', async () => {
     const fake = setup({
-      launchOptionsFor: () => ({ model: '', extraInstructions: '', addDirs: ['C:/repos/one', '  ', 'C:/repos/two'] })
+      launchOptionsFor: () => ({ model: '', extraInstructions: '', addDirs: [W('C:/repos/one'), '  ', W('C:/repos/two')] })
     })
     const host = createOfficeMcpHost(fake.deps)
     await host.start()
@@ -299,11 +300,11 @@ describe('office MCP host', () => {
       id: 'tl-1',
       role: 'techlead',
       agent: 'cursor',
-      cwd: 'C:/office/workspace/techlead'
+      cwd: W('C:/office/workspace/techlead')
     })
 
     expect(extras).toEqual({
-      cursorArgs: ['--approve-mcps', '--add-dir', 'C:/repos/one', '--add-dir', 'C:/repos/two']
+      cursorArgs: ['--approve-mcps', '--add-dir', W('C:/repos/one'), '--add-dir', W('C:/repos/two')]
     })
   })
 
@@ -312,18 +313,18 @@ describe('office MCP host', () => {
     const host = createOfficeMcpHost(fake.deps)
     await host.start()
 
-    const opencode = host.launchExtrasFor({ id: 'ba-1', role: 'ba', agent: 'opencode', cwd: 'C:/work/ba' })
+    const opencode = host.launchExtrasFor({ id: 'ba-1', role: 'ba', agent: 'opencode', cwd: W('C:/work/ba') })
     expect(opencode.opencodeConfig).toBeDefined()
     expect(opencode.claudeArgs).toBeUndefined()
 
-    const cursor = host.launchExtrasFor({ id: 'tl-1', role: 'techlead', agent: 'cursor', cwd: 'C:/work/tl' })
+    const cursor = host.launchExtrasFor({ id: 'tl-1', role: 'techlead', agent: 'cursor', cwd: W('C:/work/tl') })
     expect(cursor.cursorArgs?.[0]).toBe('--approve-mcps')
     expect(cursor.opencodeConfig).toBeUndefined()
   })
 
   it("keeps a person's own Cursor servers and every other key when the Office entry is merged in", async () => {
     const fake = setup()
-    const mcpPath = join('C:/wt/ada', '.cursor', 'mcp.json')
+    const mcpPath = join(W('C:/wt/ada'), '.cursor', 'mcp.json')
     fake.files.set(
       mcpPath,
       `${JSON.stringify({ mcpServers: { docs: { url: 'https://docs.example/mcp' } }, enabled: true }, null, 2)}\n`
@@ -331,7 +332,7 @@ describe('office MCP host', () => {
     const host = createOfficeMcpHost(fake.deps)
     await host.start()
 
-    host.launchExtrasFor({ id: 'dev-1', role: 'developer', agent: 'cursor', cwd: 'C:/wt/ada' })
+    host.launchExtrasFor({ id: 'dev-1', role: 'developer', agent: 'cursor', cwd: W('C:/wt/ada') })
 
     const merged = JSON.parse(fake.writesTo(mcpPath) ?? '') as {
       mcpServers: Record<string, unknown>
@@ -346,18 +347,18 @@ describe('office MCP host', () => {
 
   it('starts a Cursor session without the Office tools when its mcp.json cannot be used, and keeps the file', async () => {
     const fake = setup()
-    const mcpPath = join('C:/wt/ada', '.cursor', 'mcp.json')
+    const mcpPath = join(W('C:/wt/ada'), '.cursor', 'mcp.json')
     fake.files.set(mcpPath, '{ not json')
     const host = createOfficeMcpHost(fake.deps)
     await host.start()
 
-    expect(host.launchExtrasFor({ id: 'dev-1', role: 'developer', agent: 'cursor', cwd: 'C:/wt/ada' })).toEqual({})
+    expect(host.launchExtrasFor({ id: 'dev-1', role: 'developer', agent: 'cursor', cwd: W('C:/wt/ada') })).toEqual({})
     expect(fake.writesTo(mcpPath)).toBe('{ not json')
     expect(fake.errors).toHaveLength(1)
     expect(fake.errors[0]).toContain('dev-1')
     expect(fake.errors[0]).toContain('not valid JSON')
     // Nothing else was written either.
-    expect(fake.writesTo(join('C:/wt/ada', '.cursor', 'rules', 'sessiondeck-office.mdc'))).toBeUndefined()
+    expect(fake.writesTo(join(W('C:/wt/ada'), '.cursor', 'rules', 'sessiondeck-office.mdc'))).toBeUndefined()
   })
 
   it("lists the Cursor files in the repo's exclude file, once", async () => {
@@ -367,25 +368,25 @@ describe('office MCP host', () => {
     const host = createOfficeMcpHost(fake.deps)
     await host.start()
 
-    host.launchExtrasFor({ id: 'dev-1', role: 'developer', agent: 'cursor', cwd: 'C:/wt/ada' })
+    host.launchExtrasFor({ id: 'dev-1', role: 'developer', agent: 'cursor', cwd: W('C:/wt/ada') })
 
-    const excludePath = join('C:/wt/ada', '.git', 'info', 'exclude')
+    const excludePath = join(W('C:/wt/ada'), '.git', 'info', 'exclude')
     expect(fake.writesTo(excludePath)).toBe('.cursor/mcp.json\n.cursor/rules/sessiondeck-office.mdc\n')
     // A second launch adds nothing.
-    host.launchExtrasFor({ id: 'dev-1', role: 'developer', agent: 'cursor', cwd: 'C:/wt/ada' })
+    host.launchExtrasFor({ id: 'dev-1', role: 'developer', agent: 'cursor', cwd: W('C:/wt/ada') })
     expect(fake.writesTo(excludePath)).toBe('.cursor/mcp.json\n.cursor/rules/sessiondeck-office.mdc\n')
   })
 
   it('keeps the exclude file it finds and adds only the missing line', async () => {
     const fake = setup({
-      runGit: (_cwd, args) => (args.join(' ') === 'rev-parse --git-common-dir' ? 'C:/repo/.git' : null)
+      runGit: (_cwd, args) => (args.join(' ') === 'rev-parse --git-common-dir' ? W('C:/repo/.git') : null)
     })
-    const excludePath = join('C:/repo', '.git', 'info', 'exclude')
+    const excludePath = join(W('C:/repo'), '.git', 'info', 'exclude')
     fake.files.set(excludePath, '# mine\n.cursor/mcp.json\n*.log')
     const host = createOfficeMcpHost(fake.deps)
     await host.start()
 
-    host.launchExtrasFor({ id: 'dev-1', role: 'developer', agent: 'cursor', cwd: 'C:/wt/ada' })
+    host.launchExtrasFor({ id: 'dev-1', role: 'developer', agent: 'cursor', cwd: W('C:/wt/ada') })
 
     // The absolute common dir a worktree reports is used as is; the missing trailing newline is added, not glued on.
     expect(fake.writesTo(excludePath)).toBe(
@@ -406,7 +407,7 @@ describe('office MCP host', () => {
     const host = createOfficeMcpHost(fake.deps)
     await host.start()
 
-    host.launchExtrasFor({ id: 'dev-1', role: 'developer', agent: 'cursor', cwd: 'C:/wt/ada' })
+    host.launchExtrasFor({ id: 'dev-1', role: 'developer', agent: 'cursor', cwd: W('C:/wt/ada') })
 
     expect(calls).toContainEqual(['ls-files', '--error-unmatch', '.cursor/mcp.json'])
     expect(calls).toContainEqual(['update-index', '--skip-worktree', '.cursor/mcp.json'])
@@ -417,12 +418,12 @@ describe('office MCP host', () => {
     const host = createOfficeMcpHost(fake.deps)
     await host.start()
 
-    const extras = host.launchExtrasFor({ id: 'dev-1', role: 'developer', agent: 'cursor', cwd: 'C:/office/workspace' })
+    const extras = host.launchExtrasFor({ id: 'dev-1', role: 'developer', agent: 'cursor', cwd: W('C:/office/workspace') })
 
     // The files are still written; only the git hygiene is skipped (the Office workspace folder is no repo).
     expect(extras.cursorArgs?.[0]).toBe('--approve-mcps')
-    expect(fake.gitCalls).toEqual([{ cwd: 'C:/office/workspace', args: ['rev-parse', '--git-common-dir'] }])
-    expect(fake.files.has(resolve('C:/office/workspace', '.git', 'info', 'exclude'))).toBe(false)
+    expect(fake.gitCalls).toEqual([{ cwd: W('C:/office/workspace'), args: ['rev-parse', '--git-common-dir'] }])
+    expect(fake.files.has(resolve(W('C:/office/workspace'), '.git', 'info', 'exclude'))).toBe(false)
   })
 
   it('starts a Cursor session plain when its files cannot be written', async () => {
@@ -434,7 +435,7 @@ describe('office MCP host', () => {
     const host = createOfficeMcpHost(fake.deps)
     await host.start()
 
-    expect(host.launchExtrasFor({ id: 'dev-1', role: 'developer', agent: 'cursor', cwd: 'C:/wt/ada' })).toEqual({})
+    expect(host.launchExtrasFor({ id: 'dev-1', role: 'developer', agent: 'cursor', cwd: W('C:/wt/ada') })).toEqual({})
     expect(fake.errors).toHaveLength(1)
     expect(fake.errors[0]).toContain('dev-1')
     expect(fake.errors[0]).toContain('disk full')
@@ -453,14 +454,14 @@ describe('office MCP host', () => {
 
     expect(args).toEqual([
       '--mcp-config',
-      join('C:/data', 'office', 'mcp', 'dev-2.json'),
+      join(W('C:/data'), 'office', 'mcp', 'dev-2.json'),
       '--append-system-prompt-file',
-      join('C:/data', 'office', 'prompts', 'dev-2.md')
+      join(W('C:/data'), 'office', 'prompts', 'dev-2.md')
     ])
     expect(fake.errors).toHaveLength(1)
     expect(fake.errors[0]).toContain('dev-2')
     expect(fake.errors[0]).toContain('bad config')
-    expect(fake.writesTo(join('C:/data', 'office', 'prompts', 'dev-2.md'))).toBe(
+    expect(fake.writesTo(join(W('C:/data'), 'office', 'prompts', 'dev-2.md'))).toBe(
       composeOfficePrompt('Template for developer.', 'developer', templateOf('developer'))
     )
   })

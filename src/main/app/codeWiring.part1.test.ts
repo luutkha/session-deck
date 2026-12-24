@@ -111,9 +111,13 @@ describe('createWorktree when its session does not start (review fix B)', () => 
 })
 
 describe('addRepo of a drive root (review fix C2)', () => {
+  // A drive root has no basename ('' for D:\\ on Windows, '' for / on macOS/Linux), so addRepo falls back to a usable name.
+  const root = process.platform === 'win32'
+    ? { root: 'D:\\', inside: 'D:\\some-subfolder', name: 'd' }
+    : { root: '/', inside: '/some-subfolder', name: 'repo' }
+
   it('names the repo with the repoFolderName fallback instead of an empty basename', async () => {
-    // A drive root has no basename ('' for D:\), so addRepo must fall back to a usable name.
-    vi.mocked(resolveRepoRoot).mockResolvedValue('D:\\')
+    vi.mocked(resolveRepoRoot).mockResolvedValue(root.root)
 
     const store = new SessionStore(emptyStore(), { schedule: () => {} }, {
       newId: () => 'id-1',
@@ -123,9 +127,9 @@ describe('addRepo of a drive root (review fix C2)', () => {
       throw new Error('createSession not called by addRepo')
     }))
 
-    const repo = await code.addRepo('D:\\some-subfolder')
+    const repo = await code.addRepo(root.inside)
 
-    expect(repo.name).toBe('d')
-    expect(repo.path).toBe('D:\\')
+    expect(repo.name).toBe(root.name)
+    expect(repo.path).toBe(root.root)
   })
 })

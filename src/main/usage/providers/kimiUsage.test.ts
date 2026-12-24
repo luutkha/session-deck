@@ -1,3 +1,4 @@
+import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { fetchKimiUsage } from './kimiUsage'
 import { PROVIDER_HTTP_TIMEOUT_MS } from './providerUsageTypes'
@@ -6,7 +7,7 @@ import type { ProviderHttpInit, ProviderHttpResponse, ProviderUsageDeps } from '
 const NOW_MS = Date.parse('2026-11-27T12:00:00Z')
 const NOW_SECONDS = Math.floor(NOW_MS / 1000)
 const HOME = 'C:\\Users\\Test User'
-const CREDENTIAL_PATH = `${HOME}\\.kimi-code\\credentials\\kimi-code.json`
+const CREDENTIAL_PATH = join(HOME, '.kimi-code', 'credentials', 'kimi-code.json')
 const USAGE_URL = 'https://api.kimi.com/coding/v1/usages'
 // A deliberately fake token: whatever the fetcher returns must not contain it.
 const TOKEN = 'kimi-secret-token-12345'

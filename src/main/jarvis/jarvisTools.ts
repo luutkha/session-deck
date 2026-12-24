@@ -252,10 +252,13 @@ function isAsking(state: RuntimeState | undefined): boolean {
   return state?.activity === 'needs-input' && !isIdleReminder(state.activityMessage)
 }
 
+/** The example in the "full folder path" hint, in this system's own form. */
+const FOLDER_EXAMPLE = process.platform === 'win32' ? 'C:\\work\\project' : '~/work/project'
+
 function resolveFolder(raw: string): string {
   const trimmed = raw.trim()
   const expanded = trimmed === '~' ? homedir() : trimmed.startsWith('~/') || trimmed.startsWith('~\\') ? join(homedir(), trimmed.slice(2)) : trimmed
-  if (!isAbsolute(expanded)) throw new Error(`Use a full folder path (like C:\\work\\project), not "${raw}".`)
+  if (!isAbsolute(expanded)) throw new Error(`Use a full folder path (like ${FOLDER_EXAMPLE}), not "${raw}".`)
   if (!existsSync(expanded)) throw new Error(`Folder not found: ${expanded}`)
   return expanded
 }

@@ -19,6 +19,7 @@ Where things live. One line per folder, plus the files you usually need. Feature
 - `src/shared/idleReminder.ts`: `isIdleReminder` (Claude's "waiting for your input" Notification), used by main and the renderer's attention sort (D61).
 - `src/shared/guards.ts`: tiny runtime helpers used by main and renderer (`isRecord`, `errorMessage`). Use these instead of local copies.
 - `src/preload/index.ts`: implements `window.api` with `ipcRenderer`.
+- `src/testPaths.ts`: test-only `W()`: a Windows fixture path (`C:\src\shop`) becomes this system's path (`/src/shop`), so unit tests run on macOS/Linux too (D123).
 
 ## Main process (`src/main/`)
 - `index.ts`: startup wiring (window registry: main + popped-out Code window, events broadcast to both). Creates store, pty, attention, runtime, controller, schedulers, tray, IPC; shutdown order.

@@ -27,6 +27,7 @@ import { createOfficeTasks } from './officeTasks'
 import { buildConfigExport } from './officeConfigTransfer'
 import { OFFICE_ROLE_HEADER, OFFICE_SESSION_HEADER } from './officeContract'
 import type { McpTool } from '../jarvis/mcpProtocol'
+import { W } from '../../testPaths'
 
 /**
  * The IPC handlers register through a mocked ipcMain, so the tests drive the same channel → handler path the window
@@ -44,7 +45,7 @@ vi.mock('electron', () => ({
   }
 }))
 
-const USER_DATA = 'C:\\data'
+const USER_DATA = W('C:\\data')
 const CONFIG_PATH = join(USER_DATA, 'office', 'config.json')
 const TASKS_PATH = join(USER_DATA, 'office', 'tasks.json')
 const QUESTIONS_PATH = join(USER_DATA, 'office', 'questions.json')
@@ -57,7 +58,7 @@ const HUB_ROOT = join(USER_DATA, 'office', 'hubs')
 
 function session(partial: Partial<Session> & Pick<Session, 'id' | 'name'>): Session {
   return {
-    cwd: 'C:\\work',
+    cwd: W('C:\\work'),
     groupId: null,
     statusId: null,
     order: 0,
@@ -449,7 +450,7 @@ function setup(options: SetupOptions = {}) {
     },
     createWorktree: async (repoId, name) => {
       worktreesCreated.push({ repoId, name })
-      const added = worktree('wt-new', repoId, join('C:\\wt', name))
+      const added = worktree('wt-new', repoId, join(W('C:\\wt'), name))
       worktrees = [...worktrees, added]
       return { worktreeId: added.id, path: added.path }
     },
@@ -717,7 +718,7 @@ describe('createOfficeWiring launchExtrasFor', () => {
     await wiring.start()
 
     const extras = wiring.launchExtrasFor(
-      session({ id: 'ba-1', name: 'BA', officeRole: 'ba', agent: 'opencode', cwd: 'C:\\office\\workspace\\ba' })
+      session({ id: 'ba-1', name: 'BA', officeRole: 'ba', agent: 'opencode', cwd: W('C:\\office\\workspace\\ba') })
     )
 
     expect(extras.claudeArgs).toBeUndefined()
@@ -736,7 +737,7 @@ describe('createOfficeWiring launchExtrasFor', () => {
     await wiring.start()
 
     const extras = wiring.launchExtrasFor(
-      session({ id: 'a-2', name: 'SA', officeRole: 'sa', agent: 'cursor', cwd: 'C:\\office\\workspace\\sa' })
+      session({ id: 'a-2', name: 'SA', officeRole: 'sa', agent: 'cursor', cwd: W('C:\\office\\workspace\\sa') })
     )
 
     expect(extras.cursorArgs?.[0]).toBe('--approve-mcps')
@@ -749,25 +750,25 @@ describe('createOfficeWiring launchExtrasFor', () => {
     await wiring.start()
 
     const extras = wiring.launchExtrasFor(
-      session({ id: 'dev-1', name: 'Ada', officeRole: 'developer', agent: 'cursor', cwd: 'C:\\wt\\ada' })
+      session({ id: 'dev-1', name: 'Ada', officeRole: 'developer', agent: 'cursor', cwd: W('C:\\wt\\ada') })
     )
 
     expect(extras.cursorArgs?.[0]).toBe('--approve-mcps')
     expect(extras.claudeArgs).toBeUndefined()
     expect(extras.opencodeConfig).toBeUndefined()
-    const mcp = files.get(join('C:\\wt\\ada', '.cursor', 'mcp.json')) ?? ''
+    const mcp = files.get(join(W('C:\\wt\\ada'), '.cursor', 'mcp.json')) ?? ''
     expect(mcp).toContain('"sessiondeck-office"')
     expect(mcp).toContain('"x-office-role": "developer"')
     expect(mcp).toContain('"x-office-session": "dev-1"')
-    const rule = files.get(join('C:\\wt\\ada', '.cursor', 'rules', 'sessiondeck-office.mdc')) ?? ''
+    const rule = files.get(join(W('C:\\wt\\ada'), '.cursor', 'rules', 'sessiondeck-office.mdc')) ?? ''
     expect(rule.startsWith('---\nalwaysApply: true\n---\n')).toBe(true)
-    expect(dirs).toContain(join('C:\\wt\\ada', '.cursor', 'rules'))
+    expect(dirs).toContain(join(W('C:\\wt\\ada'), '.cursor', 'rules'))
     // A Cursor developer never gets Claude's per-session files.
     expect([...files.keys()].some((path) => path.endsWith('dev-1.json'))).toBe(false)
   })
 
   it('never gives a Cursor developer the Office (Claude) model or another agent model (D107)', async () => {
-    const cursorDev = session({ id: 'dev-1', name: 'Ada', officeRole: 'developer', agent: 'cursor', cwd: 'C:\\wt\\ada' })
+    const cursorDev = session({ id: 'dev-1', name: 'Ada', officeRole: 'developer', agent: 'cursor', cwd: W('C:\\wt\\ada') })
     const { wiring, files } = setup({ sessions: [cursorDev] })
     files.set(CONFIG_PATH, settingsText({ model: 'opus', developer: { model: 'sonnet', extraInstructions: '', agent: 'claude' } }))
     await wiring.start()
@@ -783,24 +784,24 @@ describe('createOfficeWiring launchExtrasFor', () => {
     })
     await wiring.start()
 
-    wiring.launchExtrasFor(session({ id: 'dev-1', name: 'Ada', officeRole: 'developer', agent: 'cursor', cwd: 'C:\\wt\\ada' }))
+    wiring.launchExtrasFor(session({ id: 'dev-1', name: 'Ada', officeRole: 'developer', agent: 'cursor', cwd: W('C:\\wt\\ada') }))
 
-    expect(files.get(join('C:\\wt\\ada', '.git', 'info', 'exclude'))).toBe(
+    expect(files.get(join(W('C:\\wt\\ada'), '.git', 'info', 'exclude'))).toBe(
       '.cursor/mcp.json\n.cursor/rules/sessiondeck-office.mdc\n'
     )
   })
 
   it('reports a Cursor developer that starts without the Office tools', async () => {
     const { wiring, files, errors } = setup()
-    files.set(join('C:\\wt\\ada', '.cursor', 'mcp.json'), '{ broken')
+    files.set(join(W('C:\\wt\\ada'), '.cursor', 'mcp.json'), '{ broken')
     await wiring.start()
 
     expect(
-      wiring.launchExtrasFor(session({ id: 'dev-1', name: 'Ada', officeRole: 'developer', agent: 'cursor', cwd: 'C:\\wt\\ada' }))
+      wiring.launchExtrasFor(session({ id: 'dev-1', name: 'Ada', officeRole: 'developer', agent: 'cursor', cwd: W('C:\\wt\\ada') }))
     ).toEqual({})
     expect(errors.join('\n')).toMatch(/Ada started without the Office tools/)
     // The person's file is untouched.
-    expect(files.get(join('C:\\wt\\ada', '.cursor', 'mcp.json'))).toBe('{ broken')
+    expect(files.get(join(W('C:\\wt\\ada'), '.cursor', 'mcp.json'))).toBe('{ broken')
   })
 
   it('adds nothing before start (the host has no port yet)', async () => {
@@ -811,7 +812,7 @@ describe('createOfficeWiring launchExtrasFor', () => {
   })
 
   it('starts an adviser with the Office model and the office repos as extra readable folders', async () => {
-    const { wiring, files } = setup({ repos: [repo('r1', 'shop', 'C:\\src\\shop')] })
+    const { wiring, files } = setup({ repos: [repo('r1', 'shop', W('C:\\src\\shop'))] })
     files.set(CONFIG_PATH, settingsText({ model: 'sonnet', repoIds: ['r1'] }))
     await wiring.start()
 
@@ -819,7 +820,7 @@ describe('createOfficeWiring launchExtrasFor', () => {
     expect(extras.claudeArgs).toContain('--model')
     expect(extras.claudeArgs?.[extras.claudeArgs.indexOf('--model') + 1]).toBe('sonnet')
     expect(extras.claudeArgs).toContain('--add-dir')
-    expect(extras.claudeArgs).toContain('C:\\src\\shop')
+    expect(extras.claudeArgs).toContain(W('C:\\src\\shop'))
   })
 
   it('starts a developer with its own model and instructions, falling back to the Developer settings', async () => {
@@ -869,7 +870,7 @@ describe('createOfficeWiring', () => {
         notify: () => {},
         playSound: () => {},
         addRepo: async (folder) => ({ id: 'r', name: 'r', path: folder }),
-        createWorktree: async () => ({ worktreeId: 'w', path: 'C:\\w' }),
+        createWorktree: async () => ({ worktreeId: 'w', path: W('C:\\w') }),
         mergeWorktree: async () => ({ merged: true, message: 'Merged.' }),
         removeWorktree: () => {},
         closeSession: () => {},
@@ -894,19 +895,19 @@ describe('createOfficeWiring', () => {
   it('reads config.json on every snapshot so a Settings change applies at once', async () => {
     const { wiring, files } = setup()
     await wiring.start()
-    files.set(CONFIG_PATH, JSON.stringify({ version: 1, hubRoot: 'D:\\hubs', questionHubPath: '', model: '' }))
+    files.set(CONFIG_PATH, JSON.stringify({ version: 1, hubRoot: W('D:\\hubs'), questionHubPath: '', model: '' }))
 
     const first = await wiring.snapshot()
-    expect(first.resolvedHubRoot).toBe('D:\\hubs')
+    expect(first.resolvedHubRoot).toBe(W('D:\\hubs'))
     expect(first.resolvedQuestionHubPath).toBe(join(USER_DATA, 'office', 'questions.json'))
 
     files.set(
       CONFIG_PATH,
-      JSON.stringify({ version: 1, hubRoot: '', questionHubPath: 'D:\\questions.json', model: 'sonnet' })
+      JSON.stringify({ version: 1, hubRoot: '', questionHubPath: W('D:\\questions.json'), model: 'sonnet' })
     )
     const second = await wiring.snapshot()
     expect(second.resolvedHubRoot).toBe(join(USER_DATA, 'office', 'hubs'))
-    expect(second.resolvedQuestionHubPath).toBe('D:\\questions.json')
+    expect(second.resolvedQuestionHubPath).toBe(W('D:\\questions.json'))
     expect(second.settings.model).toBe('sonnet')
   })
 
@@ -937,11 +938,11 @@ describe('createOfficeWiring', () => {
   })
 
   it('snapshot names the office repos and every available repo', async () => {
-    const { wiring, files } = setup({ repos: [repo('r1', 'shop', 'C:\\src\\shop'), repo('r2', 'blog', 'C:\\src\\blog')] })
+    const { wiring, files } = setup({ repos: [repo('r1', 'shop', W('C:\\src\\shop')), repo('r2', 'blog', W('C:\\src\\blog'))] })
     files.set(CONFIG_PATH, settingsText({ repoIds: ['r2', 'gone'] }))
     await wiring.start()
     const snapshot = await wiring.snapshot()
-    expect(snapshot.repos).toEqual([{ id: 'r2', name: 'blog', path: 'C:\\src\\blog' }])
+    expect(snapshot.repos).toEqual([{ id: 'r2', name: 'blog', path: W('C:\\src\\blog') }])
     expect(snapshot.availableRepos.map((candidate) => candidate.id)).toEqual(['r1', 'r2'])
   })
 
@@ -1076,7 +1077,7 @@ describe('createOfficeWiring submitTask', () => {
   })
 
   it('stores the repo on the task and names it in the brief', async () => {
-    const { wiring, files, toolCalls } = setup({ sessions: [techLead], repos: [repo('r1', 'shop', 'C:\\src\\shop')] })
+    const { wiring, files, toolCalls } = setup({ sessions: [techLead], repos: [repo('r1', 'shop', W('C:\\src\\shop'))] })
     files.set(CONFIG_PATH, settingsText({ repoIds: ['r1'] }))
     await wiring.start()
 
@@ -1085,14 +1086,14 @@ describe('createOfficeWiring submitTask', () => {
     const [task] = readTasks(files)
     expect(task?.repoId).toBe('r1')
     expect(String(toolCalls.find((call) => call.name === 'send_prompt')?.args.text)).toContain(
-      'Repository: shop at C:\\src\\shop (id r1)'
+      `Repository: shop at ${W('C:\\src\\shop')} (id r1)`
     )
   })
 
   it('refuses a repo that is not one of the office repos, before storing anything', async () => {
     const { wiring, files, toolCalls } = setup({
       sessions: [techLead],
-      repos: [repo('r1', 'shop', 'C:\\src\\shop'), repo('r2', 'blog', 'C:\\src\\blog')]
+      repos: [repo('r1', 'shop', W('C:\\src\\shop')), repo('r2', 'blog', W('C:\\src\\blog'))]
     })
     files.set(CONFIG_PATH, settingsText({ repoIds: ['r1'] }))
     await wiring.start()
@@ -1115,7 +1116,7 @@ describe('createOfficeWiring submitTask', () => {
   })
 
   it('uses the workflow prompt from the settings, with its placeholders filled', async () => {
-    const harness = setup({ sessions: [pm, techLead], repos: [repo('r1', 'shop', 'C:\\src\\shop')] })
+    const harness = setup({ sessions: [pm, techLead], repos: [repo('r1', 'shop', W('C:\\src\\shop'))] })
     const { wiring, files } = harness
     files.set(
       CONFIG_PATH,
@@ -1131,7 +1132,7 @@ describe('createOfficeWiring submitTask', () => {
 
     // D106: the person's own flow is the Tech Lead's whole message, not a wrapper around the built-in steps.
     const prompt = techLeadPrompt(harness)
-    expect(prompt).toContain('Custom flow for Add dark mode in Repository: shop at C:\\src\\shop (id r1)')
+    expect(prompt).toContain(`Custom flow for Add dark mode in Repository: shop at ${W('C:\\src\\shop')} (id r1)`)
     expect(prompt).toContain('Task generated-id.')
     expect(prompt).not.toContain('You own this task and the team.')
   })
@@ -1139,7 +1140,7 @@ describe('createOfficeWiring submitTask', () => {
   it('stores every repo of a task that spans several, the repoId argument first, and names them all in the brief', async () => {
     const { wiring, files, toolCalls } = setup({
       sessions: [techLead],
-      repos: [repo('r1', 'shop', 'C:\\src\\shop'), repo('r2', 'blog', 'C:\\src\\blog'), repo('r3', 'api', 'C:\\src\\api')]
+      repos: [repo('r1', 'shop', W('C:\\src\\shop')), repo('r2', 'blog', W('C:\\src\\blog')), repo('r3', 'api', W('C:\\src\\api'))]
     })
     files.set(CONFIG_PATH, settingsText({ repoIds: ['r1', 'r2', 'r3'] }))
     await wiring.start()
@@ -1153,14 +1154,14 @@ describe('createOfficeWiring submitTask', () => {
     expect(task?.repoIds).toEqual(['r3', 'r1', 'r2'])
     const prompt = String(toolCalls.find((call) => call.name === 'send_prompt')?.args.text)
     expect(prompt).toContain(
-      'Repositories (this task spans them): api at C:\\src\\api (id r3); shop at C:\\src\\shop (id r1); blog at C:\\src\\blog (id r2)'
+      `Repositories (this task spans them): api at ${W('C:\\src\\api')} (id r3); shop at ${W('C:\\src\\shop')} (id r1); blog at ${W('C:\\src\\blog')} (id r2)`
     )
   })
 
   it('keeps every repo on a backlog task and sends nothing', async () => {
     const { wiring, files, toolCalls } = setup({
       sessions: [techLead],
-      repos: [repo('r1', 'shop', 'C:\\src\\shop'), repo('r2', 'blog', 'C:\\src\\blog')]
+      repos: [repo('r1', 'shop', W('C:\\src\\shop')), repo('r2', 'blog', W('C:\\src\\blog'))]
     })
     files.set(CONFIG_PATH, settingsText({ repoIds: ['r1', 'r2'] }))
     await wiring.start()
@@ -1177,7 +1178,7 @@ describe('createOfficeWiring submitTask', () => {
   it('refuses an unknown repo in the task repos, before storing anything', async () => {
     const { wiring, files, toolCalls } = setup({
       sessions: [techLead],
-      repos: [repo('r1', 'shop', 'C:\\src\\shop'), repo('r2', 'blog', 'C:\\src\\blog')]
+      repos: [repo('r1', 'shop', W('C:\\src\\shop')), repo('r2', 'blog', W('C:\\src\\blog'))]
     })
     files.set(CONFIG_PATH, settingsText({ repoIds: ['r1'] }))
     await wiring.start()
@@ -1660,26 +1661,26 @@ describe('createOfficeWiring developers', () => {
   })
 
   it('creates a developer with its own new worktree when given a repo', async () => {
-    const { wiring, files, created, worktreesCreated } = setup({ repos: [repo('r1', 'shop', 'C:\\src\\shop')] })
+    const { wiring, files, created, worktreesCreated } = setup({ repos: [repo('r1', 'shop', W('C:\\src\\shop'))] })
     files.set(CONFIG_PATH, settingsText({ repoIds: ['r1'] }))
     await wiring.start()
 
     await invoke(IPC.officeCreateDeveloper, 'Ada', null, 'r1')
 
     expect(worktreesCreated).toEqual([{ repoId: 'r1', name: 'office-ada' }])
-    expect(created[0]).toMatchObject({ name: 'Ada', cwd: join('C:\\wt', 'office-ada'), worktreeId: 'wt-new', officeRole: 'developer' })
+    expect(created[0]).toMatchObject({ name: 'Ada', cwd: join(W('C:\\wt'), 'office-ada'), worktreeId: 'wt-new', officeRole: 'developer' })
   })
 
   it('uses an existing worktree when one is named, and refuses a repo that is not an office repo', async () => {
     const { wiring, files, created } = setup({
-      repos: [repo('r1', 'shop', 'C:\\src\\shop')],
-      worktrees: [worktree('wt-keep', 'r1', 'C:\\wt\\keep')]
+      repos: [repo('r1', 'shop', W('C:\\src\\shop'))],
+      worktrees: [worktree('wt-keep', 'r1', W('C:\\wt\\keep'))]
     })
     files.set(CONFIG_PATH, settingsText({ repoIds: ['r1'] }))
     await wiring.start()
 
     await invoke(IPC.officeCreateDeveloper, 'Ada', 'wt-keep', null)
-    expect(created[0]).toMatchObject({ cwd: 'C:\\wt\\keep', worktreeId: 'wt-keep' })
+    expect(created[0]).toMatchObject({ cwd: W('C:\\wt\\keep'), worktreeId: 'wt-keep' })
 
     await expect(invoke(IPC.officeCreateDeveloper, 'Grace', null, 'r2')).rejects.toThrow(
       'That repository is not one of the office repos.'
@@ -1770,7 +1771,7 @@ describe('createOfficeWiring developers', () => {
   })
 
   it('starts a Cursor Tech Lead in its own workspace folder and gives it the repos (D108)', async () => {
-    const { wiring, files, created } = setup({ repos: [repo('r1', 'shop', 'C:\\src\\shop')] })
+    const { wiring, files, created } = setup({ repos: [repo('r1', 'shop', W('C:\\src\\shop'))] })
     files.set(CONFIG_PATH, settingsText({ repoIds: ['r1'], templates: { techlead: { agent: 'cursor' } } }))
     await wiring.start()
 
@@ -1790,7 +1791,7 @@ describe('createOfficeWiring developers', () => {
         cwd: join(USER_DATA, 'office', 'workspace', 'techlead')
       })
     )
-    expect(extras.cursorArgs).toEqual(['--approve-mcps', '--add-dir', 'C:\\src\\shop'])
+    expect(extras.cursorArgs).toEqual(['--approve-mcps', '--add-dir', W('C:\\src\\shop')])
   })
 
   it('replaces the BA session when its agent changes from Claude to OpenCode (D108)', async () => {
@@ -1807,7 +1808,7 @@ describe('createOfficeWiring developers', () => {
 })
 
 describe('createOfficeWiring knowledge', () => {
-  const FOLDER = 'C:\\src\\shop'
+  const FOLDER = W('C:\\src\\shop')
 
   /** The build records as the file holds them (an unknown file is no record, like a fresh office). */
   function knowledgeEntries(files: ReadonlyMap<string, string>): unknown {
@@ -1852,7 +1853,7 @@ describe('createOfficeWiring knowledge', () => {
     const { wiring, files } = setup()
     await wiring.start()
 
-    await expect(wiring.knowledge.startBuild('C:\\missing')).rejects.toThrow('The folder C:\\missing does not exist.')
+    await expect(wiring.knowledge.startBuild(W('C:\\missing'))).rejects.toThrow(`The folder ${W('C:\\missing')} does not exist.`)
     await expect(wiring.knowledge.startBuild('shop')).rejects.toThrow('The folder shop does not exist.')
     expect(knowledgeEntries(files)).toEqual([])
   })
@@ -1898,7 +1899,7 @@ describe('createOfficeWiring knowledge', () => {
     const { wiring, files, askedJarvis } = setup({ folders: [FOLDER] })
     await wiring.start()
 
-    await expect(invoke(IPC.officeBuildKnowledge, 'C:\\missing')).rejects.toThrow('The folder C:\\missing does not exist.')
+    await expect(invoke(IPC.officeBuildKnowledge, W('C:\\missing'))).rejects.toThrow(`The folder ${W('C:\\missing')} does not exist.`)
     await expect(invoke(IPC.officeBuildKnowledge, '   ')).rejects.toThrow(/folder/)
     await expect(invoke(IPC.officeBuildKnowledge, `C:\\${'x'.repeat(500)}`)).rejects.toThrow(/folder/)
     expect(askedJarvis).toEqual([])
@@ -1906,7 +1907,7 @@ describe('createOfficeWiring knowledge', () => {
     // Case and a trailing separator name the same folder, so it counts as already building.
     files.set(
       KNOWLEDGE_PATH,
-      JSON.stringify({ version: 1, entries: [{ folder: 'c:\\SRC\\shop\\', status: 'building', startedAt: 1 }] })
+      JSON.stringify({ version: 1, entries: [{ folder: W('c:\\SRC\\shop\\'), status: 'building', startedAt: 1 }] })
     )
     await expect(invoke(IPC.officeBuildKnowledge, FOLDER)).rejects.toThrow(
       'Jarvis is already building the knowledge for this folder.'
@@ -1927,18 +1928,18 @@ describe('createOfficeWiring repos', () => {
     const { wiring, files, addedRepoFolders } = setup({ newRepoId: 'repo-new' })
     await wiring.start()
 
-    const snapshot = (await invoke(IPC.officeAddRepo, 'C:\\src\\shop')) as { repos: { id: string }[] }
-    expect(addedRepoFolders).toEqual(['C:\\src\\shop'])
+    const snapshot = (await invoke(IPC.officeAddRepo, W('C:\\src\\shop'))) as { repos: { id: string }[] }
+    expect(addedRepoFolders).toEqual([W('C:\\src\\shop')])
     expect(JSON.parse(files.get(CONFIG_PATH) ?? '{}').repoIds).toEqual(['repo-new'])
     expect(snapshot.repos.map((entry) => entry.id)).toEqual(['repo-new'])
 
-    await invoke(IPC.officeAddRepo, 'C:\\src\\shop')
+    await invoke(IPC.officeAddRepo, W('C:\\src\\shop'))
     expect(JSON.parse(files.get(CONFIG_PATH) ?? '{}').repoIds).toEqual(['repo-new'])
     expect(addedRepoFolders).toHaveLength(2)
   })
 
   it('removes a repo from the office list only, leaving it available in Code mode', async () => {
-    const { wiring, files } = setup({ repos: [repo('r1', 'shop', 'C:\\src\\shop')] })
+    const { wiring, files } = setup({ repos: [repo('r1', 'shop', W('C:\\src\\shop'))] })
     files.set(CONFIG_PATH, settingsText({ repoIds: ['r1'] }))
     await wiring.start()
 
@@ -2289,7 +2290,7 @@ describe('createOfficeWiring lessons', () => {
   const MEMORY_PATH = join(HUB_ROOT, 'techlead', 'project-memory.md')
 
   it('saves the lessons of a closed task to the Tech Lead hub, dated and tagged with its repo', async () => {
-    const { wiring, files, callTool } = setup({ sessions: [techLead], repos: [repo('r1', 'shop', 'C:\\src\\shop')] })
+    const { wiring, files, callTool } = setup({ sessions: [techLead], repos: [repo('r1', 'shop', W('C:\\src\\shop'))] })
     writeTasks(files, [
       storedTask({ id: 't-1', title: 'Dark mode', status: 'in-progress', origin: 'techlead', repoId: 'r1' })
     ])
@@ -2674,7 +2675,7 @@ describe('createOfficeWiring D105 cleanup', () => {
   it('closes a clean developer, forgets its worktree and removes its override', async () => {
     const { wiring, files, removedWorktrees, closedSessions } = setup({
       sessions: [developer],
-      worktrees: [worktree('wt-1', 'r1', 'C:\\wt\\one')]
+      worktrees: [worktree('wt-1', 'r1', W('C:\\wt\\one'))]
     })
     files.set(CONFIG_PATH, settingsText({ cleanupDevelopers: false }))
     files.set(DEVELOPERS_PATH, JSON.stringify({ version: 1, developers: { 'dev-1': { model: 'opus', extraInstructions: '' } } }))
@@ -2704,7 +2705,7 @@ describe('createOfficeWiring D105 cleanup', () => {
   it('refuses a developer that still has work', async () => {
     const { wiring, files, removedWorktrees } = setup({
       sessions: [developer],
-      worktrees: [worktree('wt-1', 'r1', 'C:\\wt\\one')]
+      worktrees: [worktree('wt-1', 'r1', W('C:\\wt\\one'))]
     })
     files.set(CONFIG_PATH, settingsText({ cleanupDevelopers: false }))
     writeTasks(files, [storedTask({ id: 't-1', title: 'Live', status: 'in-progress', developerSession: 'dev-1' })])
@@ -2719,7 +2720,7 @@ describe('createOfficeWiring D105 cleanup', () => {
   it('D110: sleeps a developer when its task is cancelled and removes nothing', async () => {
     const { wiring, files, removedWorktrees, closedSessions, removedSessions, sleeping } = setup({
       sessions: [developer],
-      worktrees: [worktree('wt-1', 'r1', 'C:\\wt\\one')]
+      worktrees: [worktree('wt-1', 'r1', W('C:\\wt\\one'))]
     })
     files.set(CONFIG_PATH, settingsText({ cleanupDevelopers: true }))
     writeTasks(files, [storedTask({ id: 't-1', title: 'Live', status: 'in-progress', developerSession: 'dev-1' })])
@@ -2737,7 +2738,7 @@ describe('createOfficeWiring D105 cleanup', () => {
   })
 
   it('shows the cleanable flag on the developer card', async () => {
-    const { wiring, files } = setup({ sessions: [developer], worktrees: [worktree('wt-1', 'r1', 'C:\\wt\\one')] })
+    const { wiring, files } = setup({ sessions: [developer], worktrees: [worktree('wt-1', 'r1', W('C:\\wt\\one'))] })
     files.set(CONFIG_PATH, settingsText({ cleanupDevelopers: false }))
     writeTasks(files, [landedDone('t-1')])
     await wiring.start()
@@ -2793,7 +2794,7 @@ describe('createOfficeWiring D105 parallel developers', () => {
   function harness() {
     return setup({
       sessions: [techLead, first, second],
-      worktrees: [worktree('wt-1', 'r1', 'C:\\wt\\one'), worktree('wt-2', 'r1', 'C:\\wt\\two')],
+      worktrees: [worktree('wt-1', 'r1', W('C:\\wt\\one')), worktree('wt-2', 'r1', W('C:\\wt\\two'))],
       mergeDelayMs: 5
     })
   }
@@ -2845,7 +2846,7 @@ describe('createOfficeWiring D105 review before merge', () => {
   const developer = session({ id: 'dev-1', name: 'Ada', officeRole: 'developer', worktreeId: 'wt-1' })
 
   function reviewHarness() {
-    const harness = setup({ sessions: [techLead, developer], worktrees: [worktree('wt-1', 'r1', 'C:\\wt\\one')] })
+    const harness = setup({ sessions: [techLead, developer], worktrees: [worktree('wt-1', 'r1', W('C:\\wt\\one'))] })
     harness.files.set(
       CONFIG_PATH,
       settingsText({ workflow: { ...defaultOfficeSettingsFile().workflow, reviewBeforeLand: true } })
@@ -2951,7 +2952,7 @@ describe('createOfficeWiring D105 templates', () => {
   const TEMPLATES_PATH = join(USER_DATA, 'office', 'templates.json')
 
   it('saves a task as a template and serves it in the snapshot', async () => {
-    const { wiring, files } = setup({ repos: [repo('r1', 'shop', 'C:\\src\\shop')] })
+    const { wiring, files } = setup({ repos: [repo('r1', 'shop', W('C:\\src\\shop'))] })
     writeTasks(files, [
       storedTask({ id: 't-1', title: 'Dark mode', description: 'Follow the system theme.', status: 'planning', repoId: 'r1', priority: 2 })
     ])
@@ -3007,7 +3008,7 @@ describe('createOfficeWiring D105 release notes', () => {
   }
 
   it('builds the notes from the done reports, saves them and does not mark the inbox read', async () => {
-    const { wiring, files } = setup({ repos: [repo('r1', 'shop', 'C:\\src\\shop')] })
+    const { wiring, files } = setup({ repos: [repo('r1', 'shop', W('C:\\src\\shop'))] })
     files.set(CONFIG_PATH, settingsText({ repoIds: ['r1'] }))
     writeTasks(files, [
       storedTask({
@@ -3063,7 +3064,7 @@ describe('createOfficeWiring D105 GitHub issues', () => {
 
   function issueHarness(options: { readonly failGh?: string; readonly ghStdout?: string } = {}) {
     const harness = setup({
-      repos: [repo('r1', 'shop', 'C:\\src\\shop'), repo('r2', 'blog', 'C:\\src\\blog')],
+      repos: [repo('r1', 'shop', W('C:\\src\\shop')), repo('r2', 'blog', W('C:\\src\\blog'))],
       ghStdout: options.ghStdout ?? ISSUES,
       ...(options.failGh !== undefined ? { failGh: options.failGh } : {})
     })
@@ -3087,7 +3088,7 @@ describe('createOfficeWiring D105 GitHub issues', () => {
     })
     expect(first[0]?.description).toContain('GitHub issue #1: https://github.com/o/r/issues/1')
     expect(first[0]?.description).toContain('Labels: bug')
-    expect(ghCalls[0]?.cwd).toBe('C:\\src\\shop')
+    expect(ghCalls[0]?.cwd).toBe(W('C:\\src\\shop'))
 
     await invoke(IPC.officeImportIssues, 'r1')
     expect(readTasks(files)).toHaveLength(2)
@@ -3125,7 +3126,7 @@ describe('createOfficeWiring D105 Jarvis API', () => {
   const techLead = session({ id: 'tl-1', name: 'Tech Lead', officeRole: 'techlead' })
 
   it('submits a task with a repo named case-insensitively', async () => {
-    const { wiring, files } = setup({ sessions: [techLead], repos: [repo('r1', 'Shop', 'C:\\src\\shop')] })
+    const { wiring, files } = setup({ sessions: [techLead], repos: [repo('r1', 'Shop', W('C:\\src\\shop'))] })
     files.set(CONFIG_PATH, settingsText({ repoIds: ['r1'] }))
     await wiring.start()
 
@@ -3136,7 +3137,7 @@ describe('createOfficeWiring D105 Jarvis API', () => {
   })
 
   it('saves a Jarvis task in the backlog when asked, and refuses an unknown repo', async () => {
-    const { wiring, files, toolCalls } = setup({ repos: [repo('r1', 'shop', 'C:\\src\\shop')] })
+    const { wiring, files, toolCalls } = setup({ repos: [repo('r1', 'shop', W('C:\\src\\shop'))] })
     files.set(CONFIG_PATH, settingsText({ repoIds: ['r1'] }))
     await wiring.start()
 
@@ -3252,8 +3253,8 @@ describe('createOfficeWiring D105 safe files', () => {
 })
 
 describe('createOfficeWiring D106 config export/import', () => {
-  const EXPORT_PATH = join('C:\\backup', 'office-config.json')
-  const IMPORT_PATH = join('C:\\backup', 'imported.json')
+  const EXPORT_PATH = join(W('C:\\backup'), 'office-config.json')
+  const IMPORT_PATH = join(W('C:\\backup'), 'imported.json')
 
   it('writes the config to the file the person picked and returns its path', async () => {
     const { wiring, files, saveDefaults } = setup({ saveFile: EXPORT_PATH })
@@ -3454,7 +3455,7 @@ describe('createOfficeWiring D109 Jarvis Office API', () => {
   })
 
   it('creates a developer in a repo named case-insensitively', async () => {
-    const { wiring, files, created, worktreesCreated } = setup({ repos: [repo('r1', 'Shop', 'C:\\src\\shop')] })
+    const { wiring, files, created, worktreesCreated } = setup({ repos: [repo('r1', 'Shop', W('C:\\src\\shop'))] })
     files.set(CONFIG_PATH, settingsText({ repoIds: ['r1'] }))
     await wiring.start()
 
@@ -3507,7 +3508,7 @@ describe('createOfficeWiring D109 Jarvis Office API', () => {
 
   it('adds, removes and imports from repos named by id or name', async () => {
     const { wiring, files, addedRepoFolders, ghCalls } = setup({
-      repos: [repo('r1', 'Shop', 'C:\\src\\shop')],
+      repos: [repo('r1', 'Shop', W('C:\\src\\shop'))],
       ghStdout: JSON.stringify([
         { number: 1, title: 'Crash', body: 'It crashes.', url: 'https://github.com/o/r/issues/1', labels: [] }
       ])
@@ -3515,13 +3516,13 @@ describe('createOfficeWiring D109 Jarvis Office API', () => {
     files.set(CONFIG_PATH, settingsText({ repoIds: ['r1'] }))
     await wiring.start()
 
-    expect(await wiring.jarvis.addRepo('C:\\src\\new')).toBe('Added new to the office repos.')
-    expect(addedRepoFolders).toEqual(['C:\\src\\new'])
+    expect(await wiring.jarvis.addRepo(W('C:\\src\\new'))).toBe('Added new to the office repos.')
+    expect(addedRepoFolders).toEqual([W('C:\\src\\new')])
     expect((await wiring.snapshot()).repos.map((entry) => entry.name)).toEqual(['Shop', 'new'])
 
     expect(await wiring.jarvis.importIssues('shop')).toBe('Imported the GitHub issues of Shop.')
     expect(readTasks(files).map((task) => task.title)).toEqual(['Crash'])
-    expect(ghCalls[0]?.cwd).toBe('C:\\src\\shop')
+    expect(ghCalls[0]?.cwd).toBe(W('C:\\src\\shop'))
 
     expect(await wiring.jarvis.removeRepo('new')).toBe('Removed the repo new.')
     expect((await wiring.snapshot()).repos.map((entry) => entry.name)).toEqual(['Shop'])
@@ -3562,7 +3563,7 @@ describe('createOfficeWiring D109 Jarvis Office API', () => {
   })
 
   it('saves a task as a template, lists and deletes it', async () => {
-    const { wiring, files } = setup({ repos: [repo('r1', 'Shop', 'C:\\src\\shop')] })
+    const { wiring, files } = setup({ repos: [repo('r1', 'Shop', W('C:\\src\\shop'))] })
     files.set(CONFIG_PATH, settingsText({ repoIds: ['r1'] }))
     writeTasks(files, [storedTask({ id: 't-1', title: 'Dark mode', repoId: 'r1' })])
     await wiring.start()
@@ -3615,8 +3616,8 @@ describe('createOfficeWiring D109 Jarvis Office API', () => {
   })
 
   it('exports the config to an absolute path whose folder exists', async () => {
-    const exportPath = join('C:\\backup', 'office-config.json')
-    const { wiring, files } = setup({ folders: ['C:\\backup'] })
+    const exportPath = join(W('C:\\backup'), 'office-config.json')
+    const { wiring, files } = setup({ folders: [W('C:\\backup')] })
     files.set(CONFIG_PATH, settingsText({ workflowPrompt: 'My flow' }))
     await wiring.start()
 
@@ -3631,11 +3632,11 @@ describe('createOfficeWiring D109 Jarvis Office API', () => {
     expect(saved.repoIds).toBeUndefined()
 
     await expect(wiring.jarvis.exportConfig('relative.json')).rejects.toThrow('The export path must be absolute.')
-    await expect(wiring.jarvis.exportConfig(join('C:\\gone', 'x.json'))).rejects.toThrow(/does not exist/)
+    await expect(wiring.jarvis.exportConfig(join(W('C:\\gone'), 'x.json'))).rejects.toThrow(/does not exist/)
   })
 
   it('previews an import without saving, then applies it', async () => {
-    const importPath = join('C:\\backup', 'imported.json')
+    const importPath = join(W('C:\\backup'), 'imported.json')
     const { wiring, files } = setup()
     files.set(CONFIG_PATH, settingsText({ workflowPrompt: 'My flow' }))
     const imported = buildConfigExport(
@@ -3658,7 +3659,7 @@ describe('createOfficeWiring D109 Jarvis Office API', () => {
   })
 
   it('says nothing would change and refuses a file that is not a config', async () => {
-    const importPath = join('C:\\backup', 'imported.json')
+    const importPath = join(W('C:\\backup'), 'imported.json')
     const { wiring, files } = setup()
     await wiring.start()
 
@@ -3670,7 +3671,7 @@ describe('createOfficeWiring D109 Jarvis Office API', () => {
     await expect(wiring.jarvis.importConfig(importPath, false)).rejects.toThrow(
       'This is not a SessionDeck Office config file.'
     )
-    await expect(wiring.jarvis.importConfig(join('C:\\gone', 'x.json'), false)).rejects.toThrow(/could not be read/)
+    await expect(wiring.jarvis.importConfig(join(W('C:\\gone'), 'x.json'), false)).rejects.toThrow(/could not be read/)
   })
 })
 
@@ -3744,12 +3745,12 @@ describe('createOfficeWiring D119 Tester placement and names', () => {
     id: 'dev-1',
     name: 'Ada',
     officeRole: 'developer',
-    cwd: 'C:\\wt\\ada',
+    cwd: W('C:\\wt\\ada'),
     worktreeId: 'wt-1'
   })
 
   it('starts the Tester in the developer worktree and creates no second worktree', async () => {
-    const harness = setup({ sessions: [techLead, developer], repos: [repo('r1', 'shop', 'C:\\src\\shop')] })
+    const harness = setup({ sessions: [techLead, developer], repos: [repo('r1', 'shop', W('C:\\src\\shop'))] })
     harness.files.set(CONFIG_PATH, settingsText({ repoIds: ['r1'] }))
     writeTasks(harness.files, [
       storedTask({
@@ -3765,14 +3766,14 @@ describe('createOfficeWiring D119 Tester placement and names', () => {
 
     await harness.callTool('techlead', 'tl-1', 'office_request_test', { task_id: 't-1' })
 
-    expect(harness.created[0]?.cwd).toBe('C:\\wt\\ada')
+    expect(harness.created[0]?.cwd).toBe(W('C:\\wt\\ada'))
     expect(harness.created[0]?.worktreeId).toBeUndefined()
     expect(harness.worktreesCreated).toEqual([])
     expect(harness.created[0]?.name).toBe('Tester · t-1')
   })
 
   it('gives a test-only task its own worktree and a ticket+id name when there is no developer', async () => {
-    const harness = setup({ repos: [repo('r1', 'shop', 'C:\\src\\shop')] })
+    const harness = setup({ repos: [repo('r1', 'shop', W('C:\\src\\shop'))] })
     harness.files.set(CONFIG_PATH, settingsText({ repoIds: ['r1'] }))
     await harness.wiring.start()
 
@@ -4018,7 +4019,7 @@ describe('createOfficeWiring D119 Jira go closes a test-only task', () => {
 
 describe('createOfficeWiring D119 needs merge', () => {
   const techLead = session({ id: 'tl-1', name: 'Tech Lead', officeRole: 'techlead' })
-  const developer = session({ id: 'dev-1', name: 'Ada', officeRole: 'developer', cwd: 'C:\\wt\\ada', worktreeId: 'wt-1' })
+  const developer = session({ id: 'dev-1', name: 'Ada', officeRole: 'developer', cwd: W('C:\\wt\\ada'), worktreeId: 'wt-1' })
 
   it('notifies once when a task is done but its developer worktree is not landed', async () => {
     const harness = setup({ sessions: [techLead, developer] })
@@ -4046,8 +4047,8 @@ describe('createOfficeWiring D119 needs merge', () => {
     const reportPath = join(REPORTS_DIR, 't-1.md')
     const harness = setup({
       sessions: [techLead, developer],
-      repos: [repo('r1', 'shop', 'C:\\src\\shop')],
-      worktrees: [worktree('wt-1', 'r1', 'C:\\wt\\ada')]
+      repos: [repo('r1', 'shop', W('C:\\src\\shop'))],
+      worktrees: [worktree('wt-1', 'r1', W('C:\\wt\\ada'))]
     })
     writeTasks(harness.files, [
       storedTask({
@@ -4071,7 +4072,7 @@ describe('createOfficeWiring D119 needs merge', () => {
     const reportPath = join(REPORTS_DIR, 't-1.md')
     const harness = setup({
       sessions: [techLead, developer],
-      worktrees: [worktree('wt-1', 'r1', 'C:\\wt\\ada')],
+      worktrees: [worktree('wt-1', 'r1', W('C:\\wt\\ada'))],
       failMerge: 'the worktree has uncommitted changes'
     })
     writeTasks(harness.files, [
@@ -4137,7 +4138,7 @@ describe('createOfficeWiring D119 Tester worktree cleanup', () => {
     })
     const harness = setup({
       sessions: [tester],
-      worktrees: [worktree('wt-1', 'r1', 'C:\\wt\\tester')]
+      worktrees: [worktree('wt-1', 'r1', W('C:\\wt\\tester'))]
     })
     await harness.wiring.start()
 
@@ -4466,7 +4467,7 @@ describe('createOfficeWiring D120 flow, slots and activity', () => {
     const reviewer = session({ id: 'sa-1', name: 'Solution Architect', officeRole: 'sa' })
     const harness = setup({
       sessions: [techLead, developer, reviewer],
-      worktrees: [worktree('wt-1', 'r1', 'C:\\wt\\ada')],
+      worktrees: [worktree('wt-1', 'r1', W('C:\\wt\\ada'))],
       git: (_cwd, args) => (args[0] === 'diff' ? 'diff --git a/a b/a\n+line\n' : null)
     })
     harness.files.set(CONFIG_PATH, settingsText({ workflow: workflow({ reviewer: 'sa' }) }))
@@ -4557,14 +4558,14 @@ describe('createOfficeWiring D120 landing, PRs and links', () => {
     id: 'dev-1',
     name: 'Ada',
     officeRole: 'developer',
-    cwd: 'C:\\wt\\ada',
+    cwd: W('C:\\wt\\ada'),
     worktreeId: 'wt-1'
   })
   const second = session({
     id: 'dev-2',
     name: 'Grace',
     officeRole: 'developer',
-    cwd: 'C:\\wt\\grace',
+    cwd: W('C:\\wt\\grace'),
     worktreeId: 'wt-2'
   })
 
@@ -4592,7 +4593,7 @@ describe('createOfficeWiring D120 landing, PRs and links', () => {
   it("records the PR and its note when workflow.landMode is 'pr'", async () => {
     const harness = setup({
       sessions: [developer],
-      worktrees: [worktree('wt-1', 'r1', 'C:\\wt\\ada')],
+      worktrees: [worktree('wt-1', 'r1', W('C:\\wt\\ada'))],
       git: (_cwd, args) => (args[0] === 'push' ? '' : null),
       gh: ghFor((number) => prJson(number, 'OPEN'))
     })
@@ -4616,7 +4617,7 @@ describe('createOfficeWiring D120 landing, PRs and links', () => {
   it('polls an open PR: red checks send the developer the CI brief with a new attempt', async () => {
     const harness = setup({
       sessions: [developer],
-      worktrees: [worktree('wt-1', 'r1', 'C:\\wt\\ada')],
+      worktrees: [worktree('wt-1', 'r1', W('C:\\wt\\ada'))],
       gh: ghFor((number) =>
         prJson(number, 'OPEN', [{ name: 'build', status: 'COMPLETED', conclusion: 'FAILURE' }])
       )
@@ -4651,7 +4652,7 @@ describe('createOfficeWiring D120 landing, PRs and links', () => {
   it('polls an open PR: merged marks it landed and closes the task', async () => {
     const harness = setup({
       sessions: [developer],
-      worktrees: [worktree('wt-1', 'r1', 'C:\\wt\\ada')],
+      worktrees: [worktree('wt-1', 'r1', W('C:\\wt\\ada'))],
       gh: ghFor((number) => prJson(number, 'MERGED'))
     })
     writeTasks(harness.files, [
@@ -4679,7 +4680,7 @@ describe('createOfficeWiring D120 landing, PRs and links', () => {
   it('Land all lands every done task of the repo, oldest first, through the same serial land', async () => {
     const harness = setup({
       sessions: [developer, second],
-      worktrees: [worktree('wt-1', 'r1', 'C:\\wt\\ada'), worktree('wt-2', 'r1', 'C:\\wt\\grace')],
+      worktrees: [worktree('wt-1', 'r1', W('C:\\wt\\ada')), worktree('wt-2', 'r1', W('C:\\wt\\grace'))],
       mergeDelayMs: 1
     })
     writeTasks(harness.files, [
@@ -4710,7 +4711,7 @@ describe('createOfficeWiring D120 landing, PRs and links', () => {
   })
 
   it('auto-lands a closed flow task when workflow.autoLand is on', async () => {
-    const harness = setup({ sessions: [techLead, developer], worktrees: [worktree('wt-1', 'r1', 'C:\\wt\\ada')] })
+    const harness = setup({ sessions: [techLead, developer], worktrees: [worktree('wt-1', 'r1', W('C:\\wt\\ada'))] })
     harness.files.set(
       CONFIG_PATH,
       settingsText({
@@ -4747,7 +4748,7 @@ describe('createOfficeWiring D120 landing, PRs and links', () => {
   it('opens a PR on demand whatever the land mode and refreshes one already open', async () => {
     const harness = setup({
       sessions: [developer],
-      worktrees: [worktree('wt-1', 'r1', 'C:\\wt\\ada')],
+      worktrees: [worktree('wt-1', 'r1', W('C:\\wt\\ada'))],
       git: (_cwd, args) => (args[0] === 'push' ? '' : null),
       gh: ghFor((number) => prJson(number, 'OPEN'))
     })
@@ -4772,7 +4773,7 @@ describe('createOfficeWiring D120 landing, PRs and links', () => {
         id: 't-1',
         title: 'Dark mode',
         status: 'planning',
-        briefPath: 'C:\\somewhere\\else\\brief.md',
+        briefPath: W('C:\\somewhere\\else\\brief.md'),
         pr: { url: 'https://github.com/o/r/pull/9', number: 9, state: 'open', checks: 'pass', checkedAt: 900 }
       })
     ])
@@ -4854,7 +4855,7 @@ describe('createOfficeWiring D120 submit, brief cleanup, continue and setup', ()
     id: 'dev-1',
     name: 'Ada',
     officeRole: 'developer',
-    cwd: 'C:\\wt\\ada',
+    cwd: W('C:\\wt\\ada'),
     worktreeId: 'wt-1'
   })
   const tester = session({ id: 'tester-1', name: 'Tester · SHGHL-9 · genera', officeRole: 'tester' })
@@ -4998,7 +4999,7 @@ describe('createOfficeWiring D120 submit, brief cleanup, continue and setup', ()
   })
 
   it('summarizes the BA into manual/conversation-<date>.md and then starts a fresh conversation', async () => {
-    const ba = session({ id: 'ba-1', name: 'Business Analyst', officeRole: 'ba', cwd: 'C:\\office\\workspace\\ba' })
+    const ba = session({ id: 'ba-1', name: 'Business Analyst', officeRole: 'ba', cwd: W('C:\\office\\workspace\\ba') })
     const harness = setup({ sessions: [ba] })
     await harness.wiring.start()
 
@@ -5024,7 +5025,7 @@ describe('createOfficeWiring D120 submit, brief cleanup, continue and setup', ()
     const copied: { readonly from: string; readonly to: string }[] = []
     const harness = setup({
       sessions: [techLead],
-      repos: [repo('r1', 'shop', 'C:\\src\\shop')],
+      repos: [repo('r1', 'shop', W('C:\\src\\shop'))],
       io: {
         runCommand: async (command, cwd) => {
           runs.push({ command, cwd })
@@ -5036,7 +5037,7 @@ describe('createOfficeWiring D120 submit, brief cleanup, continue and setup', ()
       }
     })
     // A FILE in the repo (the setup io checks files; a folder of that name would not be copied).
-    harness.files.set(join('C:\\src\\shop', '.env'), 'E2E=1')
+    harness.files.set(join(W('C:\\src\\shop'), '.env'), 'E2E=1')
     harness.files.set(
       CONFIG_PATH,
       settingsText({
@@ -5049,9 +5050,9 @@ describe('createOfficeWiring D120 submit, brief cleanup, continue and setup', ()
 
     await harness.callTool('techlead', 'tl-1', 'office_assign_developer', { task_id: 't-1', name: 'Bob' })
 
-    const worktreePath = 'C:\\wt\\office-bob-t-1'
+    const worktreePath = W('C:\\wt\\office-bob-t-1')
     expect(runs).toEqual([{ command: 'echo hi', cwd: worktreePath }])
-    expect(copied).toEqual([{ from: join('C:\\src\\shop', '.env'), to: join(worktreePath, '.env') }])
+    expect(copied).toEqual([{ from: join(W('C:\\src\\shop'), '.env'), to: join(worktreePath, '.env') }])
     expect(readTasks(harness.files)[0]?.notes.join('\n')).toContain('Worktree setup')
   })
 })
@@ -5063,7 +5064,7 @@ describe("createOfficeWiring D121 the person's own flow", () => {
     id: 'dev-1',
     name: 'Ada',
     officeRole: 'developer',
-    cwd: 'C:\\wt\\ada',
+    cwd: W('C:\\wt\\ada'),
     worktreeId: 'wt-1'
   })
   const sa = session({ id: 'sa-1', name: 'Solution Architect', officeRole: 'sa' })
@@ -5090,7 +5091,7 @@ describe("createOfficeWiring D121 the person's own flow", () => {
   /** The Git/gh fakes a review diff and a PR open need. */
   function reviewAndPr(options: { readonly pr?: boolean } = {}) {
     return {
-      worktrees: [worktree('wt-1', 'r1', 'C:\\wt\\ada')],
+      worktrees: [worktree('wt-1', 'r1', W('C:\\wt\\ada'))],
       git: (_cwd: string, args: readonly string[]) => {
         if (args[0] === 'diff') return 'diff --git a/a b/a\n+line\n'
         if (options.pr !== false && args[0] === 'push') return ''
@@ -5412,7 +5413,7 @@ describe('createOfficeWiring D122 flow safety', () => {
     id: 'dev-1',
     name: 'Ada',
     officeRole: 'developer',
-    cwd: 'C:\\wt\\ada',
+    cwd: W('C:\\wt\\ada'),
     worktreeId: 'wt-1'
   })
   const sa = session({ id: 'sa-1', name: 'Solution Architect', officeRole: 'sa' })
@@ -5477,7 +5478,7 @@ describe('createOfficeWiring D122 flow safety', () => {
   /** The worktree, git and gh fakes a risk check and a PR open need. */
   function prFakes(numstat = '3\t1\tsrc/a.ts') {
     return {
-      worktrees: [worktree('wt-1', 'r1', 'C:\\wt\\ada')],
+      worktrees: [worktree('wt-1', 'r1', W('C:\\wt\\ada'))],
       git: (_cwd: string, args: readonly string[]) => {
         if (args[0] === 'diff') return numstat
         if (args[0] === 'push') return ''
@@ -5526,7 +5527,7 @@ describe('createOfficeWiring D122 flow safety', () => {
     }
     const harness = setup({
       sessions: [techLead, developer],
-      worktrees: [worktree('wt-1', 'r1', 'C:\\wt\\ada')]
+      worktrees: [worktree('wt-1', 'r1', W('C:\\wt\\ada'))]
     })
     harness.files.set(CONFIG_PATH, settingsText({ flowPlan: plan([copied], 'ship') }))
     writeTasks(harness.files, [
@@ -5675,7 +5676,7 @@ describe('createOfficeWiring D122 flow safety', () => {
     }
     const small = setup({
       sessions: [techLead, developer, sa],
-      worktrees: [worktree('wt-1', 'r1', 'C:\\wt\\ada')],
+      worktrees: [worktree('wt-1', 'r1', W('C:\\wt\\ada'))],
       git: (_cwd, args) => (args[0] === 'diff' ? '3\t1\tsrc/a.ts' : null)
     })
     small.files.set(CONFIG_PATH, settingsText({ flowPlan: plan([route], 'risky-ship') }))
@@ -5703,7 +5704,7 @@ describe('createOfficeWiring D122 flow safety', () => {
 
     const risky = setup({
       sessions: [techLead, developer, sa],
-      worktrees: [worktree('wt-1', 'r1', 'C:\\wt\\ada')],
+      worktrees: [worktree('wt-1', 'r1', W('C:\\wt\\ada'))],
       git: (_cwd, args) => (args[0] === 'diff' ? '3\t1\tdb/migrations/001.sql' : null)
     })
     risky.files.set(CONFIG_PATH, settingsText({ flowPlan: plan([route], 'risky-ship') }))
@@ -5736,7 +5737,7 @@ describe('createOfficeWiring D122 flow safety', () => {
   function autoLandHarness(numstat: string) {
     const harness = setup({
       sessions: [developer],
-      worktrees: [worktree('wt-1', 'r1', 'C:\\wt\\ada')],
+      worktrees: [worktree('wt-1', 'r1', W('C:\\wt\\ada'))],
       git: (_cwd, args) => {
         if (args[0] === 'diff') return numstat
         return null
@@ -5826,7 +5827,7 @@ describe('createOfficeWiring D122 flow safety', () => {
     }
     const withCode = setup({
       sessions: [techLead, developer, sa],
-      worktrees: [worktree('wt-1', 'r1', 'C:\\wt\\ada')],
+      worktrees: [worktree('wt-1', 'r1', W('C:\\wt\\ada'))],
       git: (_cwd, args) => (args[0] === 'diff' ? 'diff --git a/a b/a\n+line\n' : null)
     })
     withCode.files.set(CONFIG_PATH, settingsText({ flowPlan: plan([route], 'review-only') }))
@@ -5847,11 +5848,11 @@ describe('createOfficeWiring D122 flow safety', () => {
     })
 
     const withCodeBrief = lastPrompt(withCode, 'sa-1')
-    expect(withCodeBrief).toContain('then work in C:\\wt\\ada')
+    expect(withCodeBrief).toContain(`then work in ${W('C:\\wt\\ada')}`)
 
     const diffOnly = setup({
       sessions: [techLead, developer, sa],
-      worktrees: [worktree('wt-1', 'r1', 'C:\\wt\\ada')],
+      worktrees: [worktree('wt-1', 'r1', W('C:\\wt\\ada'))],
       git: (_cwd, args) => (args[0] === 'diff' ? 'diff --git a/a b/a\n+line\n' : null)
     })
     diffOnly.files.set(
@@ -5879,7 +5880,7 @@ describe('createOfficeWiring D122 flow safety', () => {
 
     const diffOnlyBrief = lastPrompt(diffOnly, 'sa-1')
     expect(diffOnlyBrief).toContain('review only the diff file')
-    expect(diffOnlyBrief).not.toContain('then work in C:\\wt\\ada')
+    expect(diffOnlyBrief).not.toContain(`then work in ${W('C:\\wt\\ada')}`)
   })
 
   it('officeMetrics returns the days it covered and refuses days 0', async () => {
@@ -5896,8 +5897,8 @@ describe('createOfficeWiring D122 flow safety', () => {
 describe('createOfficeWiring D122 parallel work and sizes', () => {
   const techLead = session({ id: 'tl-1', name: 'Tech Lead', officeRole: 'techlead' })
   const sa = session({ id: 'sa-1', name: 'Solution Architect', officeRole: 'sa' })
-  const ada = session({ id: 'dev-1', name: 'Ada', officeRole: 'developer', cwd: 'C:\\wt\\ada', worktreeId: 'wt-1' })
-  const bob = session({ id: 'dev-2', name: 'Bob', officeRole: 'developer', cwd: 'C:\\wt\\bob', worktreeId: 'wt-2' })
+  const ada = session({ id: 'dev-1', name: 'Ada', officeRole: 'developer', cwd: W('C:\\wt\\ada'), worktreeId: 'wt-1' })
+  const bob = session({ id: 'dev-2', name: 'Bob', officeRole: 'developer', cwd: W('C:\\wt\\bob'), worktreeId: 'wt-2' })
 
   /** Only the fields the scope rule reads; the rest of a stored task does not matter to it. */
   function task(partial: Partial<OfficeTask> & Pick<OfficeTask, 'id'>): OfficeTask {
@@ -5941,8 +5942,8 @@ describe('createOfficeWiring D122 parallel work and sizes', () => {
   async function scopedHarness(nextScope: readonly string[] | undefined) {
     const harness = setup({
       sessions: [techLead, ada],
-      repos: [repo('r1', 'shop', 'C:\\src\\shop')],
-      worktrees: [worktree('wt-1', 'r1', 'C:\\wt\\ada')]
+      repos: [repo('r1', 'shop', W('C:\\src\\shop'))],
+      worktrees: [worktree('wt-1', 'r1', W('C:\\wt\\ada'))]
     })
     harness.files.set(CONFIG_PATH, settingsText({ repoIds: ['r1'], workflow: plainWorkflow() }))
     writeTasks(harness.files, [
@@ -5999,7 +6000,7 @@ describe('createOfficeWiring D122 parallel work and sizes', () => {
   it('asks the other developers of the repo to merge the base after a land, and clears it on their done', async () => {
     const harness = setup({
       sessions: [techLead, ada, bob],
-      worktrees: [worktree('wt-1', 'r1', 'C:\\wt\\ada'), worktree('wt-2', 'r1', 'C:\\wt\\bob')]
+      worktrees: [worktree('wt-1', 'r1', W('C:\\wt\\ada')), worktree('wt-2', 'r1', W('C:\\wt\\bob'))]
     })
     harness.files.set(CONFIG_PATH, settingsText({ workflow: plainWorkflow({ autoLand: true }) }))
     writeTasks(harness.files, [
@@ -6072,7 +6073,7 @@ describe('createOfficeWiring D122 parallel work and sizes', () => {
   })
 
   it('starts a developer for a small task on the small-task model and effort; an existing one keeps its own', async () => {
-    const harness = setup({ sessions: [techLead, ada], repos: [repo('r1', 'shop', 'C:\\src\\shop')] })
+    const harness = setup({ sessions: [techLead, ada], repos: [repo('r1', 'shop', W('C:\\src\\shop'))] })
     harness.files.set(
       CONFIG_PATH,
       settingsText({ repoIds: ['r1'], workflow: plainWorkflow({ smallTaskModel: 'haiku', smallTaskEffort: 'low' }) })
@@ -6085,7 +6086,7 @@ describe('createOfficeWiring D122 parallel work and sizes', () => {
     await harness.callTool('techlead', 'tl-1', 'office_assign_developer', { task_id: 't-1', name: 'Bob' })
     await tick(20)
 
-    const created = session({ id: 'created-1', name: 'Bob · t-1', officeRole: 'developer', cwd: 'C:\\wt\\new' })
+    const created = session({ id: 'created-1', name: 'Bob · t-1', officeRole: 'developer', cwd: W('C:\\wt\\new') })
     const args = harness.wiring.launchExtrasFor(created).claudeArgs ?? []
     expect(args.join(' ')).toContain('--effort low')
     expect(args.join(' ')).toContain('--model haiku')
@@ -6125,7 +6126,7 @@ describe('createOfficeWiring D122 parallel work and sizes', () => {
   })
 
   it("keeps a created session's small-task model after an app restart", async () => {
-    const harness = setup({ sessions: [techLead], repos: [repo('r1', 'shop', 'C:\\src\\shop')] })
+    const harness = setup({ sessions: [techLead], repos: [repo('r1', 'shop', W('C:\\src\\shop'))] })
     harness.files.set(
       CONFIG_PATH,
       settingsText({ repoIds: ['r1'], workflow: plainWorkflow({ smallTaskModel: 'haiku', smallTaskEffort: 'low' }) })
@@ -6138,7 +6139,7 @@ describe('createOfficeWiring D122 parallel work and sizes', () => {
     // A new wiring over the same files is the app after a restart: the session resumes on the model it was made with.
     const restarted = setup({ sessions: [techLead], initialFiles: [...harness.files.entries()] })
     await restarted.wiring.start()
-    const created = session({ id: 'created-1', name: 'Bob · t-1', officeRole: 'developer', cwd: 'C:\\wt\\new' })
+    const created = session({ id: 'created-1', name: 'Bob · t-1', officeRole: 'developer', cwd: W('C:\\wt\\new') })
     const args = (restarted.wiring.launchExtrasFor(created).claudeArgs ?? []).join(' ')
     expect(args).toContain('--model haiku')
     expect(args).toContain('--effort low')
