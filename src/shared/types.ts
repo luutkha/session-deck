@@ -783,7 +783,8 @@ export interface CodeSettings {
   readonly autoTrustWorktrees: boolean
 }
 
-export type ShellKind = 'powershell' | 'pwsh' | 'cmd'
+/** D123: 'system' = this computer's usual shell (PowerShell on Windows, the login shell on macOS/Linux). */
+export type ShellKind = 'system' | 'powershell' | 'pwsh' | 'cmd' | 'zsh' | 'bash' | 'fish'
 
 export interface AppSettings {
   readonly autoStatus: AutoStatusSettings
@@ -824,7 +825,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   launch: { resumeRunning: true },
   away: { enabled: true, afterMinutes: 15 },
   reminder: { enabled: true, afterMinutes: 10 },
-  code: { worktreesRoot: '', shell: 'powershell', autoTrustWorktrees: false },
+  code: { worktreesRoot: '', shell: 'system', autoTrustWorktrees: false },
   // D53: "use sonnet first, changeable".
   jarvis: {
     model: 'sonnet',

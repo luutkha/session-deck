@@ -1,5 +1,10 @@
 // Shared helpers for the end-to-end scripts: launch the built Electron app and drive it over the Chrome DevTools Protocol.
 const { spawn, execSync } = require('node:child_process')
+
+// The e2e suites test the BUILT app (out/). A shell started from SessionDeck's own dev terminal carries
+// ELECTRON_RENDERER_URL (electron-vite dev), which makes the app load the dev server's renderer instead: every
+// test would silently run someone else's live code. Dropped for every app this process starts.
+delete process.env.ELECTRON_RENDERER_URL
 const path = require('node:path')
 const os = require('node:os')
 const fs = require('node:fs')

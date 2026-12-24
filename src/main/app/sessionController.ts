@@ -1,4 +1,5 @@
-import type { AttentionReason, HookEvent, Id, Session, CreateSessionInput, ShellKind } from '../../shared/types'
+import type { AttentionReason, HookEvent, Id, Session, CreateSessionInput } from '../../shared/types'
+import { resolveShellProgram, type ShellProgram } from './shellProgram'
 import { SESSION_MODEL_MAX, SESSION_MODEL_RE } from '../../shared/types'
 import { errorMessage } from '../../shared/guards'
 import { execFile } from 'node:child_process'
@@ -670,9 +671,9 @@ export function createSessionController(deps: SessionControllerDeps): SessionCon
     runtime.setAttention(id, reason as AttentionReason | null)
   })
 
-  /** The program a Shell session runs (Settings > Code). */
-  function shellProgram(): ShellKind {
-    return store.getSettings().code.shell
+  /** The program a Shell session runs (Settings > Code), resolved for this system (D123). */
+  function shellProgram(): ShellProgram {
+    return resolveShellProgram(store.getSettings().code.shell, process.platform, process.env.SHELL)
   }
 
   function ensureClaudeSessionId(session: Session): Session {

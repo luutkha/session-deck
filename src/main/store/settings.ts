@@ -45,7 +45,7 @@ const isAgentKind: FieldCheck = (value) => value === 'claude' || value === 'open
 const isJarvisAgent: FieldCheck = (value) => value === 'claude' || value === 'opencode' || value === 'cursor'
 const isCursorModelString: FieldCheck = (value) =>
   typeof value === 'string' && (value.length === 0 || isCursorModel(value))
-const SHELL_KINDS: readonly unknown[] = ['powershell', 'pwsh', 'cmd']
+const SHELL_KINDS: readonly unknown[] = ['system', 'powershell', 'pwsh', 'cmd', 'zsh', 'bash', 'fish']
 const isShellKind: FieldCheck = (value) => SHELL_KINDS.includes(value)
 const isString: FieldCheck = (value) => typeof value === 'string'
 const WORKTREES_ROOT_MAX = 260
@@ -236,7 +236,7 @@ function codeProblem(code: CodeSettings): string | null {
   if (code.worktreesRoot !== '' && !isAbsolute(code.worktreesRoot)) {
     return 'code.worktreesRoot must be an absolute path, or empty for the default folder'
   }
-  if (!isShellKind(code.shell)) return 'code.shell must be "powershell", "pwsh" or "cmd"'
+  if (!isShellKind(code.shell)) return 'code.shell must be "system", "powershell", "pwsh", "cmd", "zsh", "bash" or "fish"'
   if (typeof code.autoTrustWorktrees !== 'boolean') return 'code.autoTrustWorktrees must be a boolean'
   return null
 }

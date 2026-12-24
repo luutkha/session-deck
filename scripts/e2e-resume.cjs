@@ -3,6 +3,8 @@
 // Launch 2 (same user-data dir, resume-on-launch switched off): session is restored as exited; activating it lazily
 // resumes the SAME conversation. The on-launch resume (D50, default on) is covered by e2e-resume-launch.cjs.
 const { spawn, execSync } = require('node:child_process')
+// Test the built app, never a dev server's renderer (see e2e-lib.cjs).
+delete process.env.ELECTRON_RENDERER_URL
 const path = require('node:path')
 const os = require('node:os')
 const fs = require('node:fs')

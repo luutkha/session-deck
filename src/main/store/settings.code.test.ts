@@ -14,8 +14,8 @@ function dataWith(): StoreData {
 
 describe('code settings: updateSettings', () => {
   it('defaults to the default folder, PowerShell and trust auto-answer off', () => {
-    expect(resolveSettings(undefined).code).toEqual({ worktreesRoot: '', shell: 'powershell', autoTrustWorktrees: false })
-    expect(DEFAULT_APP_SETTINGS.code).toEqual({ worktreesRoot: '', shell: 'powershell', autoTrustWorktrees: false })
+    expect(resolveSettings(undefined).code).toEqual({ worktreesRoot: '', shell: 'system', autoTrustWorktrees: false })
+    expect(DEFAULT_APP_SETTINGS.code).toEqual({ worktreesRoot: '', shell: 'system', autoTrustWorktrees: false })
   })
 
   it('accepts an empty worktrees folder (= the default folder)', () => {
@@ -57,15 +57,15 @@ describe('code settings: updateSettings', () => {
     expect(resolveSettings(updateSettings(dataWith(), { code: { shell: 'cmd' } }).settings).code.shell).toBe('cmd')
   })
 
-  it('rejects a shell that is not powershell, pwsh or cmd', () => {
-    expect(() => updateSettings(dataWith(), { code: { shell: 'bash' as 'cmd' } })).toThrow(
-      'code.shell must be "powershell", "pwsh" or "cmd"'
+  it('rejects a shell that is not one of the known ones', () => {
+    expect(() => updateSettings(dataWith(), { code: { shell: 'nushell' as 'cmd' } })).toThrow(
+      'code.shell must be "system", "powershell", "pwsh", "cmd", "zsh", "bash" or "fish"'
     )
   })
 
   it('a rejected patch changes nothing', () => {
     const data = dataWith()
-    expect(() => updateSettings(data, { code: { shell: 'bash' as 'cmd' } })).toThrow()
+    expect(() => updateSettings(data, { code: { shell: 'nushell' as 'cmd' } })).toThrow()
     expect(data.settings).toBeUndefined()
   })
 })
@@ -102,7 +102,7 @@ describe('code settings: stored values', () => {
   })
 
   it('a stored shell that is not supported drops the settings', () => {
-    expect(parseStoredSettings({ code: { shell: 'bash' } }, [])).toBeUndefined()
+    expect(parseStoredSettings({ code: { shell: 'nushell' } }, [])).toBeUndefined()
   })
 
   it('a stored folder with surrounding spaces is trimmed', () => {

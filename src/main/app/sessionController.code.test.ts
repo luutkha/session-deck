@@ -9,6 +9,7 @@ import type { PtyManager, StartOptions } from '../pty/PtyManager'
 import type { AttentionService } from '../attention'
 import { createRuntimeRegistry } from './runtimeRegistry'
 import { createSessionController, type SessionController } from './sessionController'
+import { SHELL_ARGS, resolveShellProgram } from './shellProgram'
 
 const SHA = 'd'.repeat(40)
 const tmpDirs: string[] = []
@@ -151,25 +152,29 @@ describe('createSession in a worktree', () => {
   })
 })
 
+// D123: the default shell is this system's own (PowerShell on Windows, the login shell elsewhere).
+const DEFAULT_SHELL = resolveShellProgram('system', process.platform, process.env.SHELL)
+const DEFAULT_ARGS = [...SHELL_ARGS[DEFAULT_SHELL]]
+
 describe('shell sessions', () => {
-  it('start powershell with -NoLogo, no hook env and no Claude session id', async () => {
+  it('start the system shell (PowerShell with -NoLogo on Windows), no hook env and no Claude session id', async () => {
     const h = harness()
     const wt = await addWorktree(h.store, 'shell')
     const session = h.controller.createSession({ cwd: wt.path, worktreeId: wt.worktreeId, agent: 'shell' })
     expect(session.claudeSessionId).toBeUndefined()
     expect(h.store.get().sessions[0].claudeSessionId).toBeUndefined()
     const opts = h.pty.starts[0]
-    expect(opts.command).toBe('powershell')
-    expect(opts.internalArgs).toEqual(['-NoLogo'])
+    expect(opts.command).toBe(DEFAULT_SHELL)
+    expect(opts.internalArgs).toEqual(DEFAULT_ARGS)
     expect(opts.env).not.toHaveProperty('SESSIONDECK_SESSION_ID')
   })
 
-  it('uses the shell chosen in settings (cmd)', async () => {
+  it('uses the shell chosen in settings (pwsh, which every system has)', async () => {
     const h = harness()
-    h.store.updateSettings({ code: { shell: 'cmd' } })
-    const wt = await addWorktree(h.store, 'cmd')
+    h.store.updateSettings({ code: { shell: 'pwsh' } })
+    const wt = await addWorktree(h.store, 'pwsh')
     h.controller.createSession({ cwd: wt.path, worktreeId: wt.worktreeId, agent: 'shell' })
-    expect(h.pty.starts[0]).toMatchObject({ command: 'cmd', internalArgs: [] })
+    expect(h.pty.starts[0]).toMatchObject({ command: 'pwsh', internalArgs: ['-NoLogo'] })
   })
 
   it('restart after the shell exited starts a fresh shell and never resumes', async () => {
@@ -181,8 +186,8 @@ describe('shell sessions', () => {
     await h.controller.restartSession(session.id)
     expect(h.pty.starts).toHaveLength(2)
     const restarted = h.pty.starts[1]
-    expect(restarted.command).toBe('powershell')
-    expect(restarted.internalArgs).toEqual(['-NoLogo'])
+    expect(restarted.command).toBe(DEFAULT_SHELL)
+    expect(restarted.internalArgs).toEqual(DEFAULT_ARGS)
     expect(JSON.stringify(restarted.internalArgs)).not.toContain('--resume')
   })
 
@@ -202,7 +207,7 @@ describe('shell sessions', () => {
     h.controller.sleepSession(session.id)
     expect(h.runtime.get(session.id)?.sleeping).toBe(true)
     expect(h.controller.wakeSession(session.id)).toBe(true)
-    expect(h.pty.starts.at(-1)).toMatchObject({ command: 'powershell', internalArgs: ['-NoLogo'] })
+    expect(h.pty.starts.at(-1)).toMatchObject({ command: DEFAULT_SHELL, internalArgs: DEFAULT_ARGS })
   })
 
   it('restored shell sessions are left without a Claude session id', async () => {

@@ -1,5 +1,6 @@
 import { statSync } from 'node:fs'
-import type { Session, ShellKind } from '../../shared/types'
+import type { Session } from '../../shared/types'
+import { SHELL_ARGS, type ShellProgram } from './shellProgram'
 import type { StartOptions } from '../pty/PtyManager'
 import type { AttentionService } from '../attention'
 import { chooseClaudeLaunch } from './claudeLaunch'
@@ -20,12 +21,6 @@ export interface LaunchExtras {
   readonly cursorArgs?: readonly string[]
 }
 
-/** Arguments that keep a shell interactive and quiet: no banner for PowerShell, nothing for cmd. */
-const SHELL_ARGS: Record<ShellKind, readonly string[]> = {
-  powershell: ['-NoLogo'],
-  pwsh: ['-NoLogo'],
-  cmd: []
-}
 
 function hasPermissionFlag(args: readonly string[]): boolean {
   return args.some((a) => a === YOLO_FLAG || a === '--permission-mode' || a.startsWith('--permission-mode=') || a === '--allow-dangerously-skip-permissions')
@@ -55,7 +50,7 @@ export function buildStartOptions(
   session: Session,
   everStarted: boolean,
   attention: AttentionService,
-  shell: ShellKind = 'powershell',
+  shell: ShellProgram = 'powershell',
   /** D52: first start of a fork; see chooseClaudeLaunch. */
   forkFrom?: string,
   /** D53/D54: Jarvis's extra Claude arguments (MCP config, system prompt, model) or OpenCode config keys. */
@@ -94,7 +89,7 @@ export function buildStartOptions(
 export function buildShellStartOptions(
   session: Session,
   attention: AttentionService,
-  shell: ShellKind
+  shell: ShellProgram
 ): StartOptions {
   return {
     sessionId: session.id,

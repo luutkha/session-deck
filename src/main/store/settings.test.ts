@@ -108,7 +108,7 @@ describe('parseStoredSettings / parseStoreData settings', () => {
 
   it('settings saved before the code section existed get the code defaults', () => {
     const data = parseStoreData(storeWith({ hub: { scrollToBusiest: true } }))
-    expect(data.settings?.code).toEqual({ worktreesRoot: '', shell: 'powershell', autoTrustWorktrees: false })
+    expect(data.settings?.code).toEqual({ worktreesRoot: '', shell: 'system', autoTrustWorktrees: false })
   })
 
   it('settings saved before the away section existed get the away defaults', () => {

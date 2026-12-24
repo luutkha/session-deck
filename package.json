@@ -21,6 +21,7 @@
     "dist:mac": "npm run build && CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --mac",
     "dist:mac:dir": "npm run build && CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --mac --dir",
     "e2e:packaged": "node scripts/e2e-packaged.cjs",
+    "e2e:shells": "node scripts/e2e-shells.cjs",
     "e2e:office": "node scripts/e2e-office.cjs",
     "e2e:office-contract": "node scripts/office-flow-contract.cjs",
     "e2e:office-smoke": "node scripts/office-flow-smoke.cjs",

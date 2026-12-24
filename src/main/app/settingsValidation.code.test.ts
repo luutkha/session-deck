@@ -12,8 +12,13 @@ describe('asSettingsPatch code section', () => {
     expect(asSettingsPatch({ code: { worktreesRoot: '' } })).toEqual({ code: { worktreesRoot: '' } })
   })
 
-  it('rejects a shell outside powershell, pwsh and cmd as a wrong-type field', () => {
-    expect(() => asSettingsPatch({ code: { shell: 'bash' } })).toThrow('code has a field with the wrong type')
+  it('accepts the POSIX shells and the system default (D123)', () => {
+    expect(asSettingsPatch({ code: { shell: 'zsh' } })).toEqual({ code: { shell: 'zsh' } })
+    expect(asSettingsPatch({ code: { shell: 'system' } })).toEqual({ code: { shell: 'system' } })
+  })
+
+  it('rejects an unknown shell as a wrong-type field', () => {
+    expect(() => asSettingsPatch({ code: { shell: 'nushell' } })).toThrow('code has a field with the wrong type')
   })
 
   it('rejects an unknown key inside the code section', () => {

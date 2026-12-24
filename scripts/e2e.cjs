@@ -1,5 +1,7 @@
 // End-to-end smoke test: launches the built Electron app and drives it through CDP. Run: node briefs/e2e.cjs
 const { spawn, execSync } = require('node:child_process')
+// Test the built app, never a dev server's renderer (see e2e-lib.cjs).
+delete process.env.ELECTRON_RENDERER_URL
 const path = require('node:path')
 const os = require('node:os')
 const fs = require('node:fs')
