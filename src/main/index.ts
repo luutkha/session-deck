@@ -1,8 +1,8 @@
-import { app, BrowserWindow, clipboard, dialog, nativeImage, Notification, screen, session, shell } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, Notification, screen, session, shell } from 'electron'
 import { fileURLToPath } from 'node:url'
 import { tmpdir, homedir, cpus, totalmem, freemem, platform as osPlatform, release as osRelease, arch as osArch } from 'node:os'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { appendFile, readFile, writeFile } from 'node:fs/promises'
+import { appendFile, readFile, rm, writeFile } from 'node:fs/promises'
 import { createGhCheck, defaultWorktreesRoot, runGh } from './git'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -45,6 +45,7 @@ import { createSleepScheduler } from './sleep/SleepScheduler'
 import { createWorkerHub } from './workers'
 import { createPromptQueue } from './queue/promptQueue'
 import { createLaunchResume, RESUME_FILE_NAME } from './app/launchResume'
+import { createCrashRestore, RUN_MARKER_FILE } from './app/crashRestore'
 import { applyLoginPath } from './app/loginPath'
 import { createConversationSearch, lastAnswer } from './transcripts/conversationSearch'
 import { claudeConfigDir } from './app/transcript'
@@ -849,6 +850,27 @@ if (!gotTheLock) {
       office.start().catch((error: unknown) => onError('office start', error))
     ])
     launchResume.startTracking()
+
+    // D123 (#22): a run marker left by the last run means it did not quit cleanly; the notice says what was running.
+    const runMarkerFile = path.join(userData, RUN_MARKER_FILE)
+    const crashRestore = createCrashRestore({
+      readMarker: () => readFile(runMarkerFile, 'utf-8'),
+      writeMarker: (text) => writeFile(runMarkerFile, text, 'utf-8'),
+      removeMarker: () => rm(runMarkerFile, { force: true }),
+      now: () => Date.now(),
+      pid: process.pid,
+      resume: (id) => controller.resumeInBackground(id),
+      setTimeout: (callback, ms) => setTimeout(callback, ms),
+      onError
+    })
+    await crashRestore.begin(resumeIds, store.get().sessions, store.getSettings().launch.resumeRunning)
+    const crashReport = crashRestore.report()
+    if (crashReport !== null) {
+      logMainError(userData, 'previous run', new Error(`ended without a clean quit; ${crashReport.sessions.length} session(s) were running (restarted: ${String(crashReport.restarted)})`))
+    }
+    ipcMain.handle(IPC.crashReportGet, async () => crashRestore.report())
+    ipcMain.handle(IPC.crashReportDismiss, async (): Promise<void> => crashRestore.dismiss())
+    ipcMain.handle(IPC.crashRestore, async (): Promise<number> => crashRestore.restore())
     // Test seam: lets an end-to-end script reach the hook server of this run. Does nothing unless the variable is set.
     if (process.env.SESSIONDECK_E2E_ENDPOINT_FILE) {
       writeFile(process.env.SESSIONDECK_E2E_ENDPOINT_FILE, JSON.stringify(attention.endpoint()), 'utf-8').catch((error: unknown) => onError('e2e endpoint file', error))
@@ -1047,6 +1069,8 @@ if (!gotTheLock) {
       await runShutdownStep('dispose pty', () => pty.dispose())
       await runShutdownStep('stop attention', () => attention.stop())
       await runShutdownStep('dispose tray', () => trayWiring.stop())
+      // D123 (#22): last of all, so a quit cut short anywhere above still counts as not clean at the next start.
+      await runShutdownStep('run marker', () => crashRestore.end())
     }
 
     let shutdownStarted = false

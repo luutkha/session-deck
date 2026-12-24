@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } 
 import { useAttentionSound } from './sound'
 import { useUsage } from './usage/useUsage'
 import { QuotaToast } from './usage/QuotaToast'
+import { CrashNotice } from './shell/CrashNotice'
 import { TooltipProvider } from './components/ui/tooltip'
 import { useSessionStore } from './state/useSessionStore'
 import type { Id, RuntimeState, Session } from '../shared/types'
@@ -122,6 +123,7 @@ export function App(): ReactElement {
       {isMain ? <JarvisSpeaker /> : null}
       {isMain ? <AwayDialog summary={away.summary} onOpenSession={requestFocus} onClose={away.close} /> : null}
       <QuotaToast />
+      {isMain ? <CrashNotice /> : null}
     </TooltipProvider>
   )
 }

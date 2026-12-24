@@ -1,6 +1,6 @@
 // IPC contract. Renderer -> main via invoke (request/response); main -> renderer via events.
 import type {
-  AppSettings, ChecklistItem, JarvisConfirmRequest, JarvisUiCommand, JarvisSchedule, JarvisVoiceResult, QueuedPrompt, SessionPreset, ConversationSearchResult, CreateSessionInput, Group, Id, RuntimeState, Session, StatusDef, StoreData, LoginItemState, OpenLinkResult, QuotaAlert, ResolvedLink, SettingsPatch, SoundEvent, UsageRefreshResult, UsageState, WorkerInfo, TimelineTurn, AwaySummary, QuotaAutopilotState,
+  AppSettings, ChecklistItem, JarvisConfirmRequest, JarvisUiCommand, JarvisSchedule, JarvisVoiceResult, QueuedPrompt, SessionPreset, ConversationSearchResult, CreateSessionInput, Group, Id, RuntimeState, Session, StatusDef, StoreData, LoginItemState, OpenLinkResult, QuotaAlert, ResolvedLink, SettingsPatch, SoundEvent, UsageRefreshResult, UsageState, WorkerInfo, TimelineTurn, AwaySummary, QuotaAutopilotState, CrashReport,
   Repo, RepoBranches, CreateWorktreeInput, CreateWorktreeResult, WorktreeChanges, FileDiff, DiscardResult, DiagnosticsReport, FilePreview, FileViewResult, FileViewRangeResult, FileViewStat, OpencodeInfo, WindowState, WindowRole,
   BranchStatus, CommitInput, CommitResult, OpenInEditorResult, PushResult, PullResult, PullRequestInput, PullRequestResult, MergeResult, WorktreeRemovalInfo, WorktreeRemoveOptions, WorktreeRemoveResult,
   GpuInfo, GpuPref
@@ -134,6 +134,9 @@ export const IPC = {
   timelineGet: 'timeline:get', // (sessionId) -> TimelineTurn[] newest first (D29)
   awayGetLast: 'away:getLast', // -> AwaySummary | null: the last non-empty summary of this app run
   quotaAutopilotGet: 'quota:autopilotGet', // -> QuotaAutopilotState (D30)
+  crashReportGet: 'crash:reportGet', // -> CrashReport | null: the last run did not quit cleanly (D123 #22)
+  crashReportDismiss: 'crash:reportDismiss', // () -> void: hide the crash notice
+  crashRestore: 'crash:restore', // () -> number: start the sessions of the crash report in the background
   quotaSleepIdle: 'quota:sleepIdle', // -> Id[] slept: open, running, not-working sessions except Keep awake / Remote Control
   quotaWake: 'quota:wake', // ({ sendContinue: boolean }) -> Id[] woken: the sessions held by the autopilot, in the background
   // Code mode (D31)
@@ -305,6 +308,11 @@ export interface Api {
   getTimeline(sessionId: Id): Promise<readonly TimelineTurn[]>
   getLastAwaySummary(): Promise<AwaySummary | null>
   getQuotaAutopilot(): Promise<QuotaAutopilotState>
+  /** D123 (#22): what was running when the last run ended without a clean quit; null after a clean quit. */
+  getCrashReport(): Promise<CrashReport | null>
+  dismissCrashReport(): Promise<void>
+  /** Starts the crash report's sessions again in the background; resolves with how many start. */
+  restoreCrashedSessions(): Promise<number>
   /** Sleeps idle sessions now for the quota (critical toast button). Resolves with the ids slept. */
   quotaSleepIdle(): Promise<readonly Id[]>
   /** Wakes the sessions held by the autopilot without opening them. Resolves with the ids woken. */

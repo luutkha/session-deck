@@ -49,6 +49,7 @@ import type {
   TimelineTurn,
   AwaySummary,
   QuotaAutopilotState,
+  CrashReport,
   QuotaAlert,
   RuntimeState,
   Session,
@@ -411,6 +412,18 @@ const api: Api = {
 
   getQuotaAutopilot(): Promise<QuotaAutopilotState> {
     return ipcRenderer.invoke(IPC.quotaAutopilotGet)
+  },
+
+  getCrashReport(): Promise<CrashReport | null> {
+    return ipcRenderer.invoke(IPC.crashReportGet)
+  },
+
+  dismissCrashReport(): Promise<void> {
+    return ipcRenderer.invoke(IPC.crashReportDismiss)
+  },
+
+  restoreCrashedSessions(): Promise<number> {
+    return ipcRenderer.invoke(IPC.crashRestore)
   },
 
   quotaSleepIdle(): Promise<readonly Id[]> {
