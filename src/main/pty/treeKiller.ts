@@ -21,7 +21,12 @@ export const NOOP_TREE_KILLER: TreeKiller = {
 export interface TreeKillerDeps {
   readonly execFile?: typeof execFile
   readonly execFileSync?: typeof execFileSync
-  readonly kill?: (pid: number, signal: NodeJS.Signals) => void
+  /** POSIX: signal a pid (0 = only check it exists). */
+  readonly kill?: (pid: number, signal: NodeJS.Signals | 0) => void
+  /** POSIX: [pid, parent pid] of every running process. */
+  readonly listProcesses?: () => ReadonlyArray<readonly [number, number]>
+  readonly setTimeout?: (fn: () => void, ms: number) => void
+  readonly graceMs?: number
 }
 
 const TASKKILL = 'taskkill'
@@ -56,24 +61,110 @@ export function createTreeKiller(platform: NodeJS.Platform, deps: TreeKillerDeps
     }
   }
 
-  // POSIX: node-pty starts every pty as its own session, so signalling the negative pid reaches the whole group.
-  const kill = deps.kill ?? ((pid: number, signal: NodeJS.Signals): void => { process.kill(pid, signal) })
-  const killGroup = (pid: number): void => {
-    for (const target of [-pid, pid]) {
+  // POSIX (D123). node-pty starts every pty as its own session, so the negative pid reaches the shell's group; but an
+  // interactive shell puts each job in its OWN group (`npm run dev &`, a `setsid` child), and those survived a close.
+  // So the whole tree is found first through the parent links (`ps`), while the parents are still alive. Async: the
+  // tree and the groups get SIGTERM (a dev server may clean up), then whatever is left SIGKILL after a short grace.
+  // Sync (app quit): SIGKILL at once.
+  const kill = deps.kill ?? ((pid: number, signal: NodeJS.Signals | 0): void => { process.kill(pid, signal) })
+  const listProcesses = deps.listProcesses ?? defaultListProcesses(deps.execFileSync ?? execFileSync)
+  const setTimer = deps.setTimeout ?? ((fn: () => void, ms: number): void => { setTimeout(fn, ms).unref?.() })
+  const graceMs = deps.graceMs ?? POSIX_GRACE_MS
+  const signal = (targets: readonly number[], sig: NodeJS.Signals): void => {
+    for (const target of targets) {
       try {
-        kill(target, 'SIGKILL')
+        kill(target, sig)
       } catch {
-        // ESRCH: the group/process is already gone.
+        // ESRCH: already gone.
       }
     }
   }
-  return {
-    killAsync(pids, done): void {
-      pids.forEach(killGroup)
-      done()
-    },
-    killSync(pids): void {
-      pids.forEach(killGroup)
+  const alive = (pid: number): boolean => {
+    try {
+      kill(pid, 0)
+      return true
+    } catch {
+      return false
     }
   }
+  /** The roots' groups first (they reach group members whose parent already died), then every process of the tree. */
+  const targetsOf = (pids: readonly number[]): { readonly groups: number[]; readonly tree: number[] } => ({
+    groups: pids.map((pid) => -pid),
+    tree: descendantsOf(pids, listProcesses())
+  })
+  return {
+    killAsync(pids, done): void {
+      if (pids.length === 0) {
+        done()
+        return
+      }
+      const { groups, tree } = targetsOf(pids)
+      signal([...groups, ...tree], 'SIGTERM')
+      let waited = 0
+      const step = Math.max(1, Math.min(POSIX_POLL_MS, graceMs))
+      const check = (): void => {
+        const left = tree.filter(alive)
+        if (left.length === 0 || waited >= graceMs) {
+          signal([...groups, ...left], 'SIGKILL')
+          done()
+          return
+        }
+        waited += step
+        setTimer(check, step)
+      }
+      setTimer(check, step)
+    },
+    killSync(pids): void {
+      if (pids.length === 0) return
+      const { groups, tree } = targetsOf(pids)
+      signal([...groups, ...tree], 'SIGKILL')
+    }
+  }
+}
+
+/** How long a POSIX tree gets after SIGTERM before SIGKILL, and how often it is checked meanwhile. */
+export const POSIX_GRACE_MS = 1500
+const POSIX_POLL_MS = 100
+
+/** [pid, parent pid] of every process, from `ps -A -o pid=,ppid=`. Empty when ps fails (then only the groups are signalled). */
+function defaultListProcesses(runSync: typeof execFileSync): () => ReadonlyArray<readonly [number, number]> {
+  return () => {
+    try {
+      return parsePsTable(String(runSync('ps', ['-A', '-o', 'pid=,ppid='], { encoding: 'utf8', timeout: SYNC_TIMEOUT_MS, stdio: ['ignore', 'pipe', 'ignore'] })))
+    } catch {
+      return []
+    }
+  }
+}
+
+/** Parses `ps -o pid=,ppid=` lines ("  123   1"). Lines that are not two numbers are skipped. */
+export function parsePsTable(text: string): Array<readonly [number, number]> {
+  const rows: Array<readonly [number, number]> = []
+  for (const line of text.split('\n')) {
+    const match = /^\s*(\d+)\s+(\d+)\s*$/.exec(line)
+    if (match) rows.push([Number(match[1]), Number(match[2])])
+  }
+  return rows
+}
+
+/** The roots and every process below them, children after their parents. */
+export function descendantsOf(roots: readonly number[], table: ReadonlyArray<readonly [number, number]>): number[] {
+  const children = new Map<number, number[]>()
+  for (const [pid, ppid] of table) {
+    if (pid === ppid) continue
+    const list = children.get(ppid) ?? []
+    list.push(pid)
+    children.set(ppid, list)
+  }
+  const out: number[] = []
+  const seen = new Set<number>()
+  const queue = [...roots]
+  while (queue.length > 0) {
+    const pid = queue.shift()!
+    if (seen.has(pid)) continue
+    seen.add(pid)
+    out.push(pid)
+    queue.push(...(children.get(pid) ?? []))
+  }
+  return out
 }

@@ -34,6 +34,7 @@ Things that cost time once. Read the section for the area before touching it. Ad
 - Quoting `--dir "…"` through `cmd /s /c` breaks OpenCode; use the process cwd. `opencode run --pure` disables plugins (invisible to worker tabs).
 
 ## Electron / xterm / Windows
+- **On POSIX, killing the pty's process group is not the whole tree (D123).** An interactive shell gives every job its own group (`cmd &`), and `setsid` makes a new session; `kill(-pid)` missed both, so closing a session left dev servers running on macOS. Collect the descendants with `ps -A -o pid=,ppid=` BEFORE signalling (a dead parent reparents its children to launchd/init and the link is gone).
 - **macOS apps opened from the Dock get a bare PATH (D123).** `/usr/bin:/bin:/usr/sbin:/sbin` only, so Homebrew/nvm tools (`claude`, `gh`, `node`) are "not found" although they work in Terminal; `npm run preview` from a terminal hides it. `loginPath.ts` asks `$SHELL -ilc` once at startup; to reproduce, start the app with `PATH=/usr/bin:/bin:/usr/sbin:/sbin` (`e2e-login-path.cjs`).
 - `ready-to-show` did not fire with the hidden title bar; the window is shown explicitly.
 - **"On screen" is per window role, and a closed window must clear its role.** Read the union of all roles; clear a role when its window goes away.
