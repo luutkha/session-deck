@@ -4,6 +4,7 @@ import { Check, Copy, FolderOpen, SquareArrowOutUpRight } from 'lucide-react'
 import { useEffect, useState, type ReactElement } from 'react'
 import type { Id, OpenLinkResult } from '../../shared/types'
 import { Button } from '../components/ui/button'
+import { revealLabel } from '../platform'
 import {
   clearCopyFeedback,
   COPY_FEEDBACK_IDLE,
@@ -96,8 +97,8 @@ export function FileActions({ sessionId, text, path }: FileActionsProps): ReactE
         variant="ghost"
         size="icon-xs"
         className={BUTTON_CLASS}
-        aria-label="Show in Explorer"
-        title="Show in Explorer"
+        aria-label={revealLabel()}
+        title={revealLabel()}
         data-file-action="reveal"
         onClick={(): void => open('reveal', true)}
       >

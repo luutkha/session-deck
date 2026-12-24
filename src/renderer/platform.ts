@@ -14,3 +14,15 @@ export function voiceInputLabel(platform: DesktopPlatform): string | null {
   if (platform === 'darwin') return 'Talk to Jarvis (macOS speech recognition, on this Mac)'
   return null
 }
+
+/** D123: the system's file manager, for "Show in ..." labels: Explorer, Finder, or a plain name on Linux. */
+export function fileManagerName(platform: DesktopPlatform = rendererPlatform()): string {
+  if (platform === 'win32') return 'Explorer'
+  if (platform === 'darwin') return 'Finder'
+  return 'file manager'
+}
+
+/** "Show in Explorer" on Windows, "Show in Finder" on macOS, "Show in file manager" on Linux. */
+export function revealLabel(platform: DesktopPlatform = rendererPlatform()): string {
+  return `Show in ${fileManagerName(platform)}`
+}
