@@ -2,6 +2,8 @@ import { useEffect, useState, useSyncExternalStore, type ReactElement } from 're
 import type { AppSettings, LoginItemState, SettingsPatch } from '../../shared/types'
 import type { SessionActions } from '../state/useSessionStore'
 import { applyTheme, getTheme, subscribeTheme, writeThemePref, type Theme } from '../theme/themePref'
+import { signInPlaceLabel } from '../platform'
+import { getInterfaceZoom, INTERFACE_ZOOM_CHOICES, subscribeInterfaceZoom, writeInterfaceZoom } from '../theme/interfaceZoom'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { Separator } from '@/components/ui/separator'
@@ -22,6 +24,7 @@ const THEME_CHOICES: readonly { readonly value: Theme; readonly label: string }[
 export function GeneralSection({ settings, actions }: GeneralSectionProps): ReactElement {
   // D89: a renderer-local preference (not a store setting), shared with the other windows.
   const theme = useSyncExternalStore(subscribeTheme, getTheme, getTheme)
+  const interfaceZoom = useSyncExternalStore(subscribeInterfaceZoom, getInterfaceZoom, getInterfaceZoom)
   const [loginItem, setLoginItem] = useState<LoginItemState | null>(null)
   const [loginPending, setLoginPending] = useState(false)
   const [confirmQuit, setConfirmQuit] = useState(false)
@@ -118,12 +121,40 @@ export function GeneralSection({ settings, actions }: GeneralSectionProps): Reac
         </p>
       </div>
 
+      <div className="flex flex-col gap-1.5">
+        <span className="text-[13px] font-medium text-foreground">Interface size</span>
+        <div
+          data-testid="settings-interface-zoom"
+          className="flex flex-wrap items-center gap-2"
+          role="group"
+          aria-label="Interface size"
+        >
+          {INTERFACE_ZOOM_CHOICES.map((percent) => (
+            <Button
+              key={percent}
+              type="button"
+              size="xs"
+              variant={interfaceZoom === percent ? 'default' : 'outline'}
+              aria-pressed={interfaceZoom === percent}
+              data-interface-zoom={percent}
+              onClick={(): void => writeInterfaceZoom(percent)}
+            >
+              {percent}%
+            </Button>
+          ))}
+        </div>
+        <p className="text-xs text-muted-foreground">
+          Scales the whole window: text, sidebar, dialogs and terminals, in every open window. The terminal text alone
+          has its own zoom in Settings &gt; Terminal (Ctrl+= and Ctrl+-).
+        </p>
+      </div>
+
       <Separator />
 
       <div className="flex flex-col gap-1.5">
         <div className="flex items-center justify-between gap-3">
           <Label htmlFor="general-start-on-login" className="text-[13px] font-medium text-foreground">
-            Start SessionDeck when I sign in to Windows
+            Start SessionDeck when I sign in to {signInPlaceLabel()}
           </Label>
           <Switch
             id="general-start-on-login"

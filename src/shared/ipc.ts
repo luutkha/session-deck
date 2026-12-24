@@ -332,6 +332,8 @@ export interface Api {
   openLink(sessionId: Id, text: string, reveal: boolean): Promise<OpenLinkResult>
   /** Absolute path of a File from a drag-and-drop (Electron webUtils); empty string when the file has no path on disk. */
   pathForFile(file: File): string
+  /** D123 (#33): the interface size of this window (Electron page zoom; 0.5..2, 1 = 100 %). */
+  setInterfaceZoom(factor: number): void
   /** Puts a session to sleep now (same as the idle timer would). */
   sleepSession(id: Id): Promise<void>
   quitApp(): Promise<void>

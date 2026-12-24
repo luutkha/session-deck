@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { rendererPlatform, voiceInputLabel, fileManagerName, revealLabel } from './platform'
+import { rendererPlatform, voiceInputLabel, fileManagerName, revealLabel, signInPlaceLabel, exampleProjectPath } from './platform'
 
 describe('voiceInputLabel (D123)', () => {
   it('names the recognizer on Windows and macOS, and is null on Linux (no mic button)', () => {
@@ -19,5 +19,14 @@ describe('revealLabel (D123)', () => {
     expect(revealLabel('darwin')).toBe('Show in Finder')
     expect(revealLabel('linux')).toBe('Show in file manager')
     expect(fileManagerName('darwin')).toBe('Finder')
+  })
+})
+
+describe('per-system wording (D123)', () => {
+  it('names the sign-in place and an example folder per system', () => {
+    expect(signInPlaceLabel('win32')).toBe('Windows')
+    expect(signInPlaceLabel('darwin')).toBe('my Mac')
+    expect(exampleProjectPath('win32')).toBe('C:\\path\\to\\project')
+    expect(exampleProjectPath('darwin')).toBe('~/path/to/project')
   })
 })

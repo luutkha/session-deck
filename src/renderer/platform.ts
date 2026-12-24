@@ -26,3 +26,15 @@ export function fileManagerName(platform: DesktopPlatform = rendererPlatform()):
 export function revealLabel(platform: DesktopPlatform = rendererPlatform()): string {
   return `Show in ${fileManagerName(platform)}`
 }
+
+/** "Start SessionDeck when I sign in to Windows" / "...to my Mac" / "...to my computer" (Settings > General). */
+export function signInPlaceLabel(platform: DesktopPlatform = rendererPlatform()): string {
+  if (platform === 'win32') return 'Windows'
+  if (platform === 'darwin') return 'my Mac'
+  return 'my computer'
+}
+
+/** The example folder in a path field: `C:\\path\\to\\project` on Windows, `~/path/to/project` elsewhere. */
+export function exampleProjectPath(platform: DesktopPlatform = rendererPlatform()): string {
+  return platform === 'win32' ? 'C:\\path\\to\\project' : '~/path/to/project'
+}

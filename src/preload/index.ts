@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer, webUtils } from 'electron'
+import { contextBridge, ipcRenderer, webFrame, webUtils } from 'electron'
 import type { Api } from '../shared/ipc'
 import { IPC } from '../shared/ipc'
 import type {
@@ -503,6 +503,11 @@ const api: Api = {
 
   pathForFile(file: File): string {
     return webUtils.getPathForFile(file)
+  },
+
+  setInterfaceZoom(factor: number): void {
+    if (typeof factor !== 'number' || !Number.isFinite(factor)) return
+    webFrame.setZoomFactor(Math.min(2, Math.max(0.5, factor)))
   },
 
   sleepSession(id: Id): Promise<void> {

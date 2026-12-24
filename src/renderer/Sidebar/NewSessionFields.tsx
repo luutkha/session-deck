@@ -1,4 +1,5 @@
 import type { ReactElement, Ref } from 'react'
+import { exampleProjectPath } from '../platform'
 import { FolderOpen } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -115,7 +116,7 @@ export function NewSessionFields({
             type="text"
             value={folder}
             onChange={(event) => onFolderChange(event.target.value)}
-            placeholder="C:\path\to\project"
+            placeholder={exampleProjectPath()}
             className={`${INPUT_CLASS} min-w-0 flex-1`}
           />
           <Button

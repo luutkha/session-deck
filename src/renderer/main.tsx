@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client'
 import { App } from './App'
 import './styles.css'
 import { applyTheme, readThemePref, subscribeTheme } from './theme/themePref'
+import { applyInterfaceZoom, readInterfaceZoom, subscribeInterfaceZoom } from './theme/interfaceZoom'
 
 // D89: every window loads this same bundle (main, viewer and detached Changes), so the saved theme is
 // applied before React paints and stays in sync when another window changes the shared preference.
@@ -12,6 +13,11 @@ import { applyTheme, readThemePref, subscribeTheme } from './theme/themePref'
 applyTheme(document, readThemePref())
 subscribeTheme((theme): void => {
   applyTheme(document, theme)
+})
+// D123 (#33): the interface size, the same way (every window, live).
+applyInterfaceZoom(readInterfaceZoom())
+subscribeInterfaceZoom((percent): void => {
+  applyInterfaceZoom(percent)
 })
 
 // D87: the two detached windows are separate chunks, so the main window does not parse their code at launch.
