@@ -134,6 +134,10 @@ Things that cost time once. Read the section for the area before touching it. Ad
 - e2e that check "no sound" (e2e-hub) failed on a busy day: the quota guard reads the REAL Claude account's usage through OAuth, and a fresh e2e profile has no "already alerted" markers, so it plays a `quota` sound at once when the real usage is past the threshold. Turn quota alerts off in suites that assert silence. (D102)
 - `claudeSettings.test.ts` "is valid bash" fails when vitest runs from PowerShell on a PC with WSL but no distro: `bash` resolves to WSL's `bash.exe`. It passes from Git Bash; not a code bug.
 
+- An e2e that seeds `sessiondeck-store.json` must use real UUIDs for `claudeSessionId`: anything else makes the store "corrupt", main renames it and shows a blocking `dialog.showErrorBox` at start, so the run fails with "no CDP page target" and nothing in the console (D123 #13). Read `<userData>/main-errors.log` first.
+- Seeded "today" timestamps must be in the past: at 00:30 a turn seeded at "today 10:00" is in the future and the token report rightly leaves it out. Use `Date.now() - 5 min` for today (D123 #13).
+- marked treats a line that starts with `<script>` as an HTML block that runs to the end of the line: a Markdown link after it on the same line is HTML text, not a link (D123 #17).
+
 ## Tooling in this environment
 - **Shell quoting mangles code.** Heredocs, `sed`, `node -e` and `python -c` lose backslashes, `$1`-style text and quotes, and can write real CR/LF bytes into string literals. Write code with the Write/Edit tools, or put the script in a file and run the file. A JSON or heredoc edit spec turns a `
 ` meant for a string literal into a real line break (it broke `index.ts` and a test on 2026-11-08); type escapes with the Edit tool.

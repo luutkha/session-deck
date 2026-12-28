@@ -37,6 +37,7 @@ Where things live. One line per folder, plus the files you usually need. Feature
 - `app/lastActive.ts`: keeps `Session.lastActiveAt` current (turn start/end, a typed line), throttled per session (D61).
 - `app/launchResume.ts`: resume running sessions on launch (D50; `<userData>/resume-on-launch.json`). D123 (#22): `crashRestore.ts` (run marker, crash report, Restore) with `renderer/shell/CrashNotice.tsx` + `crashNoticeLogic.ts`. `windowTheme.ts`: the native window background from the last reported theme (D123).
 - `transcripts/conversationSearch.ts`: read-only search in saved Claude conversations (D52). D79: `transcripts/opencodeTranscript.ts` (parses `opencode session export` into the same turns).
+- `usage/tokenUsage.ts`: tokens per day / session / model from the saved Claude transcripts (D123 #13).
 - `transcripts/conversationExport.ts`: a conversation as Markdown or a self-contained HTML page (D123 #17).
 - `transcripts/conversationRead.ts`: pure formatter behind Jarvis `read_conversation` (D91): newest N messages, paging, char budget.
 - `shared/cliAgents.ts`: registry of the extra agent CLIs (D92); `main/app/cliCommand.ts`: PATH probe + `asCliCommand` for them; `startOptions.ts` `buildCliAgentStartOptions` launches one.

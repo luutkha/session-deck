@@ -52,6 +52,7 @@
   --color-worktree-sidebar-border: var(--worktree-sidebar-border);
   --color-worktree-sidebar-ring: var(--worktree-sidebar-ring);
   --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
   --color-status-success: var(--status-success);
   --color-status-success-background: var(--status-success-background);
   --color-status-success-border: var(--status-success-border);
@@ -92,6 +93,8 @@
   --foreground: #0a0a0a;
   /* Single-series chart mark (cost report, D51): validated slot-1 blue, light step. */
   --chart-1: #2a78d6;
+  /* D123 (#13): the second series (tokens per day). */
+  --chart-2: #0f8a7e;
   --card: #fff;
   --card-foreground: #0a0a0a;
   --popover: #fff;
@@ -149,6 +152,7 @@
   --foreground: #fafafa;
   /* Validated against the dark card surface #171717 (dataviz checks: lightness, chroma, >= 3:1). */
   --chart-1: #3987e5;
+  --chart-2: #2fb3a3;
   --card: #171717;
   --card-foreground: #fafafa;
   --popover: #171717;

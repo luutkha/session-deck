@@ -108,3 +108,69 @@ export function niceMax(value: number): number {
   }
   return 10 * base
 }
+
+/** D123 (#13): chart ranges the dashboard offers. */
+export const COST_RANGES = [7, 14, 30] as const
+export type CostRange = (typeof COST_RANGES)[number]
+
+export type CostGroupBy = 'session' | 'agent' | 'folder'
+
+export interface CostGroupRow {
+  readonly key: string
+  readonly label: string
+  readonly cost: number
+  readonly turns: number
+  readonly sessions: number
+}
+
+function folderName(cwd: string): string {
+  const parts = cwd.split(/[\\/]/).filter((p) => p.length > 0)
+  return parts[parts.length - 1] ?? cwd
+}
+
+const AGENT_LABEL: Record<string, string> = { claude: 'Claude Code', opencode: 'OpenCode', cursor: 'Cursor', shell: 'Shell' }
+
+/** D123 (#13): known cost of the last `days` calendar days grouped by agent or folder, the largest first. */
+export function groupedCosts(
+  sessions: readonly Pick<Session, 'id' | 'name' | 'cwd' | 'agent'>[],
+  turnsBySession: ReadonlyMap<Id, readonly TimelineTurn[]>,
+  now: number,
+  days: number,
+  by: Exclude<CostGroupBy, 'session'>
+): readonly CostGroupRow[] {
+  const from = daysBefore(now, days - 1)
+  const groups = new Map<string, { label: string; cost: number; turns: number; sessions: Set<Id> }>()
+  for (const session of sessions) {
+    const key = by === 'agent' ? session.agent ?? 'claude' : session.cwd
+    const label = by === 'agent' ? AGENT_LABEL[key] ?? key : folderName(session.cwd)
+    for (const turn of turnsBySession.get(session.id) ?? []) {
+      if (!known(turn) || turn.startedAt < from) continue
+      const group = groups.get(key) ?? { label, cost: 0, turns: 0, sessions: new Set<Id>() }
+      group.cost += turn.costUsd
+      group.turns += 1
+      group.sessions.add(session.id)
+      groups.set(key, group)
+    }
+  }
+  return [...groups.entries()]
+    .map(([key, g]) => ({ key, label: g.label, cost: g.cost, turns: g.turns, sessions: g.sessions.size }))
+    .sort((a, b) => b.cost - a.cost || a.label.localeCompare(b.label))
+}
+
+/** D123 (#13): "980", "12.3k", "4.56M", "1.2B" tokens. */
+export function formatTokens(value: number): string {
+  if (!(value > 0)) return '0'
+  if (value < 1000) return String(Math.round(value))
+  const units: readonly [number, string][] = [[1e9, 'B'], [1e6, 'M'], [1e3, 'k']]
+  for (const [size, unit] of units) {
+    if (value >= size) {
+      const n = value / size
+      return `${n >= 100 ? n.toFixed(0) : n >= 10 ? n.toFixed(1) : n.toFixed(2)}${unit}`
+    }
+  }
+  return String(value)
+}
+
+export function tokenTotal(t: { readonly input: number; readonly output: number; readonly cacheRead: number; readonly cacheWrite: number }): number {
+  return t.input + t.output + t.cacheRead + t.cacheWrite
+}

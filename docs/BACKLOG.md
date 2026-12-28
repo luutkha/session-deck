@@ -15,7 +15,6 @@ The user asked ("Notes others feature to plan, to implement in feature") to keep
 | 10 | Search across transcripts | L | `src/main/transcripts` exists: build an incremental index (per-file mtime), IPC `transcripts:search(query)`, results list in the palette. |
 | 11 | Session templates | M | Presets exist (`presets/presetLogic.ts`); extend with first prompt + worktree flag. |
 | 12 | Fork a session | M | New session with the same cwd/agent and `--resume <id> --fork-session` for Claude; for others start fresh with a summary prompt. |
-| 13 | Cost/token dashboard | M | `main/usage` has the data; page with per-day/per-session bars. |
 | 14 | Quota-aware queue | M | `main/quota` + `queue`: when a session hits its limit, hold its queue and resume at the reset time. Check what already exists first. |
 
 ## Jarvis
