@@ -8,6 +8,7 @@ export type { CreatedGitWorktree, CreateGitWorktreeInput } from './worktreeCreat
 export { diffBase, readWorktreeChanges } from './worktreeChanges'
 export type { WorktreeRef } from './worktreeChanges'
 export { readFileDiff } from './worktreeFileDiff'
+export { abortOperation, continueOperation, markConflictResolved, readConflictFile, readConflictOperation, writeConflictPicks } from './conflicts'
 export { compareRefError, readCompareChoices, resolveCompareRef } from './compareRef'
 export { discardFile, discardHunk } from './discard'
 export { previewKindFor, readWorktreePreview } from './previewRead'

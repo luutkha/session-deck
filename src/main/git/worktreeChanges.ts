@@ -13,6 +13,7 @@ import {
 } from './worktreeParse'
 import { errorMessage } from '../../shared/guards'
 import { resolveCompareRef } from './compareRef'
+import { readConflictOperation, UNMERGED_XY } from './conflicts'
 
 export interface WorktreeRef {
   readonly id: Id
@@ -59,11 +60,12 @@ function trackedFiles(numstatOutput: string, nameStatusOutput: string): ChangedF
  * files `ls-files --others --exclude-standard` listed, and every path it prints still differs from HEAD (D60).
  * Skipping that second full walk halved the git work of a Changes scan.
  */
-function parseStatusForChanges(output: string): { readonly untracked: string[]; readonly uncommitted: ReadonlySet<string> } {
+function parseStatusForChanges(output: string): { readonly untracked: string[]; readonly uncommitted: ReadonlySet<string>; readonly conflicted: ReadonlySet<string> } {
   const fields = output.split('\0')
   if (fields[fields.length - 1] === '') fields.pop()
   const untracked: string[] = []
   const uncommitted = new Set<string>()
+  const conflicted = new Set<string>()
   for (let i = 0; i < fields.length; i += 1) {
     const entry = fields[i]
     if (entry === undefined || entry.length < 4) continue
@@ -71,6 +73,7 @@ function parseStatusForChanges(output: string): { readonly untracked: string[]; 
     const filePath = entry.slice(3)
     uncommitted.add(filePath)
     if (xy === '??') untracked.push(filePath)
+    if (UNMERGED_XY.has(xy)) conflicted.add(filePath)
     // A rename or copy is followed by its source path as the next field.
     if (xy[0] === 'R' || xy[0] === 'C' || xy[1] === 'R' || xy[1] === 'C') {
       const source = fields[i + 1]
@@ -78,7 +81,7 @@ function parseStatusForChanges(output: string): { readonly untracked: string[]; 
       i += 1
     }
   }
-  return { untracked, uncommitted }
+  return { untracked, uncommitted, conflicted }
 }
 
 /** Untracked files only add lines; when their count is unknown (binary, huge) the deletions are unknown too. */
@@ -130,12 +133,23 @@ async function collectChanges(wt: WorktreeRef, now: () => number, run: GitRun): 
     run(['status', '--porcelain=v1', '-z', '--untracked-files=all'], options)
   ])
   // D60: which listed files still differ from HEAD (Commit can take only those), plus the untracked paths.
-  const { untracked, uncommitted } = parseStatusForChanges(status.stdout)
-  const files = [
+  const { untracked, uncommitted, conflicted } = parseStatusForChanges(status.stdout)
+  const listed = [
     ...trackedFiles(numstat.stdout, nameStatus.stdout),
     ...(await untrackedFiles(wt.path, untracked))
-  ].map((file): ChangedFile => (uncommitted.has(file.path) || (file.oldPath !== undefined && uncommitted.has(file.oldPath)) ? { ...file, uncommitted: true } : file))
-  return buildChanges(wt, files, now())
+  ]
+  // D123 (#9): an unmerged path is always listed (even when it happens to equal the base) and carries `conflict`.
+  for (const filePath of conflicted) {
+    if (!listed.some((file) => file.path === filePath)) listed.push({ path: filePath, kind: 'modified', additions: null, deletions: null })
+  }
+  const files = listed.map((file): ChangedFile => {
+    const dirty = uncommitted.has(file.path) || (file.oldPath !== undefined && uncommitted.has(file.oldPath))
+    const marked = dirty ? { ...file, uncommitted: true } : file
+    return conflicted.has(file.path) ? { ...marked, conflict: true } : marked
+  })
+  const operation = await readConflictOperation(wt.path)
+  const built = buildChanges(wt, files, now())
+  return operation === null ? built : { ...built, operation }
 }
 
 /**

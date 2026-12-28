@@ -3,7 +3,7 @@ import type {
   AppSettings, ChecklistItem, JarvisConfirmRequest, JarvisUiCommand, JarvisSchedule, JarvisVoiceResult, QueuedPrompt, SessionPreset, ConversationSearchResult, CreateSessionInput, Group, Id, RuntimeState, Session, StatusDef, StoreData, LoginItemState, OpenLinkResult, QuotaAlert, ResolvedLink, SettingsPatch, SoundEvent, UsageRefreshResult, UsageState, WorkerInfo, TimelineTurn, AwaySummary, QuotaAutopilotState, CrashReport,
   Repo, RepoBranches, CreateWorktreeInput, CreateWorktreeResult, WorktreeChanges, FileDiff, DiscardResult, DiagnosticsReport, FilePreview, FileViewResult, FileViewRangeResult, FileViewStat, OpencodeInfo, WindowState, WindowRole,
   BranchStatus, CommitInput, CommitResult, OpenInEditorResult, PushResult, PullResult, PullRequestInput, PullRequestResult, MergeResult, WorktreeRemovalInfo, WorktreeRemoveOptions, WorktreeRemoveResult,
-  GpuInfo, GpuPref, CompareChoices
+  GpuInfo, GpuPref, CompareChoices, ConflictFile, ConflictPick, ConflictResult
 } from './types'
 import type {
   OfficeAdvisorRole,
@@ -159,6 +159,11 @@ export const IPC = {
   worktreeChanges: 'worktree:changes', // (worktreeId, { allowCached? }) -> WorktreeChanges (recomputed now; pollers may take a result up to 4 s old)
   worktreeSetCompareRef: 'worktree:setCompareRef', // (worktreeId, ref | null) -> WorktreeChanges: compare with a branch/tag/commit, null = the base (D123 #8)
   worktreeCompareChoices: 'worktree:compareChoices', // (worktreeId) -> CompareChoices: branches, tags, recent commits for the Compare picker (D123 #8)
+  worktreeConflictRead: 'worktree:conflictRead', // (worktreeId, path) -> ConflictFile: text of a conflicted file (D123 #9)
+  worktreeConflictPick: 'worktree:conflictPick', // (worktreeId, path, picks) -> ConflictResult: writes each block's chosen side (D123 #9)
+  worktreeConflictMark: 'worktree:conflictMark', // (worktreeId, path, 'keep' | 'delete') -> ConflictResult: git add / git rm (D123 #9)
+  worktreeOperationContinue: 'worktree:operationContinue', // (worktreeId) -> ConflictResult: finishes the stopped merge/rebase/cherry-pick/revert (D123 #9)
+  worktreeOperationAbort: 'worktree:operationAbort', // (worktreeId) -> ConflictResult: abandons it (D123 #9)
   worktreeFileDiff: 'worktree:fileDiff', // (worktreeId, path) -> FileDiff; path must be one of the current changed files
   worktreeDiscardFile: 'worktree:discardFile', // (worktreeId, path) -> DiscardResult: reverts the uncommitted changes of one listed file (untracked file = deleted) (D86)
   worktreeDiscardHunk: 'worktree:discardHunk', // (worktreeId, path, hunkIndex, hunkHeader) -> DiscardResult: reverse-applies one hunk of the listed file's diff (D86)
@@ -388,6 +393,12 @@ export interface Api {
   /** D123 (#8): compare the Changes panel with a branch, tag or commit; null = the base again. */
   setWorktreeCompareRef(worktreeId: Id, ref: string | null): Promise<WorktreeChanges>
   worktreeCompareChoices(worktreeId: Id): Promise<CompareChoices>
+  /** D123 (#9): the conflict view and the stopped operation's Continue / Abort. */
+  readConflictFile(worktreeId: Id, path: string): Promise<ConflictFile>
+  pickConflictSides(worktreeId: Id, path: string, picks: readonly (ConflictPick | null)[]): Promise<ConflictResult>
+  markConflictResolved(worktreeId: Id, path: string, how: 'keep' | 'delete'): Promise<ConflictResult>
+  continueWorktreeOperation(worktreeId: Id): Promise<ConflictResult>
+  abortWorktreeOperation(worktreeId: Id): Promise<ConflictResult>
   /** D86: reverts the uncommitted changes of one listed file; an untracked file is deleted. The renderer confirms first. */
   discardWorktreeFile(worktreeId: Id, path: string): Promise<DiscardResult>
   /** D86: reverts one hunk (index + its @@ header must match the current diff, else refused). */

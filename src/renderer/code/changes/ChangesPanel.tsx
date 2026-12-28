@@ -48,6 +48,8 @@ import { useWorktreeFilePreview } from './useWorktreeFilePreview'
 import { PreviewView } from './PreviewView'
 import { GitSection } from './GitSection'
 import { CompareBar } from './CompareBar'
+import { ConflictView } from './ConflictView'
+import { OperationBar } from './OperationBar'
 import { useGitActions } from './useGitActions'
 import { isPreviewable } from './preview'
 import { DiscardConfirm, type DiscardRequest } from './DiscardConfirm'
@@ -434,7 +436,7 @@ function fileRows(
             {...(tree.on ? { depth: row.depth } : {})}
             viewed={isViewed(viewed.map, file)}
             onToggleViewed={viewed.toggle}
-            {...(file.uncommitted === true ? { onDiscard } : {})}
+            {...(file.uncommitted === true && file.conflict !== true ? { onDiscard } : {})}
             {...(anyUncommitted ? { ticked: !ticks.unticked.has(file.path), onToggleTick: ticks.toggle } : {})}
             {...(openInViewer !== null && canOpenInViewer(file) ? { onOpenViewer: openInViewer } : {})}
           />
@@ -560,8 +562,9 @@ export function ChangesPanel({
   const treeNodes = useMemo(() => (treeView && files !== undefined ? buildTree(files) : null), [files, treeView])
   const filesView = useMemo<FileRowsView>(() => ({
     rows: treeNodes !== null ? flattenVisible(treeNodes, collapsed) : flatFileRows(files ?? []),
-    anyUncommitted: (files ?? []).some((file): boolean => file.uncommitted === true)
-  }), [files, treeNodes, collapsed])
+    // D123 (#9): no commit ticks while a merge/rebase is stopped (the operation bar finishes it).
+    anyUncommitted: list.changes?.operation === undefined && (files ?? []).some((file): boolean => file.uncommitted === true)
+  }), [files, treeNodes, collapsed, list.changes?.operation])
   // D86: "viewed" marks (per worktree, kept in localStorage; a mark vanishes when the file changes again).
   const [viewed, setViewed] = useState<ViewedMap>((): ViewedMap => readViewed(worktreeId))
   useEffect((): (() => void) => {
@@ -726,11 +729,14 @@ export function ChangesPanel({
   ), [viewerSessionId, viewerRoot])
 
   const gitSection = (
+    <>
+    <OperationBar worktreeId={worktreeId} changes={list.changes} onChanged={refresh} />
     <GitSection
       git={git}
       changes={list.changes}
       {...(target !== undefined ? { onOpenUrl: (url: string): void => { void window.api.openLink(target.sessionId, url, false) } } : {})}
     />
+    </>
   )
   // Stable row callbacks: memo(ChangeRow) only helps when the props it compares do not change on every render.
   const selectFile = useCallback((path: string): void => setSelection({ worktreeId, path }), [worktreeId])
@@ -747,7 +753,13 @@ export function ChangesPanel({
       tree={{ on: treeView, collapsed, toggle: (dir: string): void => setCollapsed((current) => toggleCollapsed(current, dir)) }}
     />
   )
-  const fileView = selectedPath === null ? null : viewMode === 'preview' && previewable ? (
+  const openSelectedInEditor = (line: number): void => {
+    if (selectedFile === undefined) return
+    void window.api.openInEditor(worktreeId, selectedFile.path, line).catch((error: unknown) => setDiscardError(error instanceof Error ? error.message : String(error)))
+  }
+  const fileView = selectedPath === null ? null : selectedFile?.conflict === true ? (
+    <ConflictView worktreeId={worktreeId} path={selectedPath} contentKey={contentKey} onChanged={refresh} onOpenInEditor={(): void => openSelectedInEditor(1)} />
+  ) : viewMode === 'preview' && previewable ? (
     <PreviewView
       preview={preview.preview}
       loading={preview.loading}

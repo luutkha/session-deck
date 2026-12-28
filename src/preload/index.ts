@@ -21,6 +21,9 @@ import type {
   BranchStatus,
   CommitInput,
   CompareChoices,
+  ConflictFile,
+  ConflictPick,
+  ConflictResult,
   CommitResult,
   PushResult,
   PullResult,
@@ -703,6 +706,21 @@ const api: Api = {
   },
   worktreeCompareChoices(worktreeId: Id): Promise<CompareChoices> {
     return ipcRenderer.invoke(IPC.worktreeCompareChoices, worktreeId)
+  },
+  readConflictFile(worktreeId: Id, path: string): Promise<ConflictFile> {
+    return ipcRenderer.invoke(IPC.worktreeConflictRead, worktreeId, path)
+  },
+  pickConflictSides(worktreeId: Id, path: string, picks: readonly (ConflictPick | null)[]): Promise<ConflictResult> {
+    return ipcRenderer.invoke(IPC.worktreeConflictPick, worktreeId, path, picks)
+  },
+  markConflictResolved(worktreeId: Id, path: string, how: 'keep' | 'delete'): Promise<ConflictResult> {
+    return ipcRenderer.invoke(IPC.worktreeConflictMark, worktreeId, path, how)
+  },
+  continueWorktreeOperation(worktreeId: Id): Promise<ConflictResult> {
+    return ipcRenderer.invoke(IPC.worktreeOperationContinue, worktreeId)
+  },
+  abortWorktreeOperation(worktreeId: Id): Promise<ConflictResult> {
+    return ipcRenderer.invoke(IPC.worktreeOperationAbort, worktreeId)
   },
   discardWorktreeFile(worktreeId: Id, path: string): Promise<DiscardResult> {
     return ipcRenderer.invoke(IPC.worktreeDiscardFile, worktreeId, path)

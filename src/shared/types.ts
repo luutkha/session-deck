@@ -406,6 +406,32 @@ export interface ChangedFile {
   readonly deletions: number | null
   /** D60: true = the file also differs from HEAD (staged, unstaged or untracked), so it can still be committed. Absent = committed already. */
   readonly uncommitted?: boolean
+  /** D123 (#9): git lists the path as unmerged (a merge, rebase, cherry-pick or revert stopped on it). */
+  readonly conflict?: boolean
+}
+
+/** D123 (#9): a git operation stopped half way in a worktree (conflicts to resolve, then Continue or Abort). */
+export type ConflictOperation = 'merge' | 'rebase' | 'cherry-pick' | 'revert'
+
+/** D123 (#9): the text of one conflicted file, read for the conflict view (capped at CONFLICT_FILE_MAX_BYTES). */
+export interface ConflictFile {
+  readonly worktreeId: Id
+  readonly path: string
+  /** null = the file is not in the working tree (deleted on one side): keep or delete it as a whole. */
+  readonly text: string | null
+  /** The file was too large to resolve here: open it in the editor. */
+  readonly tooLarge: boolean
+}
+
+export const CONFLICT_FILE_MAX_BYTES = 1024 * 1024
+
+/** D123 (#9): what one conflict block becomes. */
+export type ConflictPick = 'ours' | 'theirs' | 'both' | 'base'
+
+/** D123 (#9): a conflict action's answer; error = a readable sentence, nothing changed. */
+export interface ConflictResult {
+  readonly ok: boolean
+  readonly error?: string
 }
 
 /** D60: where a worktree's branch stands against its remote and base (Changes panel: Push, Create PR, Merge). */
@@ -533,6 +559,8 @@ export interface WorktreeChanges {
   readonly compareRef?: string
   /** D123 (#8): the base branch the default comparison uses (shown in the Compare picker). */
   readonly baseBranch?: string
+  /** D123 (#9): a merge/rebase/cherry-pick/revert is in progress in this worktree. */
+  readonly operation?: ConflictOperation
 }
 
 export interface FileDiff {

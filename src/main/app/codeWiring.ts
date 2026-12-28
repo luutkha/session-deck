@@ -1,9 +1,9 @@
 import { ipcMain } from 'electron'
 import path from 'node:path'
-import { isCompareRef, type CompareChoices, type CreateWorktreeResult, type DiscardResult, type FileDiff, type FilePreview, type HookEvent, type Id, type Repo, type RepoBranches, type Worktree, type WorktreeChanges } from '../../shared/types'
+import { isCompareRef, type CompareChoices, type ConflictFile, type ConflictPick, type ConflictResult, type CreateWorktreeResult, type DiscardResult, type FileDiff, type FilePreview, type HookEvent, type Id, type Repo, type RepoBranches, type Worktree, type WorktreeChanges } from '../../shared/types'
 import { IPC } from '../../shared/ipc'
 import type { SessionStore } from '../store'
-import { compareRefError, createGitWorktree, readCompareChoices, resolveCompareRef, defaultWorktreesRoot, discardFile, discardHunk, listBranches, readFileDiff, resolveCommit, readWorktreeChanges, readWorktreePreview, repoFolderName, resolveRepoRoot, validateWorktreeName } from '../git'
+import { abortOperation, continueOperation, markConflictResolved, readConflictFile, writeConflictPicks, compareRefError, createGitWorktree, readCompareChoices, resolveCompareRef, defaultWorktreesRoot, discardFile, discardHunk, listBranches, readFileDiff, resolveCommit, readWorktreeChanges, readWorktreePreview, repoFolderName, resolveRepoRoot, validateWorktreeName } from '../git'
 import { asCreateWorktreeInput, assertBoolean, assertId, assertNonEmptyString } from './ipcValidation'
 import type { SessionController } from './sessionController'
 import { createCodeGitOps, type CodeGitOps } from './codeGitOps'
@@ -21,7 +21,7 @@ export const CHANGES_CACHE_TTL_MS = 4000
 
 /** What makes two results different for the windows (the time they were computed does not). */
 function changesKey(changes: WorktreeChanges): string {
-  return JSON.stringify([changes.files, changes.truncated, changes.error ?? null, changes.compareRef ?? null])
+  return JSON.stringify([changes.files, changes.truncated, changes.error ?? null, changes.compareRef ?? null, changes.operation ?? null])
 }
 
 interface CachedChanges {
@@ -62,6 +62,14 @@ export interface CodeWiring {
   /** D123 (#8): compare with a branch/tag/commit (resolved first), or null = the base again; returns the new changes. */
   setCompareRef(worktreeId: Id, ref: string | null): Promise<WorktreeChanges>
   compareChoices(worktreeId: Id): Promise<CompareChoices>
+  /** D123 (#9): the conflict view (read, pick sides, mark resolved) and Continue / Abort of the stopped operation. */
+  readonly conflicts: {
+    read(worktreeId: Id, path: string): Promise<ConflictFile>
+    pick(worktreeId: Id, path: string, picks: readonly (ConflictPick | null)[]): Promise<ConflictResult>
+    mark(worktreeId: Id, path: string, how: 'keep' | 'delete'): Promise<ConflictResult>
+    continueOperation(worktreeId: Id): Promise<ConflictResult>
+    abortOperation(worktreeId: Id): Promise<ConflictResult>
+  }
   /** D60: commit, push, pull request, merge, delete from disk (the Changes panel and Jarvis). */
   readonly git: CodeGitOps
   /** A turn ended in some session: refresh the changes of its worktree and push them to the windows. */
@@ -291,6 +299,36 @@ export function createCodeWiring(deps: CodeWiringDeps): CodeWiring {
     return readCompareChoices(worktree.path, worktree.baseBranch, worktree.compareRef ?? null)
   }
 
+  /** Runs a conflict action on a freshly computed list, then recomputes so every window shows the new state. */
+  async function afterConflict(worktreeId: Id, action: (worktree: Worktree, current: WorktreeChanges) => Promise<ConflictResult>): Promise<ConflictResult> {
+    const worktree = worktreeOrThrow(worktreeId)
+    const current = await computeChanges(worktree, true)
+    const result = await action(worktree, current)
+    await computeChanges(worktree, true)
+    return result
+  }
+
+  const PICKS: ReadonlySet<string> = new Set(['ours', 'theirs', 'both', 'base'])
+  const conflicts: CodeWiring['conflicts'] = {
+    read: async (worktreeId, filePath) => {
+      const worktree = worktreeOrThrow(worktreeId)
+      return readConflictFile(worktree, filePath, latest.get(worktreeId) ?? await computeChanges(worktree, true))
+    },
+    pick: (worktreeId, filePath, picks) => afterConflict(worktreeId, (wt, current) => writeConflictPicks(wt, filePath, picks, current)),
+    mark: (worktreeId, filePath, how) => afterConflict(worktreeId, (wt, current) => markConflictResolved(wt, filePath, how, current)),
+    continueOperation: (worktreeId) => afterConflict(worktreeId, (wt, current) => continueOperation(wt, current)),
+    abortOperation: (worktreeId) => afterConflict(worktreeId, (wt) => abortOperation(wt))
+  }
+
+  function asPicks(raw: unknown): (ConflictPick | null)[] {
+    if (!Array.isArray(raw) || raw.length > 1000) throw new Error('picks must be a list of at most 1000 entries')
+    return raw.map((pick: unknown): ConflictPick | null => {
+      if (pick === null) return null
+      if (typeof pick !== 'string' || !PICKS.has(pick)) throw new Error('a pick must be ours, theirs, both, base or null')
+      return pick as ConflictPick
+    })
+  }
+
   function removeWorktree(worktreeId: Id): void {
     forget(worktreeId)
     controller.removeWorktree(worktreeId)
@@ -348,6 +386,16 @@ export function createCodeWiring(deps: CodeWiringDeps): CodeWiring {
       return setCompareRef(assertId(rawId, 'worktree id'), rawRef)
     })
     ipcMain.handle(IPC.worktreeCompareChoices, (_event, rawId: unknown) => compareChoices(assertId(rawId, 'worktree id')))
+    const filePathArg = (raw: unknown): string => assertNonEmptyString(raw, 'file path', MAX_PATH_LENGTH)
+    ipcMain.handle(IPC.worktreeConflictRead, (_event, rawId: unknown, rawPath: unknown) => conflicts.read(assertId(rawId, 'worktree id'), filePathArg(rawPath)))
+    ipcMain.handle(IPC.worktreeConflictPick, (_event, rawId: unknown, rawPath: unknown, rawPicks: unknown) =>
+      conflicts.pick(assertId(rawId, 'worktree id'), filePathArg(rawPath), asPicks(rawPicks)))
+    ipcMain.handle(IPC.worktreeConflictMark, (_event, rawId: unknown, rawPath: unknown, rawHow: unknown) => {
+      if (rawHow !== 'keep' && rawHow !== 'delete') throw new Error('how must be keep or delete')
+      return conflicts.mark(assertId(rawId, 'worktree id'), filePathArg(rawPath), rawHow)
+    })
+    ipcMain.handle(IPC.worktreeOperationContinue, (_event, rawId: unknown) => conflicts.continueOperation(assertId(rawId, 'worktree id')))
+    ipcMain.handle(IPC.worktreeOperationAbort, (_event, rawId: unknown) => conflicts.abortOperation(assertId(rawId, 'worktree id')))
     ipcMain.handle(IPC.worktreeFileDiff, (_event, rawId: unknown, rawPath: unknown) => fileDiff(rawId, rawPath))
     ipcMain.handle(IPC.worktreeDiscardFile, (_event, rawId: unknown, rawPath: unknown) => discardOneFile(rawId, rawPath))
     ipcMain.handle(IPC.worktreeDiscardHunk, (_event, rawId: unknown, rawPath: unknown, rawIndex: unknown, rawHeader: unknown) => discardOneHunk(rawId, rawPath, rawIndex, rawHeader))
@@ -366,6 +414,7 @@ export function createCodeWiring(deps: CodeWiringDeps): CodeWiring {
     fileDiff,
     setCompareRef,
     compareChoices,
+    conflicts,
     git,
     onHookEvent: (event) => {
       if (event.event !== 'Stop') return
