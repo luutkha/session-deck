@@ -50,6 +50,7 @@ import { isWindowTheme, parseWindowTheme, serializeWindowTheme, setWindowTheme, 
 import { applyLoginPath } from './app/loginPath'
 import { createConversationSearch, lastAnswer } from './transcripts/conversationSearch'
 import { claudeConfigDir } from './app/transcript'
+import { briefText } from './timeline/morningBrief'
 import { readdir, stat } from 'node:fs/promises'
 import { IPC } from '../shared/ipc'
 import { createJarvisWiring } from './jarvis/jarvisWiring'
@@ -663,6 +664,7 @@ if (!gotTheLock) {
         usage: () => usage.getState(),
         allTurns: () => features.timeline.all(),
         lastAway: () => features.lastAway(),
+        morningBrief: async () => briefText(await features.morningBrief('day')),
         // `code` is created below; these run only when Jarvis calls a tool, long after startup.
         code: {
           addRepo: (folder) => code.addRepo(folder),

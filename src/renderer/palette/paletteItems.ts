@@ -23,6 +23,8 @@ export type PaletteCommand =
   | { readonly kind: 'open-settings-diagnostics' }
   | { readonly kind: 'show-away-summary' }
   | { readonly kind: 'show-costs' }
+  /** D123 (#18): the morning brief of the last 24 hours. */
+  | { readonly kind: 'show-brief' }
   | { readonly kind: 'fork-session'; readonly id: Id }
   /** D123 (#17): saves the conversation as Markdown or HTML. */
   | { readonly kind: 'export-conversation'; readonly id: Id; readonly format: 'markdown' | 'html' }
@@ -518,6 +520,14 @@ function actionItems(input: PaletteInput): readonly PaletteItem[] {
     detail: 'Cost per day and per session (last 30 days)',
     keywords: 'cost usage spend money dollars report chart',
     run: { kind: 'show-costs' }
+  })
+  items.push({
+    id: 'action:show-brief',
+    group: 'Actions',
+    label: 'Show morning brief',
+    detail: 'What finished, stopped, needs you or waits in a queue (last 24 hours)',
+    keywords: 'morning brief summary today digest what happened overnight news',
+    run: { kind: 'show-brief' }
   })
   items.push({
     id: 'action:open-settings',

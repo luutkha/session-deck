@@ -1024,6 +1024,19 @@ export interface TokenReport {
   readonly computedAt: number
 }
 
+/** D123 (#18): the morning brief (local data, no tokens). */
+export interface MorningBrief {
+  readonly since: number
+  readonly until: number
+  readonly finished: readonly { readonly sessionId: Id; readonly name: string; readonly count: number; readonly lastPrompt: string }[]
+  readonly stopped: readonly { readonly sessionId: Id; readonly name: string; readonly why: 'limit' | 'exited' }[]
+  readonly needsYou: readonly { readonly sessionId: Id; readonly name: string; readonly why: 'question' }[]
+  readonly queued: readonly { readonly sessionId: Id; readonly name: string; readonly count: number }[]
+  readonly sleeping: number
+  readonly costUsd: number
+  readonly costTodayUsd: number
+}
+
 export interface AwaySessionSummary {
   readonly sessionId: Id
   readonly name: string

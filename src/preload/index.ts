@@ -26,6 +26,7 @@ import type {
   ConflictResult,
   WorktreePrStatus,
   TokenReport,
+  MorningBrief,
   CommitResult,
   PushResult,
   PullResult,
@@ -708,6 +709,12 @@ const api: Api = {
   },
   worktreeCompareChoices(worktreeId: Id): Promise<CompareChoices> {
     return ipcRenderer.invoke(IPC.worktreeCompareChoices, worktreeId)
+  },
+  getMorningBrief(mode: 'start' | 'day'): Promise<MorningBrief> {
+    return ipcRenderer.invoke(IPC.briefGet, mode)
+  },
+  markMorningBriefSeen(): Promise<void> {
+    return ipcRenderer.invoke(IPC.briefSeen)
   },
   getTokenReport(days: number): Promise<TokenReport> {
     return ipcRenderer.invoke(IPC.usageTokens, days)

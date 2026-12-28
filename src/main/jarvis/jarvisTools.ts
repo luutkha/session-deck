@@ -135,6 +135,8 @@ export interface JarvisToolDeps {
   /** Every recorded turn of every session (cost today). */
   readonly allTurns: () => readonly TimelineTurn[]
   readonly lastAway: () => AwaySummary | null
+  /** D123 (#18): the morning brief text (local data, no tokens); absent = the tool says it is not available. */
+  readonly morningBrief?: () => Promise<string>
   /** D54: Jarvis's scheduled instructions (scheduleService). */
   readonly schedules: {
     list(): readonly JarvisSchedule[]
@@ -612,6 +614,12 @@ ${result.text}`
           ...(lines.length > 0 ? lines : ['(nothing happened)'])
         ].join('\n')
       }
+    },
+    {
+      name: 'morning_brief',
+      description: 'D123: the morning brief of the last 24 hours, from local data (no model call): sessions that finished turns, stopped (usage limit or the program exited), need the user now, queued prompts, asleep, and the known cost. Use it when the user asks what happened, what is left, or for a summary of the day.',
+      inputSchema: schema({}),
+      run: async () => (deps.morningBrief === undefined ? 'The morning brief is not available here.' : deps.morningBrief())
     },
     {
       name: 'create_session',

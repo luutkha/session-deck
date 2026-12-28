@@ -7,6 +7,7 @@ import { useUsage } from './usage/useUsage'
 import { QuotaToast } from './usage/QuotaToast'
 import { CrashNotice } from './shell/CrashNotice'
 import { Toaster } from './shell/Toaster'
+import { MorningBriefDialog } from './timeline/MorningBriefDialog'
 import { TooltipProvider } from './components/ui/tooltip'
 import { useSessionStore } from './state/useSessionStore'
 import type { Id, RuntimeState, Session } from '../shared/types'
@@ -125,6 +126,7 @@ export function App(): ReactElement {
       {isMain ? <AwayDialog summary={away.summary} onOpenSession={requestFocus} onClose={away.close} /> : null}
       <QuotaToast />
       {isMain ? <CrashNotice /> : null}
+      {isMain ? <MorningBriefDialog onOpenSession={requestFocus} /> : null}
       <Toaster />
     </TooltipProvider>
   )

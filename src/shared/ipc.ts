@@ -3,7 +3,7 @@ import type {
   AppSettings, ChecklistItem, JarvisConfirmRequest, JarvisUiCommand, JarvisSchedule, JarvisVoiceResult, QueuedPrompt, SessionPreset, ConversationSearchResult, CreateSessionInput, Group, Id, RuntimeState, Session, StatusDef, StoreData, LoginItemState, OpenLinkResult, QuotaAlert, ResolvedLink, SettingsPatch, SoundEvent, UsageRefreshResult, UsageState, WorkerInfo, TimelineTurn, AwaySummary, QuotaAutopilotState, CrashReport,
   Repo, RepoBranches, CreateWorktreeInput, CreateWorktreeResult, WorktreeChanges, FileDiff, DiscardResult, DiagnosticsReport, FilePreview, FileViewResult, FileViewRangeResult, FileViewStat, OpencodeInfo, WindowState, WindowRole,
   BranchStatus, CommitInput, CommitResult, OpenInEditorResult, PushResult, PullResult, PullRequestInput, PullRequestResult, MergeResult, WorktreeRemovalInfo, WorktreeRemoveOptions, WorktreeRemoveResult,
-  GpuInfo, GpuPref, CompareChoices, ConflictFile, ConflictPick, ConflictResult, WorktreePrStatus, TokenReport
+  GpuInfo, GpuPref, CompareChoices, ConflictFile, ConflictPick, ConflictResult, WorktreePrStatus, TokenReport, MorningBrief
 } from './types'
 import type {
   OfficeAdvisorRole,
@@ -83,6 +83,8 @@ export const IPC = {
   sessionSetTags: 'session:setTags', // (id, tags string[]) -> void; normalised and capped by main (D86)
   sessionSetNotes: 'session:setNotes', // (id, notes string <= 20000 chars)
   sessionSetChecklist: 'session:setChecklist', // (id, items <= 100; ids unique; text 1..300)
+  briefGet: 'brief:get', // ('start' | 'day') -> MorningBrief: local data only (D123 #18)
+  briefSeen: 'brief:seen', // () -> void: the person saw the brief; the next start brief begins here (D123 #18)
   usageTokens: 'usage:tokens', // (days 1..30) -> TokenReport from the Claude transcripts (D123 #13)
   sessionExportConversation: 'session:exportConversation', // (id, 'markdown' | 'html') -> saved path | null (cancelled) (D123 #17)
   sessionSendPrompt: 'session:sendPrompt', // (id, text <= 4000) -> string: wakes/starts the session if needed, types it when idle, queues it behind a running turn (D123 #3)
@@ -235,6 +237,9 @@ export interface Api {
   setSessionTags(id: Id, tags: readonly string[]): Promise<void>
   setKeepAwake(id: Id, keepAwake: boolean): Promise<void>
   setSessionChecklist(id: Id, items: readonly ChecklistItem[]): Promise<void>
+  /** D123 (#18): the morning brief; 'start' = since the last one seen (max 24 h), 'day' = the last 24 hours. */
+  getMorningBrief(mode: 'start' | 'day'): Promise<MorningBrief>
+  markMorningBriefSeen(): Promise<void>
   /** D123 (#13): tokens per day, session and model over the last `days` days (Claude sessions only). */
   getTokenReport(days: number): Promise<TokenReport>
   /** D123 (#17): saves the session's conversation as Markdown or HTML (a save dialog); null = cancelled. */

@@ -5,6 +5,7 @@ import type { Api } from '../../shared/ipc'
 import type { PaletteCommand } from './paletteItems'
 import { errorText, showToast } from '../shell/toastBus'
 import { revealLabel } from '../platform'
+import { requestMorningBrief } from '../timeline/briefLogic'
 
 export interface PaletteHandlers {
   readonly openSession: (id: Id) => void
@@ -97,6 +98,8 @@ function runSessionCommand(
       return attempt(command, () => handlers.showAwaySummary())
     case 'show-costs':
       return attempt(command, () => handlers.showCosts())
+    case 'show-brief':
+      return attempt(command, () => requestMorningBrief())
     case 'fork-session':
       return attempt(command, () => handlers.forkSession(command.id))
     case 'move-to-new-worktree':
