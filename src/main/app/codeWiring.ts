@@ -1,9 +1,9 @@
 import { ipcMain } from 'electron'
 import path from 'node:path'
-import type { CreateWorktreeResult, DiscardResult, FileDiff, FilePreview, HookEvent, Id, Repo, RepoBranches, Worktree, WorktreeChanges } from '../../shared/types'
+import { isCompareRef, type CompareChoices, type CreateWorktreeResult, type DiscardResult, type FileDiff, type FilePreview, type HookEvent, type Id, type Repo, type RepoBranches, type Worktree, type WorktreeChanges } from '../../shared/types'
 import { IPC } from '../../shared/ipc'
 import type { SessionStore } from '../store'
-import { createGitWorktree, defaultWorktreesRoot, discardFile, discardHunk, listBranches, readFileDiff, resolveCommit, readWorktreeChanges, readWorktreePreview, repoFolderName, resolveRepoRoot, validateWorktreeName } from '../git'
+import { compareRefError, createGitWorktree, readCompareChoices, resolveCompareRef, defaultWorktreesRoot, discardFile, discardHunk, listBranches, readFileDiff, resolveCommit, readWorktreeChanges, readWorktreePreview, repoFolderName, resolveRepoRoot, validateWorktreeName } from '../git'
 import { asCreateWorktreeInput, assertBoolean, assertId, assertNonEmptyString } from './ipcValidation'
 import type { SessionController } from './sessionController'
 import { createCodeGitOps, type CodeGitOps } from './codeGitOps'
@@ -21,7 +21,7 @@ export const CHANGES_CACHE_TTL_MS = 4000
 
 /** What makes two results different for the windows (the time they were computed does not). */
 function changesKey(changes: WorktreeChanges): string {
-  return JSON.stringify([changes.files, changes.truncated, changes.error ?? null])
+  return JSON.stringify([changes.files, changes.truncated, changes.error ?? null, changes.compareRef ?? null])
 }
 
 interface CachedChanges {
@@ -59,6 +59,9 @@ export interface CodeWiring {
   /** D55 (Jarvis): removes a repo with its worktrees and sessions; one file's diff (same paths as the IPC). */
   removeRepo(repoId: Id): void
   fileDiff(rawWorktreeId: unknown, rawPath: unknown): Promise<FileDiff>
+  /** D123 (#8): compare with a branch/tag/commit (resolved first), or null = the base again; returns the new changes. */
+  setCompareRef(worktreeId: Id, ref: string | null): Promise<WorktreeChanges>
+  compareChoices(worktreeId: Id): Promise<CompareChoices>
   /** D60: commit, push, pull request, merge, delete from disk (the Changes panel and Jarvis). */
   readonly git: CodeGitOps
   /** A turn ended in some session: refresh the changes of its worktree and push them to the windows. */
@@ -271,6 +274,23 @@ export function createCodeWiring(deps: CodeWiringDeps): CodeWiring {
     return computeChanges(worktree)
   }
 
+  async function setCompareRef(worktreeId: Id, rawRef: string | null): Promise<WorktreeChanges> {
+    const worktree = worktreeOrThrow(worktreeId)
+    const ref = rawRef === null ? null : rawRef.trim()
+    if (ref !== null) {
+      if (!isCompareRef(ref)) throw new Error(compareRefError(ref))
+      await resolveCompareRef(worktree.path, ref)
+    }
+    store.setWorktreeCompareRef(worktreeId, ref)
+    changesCache.delete(worktreeId)
+    return computeChanges(worktreeOrThrow(worktreeId), true)
+  }
+
+  function compareChoices(worktreeId: Id): Promise<CompareChoices> {
+    const worktree = worktreeOrThrow(worktreeId)
+    return readCompareChoices(worktree.path, worktree.baseBranch, worktree.compareRef ?? null)
+  }
+
   function removeWorktree(worktreeId: Id): void {
     forget(worktreeId)
     controller.removeWorktree(worktreeId)
@@ -323,6 +343,11 @@ export function createCodeWiring(deps: CodeWiringDeps): CodeWiring {
       (_event, rawId: unknown, rawOptions?: unknown): Promise<WorktreeChanges> =>
         changes(assertId(rawId, 'worktree id'), isRecord(rawOptions) && rawOptions.allowCached === true)
     )
+    ipcMain.handle(IPC.worktreeSetCompareRef, (_event, rawId: unknown, rawRef: unknown) => {
+      if (rawRef !== null && typeof rawRef !== 'string') throw new Error('compare ref must be a string or null')
+      return setCompareRef(assertId(rawId, 'worktree id'), rawRef)
+    })
+    ipcMain.handle(IPC.worktreeCompareChoices, (_event, rawId: unknown) => compareChoices(assertId(rawId, 'worktree id')))
     ipcMain.handle(IPC.worktreeFileDiff, (_event, rawId: unknown, rawPath: unknown) => fileDiff(rawId, rawPath))
     ipcMain.handle(IPC.worktreeDiscardFile, (_event, rawId: unknown, rawPath: unknown) => discardOneFile(rawId, rawPath))
     ipcMain.handle(IPC.worktreeDiscardHunk, (_event, rawId: unknown, rawPath: unknown, rawIndex: unknown, rawHeader: unknown) => discardOneHunk(rawId, rawPath, rawIndex, rawHeader))
@@ -339,6 +364,8 @@ export function createCodeWiring(deps: CodeWiringDeps): CodeWiring {
     removeWorktree,
     removeRepo,
     fileDiff,
+    setCompareRef,
+    compareChoices,
     git,
     onHookEvent: (event) => {
       if (event.event !== 'Stop') return

@@ -24,6 +24,7 @@ import {
   removeWorktree as removeWorktreeReducer,
   setRepoCollapsed as setRepoCollapsedReducer,
   setWorktreeCollapsed as setWorktreeCollapsedReducer,
+  setWorktreeCompareRef as setWorktreeCompareRefReducer,
   type AddRepoInput,
   type WorktreeDraft
 } from './codeReducers'
@@ -340,6 +341,11 @@ export class SessionStore {
 
   setWorktreeCollapsed(id: Id, collapsed: boolean): void {
     this.commitIfChanged(setWorktreeCollapsedReducer(this.data, id, collapsed))
+  }
+
+  /** D123 (#8): what the Changes panel compares this worktree with (null = its base). */
+  setWorktreeCompareRef(id: Id, ref: string | null): void {
+    this.commitIfChanged(setWorktreeCompareRefReducer(this.data, id, ref))
   }
 
   getRepo(id: Id): Repo | undefined {

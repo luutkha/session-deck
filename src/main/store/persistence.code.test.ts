@@ -183,3 +183,14 @@ describe('the repo-folder workspace flag (D57)', () => {
     expect(data.worktrees?.[1]).not.toHaveProperty('main')
   })
 })
+
+describe('the compare ref (D123 #8)', () => {
+  it('keeps a valid compare ref and drops an unsafe one', () => {
+    const data = parseStoreData(file({
+      repos: [repo('r1')],
+      worktrees: [{ ...worktree('w1', 'r1'), compareRef: 'v1.0' }, { ...worktree('w2', 'r1', '/repos/w2'), compareRef: '--output=x' }]
+    }))
+    expect(data.worktrees?.[0].compareRef).toBe('v1.0')
+    expect(data.worktrees?.[1]).not.toHaveProperty('compareRef')
+  })
+})

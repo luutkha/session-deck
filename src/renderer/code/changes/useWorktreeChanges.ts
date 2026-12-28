@@ -40,7 +40,7 @@ export function changesContentKey(changes: WorktreeChanges | null): string {
     file.deletions,
     file.uncommitted === true
   ])).sort()
-  return JSON.stringify({ files, truncated: changes.truncated, error: changes.error ?? null })
+  return JSON.stringify({ files, truncated: changes.truncated, error: changes.error ?? null, compareRef: changes.compareRef ?? null })
 }
 
 /** True when a push for this worktree already refreshed the data during the last poll interval. */

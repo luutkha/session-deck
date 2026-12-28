@@ -1,5 +1,5 @@
 // Stored Code mode data (D31): repos and worktrees. An invalid entry is dropped, never failing the whole file.
-import type { Id, Repo, Worktree } from '../../shared/types'
+import { isCompareRef, type Id, type Repo, type Worktree } from '../../shared/types'
 import { pathKey } from './codeReducers'
 import { isRecord } from '../../shared/guards'
 
@@ -39,7 +39,8 @@ function parseWorktree(raw: unknown): Worktree | undefined {
     baseCommit: raw.baseCommit as string,
     createdAt: raw.createdAt,
     collapsed: raw.collapsed,
-    ...(raw.main === true ? { main: true } : {})
+    ...(raw.main === true ? { main: true } : {}),
+    ...(isCompareRef(raw.compareRef) ? { compareRef: raw.compareRef } : {})
   }
 }
 

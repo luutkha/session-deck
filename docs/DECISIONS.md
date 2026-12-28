@@ -555,3 +555,4 @@ The user answered: open in editor = "VS Code else default; line number click" (c
   - Quiet hours: "Off, I set them".
   - Conversation export: "Markdown + HTML".
   - Pace: "Waves, push per wave": one commit per feature, verified in the built app, push when a wave ends.
+- D124 Waves 3 to 5 only (2026-12-28). After Wave 2 was pushed, the user asked "what still left?" and was shown Waves 3–6. User: "i only want wave 3 to 5, do it". Wave 6 (Task board, remote status page) is dropped from D123 for now; Waves 3 (Code mode git: compare base, conflict view, review/fix from the diff, PR + CI status), 4 (export, cost dashboard, morning brief, Jarvis bulk confirm, notification rules + quiet hours, shortcut editor, accessibility, CLI agents phase 2) and 5 (speed) run as planned, a push per wave.

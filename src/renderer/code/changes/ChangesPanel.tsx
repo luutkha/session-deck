@@ -47,6 +47,7 @@ import { useWorktreeFileDiff } from './useWorktreeFileDiff'
 import { useWorktreeFilePreview } from './useWorktreeFilePreview'
 import { PreviewView } from './PreviewView'
 import { GitSection } from './GitSection'
+import { CompareBar } from './CompareBar'
 import { useGitActions } from './useGitActions'
 import { isPreviewable } from './preview'
 import { DiscardConfirm, type DiscardRequest } from './DiscardConfirm'
@@ -762,7 +763,7 @@ export function ChangesPanel({
       {...(selectedFile !== undefined && selectedFile.kind !== 'deleted' && !(split && sideBySide)
         ? { onOpenLine: (line: number): void => { void window.api.openInEditor(worktreeId, selectedFile.path, line).catch((error: unknown) => setDiscardError(error instanceof Error ? error.message : String(error))) } }
         : {})}
-      {...(selectedFile !== undefined && selectedFile.kind !== 'untracked' && !(split && sideBySide)
+      {...(selectedFile !== undefined && selectedFile.kind !== 'untracked' && !(split && sideBySide) && list.changes?.compareRef === undefined
         ? {
             onDiscardHunk: (index: number, header: string): void => {
               setDiscardError(null)
@@ -808,6 +809,7 @@ export function ChangesPanel({
           {...(split ? { sideBySide: { on: sideBySide, set: setSideBySide } } : {})}
           {...(onDetach !== undefined ? { onDetach } : {})}
         />
+        {split || selectedPath === null ? <CompareBar worktreeId={worktreeId} changes={list.changes} onChanged={refresh} /> : null}
         {split ? (
           <div className="flex min-h-0 flex-1">
             <div data-changes-list="" className="flex w-[300px] shrink-0 flex-col border-r border-border">

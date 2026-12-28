@@ -12,12 +12,15 @@ import {
   parseNumstatZ
 } from './worktreeParse'
 import { errorMessage } from '../../shared/guards'
+import { resolveCompareRef } from './compareRef'
 
 export interface WorktreeRef {
   readonly id: Id
   readonly path: string
   readonly baseBranch: string
   readonly baseCommit: string
+  /** D123 (#8): compare with this branch/tag/commit instead of the base. */
+  readonly compareRef?: string
 }
 
 const SHA_PATTERN = /^[0-9a-f]{40}$/
@@ -28,6 +31,8 @@ const NO_COUNTS: LineCounts = { additions: null, deletions: null }
  * Falls back to the commit stored at creation when the base branch is gone or there is no merge-base.
  */
 export async function diffBase(wt: WorktreeRef, run: GitRun = runGit): Promise<string> {
+  // D123 (#8): a chosen compare ref is used as is (the working tree against that commit); a gone ref is an error.
+  if (wt.compareRef !== undefined) return resolveCompareRef(wt.path, wt.compareRef, run)
   const result = await run(['merge-base', wt.baseBranch, 'HEAD'], {
     cwd: wt.path,
     okCodes: [0, 1, GIT_FATAL_EXIT_CODE]
@@ -92,15 +97,21 @@ function compareByPath(a: ChangedFile, b: ChangedFile): number {
   return a.path < b.path ? -1 : 1
 }
 
+/** D123 (#8): what the result was compared with, for the Compare picker. */
+function compareFields(wt: WorktreeRef): { baseBranch: string; compareRef?: string } {
+  return wt.compareRef === undefined ? { baseBranch: wt.baseBranch } : { baseBranch: wt.baseBranch, compareRef: wt.compareRef }
+}
+
 function sumOf(files: readonly ChangedFile[], key: 'additions' | 'deletions'): number {
   return files.reduce((total, file) => total + (file[key] ?? 0), 0)
 }
 
 /** Sorts, caps the list and totals every file (the totals include files cut by the cap). */
-function buildChanges(worktreeId: Id, files: readonly ChangedFile[], computedAt: number): WorktreeChanges {
+function buildChanges(wt: WorktreeRef, files: readonly ChangedFile[], computedAt: number): WorktreeChanges {
   const sorted = [...files].sort(compareByPath)
   return {
-    worktreeId,
+    worktreeId: wt.id,
+    ...compareFields(wt),
     files: sorted.slice(0, CHANGES_MAX_FILES),
     truncated: sorted.length > CHANGES_MAX_FILES,
     additions: sumOf(sorted, 'additions'),
@@ -124,7 +135,7 @@ async function collectChanges(wt: WorktreeRef, now: () => number, run: GitRun): 
     ...trackedFiles(numstat.stdout, nameStatus.stdout),
     ...(await untrackedFiles(wt.path, untracked))
   ].map((file): ChangedFile => (uncommitted.has(file.path) || (file.oldPath !== undefined && uncommitted.has(file.oldPath)) ? { ...file, uncommitted: true } : file))
-  return buildChanges(wt.id, files, now())
+  return buildChanges(wt, files, now())
 }
 
 /**
@@ -141,6 +152,7 @@ export async function readWorktreeChanges(
   } catch (error) {
     return {
       worktreeId: wt.id,
+      ...compareFields(wt),
       files: [],
       truncated: false,
       additions: 0,

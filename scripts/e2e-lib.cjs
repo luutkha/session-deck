@@ -251,4 +251,37 @@ async function connectMain(inspectPort) {
   return { main, close: () => { try { ws.close() } catch { /* closed */ } } }
 }
 
-module.exports = { ROOT, sleep, strip, waitFor, makeChecker, launchApp, stopOpencodeService, writeShim, SELECT_MOD, selectAll, SHELL_PROMPT, SH, JARVIS_TOOL_COUNT, installIdleAgents, emulateFocus, electronBinary, killApp, hasCommand, connectMain }
+/** A CDP session on another page (a detached window): evaluate, send, a real left click on a selector, close. */
+async function connectPage(wsUrl) {
+  const ws = new WebSocket(wsUrl)
+  await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = () => reject(new Error('ws error')) })
+  let counter = 0
+  const pending = new Map()
+  ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.id && pending.has(d.id)) { pending.get(d.id)(d); pending.delete(d.id) } }
+  const send = (method, params = {}) => new Promise((resolve) => { const i = ++counter; pending.set(i, resolve); ws.send(JSON.stringify({ id: i, method, params })) })
+  const evaluate = async (expression) => {
+    const r = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })
+    if (r.result.exceptionDetails) throw new Error(r.result.exceptionDetails.exception?.description ?? 'eval failed')
+    return r.result.result.value
+  }
+  const click = async (selector, timeoutMs = 8000) => {
+    const p = await waitFor(() => evaluate(`(() => { const n = document.querySelector(${JSON.stringify(selector)}); if (!n) return null; n.scrollIntoView({ block: 'nearest' }); const r = n.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 } })()`), timeoutMs, 150)
+    if (!p) throw new Error('not found: ' + selector)
+    for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
+      await send('Input.dispatchMouseEvent', { type, x: p.x, y: p.y, button: type === 'mouseMoved' ? 'none' : 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1 })
+    }
+  }
+  const type = async (text) => { await send('Input.insertText', { text }) }
+  const key = async (k, code, vk) => {
+    await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: k, code, windowsVirtualKeyCode: vk })
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', key: k, code, windowsVirtualKeyCode: vk })
+  }
+  return { evaluate, send, click, type, key, close: () => { try { ws.close() } catch { /* closed */ } } }
+}
+
+/** Page targets of the app on this CDP port (devtools pages left out). */
+async function pageTargets(port) {
+  return (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).filter((x) => x.type === 'page' && !x.url.startsWith('devtools'))
+}
+
+module.exports = { connectPage, pageTargets, ROOT, sleep, strip, waitFor, makeChecker, launchApp, stopOpencodeService, writeShim, SELECT_MOD, selectAll, SHELL_PROMPT, SH, JARVIS_TOOL_COUNT, installIdleAgents, emulateFocus, electronBinary, killApp, hasCommand, connectMain }

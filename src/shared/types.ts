@@ -212,6 +212,33 @@ export interface Worktree {
   readonly collapsed: boolean
   /** D57: the repo's own folder (its main checkout), opened as a workspace; no branch was created for it. */
   readonly main?: boolean
+  /**
+   * D123 (#8): a branch, tag or commit the Changes panel compares with instead of merge-base(baseBranch, HEAD).
+   * Absent = the base as before. Validated by `isCompareRef`.
+   */
+  readonly compareRef?: string
+}
+
+/** D123 (#8): longest compare ref accepted (a branch, tag, sha or `main~3`). */
+export const COMPARE_REF_MAX = 200
+const COMPARE_REF_PATTERN = /^[A-Za-z0-9._/@~^{}+-]+$/
+
+/** A compare ref git can read as one revision: no leading dash (never an option), no range, no whitespace. */
+export function isCompareRef(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0 && value.length <= COMPARE_REF_MAX && !value.startsWith('-') &&
+    !value.includes('..') && !value.includes('@{') && COMPARE_REF_PATTERN.test(value)
+}
+
+/** D123 (#8): what the Compare picker offers for one worktree. */
+export interface CompareChoices {
+  readonly baseBranch: string
+  readonly compareRef: string | null
+  /** Local branches, then remote-tracking ones (`origin/main`), at most 100 in all. */
+  readonly branches: readonly string[]
+  /** Newest tags first, at most 30. */
+  readonly tags: readonly string[]
+  /** The last commits of HEAD, newest first, at most 20. */
+  readonly commits: readonly { readonly sha: string; readonly subject: string }[]
 }
 
 export const WORKTREE_NAME_MAX = 60
@@ -502,6 +529,10 @@ export interface WorktreeChanges {
   readonly computedAt: number // epoch ms
   /** User-readable reason when the changes could not be read (folder missing, git missing...). files is [] then. */
   readonly error?: string
+  /** D123 (#8): set when this result was compared with the worktree's compare ref instead of its base. */
+  readonly compareRef?: string
+  /** D123 (#8): the base branch the default comparison uses (shown in the Compare picker). */
+  readonly baseBranch?: string
 }
 
 export interface FileDiff {

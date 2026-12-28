@@ -3,7 +3,7 @@ import type {
   AppSettings, ChecklistItem, JarvisConfirmRequest, JarvisUiCommand, JarvisSchedule, JarvisVoiceResult, QueuedPrompt, SessionPreset, ConversationSearchResult, CreateSessionInput, Group, Id, RuntimeState, Session, StatusDef, StoreData, LoginItemState, OpenLinkResult, QuotaAlert, ResolvedLink, SettingsPatch, SoundEvent, UsageRefreshResult, UsageState, WorkerInfo, TimelineTurn, AwaySummary, QuotaAutopilotState, CrashReport,
   Repo, RepoBranches, CreateWorktreeInput, CreateWorktreeResult, WorktreeChanges, FileDiff, DiscardResult, DiagnosticsReport, FilePreview, FileViewResult, FileViewRangeResult, FileViewStat, OpencodeInfo, WindowState, WindowRole,
   BranchStatus, CommitInput, CommitResult, OpenInEditorResult, PushResult, PullResult, PullRequestInput, PullRequestResult, MergeResult, WorktreeRemovalInfo, WorktreeRemoveOptions, WorktreeRemoveResult,
-  GpuInfo, GpuPref
+  GpuInfo, GpuPref, CompareChoices
 } from './types'
 import type {
   OfficeAdvisorRole,
@@ -157,6 +157,8 @@ export const IPC = {
   worktreeMerge: 'worktree:merge', // (worktreeId) -> MergeResult: merges the branch into its base in the repository folder (D60)
   worktreeSetCollapsed: 'worktree:setCollapsed', // (worktreeId, collapsed)
   worktreeChanges: 'worktree:changes', // (worktreeId, { allowCached? }) -> WorktreeChanges (recomputed now; pollers may take a result up to 4 s old)
+  worktreeSetCompareRef: 'worktree:setCompareRef', // (worktreeId, ref | null) -> WorktreeChanges: compare with a branch/tag/commit, null = the base (D123 #8)
+  worktreeCompareChoices: 'worktree:compareChoices', // (worktreeId) -> CompareChoices: branches, tags, recent commits for the Compare picker (D123 #8)
   worktreeFileDiff: 'worktree:fileDiff', // (worktreeId, path) -> FileDiff; path must be one of the current changed files
   worktreeDiscardFile: 'worktree:discardFile', // (worktreeId, path) -> DiscardResult: reverts the uncommitted changes of one listed file (untracked file = deleted) (D86)
   worktreeDiscardHunk: 'worktree:discardHunk', // (worktreeId, path, hunkIndex, hunkHeader) -> DiscardResult: reverse-applies one hunk of the listed file's diff (D86)
@@ -383,6 +385,9 @@ export interface Api {
   setWorktreeCollapsed(worktreeId: Id, collapsed: boolean): Promise<void>
   getWorktreeChanges(worktreeId: Id, options?: { readonly allowCached?: boolean }): Promise<WorktreeChanges>
   getWorktreeFileDiff(worktreeId: Id, path: string): Promise<FileDiff>
+  /** D123 (#8): compare the Changes panel with a branch, tag or commit; null = the base again. */
+  setWorktreeCompareRef(worktreeId: Id, ref: string | null): Promise<WorktreeChanges>
+  worktreeCompareChoices(worktreeId: Id): Promise<CompareChoices>
   /** D86: reverts the uncommitted changes of one listed file; an untracked file is deleted. The renderer confirms first. */
   discardWorktreeFile(worktreeId: Id, path: string): Promise<DiscardResult>
   /** D86: reverts one hunk (index + its @@ header must match the current diff, else refused). */

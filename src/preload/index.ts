@@ -20,6 +20,7 @@ import type {
 import type {
   BranchStatus,
   CommitInput,
+  CompareChoices,
   CommitResult,
   PushResult,
   PullResult,
@@ -696,6 +697,12 @@ const api: Api = {
 
   getWorktreeFileDiff(worktreeId: Id, path: string): Promise<FileDiff> {
     return ipcRenderer.invoke(IPC.worktreeFileDiff, worktreeId, path)
+  },
+  setWorktreeCompareRef(worktreeId: Id, ref: string | null): Promise<WorktreeChanges> {
+    return ipcRenderer.invoke(IPC.worktreeSetCompareRef, worktreeId, ref)
+  },
+  worktreeCompareChoices(worktreeId: Id): Promise<CompareChoices> {
+    return ipcRenderer.invoke(IPC.worktreeCompareChoices, worktreeId)
   },
   discardWorktreeFile(worktreeId: Id, path: string): Promise<DiscardResult> {
     return ipcRenderer.invoke(IPC.worktreeDiscardFile, worktreeId, path)

@@ -34,6 +34,7 @@ describe('readWorktreeChanges', () => {
     const changes = await readWorktreeChanges({ id: 'gone', path: missing, baseBranch: 'main', baseCommit: mainSha }, now)
     expect(changes).toEqual({
       worktreeId: 'gone',
+      baseBranch: 'main',
       files: [],
       truncated: false,
       additions: 0,
