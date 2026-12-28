@@ -5,11 +5,8 @@ The user asked ("Notes others feature to plan, to implement in feature") to keep
 ## Review and git
 | # | Idea | Size | Plan |
 |---|------|------|------|
-| 3 | Ask the agent to review / fix a hunk | M | Detached window gets a session picker (the `target` that annotations need); buttons "Review these changes" / "Fix this hunk" write a prompt with `ptyWrite` like the annotation Send. Reuse `formatAnnotationMessage`. |
 | 5 | Open in editor at the line | M, needs you | Settings: editor (VS Code `code -g file:line`, Cursor `cursor -g`, IntelliJ `idea --line N file`); auto-detect with the diagnostics probe; new IPC `file:openInEditor` (main validates the path is inside the worktree). |
 | 6 | Commit message suggestion | M, needs you | Spends model quota: run a short headless agent call on `git diff --stat` + diff head; ask the user which model/agent. |
-| 8 | Diff against another branch/commit | M | `worktree:fileDiff` and `worktree:changes` take an optional base; UI: base picker in the header (default = merge-base as today). |
-| 9 | Conflict view | L | Detect `git status` unmerged paths (`UU`), show a Conflicts group, three-pane or marker view, "mark resolved" = `git add`. |
 | 16 | Archive/restore closed sessions | S | The "Closed" sidebar section already exists; add search + delete-forever + restore-all. |
 
 ## Sessions

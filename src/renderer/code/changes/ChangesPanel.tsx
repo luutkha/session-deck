@@ -17,6 +17,8 @@ import {
   LoaderCircle,
   MessageSquare,
   PictureInPicture2,
+  FileSearch,
+  ScanSearch,
   RefreshCw,
   SendHorizontal,
   X,
@@ -50,6 +52,8 @@ import { GitSection } from './GitSection'
 import { CompareBar } from './CompareBar'
 import { ConflictView } from './ConflictView'
 import { OperationBar } from './OperationBar'
+import { AskNoticeLine, FixDialog, useAskAgent } from './AskAgent'
+import { fixPrompt, hunkAt, reviewPrompt } from './reviewPrompts'
 import { useGitActions } from './useGitActions'
 import { isPreviewable } from './preview'
 import { DiscardConfirm, type DiscardRequest } from './DiscardConfirm'
@@ -90,6 +94,8 @@ export interface ChangesTarget {
   readonly agent: AgentKind
   /** True when the session's process is running and not sleeping: the comments can be typed right away. */
   readonly active: boolean
+  /** D123 (#3): shown in the Ask to fix dialog; absent = "The session". */
+  readonly name?: string
 }
 
 interface Selection {
@@ -212,6 +218,8 @@ interface PanelHeaderProps {
   readonly onTreeView: (on: boolean) => void
   /** Side-by-side diff toggle; only the wide (split) layout offers it. */
   readonly sideBySide?: { readonly on: boolean; readonly set: (on: boolean) => void } | undefined
+  /** D123 (#3): asks the agent to review every change, or (file = true) the open file; absent = no buttons. */
+  readonly onAskReview?: ((file: boolean) => void) | undefined
 }
 
 const DIFF_TOGGLE_LABEL = 'Show the diff'
@@ -295,7 +303,8 @@ function PanelHeader({
   onOpenInEditor,
   treeView,
   onTreeView,
-  sideBySide
+  sideBySide,
+  onAskReview
 }: PanelHeaderProps): ReactElement {
   // The split layout shows list and diff together: there is no "back to the list" step, only the title.
   const showBack = layout === 'stack' && selectedPath !== null
@@ -349,6 +358,12 @@ function PanelHeader({
             icon={<ListTree aria-hidden="true" />}
           />
         )}
+        {onAskReview !== undefined && selectedPath !== null ? (
+          <HeaderIconButton label="Ask the agent to review this file" dataAttr="data-ask-review-file" onClick={(): void => onAskReview(true)} icon={<FileSearch aria-hidden="true" />} />
+        ) : null}
+        {onAskReview !== undefined ? (
+          <HeaderIconButton label="Ask the agent to review all these changes" dataAttr="data-ask-review" onClick={(): void => onAskReview(false)} icon={<ScanSearch aria-hidden="true" />} />
+        ) : null}
         {onDetach !== undefined ? <DetachButton onDetach={onDetach} /> : null}
         <RefreshButton loading={loading} onRefresh={onRefresh} />
       </div>
@@ -545,6 +560,10 @@ export function ChangesPanel({
 }: ChangesPanelProps): ReactElement {
   const list = useWorktreeChanges(worktreeId)
   const git = useGitActions(worktreeId, list.changes, list.refresh)
+  // D123 (#3): review / fix prompts go to the target session (Claude, OpenCode, Cursor; never a Shell).
+  const askTarget = target !== undefined && target.agent !== 'shell' ? target : undefined
+  const ask = useAskAgent(askTarget?.sessionId ?? null)
+  const [fixing, setFixing] = useState<{ readonly path: string; readonly index: number } | null>(null)
   const [selection, setSelection] = useState<Selection | null>(null)
   const [annotations, setAnnotations] = useState<readonly DiffAnnotation[]>((): readonly DiffAnnotation[] =>
     readStoredAnnotations(worktreeId)
@@ -775,6 +794,9 @@ export function ChangesPanel({
       {...(selectedFile !== undefined && selectedFile.kind !== 'deleted' && !(split && sideBySide)
         ? { onOpenLine: (line: number): void => { void window.api.openInEditor(worktreeId, selectedFile.path, line).catch((error: unknown) => setDiscardError(error instanceof Error ? error.message : String(error))) } }
         : {})}
+      {...(askTarget !== undefined && selectedFile !== undefined && !(split && sideBySide)
+        ? { onFixHunk: (index: number): void => setFixing({ path: selectedFile.path, index }) }
+        : {})}
       {...(selectedFile !== undefined && selectedFile.kind !== 'untracked' && !(split && sideBySide) && list.changes?.compareRef === undefined
         ? {
             onDiscardHunk: (index: number, header: string): void => {
@@ -819,6 +841,9 @@ export function ChangesPanel({
             writeTreePref(on)
           }}
           {...(split ? { sideBySide: { on: sideBySide, set: setSideBySide } } : {})}
+          {...(askTarget !== undefined && list.changes !== null && list.changes.files.length > 0 && list.changes.error === undefined
+            ? { onAskReview: (file: boolean): void => { if (list.changes !== null) void ask.send(reviewPrompt(list.changes, file ? selectedPath : null)) } }
+            : {})}
           {...(onDetach !== undefined ? { onDetach } : {})}
         />
         {split || selectedPath === null ? <CompareBar worktreeId={worktreeId} changes={list.changes} onChanged={refresh} /> : null}
@@ -848,6 +873,19 @@ export function ChangesPanel({
             void confirmDiscard()
           }}
           onCancel={(): void => setDiscardRequest(null)}
+        />
+        <AskNoticeLine notice={ask.notice} onDismiss={ask.dismiss} />
+        <FixDialog
+          open={fixing !== null}
+          path={fixing?.path ?? ''}
+          sessionName={askTarget?.name ?? 'The session'}
+          onCancel={(): void => setFixing(null)}
+          onSend={(instruction: string): void => {
+            const hunk = fixing !== null && diff.diff !== null && diff.diff.path === fixing.path ? hunkAt(diff.diff.diff, fixing.index) : null
+            setFixing(null)
+            // The answer (typed / queued / refused) shows in the notice line; typing can take a few seconds.
+            if (fixing !== null && hunk !== null) void ask.send(fixPrompt(fixing.path, hunk, instruction))
+          }}
         />
         {showStrip ? (
           <CommentsStrip

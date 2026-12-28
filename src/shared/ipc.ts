@@ -83,6 +83,7 @@ export const IPC = {
   sessionSetTags: 'session:setTags', // (id, tags string[]) -> void; normalised and capped by main (D86)
   sessionSetNotes: 'session:setNotes', // (id, notes string <= 20000 chars)
   sessionSetChecklist: 'session:setChecklist', // (id, items <= 100; ids unique; text 1..300)
+  sessionSendPrompt: 'session:sendPrompt', // (id, text <= 4000) -> string: wakes/starts the session if needed, types it when idle, queues it behind a running turn (D123 #3)
   sessionSetQueue: 'session:setQueue', // (id, prompts <= 20; ids unique; text 1..4000) D47 prompt queue
   presetSave: 'preset:save', // (preset) D49: add or replace a saved New Session form (max 30)
   presetRemove: 'preset:remove', // (id) D49
@@ -229,6 +230,8 @@ export interface Api {
   setSessionTags(id: Id, tags: readonly string[]): Promise<void>
   setKeepAwake(id: Id, keepAwake: boolean): Promise<void>
   setSessionChecklist(id: Id, items: readonly ChecklistItem[]): Promise<void>
+  /** D123 (#3): sends a prompt the way Jarvis's send_prompt does (wake, type when idle, else queue); resolves to what happened. */
+  sendPromptToSession(id: Id, text: string): Promise<string>
   /** D47: replaces the session's prompt queue (the first item is typed in when the current turn finishes). */
   setSessionQueue(id: Id, items: readonly QueuedPrompt[]): Promise<void>
   /** D52: a new Claude session that continues a copy of this session's conversation. */

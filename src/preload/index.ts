@@ -707,6 +707,9 @@ const api: Api = {
   worktreeCompareChoices(worktreeId: Id): Promise<CompareChoices> {
     return ipcRenderer.invoke(IPC.worktreeCompareChoices, worktreeId)
   },
+  sendPromptToSession(id: Id, text: string): Promise<string> {
+    return ipcRenderer.invoke(IPC.sessionSendPrompt, id, text)
+  },
   readConflictFile(worktreeId: Id, path: string): Promise<ConflictFile> {
     return ipcRenderer.invoke(IPC.worktreeConflictRead, worktreeId, path)
   },

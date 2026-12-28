@@ -77,7 +77,8 @@ function changesTarget(session: Session, state: RuntimeState | undefined): Chang
   return {
     sessionId: session.id,
     agent: session.agent ?? 'claude',
-    active: state?.run === 'running' && state.sleeping !== true
+    active: state?.run === 'running' && state.sleeping !== true,
+    name: session.name
   }
 }
 
