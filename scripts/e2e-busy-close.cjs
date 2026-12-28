@@ -33,7 +33,7 @@ async function main() {
     const s = await app.evaluate(`window.api.createSession({ cwd: ${JSON.stringify(ROOT)}, name: 'busy probe' })`)
     const id = JSON.stringify(s.id)
     await sleep(1500)
-    await clickAt(app, await waitFor(() => centerOf(app, `[...document.querySelectorAll('[role="treeitem"]')].find((n) => n.innerText.includes('busy probe'))`), 8000))
+    await clickAt(app, await waitFor(() => centerOf(app, `[...document.querySelectorAll('[role="treeitem"][data-session-card]')].find((n) => n.innerText.includes('busy probe'))`), 8000))
     await waitFor(async () => /[A-Za-z]{6,}/.test(strip((await app.evaluate(`window.api.ptyReplay(${id})`)).data)), 40000, 1000)
     for (let i = 0; i < 3; i += 1) { await app.evaluate(`window.api.ptyWrite(${id}, '\\r')`); await sleep(2500) }
     await app.evaluate(`window.api.ptyWrite(${id}, 'Run this shell command and wait for it: ${WIN ? 'ping -n 600' : 'ping -c 600'} ${marker}')`)

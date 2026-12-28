@@ -85,7 +85,7 @@ async function main() {
     check('status and name persisted in the store', stored && stored.statusId === 'working' && stored.name === 'renamed deck')
 
     // Select the session by clicking its sidebar row, then check the terminal really mounts and renders.
-    await page.evaluate(`(() => { const el = [...document.querySelectorAll('[role="treeitem"]')].find((n) => n.innerText.includes('renamed deck')); if (el) el.click(); return !!el })()`)
+    await page.evaluate(`(() => { const el = [...document.querySelectorAll('[role="treeitem"][data-session-card]')].find((n) => n.innerText.includes('renamed deck')); if (el) el.click(); return !!el })()`)
     const term = await waitFor(() => page.evaluate(`(() => { const x = document.querySelector('.xterm'); return x ? { canvases: x.querySelectorAll('canvas').length, rows: !!x.querySelector('.xterm-rows'), w: x.clientWidth, h: x.clientHeight } : null })()`), 15000)
     check('clicking a session mounts an xterm terminal with real size', !!term && term.w > 200 && term.h > 100, JSON.stringify(term))
     const tabShown = await waitFor(() => page.evaluate(`[...document.querySelectorAll('[role="tablist"] [role="tab"][aria-selected="true"]')].some((t) => t.innerText.includes('renamed deck'))`), 5000)

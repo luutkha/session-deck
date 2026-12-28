@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer, webFrame, webUtils } from 'electron'
 import type { Api } from '../shared/ipc'
+import type { StorePatch } from '../shared/storePatch'
 import { IPC } from '../shared/ipc'
 import type {
   OfficeAdvisorRole,
@@ -125,7 +126,7 @@ const api: Api = {
   viewerRequest: readViewerRequest(),
   changesWindowRequest: readChangesWindowRequest(),
 
-  getStore(): Promise<{ data: StoreData; runtime: readonly RuntimeState[] }> {
+  getStore(): Promise<{ data: StoreData; runtime: readonly RuntimeState[]; rev?: number }> {
     return ipcRenderer.invoke(IPC.storeGet)
   },
 
@@ -576,6 +577,11 @@ const api: Api = {
     return ipcRenderer.invoke(IPC.pickSoundFile)
   },
 
+  onStorePatch(cb: (patch: StorePatch) => void): () => void {
+    const handler = (_event: Electron.IpcRendererEvent, patch: StorePatch) => cb(patch)
+    ipcRenderer.on(IPC.evStorePatch, handler)
+    return () => ipcRenderer.off(IPC.evStorePatch, handler)
+  },
   onStoreChanged(cb: (data: StoreData) => void): () => void {
     const handler = (_event: Electron.IpcRendererEvent, data: StoreData) => cb(data)
     ipcRenderer.on(IPC.evStoreChanged, handler)
@@ -727,6 +733,15 @@ const api: Api = {
   },
   worktreePrStatus(worktreeId: Id, options?: { readonly allowCached?: boolean }): Promise<WorktreePrStatus> {
     return ipcRenderer.invoke(IPC.worktreePrStatus, worktreeId, options)
+  },
+  subscribePty(sessionIds: readonly Id[]): void {
+    ipcRenderer.send(IPC.ptySubscribe, [...sessionIds])
+  },
+  watchedWorktreeCount(): Promise<number> {
+    return ipcRenderer.invoke(IPC.worktreeWatchCount)
+  },
+  watchWorktree(worktreeId: Id, on: boolean): Promise<boolean> {
+    return ipcRenderer.invoke(IPC.worktreeWatch, worktreeId, on)
   },
   openWorktreePr(worktreeId: Id): Promise<void> {
     return ipcRenderer.invoke(IPC.worktreeOpenPr, worktreeId)

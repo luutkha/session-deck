@@ -7,7 +7,7 @@ async function main() {
     const g = await app.evaluate(`window.api.createGroup('Work')`)
     const s = await app.evaluate(`window.api.createSession({ cwd: ${JSON.stringify(ROOT)}, name: 'probe one', groupId: ${JSON.stringify(g.id)} })`)
     await sleep(1500)
-    await app.evaluate(`[...document.querySelectorAll('[role="treeitem"]')].find((n) => n.innerText.includes('probe one'))?.click()`)
+    await app.evaluate(`[...document.querySelectorAll('[role="treeitem"][data-session-card]')].find((n) => n.innerText.includes('probe one'))?.click()`)
     await sleep(1500)
     const dump = await app.evaluate(`JSON.stringify([...document.querySelectorAll('button, [role="button"], [role="treeitem"], [role="tab"], input, [role="menuitem"]')].map((el) => ({
       tag: el.tagName.toLowerCase(), role: el.getAttribute('role'), label: el.getAttribute('aria-label'), title: el.getAttribute('title'),

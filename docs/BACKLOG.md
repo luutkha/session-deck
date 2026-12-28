@@ -28,7 +28,6 @@ The user asked ("Notes others feature to plan, to implement in feature") to keep
 | 22 | Crash recovery report | M | On start, if the last quit was not clean (`quitState.ts`), show what was running and offer restore (`launchResume` already knows). |
 | 24 | CI for packaged build | M | GitHub workflow: `npm ci`, typechecks, `vitest run`, `electron-vite build`, `e2e:packaged` on Windows. Needs a workflow file and the user's OK to add CI. |
 | 26 | Visual regression | L | `scripts/visual/*.png` exist; compare screenshots with a tolerance after each build and report diffs. |
-| 28 | Replace polling with file watching | M | `useWorktreeChanges` polls every 10 s per worktree; watch `.git` index/HEAD + the worktree folder with a debounce, keep polling as fallback. |
 
 ## Workflow polish
 | # | Idea | Size | Plan |
@@ -40,11 +39,9 @@ The user asked ("Notes others feature to plan, to implement in feature") to keep
 35 Task board (cards linked to sessions/worktrees) and 37 Remote/mobile read-only status page (security design first): dropped for now (D124). 38 Plugin/extension API: not picked (D123). 36 PR + CI status shipped as COD-24.
 
 ## Performance leftovers (D87)
+Shipped in D123 Wave 5: M4 store patches, M6 pty output per window, R7 lazy `marked` (DOMPurify stays: the Word preview needs it at once), #28 file watching. See FEATURES PERF-1..4.
 | Idea | Size | Plan |
 |------|------|------|
-| Render slicing (R2) | L | `useSessionStore` hands out one snapshot; give components per-slice subscriptions (per session runtime) so a runtime batch re-renders only the changed rows; measure with `bench-sessions.cjs ... agents=16 rprofile` (3 runs each, results are noisy). |
-| Store delta messages (M4) | L | Send per-session patches instead of the whole store on each change; needs a contract change in `shared/ipc.ts` and a reducer in the renderer. |
-| pty output only to the owner window (M6) | M | Needs each window to tell main which sessions it shows (a pane subscription), otherwise a split/grid in the other window goes stale. |
+| Render slicing (R2) | L | D123 Wave 5 measured it first (`bench-sessions.cjs 20 12 churn agents=8 rprofile` on the dev Mac): React reconciling is about 0.5 s of 12 s (about 4% of a core); xterm drawing and GC are the rest. Not built: half of 4% does not pay for changing every store reader. Re-measure with more agents before building it. Plan: `useSessionStore` hands out one snapshot; give components per-slice subscriptions (per session runtime) so a runtime batch re-renders only the changed rows; measure with `bench-sessions.cjs ... agents=16 rprofile` (3 runs each, results are noisy). |
 | Virtualize the 500-file Changes list | M | Rows are memoized now; add windowing if a profile shows the list as hot. |
 | Transcript parsing in a worker thread (M7) | M | Reuse the officeRunner worker pattern; the incremental parse already removed most of the cost. |
-| Lazy `marked` / `dompurify` (R7) | S | About 60 KB minified; keep sanitising before `dangerouslySetInnerHTML`. |

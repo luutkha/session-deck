@@ -34,6 +34,7 @@ import type { AttentionService } from '../attention'
 import type { RuntimeRegistry } from './runtimeRegistry'
 import { retryWhileStopping } from './retryWhileStopping'
 import { createCoalescedBroadcast } from './storeBroadcast'
+import { diffStore, isEmptyPatch } from '../../shared/storePatch'
 import { logMainError } from './errorLog'
 import type { UsageRefresher, UsageService } from '../usage'
 import type { LoginItem } from './loginItem'
@@ -126,8 +127,23 @@ export function registerIpcHandlers(deps: IpcHandlersDeps): void {
 
   // A burst of store changes (notes, status, rename...) must not send the whole store per change:
   // the first change goes out at once, the rest at most once per interval with the latest state.
+  // D123 Wave 5 (M4): after the first full send, a change goes out as a patch on the last sent revision.
+  let lastSent: StoreData | null = null
+  let storeRev = 0
+  const sendStore = (data: StoreData): void => {
+    if (lastSent === null) {
+      storeRev += 1
+      broadcast(IPC.evStoreChanged, data)
+    } else {
+      const patch = diffStore(lastSent, data, storeRev, storeRev + 1)
+      if (isEmptyPatch(patch)) return
+      storeRev += 1
+      broadcast(IPC.evStorePatch, patch)
+    }
+    lastSent = data
+  }
   const storeChanged = createCoalescedBroadcast<StoreData, ReturnType<typeof setTimeout>>({
-    send: (data) => broadcast(IPC.evStoreChanged, data),
+    send: sendStore,
     getLatest: () => store.get(),
     intervalMs: STORE_BROADCAST_INTERVAL_MS,
     setTimer: (callback, milliseconds) => setTimeout(callback, milliseconds),
@@ -141,8 +157,10 @@ export function registerIpcHandlers(deps: IpcHandlersDeps): void {
   store.subscribe(() => storeChanged.notify())
   runtime.subscribe(sendRuntime)
 
-  ipcMain.handle(IPC.storeGet, async (): Promise<{ data: StoreData; runtime: readonly RuntimeState[] }> => {
-    return { data: store.get(), runtime: runtime.snapshot() }
+  ipcMain.handle(IPC.storeGet, async (): Promise<{ data: StoreData; runtime: readonly RuntimeState[]; rev: number }> => {
+    // `rev` = the revision the next store patch builds on (a window applies patches from there).
+    if (lastSent === null) lastSent = store.get()
+    return { data: store.get(), runtime: runtime.snapshot(), rev: storeRev }
   })
 
   ipcMain.handle(IPC.sessionCreate, async (_event, raw: unknown): Promise<Session> => {

@@ -4,6 +4,7 @@ import type { Api } from '../../shared/ipc'
 import { errorMessage } from '../../shared/guards'
 import { shareStructure } from './shareStructure'
 import { createRuntimeBatch } from './runtimeBatch'
+import { applyStorePatch, type StorePatch } from '../../shared/storePatch'
 
 /** Longest delay of a runtime event behind the one before it (the first one of a quiet period is not delayed). */
 const RUNTIME_BATCH_MS = 100
@@ -114,6 +115,9 @@ export function useSessionStore(): UseSessionStoreResult {
   }), [applyRuntime])
   const updateRuntime = useCallback((state: RuntimeState) => { runtimeBatch.push(state) }, [runtimeBatch])
 
+  /** D123 Wave 5 (M4): the store revision this window's data is at (null = unknown: the next patch resyncs). */
+  const revRef = useRef<number | null>(null)
+
   const getSnapshot = useCallback(() => snapshotRef.current, [])
 
   const getServerSnapshot = useCallback(() => snapshotRef.current, [])
@@ -131,14 +135,34 @@ export function useSessionStore(): UseSessionStoreResult {
     if (typeof api?.getStore === 'function') {
       apiRef.current = api
       try {
-        api.getStore().then(({ data, runtime }) => {
+        api.getStore().then(({ data, runtime, rev }) => {
           snapshotRef.current = { data, runtime: new Map(runtime.map(r => [r.sessionId, r])), lastError: null }
+          revRef.current = rev ?? null
           notify()
         }).catch(err => {
           setError(errorMessage(err))
         })
 
-        unsubStoreRef.current = api.onStoreChanged(updateData)
+        const offFull = api.onStoreChanged((data: StoreData): void => {
+          revRef.current = null
+          updateData(data)
+        })
+        // D123 Wave 5 (M4): patches on a revision; one that does not build on ours means a missed change: read it all.
+        const offPatch = typeof api.onStorePatch === 'function'
+          ? api.onStorePatch((patch: StorePatch): void => {
+              const current = snapshotRef.current.data
+              if (current !== null && (revRef.current === patch.base || revRef.current === null && patch.base === 0)) {
+                revRef.current = patch.rev
+                updateData(applyStorePatch(current, patch))
+                return
+              }
+              api.getStore().then(({ data, rev }) => {
+                revRef.current = rev ?? null
+                updateData(data)
+              }).catch(err => setError(errorMessage(err)))
+            })
+          : (): void => undefined
+        unsubStoreRef.current = (): void => { offFull(); offPatch() }
         unsubRuntimeRef.current = api.onRuntime(updateRuntime)
         // D79: a one-line advisory notice from main uses the existing banner (same slot as an action error).
         unsubNoticeRef.current = typeof api.onNotice === 'function' ? api.onNotice(setError) : null

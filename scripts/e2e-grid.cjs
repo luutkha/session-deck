@@ -56,7 +56,7 @@ async function main() {
       ids.push(s.id)
     }
     await sleep(1500)
-    await ev(`[...document.querySelectorAll('[role="treeitem"]')].find((n) => n.innerText.includes('grid-one')).click()`)
+    await ev(`[...document.querySelectorAll('[role="treeitem"][data-session-card]')].find((n) => n.innerText.includes('grid-one')).click()`)
 
     // ---- open the grid at 2x2 through the real Grid ▾ menu
     await pointerClick('[aria-label="Grid view"]')

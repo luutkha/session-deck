@@ -28,7 +28,7 @@ async function main() {
 
     const s = await ev(`window.api.createSession({ cwd: ${js(proj)}, name: 'termview', agent: 'shell' })`)
     await sleep(1500)
-    await ev(`[...document.querySelectorAll('[role="treeitem"]')].find((n) => n.innerText.includes('termview')).click()`)
+    await ev(`[...document.querySelectorAll('[role="treeitem"][data-session-card]')].find((n) => n.innerText.includes('termview')).click()`)
     await waitFor(() => ev('!!document.querySelector(".xterm-screen")'), 15000, 300)
     await sleep(1000)
 

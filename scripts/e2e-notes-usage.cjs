@@ -25,7 +25,7 @@ async function main() {
     const s = await app.evaluate(`window.api.createSession({ cwd: ${JSON.stringify(ROOT)}, name: 'notes probe' })`)
     const sid = JSON.stringify(s.id)
     await sleep(1500)
-    await click(app, `[...document.querySelectorAll('[role="treeitem"]')].find((n) => n.innerText.includes('notes probe'))`, 'session card')
+    await click(app, `[...document.querySelectorAll('[role="treeitem"][data-session-card]')].find((n) => n.innerText.includes('notes probe'))`, 'session card')
 
     // ---------- Start a real claude turn first (fresh session), like the other e2e suites
     await waitFor(async () => /[A-Za-z]{6,}/.test(strip((await app.evaluate(`window.api.ptyReplay(${sid})`)).data)), 45000, 1000)

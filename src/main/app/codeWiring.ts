@@ -1,9 +1,9 @@
-import { ipcMain } from 'electron'
+import { ipcMain, type WebContents } from 'electron'
 import path from 'node:path'
 import { isCompareRef, type CompareChoices, type ConflictFile, type ConflictPick, type ConflictResult, type CreateWorktreeResult, type DiscardResult, type FileDiff, type FilePreview, type HookEvent, type Id, type Repo, type RepoBranches, type Worktree, type WorktreeChanges, type WorktreePrStatus } from '../../shared/types'
 import { IPC } from '../../shared/ipc'
 import type { SessionStore } from '../store'
-import { readWorktreePr, abortOperation, continueOperation, markConflictResolved, readConflictFile, writeConflictPicks, compareRefError, createGitWorktree, readCompareChoices, resolveCompareRef, defaultWorktreesRoot, discardFile, discardHunk, listBranches, readFileDiff, resolveCommit, readWorktreeChanges, readWorktreePreview, repoFolderName, resolveRepoRoot, validateWorktreeName } from '../git'
+import { createWorktreeWatcher, gitDirOf, readWorktreePr, abortOperation, continueOperation, markConflictResolved, readConflictFile, writeConflictPicks, compareRefError, createGitWorktree, readCompareChoices, resolveCompareRef, defaultWorktreesRoot, discardFile, discardHunk, listBranches, readFileDiff, resolveCommit, readWorktreeChanges, readWorktreePreview, repoFolderName, resolveRepoRoot, validateWorktreeName } from '../git'
 import { asCreateWorktreeInput, assertBoolean, assertId, assertNonEmptyString } from './ipcValidation'
 import type { SessionController } from './sessionController'
 import { createCodeGitOps, type CodeGitOps } from './codeGitOps'
@@ -338,6 +338,56 @@ export function createCodeWiring(deps: CodeWiringDeps): CodeWiring {
     return next
   }
 
+  // D123 Wave 5 (#28): a worktree whose Changes view is open is watched (files + its git dir) instead of polled.
+  const watchedBy = new Map<number, { readonly sender: WebContents; readonly ids: Map<Id, number> }>()
+  const watcher = createWorktreeWatcher({
+    onChange: (worktreeId) => {
+      const worktree = store.getWorktree(worktreeId)
+      if (worktree === undefined) return
+      computeChanges(worktree, true).then((changes) => {
+        // Straight to every window watching it (a detached Changes window gets no broadcast).
+        for (const { sender, ids } of watchedBy.values()) {
+          if (ids.has(worktreeId) && !sender.isDestroyed()) sender.send(IPC.evWorktreeChanges, changes)
+        }
+      }, (error: unknown) => onError('worktree watch refresh', error))
+    }
+  })
+  async function setWatch(sender: WebContents, worktreeId: Id, on: boolean): Promise<boolean> {
+    const worktree = worktreeOrThrow(worktreeId)
+    let entry = watchedBy.get(sender.id)
+    if (on) {
+      const count = entry?.ids.get(worktreeId)
+      if (entry !== undefined && count !== undefined) {
+        entry.ids.set(worktreeId, count + 1)
+        return true
+      }
+      const gitDir = await gitDirOf(worktree.path)
+      const ok = watcher.acquire(worktreeId, gitDir !== null && !gitDir.startsWith(worktree.path) ? [worktree.path, gitDir] : [worktree.path])
+      if (!ok) return false
+      if (entry === undefined) {
+        entry = { sender, ids: new Map<Id, number>() }
+        watchedBy.set(sender.id, entry)
+        const senderId = sender.id
+        sender.once('destroyed', () => {
+          const gone = watchedBy.get(senderId)
+          if (gone === undefined) return
+          for (const id of gone.ids.keys()) watcher.release(id)
+          watchedBy.delete(senderId)
+        })
+      }
+      entry.ids.set(worktreeId, 1)
+      return true
+    }
+    const count = entry?.ids.get(worktreeId)
+    if (entry === undefined || count === undefined) return false
+    if (count > 1) entry.ids.set(worktreeId, count - 1)
+    else {
+      entry.ids.delete(worktreeId)
+      watcher.release(worktreeId)
+    }
+    return false
+  }
+
   const PICKS: ReadonlySet<string> = new Set(['ours', 'theirs', 'both', 'base'])
   const conflicts: CodeWiring['conflicts'] = {
     read: async (worktreeId, filePath) => {
@@ -438,6 +488,9 @@ export function createCodeWiring(deps: CodeWiringDeps): CodeWiring {
     })
     ipcMain.handle(IPC.worktreeOperationContinue, (_event, rawId: unknown) => conflicts.continueOperation(assertId(rawId, 'worktree id')))
     ipcMain.handle(IPC.worktreeOperationAbort, (_event, rawId: unknown) => conflicts.abortOperation(assertId(rawId, 'worktree id')))
+    ipcMain.handle(IPC.worktreeWatchCount, (): number => watcher.size())
+    ipcMain.handle(IPC.worktreeWatch, (event, rawId: unknown, rawOn: unknown) =>
+      setWatch(event.sender, assertId(rawId, 'worktree id'), assertBoolean(rawOn, 'on')))
     ipcMain.handle(IPC.worktreePrStatus, (_event, rawId: unknown, rawOptions?: unknown) =>
       prStatus(assertId(rawId, 'worktree id'), isRecord(rawOptions) && rawOptions.allowCached === true))
     // D123: opens the PR page main read from gh (never a URL from the renderer).
@@ -473,6 +526,7 @@ export function createCodeWiring(deps: CodeWiringDeps): CodeWiring {
       if (worktreeId !== undefined) scheduleRefresh(worktreeId)
     },
     shutdown: () => {
+      watcher.closeAll()
       for (const timer of timers.values()) clearTimeout(timer)
       timers.clear()
     }

@@ -28,7 +28,7 @@ async function main() {
     }
     await ev(`window.api.createSession({ cwd: ${js(root)}, name: 'theme check', agent: 'shell' })`)
     await sleep(1500)
-    await ev(`[...document.querySelectorAll('[role="treeitem"]')].find((n) => n.innerText.includes('theme check'))?.click()`)
+    await ev(`[...document.querySelectorAll('[role="treeitem"][data-session-card]')].find((n) => n.innerText.includes('theme check'))?.click()`)
     await sleep(2000)
 
     t.check('dark is the default', await isDark())

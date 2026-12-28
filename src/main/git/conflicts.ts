@@ -22,7 +22,7 @@ const PROBES: readonly (readonly [ConflictOperation, string])[] = [
 ]
 
 /** The worktree's own git dir: `.git` is a folder in a main checkout and a `gitdir:` file in a linked worktree. */
-async function gitDirOf(worktreePath: string): Promise<string | null> {
+export async function gitDirOf(worktreePath: string): Promise<string | null> {
   const dotGit = path.join(worktreePath, '.git')
   try {
     const info = await stat(dotGit)

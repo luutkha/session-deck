@@ -20,7 +20,7 @@ async function main() {
     const s = await app.evaluate(`window.api.createSession({ cwd: ${JSON.stringify(ROOT)}, name: 'oc parity', agent: 'opencode', model: ${JSON.stringify(MODEL)} })`)
     const id = JSON.stringify(s.id)
     await sleep(1500)
-    await app.evaluate(`[...document.querySelectorAll('[role="treeitem"]')].find((n) => n.innerText.includes('oc parity')).click()`)
+    await app.evaluate(`[...document.querySelectorAll('[role="treeitem"][data-session-card]')].find((n) => n.innerText.includes('oc parity')).click()`)
 
     const up = await waitFor(async () => (await runtimeOf(app, s.id))?.run === 'running' && /opencode|Ask anything|build/i.test(await replay(app, s.id)), 40000, 1000)
     t.check('opencode TUI starts in the pty', !!up)

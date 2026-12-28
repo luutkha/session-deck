@@ -19,7 +19,7 @@ async function main() {
     await sleep(1500)
     const s = await app.evaluate(`window.api.createSession({ cwd: ${JSON.stringify(ROOT)}, name: 'image probe' })`)
     await sleep(1500)
-    await app.evaluate(`[...document.querySelectorAll('[role="treeitem"]')].find((n) => n.innerText.includes('image probe')).click()`)
+    await app.evaluate(`[...document.querySelectorAll('[role="treeitem"][data-session-card]')].find((n) => n.innerText.includes('image probe')).click()`)
     await waitFor(async () => /Try "|❯/.test(strip((await app.evaluate(`window.api.ptyReplay(${JSON.stringify(s.id)})`)).data)), 40000, 1000)
     await sleep(1500)
     const replay = async () => strip((await app.evaluate(`window.api.ptyReplay(${JSON.stringify(s.id)})`)).data)

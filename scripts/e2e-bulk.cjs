@@ -17,7 +17,7 @@ const barCount = (app, scope = '') => app.evaluate(`document.querySelector('${sc
 const selectedCards = (app, scope = '') => app.evaluate(`document.querySelectorAll('${scope}[data-selected="true"]').length`)
 
 function cardExpr(name, scope = '') {
-  return `[...document.querySelectorAll('${scope}[role="treeitem"]')].find((n) => n.innerText.includes(${js(name)}))`
+  return `[...document.querySelectorAll('${scope}[role="treeitem"][data-session-card]')].find((n) => n.innerText.includes(${js(name)}))`
 }
 
 /** Real pointer click on a sidebar card with optional Ctrl (2) / Shift (8) modifiers. */
@@ -83,7 +83,7 @@ async function pressEscape(app) {
 function dragPhase(app, type, name, targetName) {
   return app.evaluate(`(() => {
     window.__bulkDt = window.__bulkDt || new DataTransfer()
-    const cards = [...document.querySelectorAll('[role="treeitem"]')]
+    const cards = [...document.querySelectorAll('[role="treeitem"][data-session-card]')]
     const card = cards.find((n) => n.innerText.includes(${js(name)}))
     const target = cards.find((n) => n.innerText.includes(${js(targetName)}))
     if (!card || !target) return 'missing'

@@ -54,6 +54,33 @@ export interface TerminalPaneHandle {
  * The generation guard discards a stale replay when a restart began a new
  * hydration while an older request was still in flight.
  */
+// D123 Wave 5 (M6): every live pane of this window, across every hook instance (workspace, Jarvis panel). Main sends a
+// session's output only to the windows that hold a pane of it, so the list goes to main whenever it changes; it is sent
+// before a new pane asks for its replay, and the seq gate keeps the order either way.
+const livePanes = new Set<TerminalPaneHandle>()
+let sentPtyKey: string | null = null
+
+function syncPtySubscription(): void {
+  const ids = [...new Set([...livePanes].filter((p) => !p.disposed).map((p) => p.id))].sort()
+  const key = ids.join('|')
+  if (key === sentPtyKey) return
+  sentPtyKey = key
+  try {
+    window.api.subscribePty?.(ids)
+  } catch (error) {
+    console.error('SessionDeck: pty subscription failed', error)
+  }
+}
+
+export function trackPane(pane: TerminalPaneHandle): void {
+  livePanes.add(pane)
+  syncPtySubscription()
+}
+
+function untrackPane(pane: TerminalPaneHandle): void {
+  if (livePanes.delete(pane)) syncPtySubscription()
+}
+
 async function hydratePane(pane: TerminalPaneHandle): Promise<void> {
   const generation = pane.hydration
   let replay: PtyReplay
@@ -133,6 +160,7 @@ function flushDeferredOutput(pane: TerminalPaneHandle): void {
 
 /** Idempotent: the unmount cleanup, the "session is gone" effect and a StrictMode remount may all reach the same pane. */
 function disposePane(pane: TerminalPaneHandle): void {
+  untrackPane(pane)
   if (pane.disposed) {
     return
   }
@@ -331,6 +359,7 @@ export function useTerminalPanes(
         queue: new HiddenQueue()
       }
       panesRef.current.set(id, pane)
+      trackPane(pane)
       setCreatedIds((prev: readonly Id[]): readonly Id[] =>
         prev.includes(id) ? prev : [...prev, id]
       )

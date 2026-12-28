@@ -53,6 +53,7 @@ import { claudeConfigDir } from './app/transcript'
 import { briefText } from './timeline/morningBrief'
 import { attentionDelivery } from '../shared/notifyRules'
 import { macMenuTemplate } from './app/macMenu'
+import { asSessionIdList, createPtyRouting } from './app/ptyRouting'
 import { readdir, stat } from 'node:fs/promises'
 import { IPC } from '../shared/ipc'
 import { createJarvisWiring } from './jarvis/jarvisWiring'
@@ -402,6 +403,23 @@ if (!gotTheLock) {
       flushDelayMs: (id) => (activeSessions.all().includes(id) ? 16 : 100)
     })
 
+    const ptyRouting = createPtyRouting()
+    ipcMain.on(IPC.ptySubscribe, (event, raw: unknown) => {
+      try {
+        const ids = asSessionIdList(raw)
+        const senderId = event.sender.id
+        const first = !subscribedSenders.has(senderId)
+        ptyRouting.subscribe(senderId, ids)
+        if (first) {
+          subscribedSenders.add(senderId)
+          event.sender.once('destroyed', () => { ptyRouting.forget(senderId); subscribedSenders.delete(senderId) })
+        }
+      } catch (error) {
+        logMainError(userData, 'pty subscribe', error)
+      }
+    })
+    const subscribedSenders = new Set<number>()
+
     function sendToWindow(channel: string, ...args: unknown[]): void {
       windows.broadcast(channel, ...args)
     }
@@ -561,7 +579,8 @@ if (!gotTheLock) {
       activeSessions,
       sendPtyData: (id, data, seq) => {
         sleepScheduler.touch(id)
-        sendToWindow(IPC.evPtyData, id, data, seq)
+        // D123 Wave 5 (M6): only to the windows that show this session (see ptyRouting).
+        windows.broadcastWhere(IPC.evPtyData, (webContentsId) => ptyRouting.wants(webContentsId, id), id, data, seq)
       },
       userDataDir: userData,
       onUsageLimit: (id) => {

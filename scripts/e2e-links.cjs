@@ -28,7 +28,7 @@ async function main() {
     t.check('malformed candidate list is rejected', arr === 'rejected')
 
     // ---- renderer: hover shows the pointer cursor only over real targets
-    await app.evaluate(`[...document.querySelectorAll('[role="treeitem"]')].find((n) => n.innerText.includes('link probe')).click()`)
+    await app.evaluate(`[...document.querySelectorAll('[role="treeitem"][data-session-card]')].find((n) => n.innerText.includes('link probe')).click()`)
     await waitFor(async () => /❯|Try "/.test(strip((await app.evaluate(`window.api.ptyReplay(${id})`)).data)), 40000, 1000)
     await sleep(1500)
     await app.evaluate(`window.api.ptyWrite(${id}, 'package.json nosuchfile.zzz')`)

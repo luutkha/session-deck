@@ -323,7 +323,7 @@ async function main() {
       await ev(`window.api.createSession({ cwd: ${js(root)}, name: ${js('shot-' + String(i))}, agent: 'shell' })`)
     }
     await sleep(1200)
-    await ev(`(() => { const n = [...document.querySelectorAll('[role="treeitem"]')].find((x) => x.innerText.includes('shot-1')); if (n) n.click(); return !!n })()`)
+    await ev(`(() => { const n = [...document.querySelectorAll('[role="treeitem"][data-session-card]')].find((x) => x.innerText.includes('shot-1')); if (n) n.click(); return !!n })()`)
     await sleep(300)
 
     await pointerClick('[aria-label="Grid view"]')

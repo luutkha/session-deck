@@ -84,7 +84,7 @@ async function main() {
 
     const s = await app.evaluate(`window.api.createSession({ cwd: ${JSON.stringify(dir)}, name: 'edge', agent: 'shell' })`)
     await sleep(1500)
-    await app.evaluate(`[...document.querySelectorAll('[role="treeitem"]')].find((n) => n.innerText.includes('edge')).click()`)
+    await app.evaluate(`[...document.querySelectorAll('[role="treeitem"][data-session-card]')].find((n) => n.innerText.includes('edge')).click()`)
     await sleep(2500)
     const cfg = JSON.parse(fs.readFileSync(path.join(app.userData, 'jarvis', 'mcp.json'), 'utf8')).mcpServers.sessiondeck
     let rpcId = 0

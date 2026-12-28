@@ -40,7 +40,7 @@ async function main() {
     const s = await app.evaluate(`window.api.createSession({ cwd: ${JSON.stringify(root)}, name: 'spaces', agent: 'shell' })`)
     const id = JSON.stringify(s.id)
     await sleep(1500)
-    await app.evaluate(`[...document.querySelectorAll('[role="treeitem"]')].find((n) => n.innerText.includes('spaces')).click()`)
+    await app.evaluate(`[...document.querySelectorAll('[role="treeitem"][data-session-card]')].find((n) => n.innerText.includes('spaces')).click()`)
     await waitFor(async () => SHELL_PROMPT.test(strip((await app.evaluate(`window.api.ptyReplay(${id})`)).data)), 40000, 500)
     await sleep(800)
     const type = (text) => app.evaluate(`window.api.ptyWrite(${id}, ${JSON.stringify(text + CR)})`)

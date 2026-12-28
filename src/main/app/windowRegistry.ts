@@ -30,6 +30,8 @@ export interface WindowRegistry<W extends WindowLike> {
   state(): WindowState
   /** Sends to every live window. A send that throws is reported and the other windows still get it. */
   broadcast(channel: string, ...args: unknown[]): void
+  /** D123 Wave 5 (M6): like broadcast, to the main/Code windows whose webContents id passes the filter. */
+  broadcastWhere(channel: string, accept: (webContentsId: number) => boolean, ...args: unknown[]): void
   roleOf(webContentsId: number): WindowRole | null
   /** Opens the Code window once; otherwise restores, shows and focuses the existing one. */
   popOutCode(): W
@@ -83,6 +85,18 @@ export function createWindowRegistry<W extends WindowLike>(deps: WindowRegistryD
     }
   }
 
+  const broadcastWhere = (channel: string, accept: (webContentsId: number) => boolean, ...args: unknown[]): void => {
+    for (const win of new Set([live(mainWin), code()].filter((w): w is W => w !== null))) {
+      const id = (win.webContents as { readonly id?: number }).id
+      if (typeof id === 'number' && !accept(id)) continue
+      try {
+        win.webContents.send(channel, ...args)
+      } catch (error) {
+        deps.onError(`broadcast ${channel}`, error)
+      }
+    }
+  }
+
   const roleOf = (webContentsId: number): WindowRole | null => {
     if (live(mainWin)?.webContents.id === webContentsId) return 'main'
     if (code()?.webContents.id === webContentsId) return 'code'
@@ -128,6 +142,7 @@ export function createWindowRegistry<W extends WindowLike>(deps: WindowRegistryD
     code,
     state,
     broadcast,
+    broadcastWhere,
     roleOf,
     popOutCode,
     dockCode,

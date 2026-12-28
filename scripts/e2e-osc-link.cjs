@@ -24,7 +24,7 @@ async function main() {
     const ev = (x) => app.evaluate(x)
     const s = await ev(`window.api.createSession({ cwd: ${js(root)}, name: 'osc link', agent: 'shell' })`)
     await sleep(1500)
-    await ev(`[...document.querySelectorAll('[role="treeitem"]')].find((n) => n.innerText.includes('osc link'))?.click()`)
+    await ev(`[...document.querySelectorAll('[role="treeitem"][data-session-card]')].find((n) => n.innerText.includes('osc link'))?.click()`)
     await sleep(2500)
     // Count confirm() calls instead of showing the dialog (a real one would block the page).
     await ev(`window.__confirmCalls = 0; window.confirm = () => { window.__confirmCalls += 1; return false }; true`)

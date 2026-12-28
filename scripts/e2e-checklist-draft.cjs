@@ -9,7 +9,7 @@ async function click(app, pick, label) {
     await app.send('Input.dispatchMouseEvent', { type, x: c.x, y: c.y, button: type === 'mouseMoved' ? 'none' : 'left', buttons: 1, clickCount: 1 })
   await sleep(400)
 }
-const card = (n) => `[...document.querySelectorAll('[role="treeitem"]')].find((x) => x.innerText.includes('${n}'))`
+const card = (n) => `[...document.querySelectorAll('[role="treeitem"][data-session-card]')].find((x) => x.innerText.includes('${n}'))`
 const input = `document.querySelector('input[placeholder="Add a step and press Enter"]')`
 async function main() {
   const t = makeChecker()

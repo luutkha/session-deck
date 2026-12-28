@@ -5,6 +5,7 @@ import type {
   BranchStatus, CommitInput, CommitResult, OpenInEditorResult, PushResult, PullResult, PullRequestInput, PullRequestResult, MergeResult, WorktreeRemovalInfo, WorktreeRemoveOptions, WorktreeRemoveResult,
   GpuInfo, GpuPref, CompareChoices, ConflictFile, ConflictPick, ConflictResult, WorktreePrStatus, TokenReport, MorningBrief
 } from './types'
+import type { StorePatch } from './storePatch'
 import type {
   OfficeAdvisorRole,
   OfficeAnswerInput,
@@ -170,6 +171,8 @@ export const IPC = {
   worktreeConflictMark: 'worktree:conflictMark', // (worktreeId, path, 'keep' | 'delete') -> ConflictResult: git add / git rm (D123 #9)
   worktreeOperationContinue: 'worktree:operationContinue', // (worktreeId) -> ConflictResult: finishes the stopped merge/rebase/cherry-pick/revert (D123 #9)
   worktreeOperationAbort: 'worktree:operationAbort', // (worktreeId) -> ConflictResult: abandons it (D123 #9)
+  worktreeWatchCount: 'worktree:watchCount', // () -> number of worktrees whose files are watched now (diagnostics, tests) (D123 #28)
+  worktreeWatch: 'worktree:watch', // (worktreeId, on) -> boolean: watch its files while a Changes view is open (false = cannot, keep polling) (D123 #28)
   worktreePrStatus: 'worktree:prStatus', // (worktreeId, { allowCached? }) -> WorktreePrStatus: the branch's GitHub PR and CI checks via gh (D123)
   worktreeOpenPr: 'worktree:openPr', // (worktreeId) -> void: opens the branch's PR page in the browser (D123)
   worktreeFileDiff: 'worktree:fileDiff', // (worktreeId, path) -> FileDiff; path must be one of the current changed files
@@ -181,8 +184,10 @@ export const IPC = {
   windowPopOutCode: 'window:popOutCode', // opens (or focuses) the separate Code window
   windowDockCode: 'window:dockCode', // closes the Code window; Code mode returns to the main window's switch
   // events main -> renderer
+  evStorePatch: 'ev:storePatch', // main -> renderer: StorePatch (changed sessions + top-level parts) on a revision (D123 Wave 5)
   evStoreChanged: 'ev:store',
   evRuntime: 'ev:runtime',
+  ptySubscribe: 'pty:subscribe', // send (sessionIds): the sessions this window's terminal panes show; output then only goes to them (D123 Wave 5)
   evPtyData: 'ev:ptyData',
   evUsage: 'ev:usage', // main -> renderer: UsageState changed
   evSound: 'ev:sound', // main -> renderer: play the user's sound for (sessionId, event); sessionId is '' for 'quota'
@@ -217,7 +222,8 @@ export interface Api {
   readonly viewerRequest: { readonly sessionId: Id; readonly text: string } | null
   /** D83: set only in a detached Changes window: the worktree it shows and the title main gave the window. */
   readonly changesWindowRequest: { readonly worktreeId: Id; readonly title: string } | null
-  getStore(): Promise<{ data: StoreData; runtime: readonly RuntimeState[] }>
+  /** D123 Wave 5: `rev` = the store revision the next `onStorePatch` builds on. */
+  getStore(): Promise<{ data: StoreData; runtime: readonly RuntimeState[]; rev?: number }>
   createSession(input: CreateSessionInput): Promise<Session>
   renameSession(id: Id, name: string): Promise<void>
   setSessionStatus(id: Id, statusId: Id | null): Promise<void>
@@ -250,6 +256,11 @@ export interface Api {
   /** D123: the GitHub PR of the worktree's branch and its CI checks (allowCached: a result up to 90 s old). */
   worktreePrStatus(worktreeId: Id, options?: { readonly allowCached?: boolean }): Promise<WorktreePrStatus>
   openWorktreePr(worktreeId: Id): Promise<void>
+  /** D123 Wave 5 (M6): the sessions this window shows in terminal panes (the full list; output goes only to those). */
+  subscribePty(sessionIds: readonly Id[]): void
+  /** D123 (#28): watch (true) or stop watching (false) a worktree's files for this window; resolves false when it cannot. */
+  watchWorktree(worktreeId: Id, on: boolean): Promise<boolean>
+  watchedWorktreeCount(): Promise<number>
   /** D123 (#3): sends a prompt the way Jarvis's send_prompt does (wake, type when idle, else queue); resolves to what happened. */
   sendPromptToSession(id: Id, text: string): Promise<string>
   /** D47: replaces the session's prompt queue (the first item is typed in when the current turn finishes). */
@@ -384,6 +395,8 @@ export interface Api {
   pickFolder(): Promise<string | null>
   pickSoundFile(): Promise<string | null>
   onStoreChanged(cb: (data: StoreData) => void): () => void
+  /** D123 Wave 5 (M4): a store change as a patch on a revision (see shared/storePatch). */
+  onStorePatch(cb: (patch: StorePatch) => void): () => void
   onRuntime(cb: (state: RuntimeState) => void): () => void
   onPtyData(cb: (id: Id, data: string, seq: number) => void): () => void
   onUsage(cb: (state: UsageState) => void): () => void

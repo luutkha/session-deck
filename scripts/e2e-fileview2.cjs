@@ -29,7 +29,7 @@ async function main() {
     await sleep(1500)
     const s = await app.evaluate(`window.api.createSession({ cwd: ${JSON.stringify(dir)}, name: 'view two', agent: 'shell' })`)
     await sleep(1500)
-    await app.evaluate(`[...document.querySelectorAll('[role="treeitem"]')].find((n) => n.innerText.includes('view two')).click()`)
+    await app.evaluate(`[...document.querySelectorAll('[role="treeitem"][data-session-card]')].find((n) => n.innerText.includes('view two')).click()`)
     await sleep(2500)
 
     const cfg = JSON.parse(fs.readFileSync(path.join(app.userData, 'jarvis', 'mcp.json'), 'utf8')).mcpServers.sessiondeck

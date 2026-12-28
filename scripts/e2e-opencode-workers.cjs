@@ -31,7 +31,7 @@ async function main() {
     )
     await sleep(1500)
     await app.evaluate(
-      `[...document.querySelectorAll('[role="treeitem"]')].find((n) => n.innerText.includes('oc owner')).click()`
+      `[...document.querySelectorAll('[role="treeitem"][data-session-card]')].find((n) => n.innerText.includes('oc owner')).click()`
     )
     const sessionOf = async () =>
       (await app.evaluate('window.api.getStore()')).data.sessions.find((x) => x.id === s.id)

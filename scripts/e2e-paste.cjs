@@ -29,7 +29,7 @@ async function pasteCount(app, name, probe, claudeArgs, mode = 'paste') {
   await app.evaluate(`localStorage.setItem('sessiondeck.rightclick.v1', ${JSON.stringify(mode)})`)
   const s = await app.evaluate(`window.api.createSession({ cwd: ${JSON.stringify(ROOT)}, name: ${JSON.stringify(name)}, claudeArgs: ${JSON.stringify(claudeArgs)} })`)
   await sleep(1500)
-  await app.evaluate(`[...document.querySelectorAll('[role="treeitem"]')].find((n) => n.innerText.includes(${JSON.stringify(name)}))?.click()`)
+  await app.evaluate(`[...document.querySelectorAll('[role="treeitem"][data-session-card]')].find((n) => n.innerText.includes(${JSON.stringify(name)}))?.click()`)
   await sleep(10000)
   const replay = async () => (await app.evaluate('window.api.ptyReplay(' + JSON.stringify(s.id) + ')')).data
   // Claude enables mouse reporting a moment after it starts, with whichever of the X10/button/any-motion modes it likes.
