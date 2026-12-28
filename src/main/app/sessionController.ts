@@ -17,16 +17,7 @@ import { STOPPING_ERROR_PREFIX } from './retryWhileStopping'
 import { logMainError } from './errorLog'
 import { activityFromHook, type ActivitySnapshot } from './activity'
 import { detectOutputSignals, findUsageLimitLine, stripAnsi } from './outputSignals'
-import {
-  appendTrustBuffer,
-  isAddDirPrompt,
-  isTrustPrompt,
-  shouldAnswerAddDirPrompt,
-  shouldAnswerTrustPrompt,
-  TRUST_ANSWER_DELAY_MS,
-  TRUST_ANSWER_KEYS,
-  TRUST_KEY_GAP_MS
-} from './trustPrompt'
+import { createTrustAnswerer } from './trustAnswerer'
 import { createAutoStatusApplier } from '../automation/applyAutoStatus'
 import { opencodePluginHealth, isOpencodeUsageLimit, OPENCODE_PLUGIN_HEALTH_GRACE_MS } from '../opencode/health'
 import { listOpencodeSessions, pickSessionToAdopt } from '../opencode/sessions'
@@ -437,105 +428,14 @@ export function createSessionController(deps: SessionControllerDeps): SessionCon
     return false
   }
 
-  // W6 trust auto-answer: armed only for a pty started with a FRESH conversation in a Code worktree. The buffer keeps
-  // enough recent output for the menu to be recognised even when the TUI splits it across writes.
-  const trustFirstStart = new Set<Id>()
-  const trustAnswered = new Set<Id>()
-  const trustBuffer = new Map<Id, string>()
-
-  // D122: the "Adding a new directory" question of an Office session's --add-dir folders, answered once per question.
-  const addDirBuffer = new Map<Id, string>()
-  const addDirAnswers = new Map<Id, number>()
-  const addDirAnswering = new Set<Id>()
-
-  function forgetTrustPrompt(id: Id): void {
-    trustFirstStart.delete(id)
-    trustAnswered.delete(id)
-    trustBuffer.delete(id)
-    addDirBuffer.delete(id)
-    addDirAnswers.delete(id)
-    addDirAnswering.delete(id)
-  }
-
-  function maybeAutoAnswerAddDirPrompt(id: Id, data: string): void {
-    if (addDirAnswering.has(id)) return
-    const buffer = appendTrustBuffer(addDirBuffer.get(id) ?? '', data)
-    addDirBuffer.set(id, buffer)
-    if (!isAddDirPrompt(buffer)) return
-    const session = findSession(id)
-    if (!session || isClosed(id)) return
-    const answers = addDirAnswers.get(id) ?? 0
-    if (!shouldAnswerAddDirPrompt({ agent: session.agent, office: session.officeRole !== undefined, firstStart: true, answers })) {
-      return
-    }
-    addDirAnswers.set(id, answers + 1)
-    addDirAnswering.add(id)
-    // A new question for the next folder must be read from fresh output, never from this one's text.
-    addDirBuffer.set(id, '')
-    pressAddDirKey(id, 0)
-  }
-
-  /** Down then Enter, like the folder-trust answer; the next question can be watched once both keys are typed. */
-  function pressAddDirKey(id: Id, index: number): void {
-    const key = TRUST_ANSWER_KEYS[index]
-    if (key === undefined) {
-      addDirBuffer.set(id, '')
-      addDirAnswering.delete(id)
-      return
-    }
-    setTimeout(() => {
-      if (!addDirAnswering.has(id) || !pty.isRunning(id)) {
-        addDirAnswering.delete(id)
-        return
-      }
-      try {
-        pty.write(id, key)
-      } catch (error) {
-        logMainError(userDataDir, 'add-dir prompt auto-answer', error)
-        addDirAnswering.delete(id)
-        return
-      }
-      pressAddDirKey(id, index + 1)
-    }, index === 0 ? TRUST_ANSWER_DELAY_MS : TRUST_KEY_GAP_MS)
-  }
-
-  function maybeAutoAnswerTrustPrompt(id: Id, data: string): void {
-    if (!trustFirstStart.has(id)) return
-    maybeAutoAnswerAddDirPrompt(id, data)
-    const buffer = appendTrustBuffer(trustBuffer.get(id) ?? '', data)
-    trustBuffer.set(id, buffer)
-    if (trustAnswered.has(id)) return
-    const session = findSession(id)
-    if (!session || isClosed(id) || !isTrustPrompt(buffer)) return
-    const allowed = shouldAnswerTrustPrompt({
-      enabled: store.getSettings().code.autoTrustWorktrees,
-      agent: session.agent,
-      worktreeId: session.worktreeId,
-      jarvis: session.role === 'jarvis',
-      office: session.officeRole !== undefined,
-      firstStart: true,
-      answered: false
-    })
-    if (!allowed) return
-    trustAnswered.add(id)
-    pressTrustKey(id, 0)
-  }
-
-  /** Types the answer one key at a time; stops when the process ended or restarted (its trust state was cleared). */
-  function pressTrustKey(id: Id, index: number): void {
-    const key = TRUST_ANSWER_KEYS[index]
-    if (key === undefined) return
-    setTimeout(() => {
-      if (!trustAnswered.has(id) || !pty.isRunning(id)) return
-      try {
-        pty.write(id, key)
-      } catch (error) {
-        logMainError(userDataDir, 'trust prompt auto-answer', error)
-        return
-      }
-      pressTrustKey(id, index + 1)
-    }, index === 0 ? TRUST_ANSWER_DELAY_MS : TRUST_KEY_GAP_MS)
-  }
+  // W6 / D101 / D122: the folder-trust and add-dir auto-answers (trustAnswerer.ts).
+  const trust = createTrustAnswerer({
+    pty,
+    findSession: (id) => findSession(id),
+    isClosed: (id) => isClosed(id),
+    getSettings: () => store.getSettings(),
+    onError: (where, error) => logMainError(userDataDir, where, error)
+  })
 
   // Remote Control: a Claude process driven from claude.ai/code or the phone gets no local keystrokes, so two facts
   // are read off its screen instead: that Remote Control is on (keeps the session awake) and that a turn is running
@@ -627,7 +527,7 @@ export function createSessionController(deps: SessionControllerDeps): SessionCon
       logMainError(userDataDir, 'screen signals', error)
     }
     try {
-      maybeAutoAnswerTrustPrompt(id, data)
+      trust.onOutput(id, data)
     } catch (error) {
       logMainError(userDataDir, 'trust prompt auto-answer', error)
     }
@@ -637,7 +537,7 @@ export function createSessionController(deps: SessionControllerDeps): SessionCon
   pty.onExit((id: Id, code: number | null) => {
     // The next process has no turn of its own until a prompt is submitted.
     limitArmed.delete(id)
-    forgetTrustPrompt(id)
+    trust.forget(id)
     clearOpencodeHealth(id)
     // A session removed from the store must not get a runtime entry or event back.
     if (!findSession(id)) {
@@ -719,7 +619,7 @@ export function createSessionController(deps: SessionControllerDeps): SessionCon
   function startSession(session: Session, mode: 'new' | 'resume', forkFrom?: string): void {
     const sessionWithId = ensureClaudeSessionId(session)
     limitArmed.delete(sessionWithId.id)
-    forgetTrustPrompt(sessionWithId.id)
+    trust.forget(sessionWithId.id)
     try {
       validateCwd(sessionWithId.cwd)
       // D81: install/refresh the Cursor hook bridge before the process starts. A failure (a broken hooks.json, a
@@ -743,7 +643,7 @@ export function createSessionController(deps: SessionControllerDeps): SessionCon
       // D101: an Office session is watched on EVERY start, resumes included. Its folder may never have been trusted
       // (a session resumed on launch, or revived by "Start team", asks again), and nobody sits at its terminal. The
       // watcher still only presses keys on a DETECTED trust menu, once per process.
-      if (mode === 'new' || sessionWithId.officeRole !== undefined) trustFirstStart.add(sessionWithId.id)
+      if (mode === 'new' || sessionWithId.officeRole !== undefined) trust.arm(sessionWithId.id)
       if (sessionWithId.agent === 'opencode') {
         beginOpencodeHealth(sessionWithId.id, state.startTime ?? Date.now())
         // D79: a resumed conversation whose id was lost can be found again in `opencode session list`.
@@ -754,7 +654,7 @@ export function createSessionController(deps: SessionControllerDeps): SessionCon
       }
     } catch (error) {
       startState.delete(sessionWithId.id)
-      forgetTrustPrompt(sessionWithId.id)
+      trust.forget(sessionWithId.id)
       clearOpencodeHealth(sessionWithId.id)
       runtime.markExited(sessionWithId.id, null)
       throw error
@@ -811,7 +711,7 @@ export function createSessionController(deps: SessionControllerDeps): SessionCon
     }
     // The session is gone for good: free its replay buffer (an exited-but-still-listed session keeps its own).
     pty.forget(id)
-    forgetTrustPrompt(id)
+    trust.forget(id)
     attention.forget(id)
     runtime.forget(id)
     store.removeSession(id)
@@ -1096,7 +996,7 @@ export function createSessionController(deps: SessionControllerDeps): SessionCon
     closeSession(id: Id): void {
       store.closeSession(id)
       startState.delete(id)
-      forgetTrustPrompt(id)
+      trust.forget(id)
       clearOpencodeHealth(id)
       cursorAnswers.delete(id)
       if (pty.isRunning(id)) {
@@ -1142,7 +1042,7 @@ export function createSessionController(deps: SessionControllerDeps): SessionCon
 
       const sessionWithId = ensureClaudeSessionId(session)
       limitArmed.delete(id)
-      forgetTrustPrompt(id)
+      trust.forget(id)
       const previousState = startState.get(id)
       const state: SessionStartState = {
         everStartedThisRun: true,
@@ -1270,7 +1170,7 @@ export function createSessionController(deps: SessionControllerDeps): SessionCon
      * Jarvis uses this so send_prompt does not keep refusing while the menu text is still in rawOutput.
      */
     wasTrustAnswered(id: Id): boolean {
-      return trustAnswered.has(id)
+      return trust.answered(id)
     },
 
     setNoticeHandler(handler: (message: string) => void): void {
