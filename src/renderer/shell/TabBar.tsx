@@ -1,4 +1,6 @@
 import { useEffect, useRef, type ReactElement } from 'react'
+import { useShortcutHint } from '../shortcuts/useShortcutHint'
+import { formatCombo } from '../shortcuts/shortcutRegistry'
 import { Bot, Columns2, LayoutDashboard, LayoutGrid, NotebookPen, PanelLeft, Plus, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
@@ -70,6 +72,7 @@ function findTabElement(strip: HTMLElement | null, id: Id): HTMLElement | null {
 }
 
 export function TabBar(props: TabBarProps): ReactElement {
+  const jarvisKey = useShortcutHint('jarvis')
   const { tabs, activeId, sidebarCollapsed, onShowSidebar, onNewSession } = props
   const stripRef = useRef<HTMLDivElement | null>(null)
   const jarvisOpen = useJarvisPanelOpen()
@@ -314,7 +317,7 @@ export function TabBar(props: TabBarProps): ReactElement {
             </Button>
           </TooltipTrigger>
           <TooltipContent side="bottom" sideOffset={6}>
-            Jarvis controls SessionDeck for you (Ctrl+Shift+J)
+            {`Jarvis controls SessionDeck for you${jarvisKey !== null ? ` (${formatCombo(jarvisKey)})` : ''}`}
           </TooltipContent>
         </Tooltip>
       </div>

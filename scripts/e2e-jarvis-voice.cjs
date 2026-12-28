@@ -7,7 +7,7 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const { spawnSync } = require('node:child_process')
-const { sleep, strip, waitFor, makeChecker, launchApp, stopOpencodeService } = require('./e2e-lib.cjs')
+const { sleep, strip, waitFor, makeChecker, launchApp, stopOpencodeService, APP_MOD } = require('./e2e-lib.cjs')
 
 const PORT = 9465
 const MODEL = process.env.JARVIS_OC_MODEL || 'opencode/deepseek-v4.1-flash-free'
@@ -51,8 +51,8 @@ async function main() {
     // ---- (1) talk to Jarvis (OpenCode, free model)
     await ev(`window.api.updateSettings({ jarvis: { agent: 'opencode', opencodeModel: ${js(MODEL)} } })`)
     await ev('document.activeElement && document.activeElement.blur(); true')
-    await app.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'J', code: 'KeyJ', windowsVirtualKeyCode: 74, modifiers: CTRL | SHIFT })
-    await app.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'J', code: 'KeyJ', windowsVirtualKeyCode: 74, modifiers: CTRL | SHIFT })
+    await app.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'J', code: 'KeyJ', windowsVirtualKeyCode: 74, modifiers: APP_MOD | SHIFT })
+    await app.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'J', code: 'KeyJ', windowsVirtualKeyCode: 74, modifiers: APP_MOD | SHIFT })
     const jarvis = await waitFor(async () => (await store()).data.sessions.find((s) => s.role === 'jarvis') ?? null, 10000, 300)
     t.check('the panel opens Jarvis on OpenCode', !!jarvis && jarvis.agent === 'opencode')
     await waitFor(async () => (strip((await ev(`window.api.ptyReplay(${js(jarvis.id)})`)).data).length > 200 ? true : null), 60000, 1000)

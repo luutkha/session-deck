@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, Notification, screen, session, shell } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, Notification, screen, session, shell } from 'electron'
 import { fileURLToPath } from 'node:url'
 import { tmpdir, homedir, cpus, totalmem, freemem, platform as osPlatform, release as osRelease, arch as osArch } from 'node:os'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -52,6 +52,7 @@ import { createConversationSearch, lastAnswer } from './transcripts/conversation
 import { claudeConfigDir } from './app/transcript'
 import { briefText } from './timeline/morningBrief'
 import { attentionDelivery } from '../shared/notifyRules'
+import { macMenuTemplate } from './app/macMenu'
 import { readdir, stat } from 'node:fs/promises'
 import { IPC } from '../shared/ipc'
 import { createJarvisWiring } from './jarvis/jarvisWiring'
@@ -197,6 +198,8 @@ if (!gotTheLock) {
   }
 
   app.whenReady().then(async () => {
+    // D123 (#30): a lean macOS menu so Cmd+W / Cmd+R / Cmd+= reach SessionDeck's own shortcuts.
+    if (process.platform === 'darwin') Menu.setApplicationMenu(Menu.buildFromTemplate(macMenuTemplate(app.getName())))
     const userData = userDataDir()
     // D123: before anything is spawned, give an app opened from the Dock/Finder the login shell's PATH (macOS/Linux).
     try {

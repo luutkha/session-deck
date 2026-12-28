@@ -1,4 +1,5 @@
 import type { AttentionReason, Id, StatusDef } from '../../shared/types'
+import { bindingsOf, matchesCombo, type ShortcutBindings } from '../shortcuts/shortcutRegistry'
 
 export type DropPosition = 'before' | 'after'
 
@@ -190,10 +191,11 @@ export interface NewSessionShortcutContext {
  */
 export function decideNewSessionShortcut(
   event: NewSessionShortcutEvent,
-  context: NewSessionShortcutContext
+  context: NewSessionShortcutContext,
+  bindings: ShortcutBindings = bindingsOf('newSession')
 ): boolean {
   if (context.dialogOpen || context.inputFocused) return false
-  if (!event.ctrlKey || event.altKey || event.metaKey || event.key.toLowerCase() !== 'n') return false
-  if (event.shiftKey) return true
-  return !context.terminalFocused
+  // D123 (#30): from the shortcut registry (Settings > Shortcuts).
+  if (matchesCombo(event, bindings.anywhere)) return true
+  return !context.terminalFocused && matchesCombo(event, bindings.outsideTerminal)
 }

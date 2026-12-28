@@ -6,7 +6,7 @@
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const { sleep, waitFor, makeChecker, launchApp } = require('./e2e-lib.cjs')
+const { sleep, waitFor, makeChecker, launchApp, APP_MOD } = require('./e2e-lib.cjs')
 
 const PORT = 9542
 const CTRL = 2
@@ -61,7 +61,7 @@ async function main() {
     }
     const openReport = async () => {
       await ev('document.activeElement && document.activeElement.blur(); true')
-      await key('K', 'KeyK', 75, CTRL | SHIFT)
+      await key('K', 'KeyK', 75, APP_MOD | SHIFT)
       await waitFor(() => ev('!!document.querySelector("[cmdk-input]") || null'), 3000, 100)
       await app.send('Input.insertText', { text: 'cost report' })
       await sleep(300)
@@ -77,7 +77,7 @@ async function main() {
     await click('[data-segment="range:7"]')
     t.check('7 days shows 7 bars', (await waitFor(async () => ((await bars('cost')) === 7 ? true : null), 3000, 150)) === true)
     await click('[data-segment="range:30"]')
-    t.check('30 days shows 30 bars', (await waitFor(async () => ((await bars('cost')) === 30 ? true : null), 3000, 150)) === true)
+    t.check('30 days shows 30 bars', (await waitFor(async () => ((await bars('cost')) === 30 ? true : null), 3000, 150)) === true, String(await bars('cost')))
     const tokens30 = await waitFor(async () => { const v = await tile('tokens'); return v !== null && v !== '0' ? v : null }, 8000, 300)
     t.check('the tokens tile counts each reply once (30 days: 10k + 1k + 200k)', tokens30 === '211k', String(tokens30))
     await click('[data-segment="range:7"]')

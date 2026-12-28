@@ -1,7 +1,6 @@
 // Pure decision for the command palette shortcut. No React, no DOM.
 import type { ShortcutContext, ShortcutKeyEvent } from '../shell/openTabsLogic'
-
-const PALETTE_KEY = 'k'
+import { bindingsOf, matchesCombo, type ShortcutBindings } from '../shortcuts/shortcutRegistry'
 
 /**
  * Ctrl+Shift+K opens the palette everywhere (except over an open dialog).
@@ -10,17 +9,12 @@ const PALETTE_KEY = 'k'
  */
 export function decidePaletteShortcut(
   event: ShortcutKeyEvent,
-  context: ShortcutContext
+  context: ShortcutContext,
+  bindings: ShortcutBindings = bindingsOf('palette')
 ): 'open' | null {
-  if (context.dialogOpen || event.altKey || event.metaKey || !event.ctrlKey) {
-    return null
-  }
-  if (event.key.toLowerCase() !== PALETTE_KEY) {
-    return null
-  }
-  if (event.shiftKey) {
-    return 'open'
-  }
+  // D123 (#30): the keys come from the shortcut registry (Settings > Shortcuts); defaults as above, Cmd on macOS.
+  if (context.dialogOpen) return null
+  if (matchesCombo(event, bindings.anywhere)) return 'open'
   const typing = context.inputFocused || context.terminalFocused === true
-  return typing ? null : 'open'
+  return !typing && matchesCombo(event, bindings.outsideTerminal) ? 'open' : null
 }

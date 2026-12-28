@@ -36,7 +36,8 @@ export function toShortcutKeyEvent(event: KeyboardEvent): ShortcutKeyEvent {
     ctrlKey: event.ctrlKey,
     shiftKey: event.shiftKey,
     altKey: event.altKey,
-    metaKey: event.metaKey
+    metaKey: event.metaKey,
+    code: event.code
   }
 }
 

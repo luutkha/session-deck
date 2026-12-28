@@ -4,6 +4,7 @@ import type { Id } from '../../shared/types'
 import { Button } from '../components/ui/button'
 import { Input } from '../components/ui/input'
 import { cn } from '../lib/utils'
+import { comboParts, useShortcutHint } from '../shortcuts/useShortcutHint'
 
 export interface SidebarNavProps {
   readonly searchOpen: boolean
@@ -18,6 +19,8 @@ export interface SidebarNavProps {
 }
 
 export function SidebarNav(props: SidebarNavProps): ReactElement {
+  // D123 (#30): the key chips follow Settings > Shortcuts (Cmd on macOS by default).
+  const newSessionKeys = comboParts(useShortcutHint('newSession'))
   const inputRef = useRef<HTMLInputElement | null>(null)
 
   useEffect((): void => {
@@ -37,12 +40,13 @@ export function SidebarNav(props: SidebarNavProps): ReactElement {
       >
         <Plus className="size-4 shrink-0 text-sidebar-foreground/40" strokeWidth={1.75} aria-hidden="true" />
         <span className="flex-1 text-left">New session</span>
-        <span className="ml-auto inline-flex items-center gap-0.5 text-[10px] text-sidebar-foreground/40">
-          <span className="rounded border border-sidebar-border/80 bg-worktree-sidebar-accent px-1 py-px text-[9px] tracking-tight shadow-none">Ctrl</span>
-          <span className="text-[9px]">+</span>
-          <span className="rounded border border-sidebar-border/80 bg-worktree-sidebar-accent px-1 py-px text-[9px] tracking-tight shadow-none">Shift</span>
-          <span className="text-[9px]">+</span>
-          <span className="rounded border border-sidebar-border/80 bg-worktree-sidebar-accent px-1 py-px text-[9px] tracking-tight shadow-none">N</span>
+        <span className="ml-auto inline-flex items-center gap-0.5 text-[10px] text-sidebar-foreground/40" data-new-session-keys="">
+          {newSessionKeys.map((part, index) => (
+            <span key={`${part}-${String(index)}`} className="inline-flex items-center gap-0.5">
+              {index > 0 ? <span className="text-[9px]">+</span> : null}
+              <span className="rounded border border-sidebar-border/80 bg-worktree-sidebar-accent px-1 py-px text-[9px] tracking-tight shadow-none">{part}</span>
+            </span>
+          ))}
         </span>
       </Button>
       {props.onOpenHub !== undefined && (

@@ -6,7 +6,7 @@
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const { sleep, waitFor, makeChecker, launchApp } = require('./e2e-lib.cjs')
+const { sleep, waitFor, makeChecker, launchApp, APP_MOD } = require('./e2e-lib.cjs')
 
 const PORT = 9543
 const CTRL = 2
@@ -38,7 +38,7 @@ async function main() {
   ] }))
   let app
   try {
-    app = await launchApp({ port: PORT, userData })
+    app = await launchApp({ port: PORT, userData, startBrief: true })
     const ev = (e) => app.evaluate(e)
     const key = async (k, code, vk, modifiers = 0) => {
       await app.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: k, code, windowsVirtualKeyCode: vk, modifiers })
@@ -57,7 +57,7 @@ async function main() {
       await waitFor(async () => { try { await fetch(`http://127.0.0.1:${PORT}/json`, { signal: AbortSignal.timeout(1000) }); return null } catch { return true } }, 20000, 300)
       app.kill()
       await sleep(800)
-      app = await launchApp({ port: PORT, userData })
+      app = await launchApp({ port: PORT, userData, startBrief: true })
     }
 
     const shown = await waitFor(dialog, 10000, 300)
@@ -84,7 +84,7 @@ async function main() {
     t.check('the next start shows no brief (nothing new since it was seen)', (await dialog()) === null)
 
     await ev('document.activeElement && document.activeElement.blur(); true')
-    await key('K', 'KeyK', 75, CTRL | SHIFT)
+    await key('K', 'KeyK', 75, APP_MOD | SHIFT)
     await waitFor(() => ev('!!document.querySelector("[cmdk-input]") || null'), 3000, 100)
     await app.send('Input.insertText', { text: 'morning brief' })
     await sleep(300)

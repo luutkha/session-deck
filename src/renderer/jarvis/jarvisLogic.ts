@@ -3,6 +3,7 @@
 // Pure: no React, no DOM, no IPC.
 import type { RuntimeState, Session, StoreData } from '../../shared/types'
 import type { ShortcutKeyEvent } from '../shell/openTabsLogic'
+import { bindingsOf, matchesCombo, type ShortcutBindings } from '../shortcuts/shortcutRegistry'
 
 export function isJarvis(session: Pick<Session, 'role'>): boolean {
   return session.role === 'jarvis'
@@ -35,8 +36,9 @@ export function parseJarvisWidth(raw: string | null): number {
 }
 
 /** Ctrl+Shift+J toggles the panel (any focus, also the terminal: plain Ctrl+J stays a newline for Claude), never over a dialog. */
-export function isJarvisShortcut(event: ShortcutKeyEvent, dialogOpen: boolean): boolean {
-  return !dialogOpen && event.ctrlKey && event.shiftKey && !event.altKey && !event.metaKey && event.key.toLowerCase() === 'j'
+export function isJarvisShortcut(event: ShortcutKeyEvent, dialogOpen: boolean, bindings: ShortcutBindings = bindingsOf('jarvis')): boolean {
+  // D123 (#30): from the shortcut registry (Settings > Shortcuts).
+  return !dialogOpen && (matchesCombo(event, bindings.anywhere) || matchesCombo(event, bindings.outsideTerminal))
 }
 
 /** The short state shown in the panel header. */

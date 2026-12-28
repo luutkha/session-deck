@@ -7,7 +7,7 @@
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const { sleep, waitFor, makeChecker, launchApp, writeShim } = require('./e2e-lib.cjs')
+const { sleep, waitFor, makeChecker, launchApp, writeShim, APP_MOD } = require('./e2e-lib.cjs')
 
 const PORT = 9541
 const CTRL = 2
@@ -38,7 +38,7 @@ async function main() {
     }
     const palette = async (query) => {
       await ev('document.activeElement && document.activeElement.blur(); true')
-      await key('k', 'KeyK', 75, CTRL)
+      await key('k', 'KeyK', 75, APP_MOD)
       await waitFor(() => ev('!!document.querySelector("[cmdk-input]") || null'), 3000, 100)
       await app.send('Input.insertText', { text: query })
       await sleep(400)

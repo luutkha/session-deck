@@ -6,7 +6,7 @@
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const { sleep, waitFor, makeChecker, launchApp, hasCommand } = require('./e2e-lib.cjs')
+const { sleep, waitFor, makeChecker, launchApp, hasCommand, APP_MOD } = require('./e2e-lib.cjs')
 
 const PORT = 9421
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEklEQVR4nGP4z8CAFWEXHbQSACj/P8Fu7N9hAAAAAElFTkSuQmCC'
@@ -132,8 +132,8 @@ async function main() {
     t.check('dropping a file on the side panel previews it', !!dropped, `overlay=${overlay} name=${await shownName()}`)
 
     // ---- palette
-    await app.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'K', code: 'KeyK', windowsVirtualKeyCode: 75, modifiers: 10 })
-    await app.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'K', code: 'KeyK', windowsVirtualKeyCode: 75, modifiers: 10 })
+    await app.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'K', code: 'KeyK', windowsVirtualKeyCode: 75, modifiers: APP_MOD | 8 })
+    await app.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'K', code: 'KeyK', windowsVirtualKeyCode: 75, modifiers: APP_MOD | 8 })
     await sleep(600)
     await app.send('Input.insertText', { text: 'Preview file' })
     const item = await waitFor(() => ev(`[...document.querySelectorAll('[cmdk-item]')].some((n) => /Preview file/i.test(n.innerText))`), 4000, 200)

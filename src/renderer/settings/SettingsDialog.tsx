@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react'
-import { Bot, Gauge, GitBranch, Settings2, Stethoscope, Tags, TerminalSquare, Volume2, Wand2 } from 'lucide-react'
+import { Bot, Gauge, GitBranch, Keyboard, Settings2, Stethoscope, Tags, TerminalSquare, Volume2, Wand2 } from 'lucide-react'
 import type { AppSettings, StatusDef } from '../../shared/types'
 import type { SessionActions } from '../state/useSessionStore'
 import { cn } from '@/lib/utils'
@@ -22,8 +22,9 @@ import { StatusesSection } from './StatusesSection'
 import { DiagnosticsSection } from './DiagnosticsSection'
 import { CodeSection } from './CodeSection'
 import { TerminalSection } from './TerminalSection'
+import { ShortcutsSection } from './ShortcutsSection'
 
-export type SettingsSection = 'general' | 'agents' | 'code' | 'terminal' | 'sound' | 'automation' | 'quota' | 'statuses' | 'diagnostics'
+export type SettingsSection = 'general' | 'agents' | 'code' | 'terminal' | 'shortcuts' | 'sound' | 'automation' | 'quota' | 'statuses' | 'diagnostics'
 
 export type SettingsActions = Pick<
   SessionActions,
@@ -74,6 +75,7 @@ const NAV_ITEMS: readonly {
   { id: 'agents', label: 'Agents', icon: <Bot className="size-4 shrink-0" aria-hidden="true" /> },
   { id: 'code', label: 'Code', icon: <GitBranch className="size-4 shrink-0" aria-hidden="true" /> },
   { id: 'terminal', label: 'Terminal', icon: <TerminalSquare className="size-4 shrink-0" aria-hidden="true" /> },
+  { id: 'shortcuts', label: 'Shortcuts', icon: <Keyboard className="size-4 shrink-0" aria-hidden="true" /> },
   { id: 'sound', label: 'Sound', icon: <Volume2 className="size-4 shrink-0" aria-hidden="true" /> },
   { id: 'automation', label: 'Automation', icon: <Wand2 className="size-4 shrink-0" aria-hidden="true" /> },
   { id: 'quota', label: 'Quota', icon: <Gauge className="size-4 shrink-0" aria-hidden="true" /> },
@@ -101,6 +103,8 @@ function SettingsPane({
       return <CodeSection settings={settings} actions={actions} />
     case 'terminal':
       return <TerminalSection />
+    case 'shortcuts':
+      return <ShortcutsSection />
     case 'sound':
       return (
         <>

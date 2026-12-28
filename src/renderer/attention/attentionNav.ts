@@ -3,15 +3,22 @@
 // palette use them. The order is the needs-you list's order (newest bell first, see needsYou.ts).
 import type { Id } from '../../shared/types'
 import type { ShortcutContext, ShortcutKeyEvent } from '../shell/openTabsLogic'
+import { bindingsOf, matchesCombo, type ShortcutBindings } from '../shortcuts/shortcutRegistry'
 
 export type AttentionShortcut = 'next' | 'previous'
 
 /** Ctrl+Shift+Down = next, Ctrl+Shift+Up = previous. Not while a dialog is open or a text field has the focus (it selects text there). */
-export function decideAttentionShortcut(event: ShortcutKeyEvent, context: ShortcutContext): AttentionShortcut | null {
+export function decideAttentionShortcut(
+  event: ShortcutKeyEvent,
+  context: ShortcutContext,
+  bindings: { readonly next: ShortcutBindings; readonly previous: ShortcutBindings } = { next: bindingsOf('nextAttention'), previous: bindingsOf('previousAttention') }
+): AttentionShortcut | null {
   if (context.dialogOpen || context.inputFocused) return null
-  if (!event.ctrlKey || !event.shiftKey || event.altKey || event.metaKey) return null
-  if (event.key === 'ArrowDown') return 'next'
-  if (event.key === 'ArrowUp') return 'previous'
+  // D123 (#30): from the shortcut registry (Settings > Shortcuts).
+  const outside = context.terminalFocused !== true
+  const fires = (b: ShortcutBindings): boolean => matchesCombo(event, b.anywhere) || (outside && matchesCombo(event, b.outsideTerminal))
+  if (fires(bindings.next)) return 'next'
+  if (fires(bindings.previous)) return 'previous'
   return null
 }
 

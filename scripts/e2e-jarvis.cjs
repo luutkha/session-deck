@@ -7,7 +7,7 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const { execFileSync } = require('node:child_process')
-const { sleep, strip, waitFor, makeChecker, launchApp, JARVIS_TOOL_COUNT } = require('./e2e-lib.cjs')
+const { sleep, strip, waitFor, makeChecker, launchApp, JARVIS_TOOL_COUNT, APP_MOD } = require('./e2e-lib.cjs')
 
 const PORT = 9462
 const CTRL = 2
@@ -177,8 +177,8 @@ async function main() {
     // ---- Ctrl+Shift+J opens the Jarvis panel over the current session (real claude, no prompt)
     const panelState = () => ev(`document.querySelector('[data-jarvis-panel]')?.getAttribute('data-jarvis-panel') ?? 'none'`)
     const pressJ = async () => {
-      await app.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'J', code: 'KeyJ', windowsVirtualKeyCode: 74, modifiers: CTRL | SHIFT })
-      await app.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'J', code: 'KeyJ', windowsVirtualKeyCode: 74, modifiers: CTRL | SHIFT })
+      await app.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'J', code: 'KeyJ', windowsVirtualKeyCode: 74, modifiers: APP_MOD | SHIFT })
+      await app.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'J', code: 'KeyJ', windowsVirtualKeyCode: 74, modifiers: APP_MOD | SHIFT })
       await sleep(300)
     }
     const modeButton = (label) => `[...document.querySelectorAll('[aria-label=Mode] button, [aria-label=Mode] [role=radio]')].find((b) => b.innerText.trim().startsWith(${js(label)}))`
@@ -252,8 +252,8 @@ async function main() {
     t.check('Jarvis\'s tools cannot act on Jarvis', self.error && /No session matches "Jarvis"/.test(self.text), self.text)
 
     // ---- palette and settings
-    await app.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'K', code: 'KeyK', windowsVirtualKeyCode: 75, modifiers: CTRL | SHIFT })
-    await app.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'K', code: 'KeyK', windowsVirtualKeyCode: 75, modifiers: CTRL | SHIFT })
+    await app.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'K', code: 'KeyK', windowsVirtualKeyCode: 75, modifiers: APP_MOD | SHIFT })
+    await app.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'K', code: 'KeyK', windowsVirtualKeyCode: 75, modifiers: APP_MOD | SHIFT })
     await waitFor(() => ev('!!document.querySelector("[cmdk-input]")'), 3000, 100)
     await app.send('Input.insertText', { text: 'jarvis' })
     await sleep(300)

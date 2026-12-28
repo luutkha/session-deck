@@ -7,7 +7,7 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const { execFileSync } = require('node:child_process')
-const { sleep, waitFor, strip, makeChecker, launchApp } = require('./e2e-lib.cjs')
+const { sleep, waitFor, strip, makeChecker, launchApp, APP_MOD } = require('./e2e-lib.cjs')
 
 const PORT = 9517
 const CTRL = 2
@@ -53,7 +53,7 @@ async function main() {
 
     // ---- 1. the palette offers the move for the session on screen
     await ev('document.activeElement && document.activeElement.blur(); true')
-    await key('k', 'KeyK', 75, CTRL)
+    await key('k', 'KeyK', 75, APP_MOD)
     await waitFor(() => ev('!!document.querySelector("[cmdk-input]") || null'), 3000, 100)
     await app.send('Input.insertText', { text: 'shop / target' })
     await sleep(400)
@@ -98,7 +98,7 @@ async function main() {
 
     // ---- 5. a session already in Code gets no move items
     await ev('document.activeElement && document.activeElement.blur(); true')
-    await key('k', 'KeyK', 75, CTRL)
+    await key('k', 'KeyK', 75, APP_MOD)
     await waitFor(() => ev('!!document.querySelector("[cmdk-input]") || null'), 3000, 100)
     await app.send('Input.insertText', { text: 'Move to Code' })
     await sleep(400)
@@ -144,7 +144,7 @@ async function main() {
     const sessionsBefore = (await store()).sessions.length
     for (let attempt = 0; attempt < 3; attempt += 1) {
       await ev('document.activeElement && document.activeElement.blur(); true')
-      await key('k', 'KeyK', 75, CTRL)
+      await key('k', 'KeyK', 75, APP_MOD)
       if (await waitFor(() => ev('!!document.querySelector("[cmdk-input]") || null'), 3000, 100)) break
     }
     await app.send('Input.insertText', { text: 'new worktree' })

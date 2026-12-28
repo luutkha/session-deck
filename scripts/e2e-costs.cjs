@@ -7,7 +7,7 @@
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const { sleep, waitFor, makeChecker, launchApp } = require('./e2e-lib.cjs')
+const { sleep, waitFor, makeChecker, launchApp, APP_MOD } = require('./e2e-lib.cjs')
 
 const PORT = 9441
 const CTRL = 2
@@ -80,7 +80,7 @@ async function main() {
     const row = (name) => ev(`[...document.querySelectorAll('[data-cost-row=${js(name)}] td')].map((c) => c.innerText.trim())`)
     const openReport = async () => {
       await ev('document.activeElement && document.activeElement.blur(); true')
-      await key('K', 'KeyK', 75, CTRL | SHIFT)
+      await key('K', 'KeyK', 75, APP_MOD | SHIFT)
       await waitFor(() => ev('!!document.querySelector("[cmdk-input]")'), 3000, 100)
       await app.send('Input.insertText', { text: 'cost report' })
       await sleep(300)

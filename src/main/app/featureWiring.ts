@@ -178,6 +178,8 @@ export function createFeatureWiring(deps: FeatureWiringDeps): FeatureWiring {
   }
   async function morningBrief(mode: 'start' | 'day'): Promise<MorningBrief> {
     const now = Date.now()
+    // e2e seam: suites with seeded history do not get the start brief over their screens (e2e-lib sets it).
+    if (mode === 'start' && process.env.SESSIONDECK_E2E_NO_START_BRIEF === '1') return buildMorningBrief({ since: now, until: now, turns: [], sessions: [], runtime: new Map() })
     const since = mode === 'day' ? now - BRIEF_MAX_WINDOW_MS : briefWindow(await lastBriefSeen(), now)
     return buildMorningBrief({ since, until: now, turns: timeline.all(), sessions: store.get().sessions, runtime: runtimeMap(runtime) })
   }

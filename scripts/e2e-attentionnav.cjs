@@ -5,7 +5,7 @@
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const { sleep, waitFor, makeChecker, launchApp } = require('./e2e-lib.cjs')
+const { sleep, waitFor, makeChecker, launchApp, APP_MOD } = require('./e2e-lib.cjs')
 
 const PORT = 9501
 const js = (value) => JSON.stringify(value)
@@ -43,8 +43,8 @@ async function main() {
       method: 'POST', headers: { 'x-token': endpoint.token, 'content-type': 'application/json' }, body: '{}'
     })).status
     const chord = async (key, vk) => {
-      await app.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key, code: key, windowsVirtualKeyCode: vk, modifiers: 10 })
-      await app.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code: key, windowsVirtualKeyCode: vk, modifiers: 10 })
+      await app.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key, code: key, windowsVirtualKeyCode: vk, modifiers: APP_MOD | 8 })
+      await app.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code: key, windowsVirtualKeyCode: vk, modifiers: APP_MOD | 8 })
       await sleep(700)
     }
     const down = () => chord('ArrowDown', 40)
@@ -97,8 +97,8 @@ async function main() {
     // ---- a dialog open: the chord is ignored
     await postHook(ids.A, 'Stop')
     await waitFor(async () => ((await bellCount()) === 1 ? true : null), 5000, 200)
-    await app.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'N', code: 'KeyN', windowsVirtualKeyCode: 78, modifiers: 10 })
-    await app.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'N', code: 'KeyN', windowsVirtualKeyCode: 78, modifiers: 10 })
+    await app.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'N', code: 'KeyN', windowsVirtualKeyCode: 78, modifiers: APP_MOD | 8 })
+    await app.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'N', code: 'KeyN', windowsVirtualKeyCode: 78, modifiers: APP_MOD | 8 })
     const dialog = await waitFor(() => ev(`!!document.querySelector('[role=dialog]') || null`), 4000, 200)
     if (dialog) {
       await down()

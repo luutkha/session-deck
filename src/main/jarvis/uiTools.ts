@@ -12,7 +12,7 @@ import type { JarvisToolDeps } from './jarvisTools'
 
 export const GRID_PRESETS = ['1x1', '2x1', '1x2', '2x2', '2x3', '3x2'] as const
 const GRID_CELLS: Readonly<Record<string, number>> = { '1x1': 1, '2x1': 2, '1x2': 2, '2x2': 4, '2x3': 6, '3x2': 6 }
-const SETTINGS_PAGES = ['general', 'agents', 'code', 'terminal', 'sound', 'automation', 'quota', 'statuses'] as const
+const SETTINGS_PAGES = ['general', 'agents', 'code', 'terminal', 'shortcuts', 'sound', 'automation', 'quota', 'statuses'] as const
 const MODE_PROP = { type: 'string', enum: ['ops', 'code', 'office'], description: 'Which mode (default: the one on screen).' }
 /** What the file viewer can show (shared/fileViewKind); used in errors so the model can pick another file. */
 const VIEWER_KINDS = 'Supported: Markdown (.md, .markdown), text (.txt, .log, .json, .yaml, .yml), images (.png, .jpg, .jpeg, .gif, .webp, .bmp, .svg, .ico, .avif), tables (.csv, .tsv, .xlsx, .xlsm), Word documents (.docx, .docm, .dotx) and PDF files (.pdf).'

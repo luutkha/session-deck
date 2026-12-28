@@ -51,7 +51,7 @@ function killApp(pid) {
   } catch { /* already gone */ }
 }
 
-async function launchApp({ port, userData, exePath, extraArgs = [] } = {}) {
+async function launchApp({ port, userData, exePath, extraArgs = [], startBrief = false } = {}) {
   const debugPort = port ?? 9340
   const dataDir = userData ?? fs.mkdtempSync(path.join(os.tmpdir(), 'sessiondeck-e2e-'))
   const electron = exePath ?? electronBinary()
@@ -68,7 +68,9 @@ async function launchApp({ port, userData, exePath, extraArgs = [] } = {}) {
   const args = exePath
     ? [`--remote-debugging-port=${debugPort}`, `--user-data-dir=${dataDir}`, ...extraArgs]
     : [ROOT, `--remote-debugging-port=${debugPort}`, `--user-data-dir=${dataDir}`, ...extraArgs]
-  const app = spawn(electron, args, { stdio: ['ignore', log, log], cwd: exePath ? path.dirname(exePath) : ROOT })
+  // D123 (#18): the morning brief would open by itself over a suite's seeded history; only e2e-morning-brief wants it.
+  const env = { ...process.env, SESSIONDECK_E2E_NO_START_BRIEF: startBrief ? '' : '1' }
+  const app = spawn(electron, args, { stdio: ['ignore', log, log], cwd: exePath ? path.dirname(exePath) : ROOT, env })
   const target = await waitFor(async () => (await (await fetch(`http://127.0.0.1:${debugPort}/json`, { signal: AbortSignal.timeout(3000) })).json()).find((t) => t.type === 'page' && !t.url.startsWith('devtools')) ?? null, 30000)
   if (!target) {
     let tail = ''
@@ -149,6 +151,8 @@ function writeShim(dir, name, script) {
 
 /** CDP modifier for "add to the selection" clicks: Ctrl on Windows/Linux, Cmd on macOS (Ctrl+click is a right click there). */
 const SELECT_MOD = process.platform === 'darwin' ? 4 : 2
+/** D123 (#30): the modifier of the app's own shortcuts (palette, new session, close tab, Jarvis, needs-you): Cmd on macOS, Ctrl elsewhere. Terminal keys (Ctrl+C, Ctrl+Shift+F) and Ctrl+Tab stay Ctrl. */
+const APP_MOD = process.platform === 'darwin' ? 4 : 2
 
 /** Select all in the focused field like a person: Ctrl+A, or Cmd+A on macOS (CDP needs the editing command there). */
 async function selectAll(app) {
@@ -284,4 +288,4 @@ async function pageTargets(port) {
   return (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).filter((x) => x.type === 'page' && !x.url.startsWith('devtools'))
 }
 
-module.exports = { connectPage, pageTargets, ROOT, sleep, strip, waitFor, makeChecker, launchApp, stopOpencodeService, writeShim, SELECT_MOD, selectAll, SHELL_PROMPT, SH, JARVIS_TOOL_COUNT, installIdleAgents, emulateFocus, electronBinary, killApp, hasCommand, connectMain }
+module.exports = { APP_MOD, connectPage, pageTargets, ROOT, sleep, strip, waitFor, makeChecker, launchApp, stopOpencodeService, writeShim, SELECT_MOD, selectAll, SHELL_PROMPT, SH, JARVIS_TOOL_COUNT, installIdleAgents, emulateFocus, electronBinary, killApp, hasCommand, connectMain }

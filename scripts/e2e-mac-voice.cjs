@@ -8,7 +8,7 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const { execFileSync } = require('node:child_process')
-const { ROOT, sleep, strip, waitFor, makeChecker, launchApp } = require('./e2e-lib.cjs')
+const { ROOT, sleep, strip, waitFor, makeChecker, launchApp, APP_MOD } = require('./e2e-lib.cjs')
 
 const CTRL = 2
 const SHIFT = 8
@@ -52,8 +52,8 @@ async function main() {
 
     await ev(`window.api.updateSettings({ jarvis: { agent: 'claude' } })`)
     await ev('document.activeElement && document.activeElement.blur(); true')
-    await app.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'J', code: 'KeyJ', windowsVirtualKeyCode: 74, modifiers: CTRL | SHIFT })
-    await app.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'J', code: 'KeyJ', windowsVirtualKeyCode: 74, modifiers: CTRL | SHIFT })
+    await app.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'J', code: 'KeyJ', windowsVirtualKeyCode: 74, modifiers: APP_MOD | SHIFT })
+    await app.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'J', code: 'KeyJ', windowsVirtualKeyCode: 74, modifiers: APP_MOD | SHIFT })
     const jarvis = await waitFor(async () => (await ev('window.api.getStore()')).data.sessions.find((s) => s.role === 'jarvis') ?? null, 15000, 300)
     t.check('the panel opens Jarvis', !!jarvis)
     t.check('the mic button is there on macOS', (await ev(`!!document.querySelector('[data-jarvis-mic]')`)) === true)

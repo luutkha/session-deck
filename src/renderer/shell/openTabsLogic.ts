@@ -2,6 +2,7 @@
 // No React, no DOM, no IPC. Every function returns new objects and never mutates its input.
 import type { Id, Session } from '../../shared/types'
 import { isRecord } from '../../shared/guards'
+import { bindingsOf, matchesCombo, type ShortcutBindings } from '../shortcuts/shortcutRegistry'
 
 export const OPEN_TABS_STORAGE_KEY = 'sessiondeck-open-tabs'
 
@@ -138,6 +139,8 @@ export interface ShortcutKeyEvent {
   readonly shiftKey: boolean
   readonly altKey: boolean
   readonly metaKey: boolean
+  /** D123 (#30): the physical key, so Option on macOS does not change the letter. */
+  readonly code?: string
 }
 
 export interface ShortcutContext {
@@ -153,22 +156,24 @@ export interface ShortcutContext {
  */
 export function decideTabShortcut(
   event: ShortcutKeyEvent,
-  context: ShortcutContext
+  context: ShortcutContext,
+  bindings: TabShortcutBindings = { close: bindingsOf('closeTab'), next: bindingsOf('nextTab'), previous: bindingsOf('previousTab') }
 ): TabShortcutAction | null {
   if (context.dialogOpen || context.inputFocused) {
     return null
   }
-  if (!event.ctrlKey || event.altKey || event.metaKey) {
-    return null
-  }
-  if (event.key === 'Tab') {
-    return event.shiftKey ? 'previous-tab' : 'next-tab'
-  }
-  if (event.key.toLowerCase() !== 'w') {
-    return null
-  }
-  if (event.shiftKey) {
-    return 'close-active'
-  }
-  return context.terminalFocused === true ? null : 'close-active'
+  // D123 (#30): from the shortcut registry; the "outside the terminal" key leaves the terminal its own key (Ctrl+W).
+  const outside = context.terminalFocused !== true
+  const fires = (b: ShortcutBindings): boolean => matchesCombo(event, b.anywhere) || (outside && matchesCombo(event, b.outsideTerminal))
+  if (fires(bindings.next)) return 'next-tab'
+  if (fires(bindings.previous)) return 'previous-tab'
+  if (fires(bindings.close)) return 'close-active'
+  return null
 }
+
+export interface TabShortcutBindings {
+  readonly close: ShortcutBindings
+  readonly next: ShortcutBindings
+  readonly previous: ShortcutBindings
+}
+

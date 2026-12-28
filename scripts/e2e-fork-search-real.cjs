@@ -4,7 +4,7 @@
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const { ROOT, sleep, strip, waitFor, makeChecker, launchApp } = require('./e2e-lib.cjs')
+const { ROOT, sleep, strip, waitFor, makeChecker, launchApp, APP_MOD } = require('./e2e-lib.cjs')
 
 const PORT = 9443
 const CTRL = 2
@@ -77,7 +77,7 @@ async function main() {
 
     // ---- search it through the palette and the dialog
     await ev('document.activeElement && document.activeElement.blur(); true')
-    await key('K', 'KeyK', 75, CTRL | SHIFT)
+    await key('K', 'KeyK', 75, APP_MOD | SHIFT)
     await waitFor(() => ev('!!document.querySelector("[cmdk-input]")'), 3000, 100)
     await app.send('Input.insertText', { text: 'Search conversations' })
     await sleep(300)

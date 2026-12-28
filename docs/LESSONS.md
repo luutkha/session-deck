@@ -141,6 +141,9 @@ Things that cost time once. Read the section for the area before touching it. Ad
 - A new Session field that a sidebar card draws must be added to BOTH memo comparisons: `SessionCard.tsx` (`sameSession`) and `GroupSection.tsx` (its own `sameSession`); with only the first, the card never re-renders and the change looks lost (D123 #31 muted icon).
 - `window.api.getSettings` does not exist: settings come with the store (`(await window.api.getStore()).data.settings`). A `waitFor` around a throwing call just times out, so the check looked like a product bug (D123 #21/#31).
 
+- Electron's default macOS menu owns Cmd+W (close window), Cmd+R (reload) and Cmd+= / Cmd+- (page zoom): those keys never reached the renderer. `main/app/macMenu.ts` replaces it with app / Edit / Window only (D123 #30).
+- A key combo must be built in the same modifier order the defaults are written in ("Cmd+Shift+K", not "Shift+Cmd+K"), or no default ever matches; and on macOS Option changes `event.key` (Option+P = "π"), so letters come from `event.code` (D123 #30).
+
 ## Tooling in this environment
 - **Shell quoting mangles code.** Heredocs, `sed`, `node -e` and `python -c` lose backslashes, `$1`-style text and quotes, and can write real CR/LF bytes into string literals. Write code with the Write/Edit tools, or put the script in a file and run the file. A JSON or heredoc edit spec turns a `
 ` meant for a string literal into a real line break (it broke `index.ts` and a test on 2026-11-08); type escapes with the Edit tool.

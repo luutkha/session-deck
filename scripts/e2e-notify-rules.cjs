@@ -5,7 +5,7 @@
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const { sleep, waitFor, makeChecker, launchApp } = require('./e2e-lib.cjs')
+const { sleep, waitFor, makeChecker, launchApp, APP_MOD } = require('./e2e-lib.cjs')
 
 const PORT = 9545
 const CTRL = 2
@@ -78,7 +78,7 @@ async function main() {
     await ev(`document.querySelector('[data-session-card=${js(ids.Alpha)}]')?.click()`)
     await sleep(600)
     await ev('document.activeElement && document.activeElement.blur(); true')
-    await key('K', 'KeyK', 75, CTRL | SHIFT)
+    await key('K', 'KeyK', 75, APP_MOD | SHIFT)
     await waitFor(() => ev('!!document.querySelector("[cmdk-input]") || null'), 3000, 100)
     await app.send('Input.insertText', { text: 'Mute notifications' })
     await sleep(300)

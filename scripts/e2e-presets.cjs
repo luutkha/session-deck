@@ -6,7 +6,7 @@
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const { sleep, waitFor, makeChecker, launchApp, writeShim, selectAll } = require('./e2e-lib.cjs')
+const { sleep, waitFor, makeChecker, launchApp, writeShim, selectAll, APP_MOD } = require('./e2e-lib.cjs')
 
 const PORT = 9437
 const CTRL = 2
@@ -103,7 +103,7 @@ async function main() {
 
     // ---- one step from the palette
     await ev('document.activeElement && document.activeElement.blur(); true')
-    await key('K', 'KeyK', 75, CTRL | SHIFT)
+    await key('K', 'KeyK', 75, APP_MOD | SHIFT)
     await waitFor(() => ev('!!document.querySelector("[cmdk-input]")'), 3000, 100)
     await app.send('Input.insertText', { text: 'New session: Backend' })
     await sleep(300)
