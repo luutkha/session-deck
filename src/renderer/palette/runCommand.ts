@@ -3,6 +3,8 @@
 import type { Id, UiMode } from '../../shared/types'
 import type { Api } from '../../shared/ipc'
 import type { PaletteCommand } from './paletteItems'
+import { errorText, showToast } from '../shell/toastBus'
+import { revealLabel } from '../platform'
 
 export interface PaletteHandlers {
   readonly openSession: (id: Id) => void
@@ -47,7 +49,7 @@ export interface PaletteHandlers {
   readonly viewChanges: (id: Id) => void
 }
 
-export type PaletteApi = Pick<Api, 'sleepSession' | 'setKeepAwake' | 'clearAttention' | 'markUnread' | 'detachChanges'>
+export type PaletteApi = Pick<Api, 'sleepSession' | 'setKeepAwake' | 'clearAttention' | 'markUnread' | 'detachChanges' | 'exportConversation' | 'openLink'>
 
 type MaybePromise = void | Promise<void>
 
@@ -133,6 +135,11 @@ function runSessionCommand(
       return attempt(command, () => api.markUnread(command.id))
     case 'detach-changes':
       return attempt(command, () => api.detachChanges(command.worktreeId))
+    case 'export-conversation':
+      // D123 (#17): the result is a toast (saved path + reveal, or main's reason); cancelling the dialog says nothing.
+      return attempt(command, () => api.exportConversation(command.id, command.format).then((saved) => {
+        if (saved !== null) showToast('ok', `Saved to ${saved}`, { label: revealLabel(), run: (): void => { void api.openLink(command.id, saved, true) } })
+      }, (error: unknown) => { showToast('error', errorText(error)) }))
     default:
       return console.error('Unknown palette command', JSON.stringify(command))
   }

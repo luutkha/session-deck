@@ -1006,6 +1006,24 @@ export interface TimelineTurn {
   readonly neededYou: boolean
 }
 
+/** D123 (#13): token counts (Claude transcripts). */
+export interface TokenCounts {
+  readonly input: number
+  readonly output: number
+  readonly cacheRead: number
+  readonly cacheWrite: number
+}
+
+/** D123 (#13): tokens of the last N days: per day (oldest first, the last is today), per session and per model. */
+export interface TokenReport {
+  readonly days: readonly (TokenCounts & { readonly dayStart: number })[]
+  readonly sessions: readonly (TokenCounts & { readonly sessionId: Id })[]
+  readonly models: readonly (TokenCounts & { readonly model: string })[]
+  /** Transcripts over 50 MB that were not read. */
+  readonly skipped: number
+  readonly computedAt: number
+}
+
 export interface AwaySessionSummary {
   readonly sessionId: Id
   readonly name: string

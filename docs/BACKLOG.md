@@ -17,7 +17,6 @@ The user asked ("Notes others feature to plan, to implement in feature") to keep
 | 12 | Fork a session | M | New session with the same cwd/agent and `--resume <id> --fork-session` for Claude; for others start fresh with a summary prompt. |
 | 13 | Cost/token dashboard | M | `main/usage` has the data; page with per-day/per-session bars. |
 | 14 | Quota-aware queue | M | `main/quota` + `queue`: when a session hits its limit, hold its queue and resume at the reset time. Check what already exists first. |
-| 17 | Export a session | M | Transcript to markdown/HTML through the `transcript.ts` reader; save dialog. |
 
 ## Jarvis
 | # | Idea | Size | Plan |

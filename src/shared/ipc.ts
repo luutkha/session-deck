@@ -3,7 +3,7 @@ import type {
   AppSettings, ChecklistItem, JarvisConfirmRequest, JarvisUiCommand, JarvisSchedule, JarvisVoiceResult, QueuedPrompt, SessionPreset, ConversationSearchResult, CreateSessionInput, Group, Id, RuntimeState, Session, StatusDef, StoreData, LoginItemState, OpenLinkResult, QuotaAlert, ResolvedLink, SettingsPatch, SoundEvent, UsageRefreshResult, UsageState, WorkerInfo, TimelineTurn, AwaySummary, QuotaAutopilotState, CrashReport,
   Repo, RepoBranches, CreateWorktreeInput, CreateWorktreeResult, WorktreeChanges, FileDiff, DiscardResult, DiagnosticsReport, FilePreview, FileViewResult, FileViewRangeResult, FileViewStat, OpencodeInfo, WindowState, WindowRole,
   BranchStatus, CommitInput, CommitResult, OpenInEditorResult, PushResult, PullResult, PullRequestInput, PullRequestResult, MergeResult, WorktreeRemovalInfo, WorktreeRemoveOptions, WorktreeRemoveResult,
-  GpuInfo, GpuPref, CompareChoices, ConflictFile, ConflictPick, ConflictResult, WorktreePrStatus
+  GpuInfo, GpuPref, CompareChoices, ConflictFile, ConflictPick, ConflictResult, WorktreePrStatus, TokenReport
 } from './types'
 import type {
   OfficeAdvisorRole,
@@ -83,6 +83,8 @@ export const IPC = {
   sessionSetTags: 'session:setTags', // (id, tags string[]) -> void; normalised and capped by main (D86)
   sessionSetNotes: 'session:setNotes', // (id, notes string <= 20000 chars)
   sessionSetChecklist: 'session:setChecklist', // (id, items <= 100; ids unique; text 1..300)
+  usageTokens: 'usage:tokens', // (days 1..30) -> TokenReport from the Claude transcripts (D123 #13)
+  sessionExportConversation: 'session:exportConversation', // (id, 'markdown' | 'html') -> saved path | null (cancelled) (D123 #17)
   sessionSendPrompt: 'session:sendPrompt', // (id, text <= 4000) -> string: wakes/starts the session if needed, types it when idle, queues it behind a running turn (D123 #3)
   sessionSetQueue: 'session:setQueue', // (id, prompts <= 20; ids unique; text 1..4000) D47 prompt queue
   presetSave: 'preset:save', // (preset) D49: add or replace a saved New Session form (max 30)
@@ -233,6 +235,10 @@ export interface Api {
   setSessionTags(id: Id, tags: readonly string[]): Promise<void>
   setKeepAwake(id: Id, keepAwake: boolean): Promise<void>
   setSessionChecklist(id: Id, items: readonly ChecklistItem[]): Promise<void>
+  /** D123 (#13): tokens per day, session and model over the last `days` days (Claude sessions only). */
+  getTokenReport(days: number): Promise<TokenReport>
+  /** D123 (#17): saves the session's conversation as Markdown or HTML (a save dialog); null = cancelled. */
+  exportConversation(id: Id, format: 'markdown' | 'html'): Promise<string | null>
   /** D123: the GitHub PR of the worktree's branch and its CI checks (allowCached: a result up to 90 s old). */
   worktreePrStatus(worktreeId: Id, options?: { readonly allowCached?: boolean }): Promise<WorktreePrStatus>
   openWorktreePr(worktreeId: Id): Promise<void>

@@ -25,6 +25,7 @@ import type {
   ConflictPick,
   ConflictResult,
   WorktreePrStatus,
+  TokenReport,
   CommitResult,
   PushResult,
   PullResult,
@@ -707,6 +708,12 @@ const api: Api = {
   },
   worktreeCompareChoices(worktreeId: Id): Promise<CompareChoices> {
     return ipcRenderer.invoke(IPC.worktreeCompareChoices, worktreeId)
+  },
+  getTokenReport(days: number): Promise<TokenReport> {
+    return ipcRenderer.invoke(IPC.usageTokens, days)
+  },
+  exportConversation(id: Id, format: 'markdown' | 'html'): Promise<string | null> {
+    return ipcRenderer.invoke(IPC.sessionExportConversation, id, format)
   },
   worktreePrStatus(worktreeId: Id, options?: { readonly allowCached?: boolean }): Promise<WorktreePrStatus> {
     return ipcRenderer.invoke(IPC.worktreePrStatus, worktreeId, options)

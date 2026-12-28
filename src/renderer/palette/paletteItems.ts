@@ -24,6 +24,8 @@ export type PaletteCommand =
   | { readonly kind: 'show-away-summary' }
   | { readonly kind: 'show-costs' }
   | { readonly kind: 'fork-session'; readonly id: Id }
+  /** D123 (#17): saves the conversation as Markdown or HTML. */
+  | { readonly kind: 'export-conversation'; readonly id: Id; readonly format: 'markdown' | 'html' }
   /** D88: moves an Ops session into a Code-mode worktree (fresh conversation there). */
   | { readonly kind: 'move-to-code'; readonly id: Id; readonly worktreeId: Id }
   /** D88: opens the New worktree dialog; creating it moves this Ops session in. */
@@ -316,6 +318,19 @@ function thisSessionItems(
       keywords: 'fork branch copy duplicate conversation',
       run: { kind: 'fork-session', id: session.id }
     })
+  }
+  // D123 (#17): Claude and OpenCode keep a saved conversation that can be exported.
+  if ((session.agent ?? 'claude') === 'claude' || session.agent === 'opencode') {
+    for (const [format, label] of [['markdown', 'Markdown'], ['html', 'HTML']] as const) {
+      items.push({
+        id: `this:export-${format}:${session.id}`,
+        group: 'This session',
+        label: `Export conversation as ${label}…`,
+        detail: format === 'markdown' ? 'Save the messages of this conversation as a .md file' : 'Save the messages of this conversation as a web page',
+        keywords: `export save download conversation transcript ${format} ${format === 'html' ? 'web page' : 'md'}`,
+        run: { kind: 'export-conversation', id: session.id, format }
+      })
+    }
   }
   items.push(...moveToCodeItems(session, repos, worktrees, detail))
   return [...items, ...statusItems(session, detail, statuses)]
