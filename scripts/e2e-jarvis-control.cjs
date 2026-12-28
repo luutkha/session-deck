@@ -122,7 +122,8 @@ async function main() {
     await tool('preset_change', { action: 'save', name: 'ctl preset', folder, agent: 'shell', group: 'Ctl renamed' })
     t.check('preset_change saves a preset', ((await store()).data.presets ?? []).some((p) => p.name === 'ctl preset' && p.agent === 'shell'))
 
-    // ---- bulk action, read/unread, needs you
+    // ---- bulk action, read/unread, needs you (D123 #21: the Yes/No for many sessions has its own suite, e2e-bulk-confirm)
+    await ev('window.api.updateSettings({ jarvis: { bulkConfirmOver: 0 } })')
     r = await tool('bulk_action', { action: 'move_to_group', value: 'Ctl renamed', sessions: ['ctl one', 'ctl two'] })
     const grp = (await store()).data.groups.find((g) => g.name === 'Ctl renamed')
     t.check('bulk_action moves several sessions', !r.error && (await byName('ctl one')).groupId === grp.id && (await byName('ctl two')).groupId === grp.id, r.text)

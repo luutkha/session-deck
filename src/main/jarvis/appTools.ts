@@ -24,10 +24,16 @@ import { resolveGroup, resolveRepo, resolveSession, resolveStatus, resolveWorktr
 import { clip, optionalBool, optionalInt, optionalText, schema, SESSION_PROP, text } from './toolArgs'
 import type { JarvisToolDeps } from './jarvisTools'
 import { isCursorModel } from '../store/cursorValues'
+import { guardBulk } from './bulkConfirm'
 
 const DIFF_DEFAULT_CHARS = 20_000
 const DIFF_MAX_CHARS = 100_000
 const BULK_MAX = 100
+/** D123 (#21): bulk_action actions in the Yes/No text. */
+const BULK_VERBS: Readonly<Record<string, string>> = {
+  sleep: 'put to sleep', wake: 'wake', close: 'close', set_status: 'set the status of', move_to_group: 'move',
+  keep_awake: 'change keep-awake of', mark_read: 'mark read', mark_unread: 'mark unread'
+}
 const COST_DAYS_DEFAULT = 7
 const COST_DAYS_MAX = 90
 const COMMENTS_MAX = 50
@@ -556,6 +562,9 @@ export function createAppTools(deps: JarvisToolDeps, ctx: ToolContext): McpTool[
         const targets = selectSessions(args)
         if (targets.length === 0) return 'No sessions match; nothing was done.'
         if (targets.length > BULK_MAX) throw new Error(`That is ${targets.length} sessions; at most ${BULK_MAX} at once.`)
+        const verb = BULK_VERBS[action] ?? action.replace(/_/g, ' ')
+        const refused = await guardBulk(deps.confirm, app.getSettings().jarvis.bulkConfirmOver, verb, 'Go ahead', targets.map((s) => s.name))
+        if (refused !== null) return refused
         const tool = ctx.tool(step[0])
         const lines: string[] = []
         for (const s of targets) {

@@ -16,6 +16,7 @@ import {
   JARVIS_MODEL_RE,
   MAX_WATCH_MINUTES,
   MIN_WATCH_MINUTES,
+  BULK_CONFIRM_MAX,
   MAX_REMINDER_MINUTES,
   MAX_SLEEP_MINUTES,
   MIN_REMINDER_MINUTES,
@@ -120,7 +121,8 @@ const FIELD_CHECKS: { readonly [S in SettingsSection]: Readonly<Record<string, F
     cursorModel: isCursorModelString,
     watchEnabled: isBoolean,
     watchEveryMinutes: isInteger,
-    plansEnabled: isBoolean
+    plansEnabled: isBoolean,
+    bulkConfirmOver: isInteger
   }
 }
 
@@ -317,6 +319,9 @@ export function settingsProblem(settings: AppSettings): string | null {
     settings.jarvis.watchEveryMinutes > MAX_WATCH_MINUTES
   ) {
     return `jarvis.watchEveryMinutes must be a whole number from ${MIN_WATCH_MINUTES} to ${MAX_WATCH_MINUTES}`
+  }
+  if (!Number.isInteger(settings.jarvis.bulkConfirmOver) || settings.jarvis.bulkConfirmOver < 0 || settings.jarvis.bulkConfirmOver > BULK_CONFIRM_MAX) {
+    return `jarvis.bulkConfirmOver must be a whole number from 0 to ${BULK_CONFIRM_MAX}`
   }
 
   return null

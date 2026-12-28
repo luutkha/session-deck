@@ -63,7 +63,8 @@ describe('parseStoredSettings / parseStoreData settings', () => {
         cursorModel: '',
         watchEnabled: true,
         watchEveryMinutes: 15,
-        plansEnabled: true
+        plansEnabled: true,
+        bulkConfirmOver: 3
       }
     }
     const data = parseStoreData(storeWith(settings))
@@ -87,7 +88,8 @@ describe('parseStoredSettings / parseStoreData settings', () => {
       cursorModel: '',
       watchEnabled: false,
       watchEveryMinutes: 10,
-      plansEnabled: false
+      plansEnabled: false,
+      bulkConfirmOver: 1
     })
   })
 
@@ -663,5 +665,12 @@ describe('settings: cursor agent (D81)', () => {
       agent: 'cursor',
       cursorModel: 'sonnet-4-thinking'
     })
+  })
+})
+
+describe('D123 (#21): jarvis.bulkConfirmOver', () => {
+  it('defaults to 1 and keeps 0..100', () => {
+    expect(parseStoreData(storeWith({ jarvis: { bulkConfirmOver: 0 } })).settings?.jarvis.bulkConfirmOver).toBe(0)
+    expect(parseStoreData(storeWith({ hub: { scrollToBusiest: true } })).settings?.jarvis.bulkConfirmOver).toBe(1)
   })
 })

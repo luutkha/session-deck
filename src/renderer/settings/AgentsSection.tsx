@@ -31,6 +31,12 @@ export const WATCH_LABEL = 'Watch the fleet'
 export const WATCH_MINUTES_LABEL = 'Check every N minutes'
 export const WATCH_HELP =
   "Jarvis checks your sessions on a timer and is told when one waits for you for 3+ minutes or looks stuck for 20+ minutes. Off by default. It uses Jarvis's model only when something needs attention."
+/** D123 (#21): the bulk confirm choices; 0 = never ask. */
+export const BULK_CONFIRM_LABEL = 'Ask before Jarvis acts on many sessions'
+export const BULK_CONFIRM_CHOICES: readonly (readonly [number, string])[] = [[1, 'More than 1'], [2, 'More than 2'], [3, 'More than 3'], [5, 'More than 5'], [10, 'More than 10'], [0, 'Never ask']]
+export function bulkConfirmPatch(over: number): SettingsPatch {
+  return { jarvis: { bulkConfirmOver: over } }
+}
 export const PLANS_LABEL = 'Task plans'
 export const PLANS_HELP =
   'Lets Jarvis split a goal into steps that run in several sessions (plan_create). Off by default. Turning it off cancels plans that are running; sessions already working are left alone.'
@@ -396,6 +402,26 @@ export function AgentsSection({ settings, actions }: AgentsSectionProps): ReactE
           />
         </div>
         <p className="text-xs text-muted-foreground">{PLANS_HELP}</p>
+      </div>
+
+      <div className="flex flex-col gap-1.5">
+        <div className="flex items-center justify-between gap-3">
+          <Label htmlFor="agents-jarvis-bulk" className="text-[13px] font-medium text-foreground">
+            {BULK_CONFIRM_LABEL}
+          </Label>
+          <select
+            id="agents-jarvis-bulk"
+            data-bulk-confirm=""
+            value={String(settings.jarvis.bulkConfirmOver)}
+            className="rounded-md border border-border bg-background px-2 py-1 text-xs text-foreground"
+            onChange={(e): void => void applyPatch(bulkConfirmPatch(Number(e.target.value)))}
+          >
+            {(BULK_CONFIRM_CHOICES.some(([v]) => v === settings.jarvis.bulkConfirmOver) ? BULK_CONFIRM_CHOICES : [...BULK_CONFIRM_CHOICES, [settings.jarvis.bulkConfirmOver, `More than ${String(settings.jarvis.bulkConfirmOver)}`] as const]).map(([v, text]) => (
+              <option key={v} value={String(v)}>{text}</option>
+            ))}
+          </select>
+        </div>
+        <p className="text-xs text-muted-foreground">Jarvis shows a Yes/No first when one action (a bulk action or the same prompt to several sessions) touches more sessions than this.</p>
       </div>
 
       {error !== null ? (

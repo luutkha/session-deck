@@ -475,6 +475,8 @@ async function main() {
     const secondArgv = await waitFor(() => argvLines(argvFile)[beforeSecond] ?? null, 20000, 200)
     check('a second fresh Cursor session has --yolo --trust and no --model/--resume', !created2.error && !!secondId && trustPrefix(secondArgv) && !secondArgv.includes('--model') && !secondArgv.includes('--resume'), JSON.stringify(secondArgv))
 
+    // D123 (#21): the Yes/No for many sessions has its own suite (e2e-bulk-confirm).
+    await app.evaluate('window.api.updateSettings({ jarvis: { bulkConfirmOver: 0 } })')
     const broadcast = await tool('broadcast_prompt', { sessions: [NAME, 'cursor second'], text: 'broadcast hello' })
     check('broadcast_prompt reaches both Cursor sessions', !broadcast.error && /Sent to "cursor main"/.test(broadcast.text) && /Sent to "cursor second"/.test(broadcast.text), broadcast.text.slice(0, 260))
     const broadcastAnswers = await waitFor(async () => {

@@ -51,6 +51,7 @@ import type { CodeGitOps } from '../app/codeGitOps'
 import { sessionModelProblem } from '../app/sessionController'
 import { isCursorModel } from '../store/cursorValues'
 import { retryWhileStopping } from '../app/retryWhileStopping'
+import { guardBulk } from './bulkConfirm'
 
 /** A session counts as ready for typing once it has run this long and its screen has been quiet this long. */
 export const READY_MIN_RUN_MS = 3000
@@ -722,6 +723,8 @@ ${result.text}`
           ? targetSessions(data).filter((s) => agentOf(s) !== 'shell' && canTypeInto(s, deps.getRuntime(s.id)))
           : refs.map((ref) => resolveSession(data, ref))
         if (targets.length === 0) throw new Error('No sessions to send to.')
+        const refused = await guardBulk(deps.confirm, deps.app.getSettings().jarvis.bulkConfirmOver, 'send a prompt to', 'Send', targets.map((s) => s.name))
+        if (refused !== null) return refused
         deps.log('broadcast_prompt', `${targets.length} session(s): ${clip(prompt, 80)}`)
         const results = await Promise.all(targets.map(async (s) => {
           try {

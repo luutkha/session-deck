@@ -21,7 +21,6 @@ The user asked ("Notes others feature to plan, to implement in feature") to keep
 | # | Idea | Size | Plan |
 |---|------|------|------|
 | 20 | Push-to-talk | L, needs you | Web Speech or a local model: needs a decision on privacy and provider. |
-| 21 | Confirm step for bulk actions | M, needs you | Jarvis plans exist (`planService.ts`): add a required approval for actions touching more than N sessions. |
 
 ## Reliability and quality
 | # | Idea | Size | Plan |

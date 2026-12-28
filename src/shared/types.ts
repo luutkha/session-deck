@@ -774,7 +774,14 @@ export interface JarvisSettings {
   readonly watchEveryMinutes: number
   /** D80: opt-in (default off). Jarvis may run a multi-session task plan (plan_create and friends). */
   readonly plansEnabled: boolean
+  /**
+   * D123 (#21): Jarvis asks Yes/No before one action (bulk_action, broadcast_prompt) touches MORE than this many
+   * sessions. Default 1 ("more than 1 session"); 0 = never ask. 0..BULK_CONFIRM_MAX.
+   */
+  readonly bulkConfirmOver: number
 }
+
+export const BULK_CONFIRM_MAX = 100
 
 export const MIN_WATCH_MINUTES = 1
 export const MAX_WATCH_MINUTES = 120
@@ -918,7 +925,8 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
     cursorModel: '',
     watchEnabled: false,
     watchEveryMinutes: 10,
-    plansEnabled: false
+    plansEnabled: false,
+    bulkConfirmOver: 1
   }
 }
 
