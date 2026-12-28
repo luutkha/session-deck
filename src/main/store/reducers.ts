@@ -397,6 +397,18 @@ export function setKeepAwake(data: StoreData, id: Id, keepAwake: boolean): Store
   return { ...data, sessions }
 }
 
+/** D123 (#31): mutes or unmutes a session's desktop notices and sounds (unmuted = field removed). */
+export function setMuted(data: StoreData, id: Id, muted: boolean): StoreData {
+  const index = findSessionIndex(data, id)
+  if ((data.sessions[index].muted === true) === muted) return data
+  const sessions = data.sessions.map((s, i) => {
+    if (i !== index) return s
+    const { muted: _muted, ...rest } = s
+    return muted ? { ...rest, muted: true } : rest
+  })
+  return { ...data, sessions }
+}
+
 /** D61: records when a session was last active. Unknown id (removed meanwhile) or the same value = same data back. */
 export function setLastActiveAt(data: StoreData, id: Id, at: number): StoreData {
   const index = data.sessions.findIndex((s) => s.id === id)

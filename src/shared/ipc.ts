@@ -79,6 +79,7 @@ export const IPC = {
   sessionRemove: 'session:remove',
   sessionClose: 'session:close', // kill process + mark closed (moves to the Closed section)
   sessionReopen: 'session:reopen', // clear closed + start with --resume
+  sessionSetMuted: 'session:setMuted', // (id, muted boolean) no desktop notice / attention sound for this session (D123 #31)
   sessionSetKeepAwake: 'session:setKeepAwake', // (id, keepAwake boolean) exempt a session from the idle sleep timer
   sessionSetTags: 'session:setTags', // (id, tags string[]) -> void; normalised and capped by main (D86)
   sessionSetNotes: 'session:setNotes', // (id, notes string <= 20000 chars)
@@ -236,6 +237,8 @@ export interface Api {
   /** D86: replaces the session's tags (trimmed, deduped case-insensitively, capped; an empty list clears them). */
   setSessionTags(id: Id, tags: readonly string[]): Promise<void>
   setKeepAwake(id: Id, keepAwake: boolean): Promise<void>
+  /** D123 (#31): mutes a session's desktop notices and attention sounds. */
+  setSessionMuted(id: Id, muted: boolean): Promise<void>
   setSessionChecklist(id: Id, items: readonly ChecklistItem[]): Promise<void>
   /** D123 (#18): the morning brief; 'start' = since the last one seen (max 24 h), 'day' = the last 24 hours. */
   getMorningBrief(mode: 'start' | 'day'): Promise<MorningBrief>

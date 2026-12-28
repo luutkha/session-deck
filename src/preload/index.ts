@@ -157,6 +157,9 @@ const api: Api = {
     return ipcRenderer.invoke(IPC.sessionReopen, id)
   },
 
+  setSessionMuted(id: Id, muted: boolean): Promise<void> {
+    return ipcRenderer.invoke(IPC.sessionSetMuted, id, muted)
+  },
   setKeepAwake(id: Id, keepAwake: boolean): Promise<void> {
     return ipcRenderer.invoke(IPC.sessionSetKeepAwake, id, keepAwake)
   },

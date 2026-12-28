@@ -35,7 +35,6 @@ The user asked ("Notes others feature to plan, to implement in feature") to keep
 | # | Idea | Size | Plan |
 |---|------|------|------|
 | 30 | Keyboard shortcut editor | M | A shortcut registry (today they are hard-coded) + a Settings page + conflict detection. |
-| 31 | Notification rules | M | Per-session rules (idle, error, done) on top of `main/notify`; quiet hours. |
 | 33 | Themes and font size | S | CSS variables already drive the look (DESIGN.md); expose font size and one alternate theme. |
 | 34 | Drag a file onto a session | M | Drop handler on the terminal pane that types the quoted path (Claude `@path`). |
 

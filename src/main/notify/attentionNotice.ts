@@ -21,7 +21,8 @@ function clip(text: string, maxChars: number): string {
 
 /**
  * The desktop notification for an attention raise, or null when the reason is not worth one.
- * Only "permission" and "done" notify; "idle" and "bell" stay in-app.
+ * "permission" and "done" by default; D123 (#31): "idle" and "bell" too when the person turned them on (the rules
+ * are applied by the caller).
  */
 export function attentionNotice(input: AttentionNoticeInput): AttentionNotice | null {
   const title = input.name.trim() === '' ? FALLBACK_TITLE : input.name.trim()
@@ -36,5 +37,7 @@ export function attentionNotice(input: AttentionNoticeInput): AttentionNotice | 
       : `Needs your permission: ${clip(message, MAX_ACTIVITY_CHARS)}`
     return { title, body }
   }
+  if (input.reason === 'idle') return { title, body: 'Waiting for your input' }
+  if (input.reason === 'bell') return { title, body: 'Rang the bell' }
   return null
 }

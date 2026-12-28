@@ -32,9 +32,10 @@ describe('attentionNotice', () => {
     expect(notice?.body).toBe(`Needs your permission: ${'x'.repeat(MAX_ACTIVITY_CHARS)}...`)
   })
 
-  it('returns null for idle and bell (not worth a desktop notification)', () => {
-    expect(attentionNotice({ name: 'Api', reason: 'idle' })).toBeNull()
-    expect(attentionNotice({ name: 'Api', reason: 'bell' })).toBeNull()
+  it('D123 (#31): has a text for idle and bell (the rules decide whether they are shown), none for unread', () => {
+    expect(attentionNotice({ name: 'Api', reason: 'idle' })).toEqual({ title: 'Api', body: 'Waiting for your input' })
+    expect(attentionNotice({ name: 'Api', reason: 'bell' })).toEqual({ title: 'Api', body: 'Rang the bell' })
+    expect(attentionNotice({ name: 'Api', reason: 'unread' })).toBeNull()
   })
 
   it('falls back to a generic title for an empty name', () => {

@@ -50,7 +50,7 @@ export interface PaletteHandlers {
   readonly viewChanges: (id: Id) => void
 }
 
-export type PaletteApi = Pick<Api, 'sleepSession' | 'setKeepAwake' | 'clearAttention' | 'markUnread' | 'detachChanges' | 'exportConversation' | 'openLink'>
+export type PaletteApi = Pick<Api, 'sleepSession' | 'setKeepAwake' | 'clearAttention' | 'markUnread' | 'detachChanges' | 'exportConversation' | 'openLink' | 'setSessionMuted'>
 
 type MaybePromise = void | Promise<void>
 
@@ -98,6 +98,10 @@ function runSessionCommand(
       return attempt(command, () => handlers.showAwaySummary())
     case 'show-costs':
       return attempt(command, () => handlers.showCosts())
+    case 'set-muted':
+      return attempt(command, () => api.setSessionMuted(command.id, command.muted).then(() => {
+        showToast('ok', command.muted ? 'Muted: no desktop notice or sound from this session.' : 'Unmuted.')
+      }))
     case 'show-brief':
       return attempt(command, () => requestMorningBrief())
     case 'fork-session':

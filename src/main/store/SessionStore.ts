@@ -55,6 +55,7 @@ import {
   setOpencodeSessionId as setOpencodeSessionIdReducer,
   setSessionModel as setSessionModelReducer,
   setKeepAwake as setKeepAwakeReducer,
+  setMuted as setMutedReducer,
   setLastActiveAt as setLastActiveAtReducer,
   setGroupCollapsed as setGroupCollapsedReducer,
   setSessionStatus as setSessionStatusReducer,
@@ -233,6 +234,15 @@ export class SessionStore {
   /** D79: sets or clears the OpenCode model of a session (persisted). No-op when identical. */
   setSessionModel(id: Id, model: string | undefined): void {
     this.commitIfChanged(setSessionModelReducer(this.data, id, model))
+  }
+
+  /** D123 (#31): no desktop notice or attention sound for this session (persisted). */
+  setMuted(id: Id, muted: boolean): void {
+    const next = setMutedReducer(this.data, id, muted)
+    if (next === this.data) return
+    this.data = next
+    this.saver.schedule(next)
+    this.emit(next)
   }
 
   /** Exempts the session from (or returns it to) the idle sleep timer (persisted). */

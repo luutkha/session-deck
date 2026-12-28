@@ -9,6 +9,7 @@ import { Label } from '@/components/ui/label'
 import { Separator } from '@/components/ui/separator'
 import { Switch } from '@/components/ui/switch'
 import { AwaySettingsBlock } from '../timeline/AwaySettingsBlock'
+import { NotifyRulesBlock } from './NotifyRulesBlock'
 import { errorMessage } from '../../shared/guards'
 
 export interface GeneralSectionProps {
@@ -220,6 +221,7 @@ export function GeneralSection({ settings, actions }: GeneralSectionProps): Reac
             }
           />
         </div>
+        <NotifyRulesBlock settings={settings} applyPatch={applyPatch} />
       </div>
 
       <Separator />

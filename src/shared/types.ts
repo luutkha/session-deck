@@ -73,6 +73,8 @@ export interface Session {
   readonly closedAt?: number
   /** True = never auto-sleep this session (the idle timer skips it; a manual Sleep still works). Absent = false. */
   readonly keepAwake?: boolean
+  /** D123 (#31): no desktop notice and no attention sound for this session (its bell and badges stay). */
+  readonly muted?: boolean
   /** Free-text notes for this session (max 20000 chars). Absent = none. */
   readonly notes?: string
   /** D86: short labels the user put on this session (max SESSION_TAGS_MAX, each up to SESSION_TAG_MAX_LENGTH chars, case-insensitively unique). Absent or empty = none. */
@@ -816,6 +818,20 @@ export interface TraySettings {
   readonly desktopNotifications: boolean
   /** Skip desktop notifications while the SessionDeck window is focused. */
   readonly notifyOnlyWhenUnfocused: boolean
+  /** D123 (#31): a desktop notice when a session asks for permission or a question (default on). */
+  readonly notifyPermission: boolean
+  /** D123 (#31): ... when a turn finished (default on). */
+  readonly notifyDone: boolean
+  /** D123 (#31): ... when a session sits idle waiting for input (default off). */
+  readonly notifyIdle: boolean
+  /** D123 (#31): ... when a session rings the terminal bell (default off). */
+  readonly notifyBell: boolean
+  /** D123 (#31): quiet hours, off by default ("Off, I set them"); "HH:MM" local, may cross midnight. */
+  readonly quietHoursEnabled: boolean
+  readonly quietStart: string
+  readonly quietEnd: string
+  /** D123 (#31): quiet hours also silence the attention sounds (default on). */
+  readonly quietSilencesSounds: boolean
 }
 
 export interface QuotaSettings {
@@ -907,7 +923,11 @@ export interface SettingsPatch {
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
   autoStatus: { enabled: true, working: 'working', needsInput: 'waiting', finished: 'review' },
-  tray: { closeToTray: true, desktopNotifications: true, notifyOnlyWhenUnfocused: true },
+  tray: {
+    closeToTray: true, desktopNotifications: true, notifyOnlyWhenUnfocused: true,
+    notifyPermission: true, notifyDone: true, notifyIdle: false, notifyBell: false,
+    quietHoursEnabled: false, quietStart: '22:00', quietEnd: '07:00', quietSilencesSounds: true
+  },
   // Hands-off defaults (D33): sleep idle sessions at the critical level, wake + continue after the reset, no asking.
   quota: { enabled: true, warnAtPercent: 80, criticalAtPercent: 95, notifyOnReset: true, criticalAction: 'sleep', resetAction: 'wake', continueOnWake: true, showOpencodeGo: true, showAgentUsage: true },
   sleep: { enabled: false, afterMinutes: 30, allEnabled: false, allAfterMinutes: 60 },

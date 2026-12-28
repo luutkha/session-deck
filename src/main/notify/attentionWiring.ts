@@ -1,4 +1,5 @@
-import type { AttentionReason, RuntimeState, StoreData } from '../../shared/types'
+import type { AttentionReason, RuntimeState, StoreData, TraySettings } from '../../shared/types'
+import { attentionDelivery } from '../../shared/notifyRules'
 import { attentionNotice } from './attentionNotice'
 
 export interface AttentionWiringDeps {
@@ -10,6 +11,9 @@ export interface AttentionWiringDeps {
   readonly notifySession: (id: string, title: string, body: string) => boolean
   /** True when the session is on screen in the focused window: no desktop notice for it. */
   readonly isFocused?: (id: string) => boolean
+  /** D123 (#31): the notice rules and quiet hours (Settings > General); absent = the old permission + done only. */
+  readonly rules?: () => TraySettings
+  readonly now?: () => Date
 }
 
 /**
@@ -21,6 +25,8 @@ export function wireAttentionNotices(deps: AttentionWiringDeps): () => void {
     if (reason === null || deps.isFocused?.(id) === true) return
     const session = deps.store.get().sessions.find((s) => s.id === id)
     if (session === undefined) return
+    if (deps.rules !== undefined && !attentionDelivery(deps.rules(), reason, session.muted === true, (deps.now ?? ((): Date => new Date()))()).notice) return
+    if (deps.rules === undefined && reason !== 'permission' && reason !== 'done') return
     const notice = attentionNotice({
       name: session.name,
       reason,

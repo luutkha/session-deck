@@ -138,6 +138,9 @@ Things that cost time once. Read the section for the area before touching it. Ad
 - Seeded "today" timestamps must be in the past: at 00:30 a turn seeded at "today 10:00" is in the future and the token report rightly leaves it out. Use `Date.now() - 5 min` for today (D123 #13).
 - marked treats a line that starts with `<script>` as an HTML block that runs to the end of the line: a Markdown link after it on the same line is HTML text, not a link (D123 #17).
 
+- A new Session field that a sidebar card draws must be added to BOTH memo comparisons: `SessionCard.tsx` (`sameSession`) and `GroupSection.tsx` (its own `sameSession`); with only the first, the card never re-renders and the change looks lost (D123 #31 muted icon).
+- `window.api.getSettings` does not exist: settings come with the store (`(await window.api.getStore()).data.settings`). A `waitFor` around a throwing call just times out, so the check looked like a product bug (D123 #21/#31).
+
 ## Tooling in this environment
 - **Shell quoting mangles code.** Heredocs, `sed`, `node -e` and `python -c` lose backslashes, `$1`-style text and quotes, and can write real CR/LF bytes into string literals. Write code with the Write/Edit tools, or put the script in a file and run the file. A JSON or heredoc edit spec turns a `
 ` meant for a string literal into a real line break (it broke `index.ts` and a test on 2026-11-08); type escapes with the Edit tool.

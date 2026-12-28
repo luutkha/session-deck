@@ -251,6 +251,11 @@ export function registerIpcHandlers(deps: IpcHandlersDeps): void {
     store.setKeepAwake(assertId(rawId, 'session id'), raw)
   })
 
+  ipcMain.handle(IPC.sessionSetMuted, async (_event, rawId: unknown, raw: unknown): Promise<void> => {
+    if (typeof raw !== 'boolean') throw new Error('muted must be a boolean')
+    store.setMuted(assertId(rawId, 'session id'), raw)
+  })
+
   ipcMain.handle(IPC.sessionSetTags, async (_event, rawId: unknown, rawTags: unknown): Promise<void> => {
     store.setSessionTags(assertId(rawId, 'session id'), normalizeTags(rawTags))
   })

@@ -14,6 +14,7 @@ Where things live. One line per folder, plus the files you usually need. Feature
 ## Contract (main <-> renderer), change additively and on purpose
 - `src/shared/types.ts`: every shared shape (Session, RuntimeState, AppSettings + defaults, usage, workers).
 - `src/shared/ipc.ts`: channel names (`IPC.*`) and the `Api` interface the renderer sees as `window.api`.
+- `src/shared/notifyRules.ts`: which attention events give a desktop notice / sound: per-reason rules, quiet hours, session mute (D123 #31).
 - `src/shared/conflictMarkers.ts`: git conflict markers parsed and resolved, shared by the conflict view and main (D123 #9).
 - `src/shared/jarvisSchedule.ts`: how a Jarvis schedule is written ("09:00 weekdays"), shared by main and renderer (D54).
 - `src/shared/reviewComments.ts`: the review-comment prompt (Changes panel Send and Jarvis `send_review_comments`).

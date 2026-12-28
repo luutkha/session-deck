@@ -1,7 +1,7 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, Notification, screen, session, shell } from 'electron'
 import { fileURLToPath } from 'node:url'
 import { tmpdir, homedir, cpus, totalmem, freemem, platform as osPlatform, release as osRelease, arch as osArch } from 'node:os'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { appendFile, readFile, rm, writeFile } from 'node:fs/promises'
 import { createGhCheck, defaultWorktreesRoot, runGh } from './git'
 import path from 'node:path'
@@ -51,6 +51,7 @@ import { applyLoginPath } from './app/loginPath'
 import { createConversationSearch, lastAnswer } from './transcripts/conversationSearch'
 import { claudeConfigDir } from './app/transcript'
 import { briefText } from './timeline/morningBrief'
+import { attentionDelivery } from '../shared/notifyRules'
 import { readdir, stat } from 'node:fs/promises'
 import { IPC } from '../shared/ipc'
 import { createJarvisWiring } from './jarvis/jarvisWiring'
@@ -375,9 +376,16 @@ if (!gotTheLock) {
       })
     }
 
+    // e2e seam (D123 #31): SESSIONDECK_E2E_NOTIFY_FILE records each desktop notice as a JSON line instead of showing it.
+    const e2eNotifyFile = process.env.SESSIONDECK_E2E_NOTIFY_FILE
+    const RecordedNotification = class {
+      constructor(private readonly options: { title: string; body: string }) {}
+      on(): this { return this }
+      show(): void { appendFileSync(e2eNotifyFile as string, JSON.stringify({ title: this.options.title, body: this.options.body }) + '\n') }
+    }
     const notifier = createDesktopNotifier({
-      NotificationCtor: Notification,
-      isSupported: () => Notification.isSupported(),
+      NotificationCtor: e2eNotifyFile !== undefined && e2eNotifyFile.length > 0 ? RecordedNotification : Notification,
+      isSupported: () => (e2eNotifyFile !== undefined && e2eNotifyFile.length > 0) || Notification.isSupported(),
       getSettings: () => store.getSettings().tray,
       isWindowFocused: isMainWindowFocused,
       onClickSession: (id) => focusSession(id),
@@ -476,7 +484,10 @@ if (!gotTheLock) {
       isFocused: isSessionOnScreen,
       // D102: Office sessions never play attention sounds (the Office plays its own for questions and reports).
       beep: (id, reason) => {
-        if (store.get().sessions.some((s) => s.id === id && s.officeRole !== undefined)) return
+        const owner = store.get().sessions.find((s) => s.id === id)
+        if (owner?.officeRole !== undefined) return
+        // D123 (#31): a muted session, or quiet hours that silence sounds, play nothing.
+        if (!attentionDelivery(store.getSettings().tray, reason, owner?.muted === true, new Date()).sound) return
         relaySound(id, reason)
       },
       flash: (on: boolean) => {
@@ -905,7 +916,8 @@ if (!gotTheLock) {
       store,
       runtime,
       notifySession: (id, title, body) => notifier.notifySession(id, title, body),
-      isFocused: isSessionOnScreen
+      isFocused: isSessionOnScreen,
+      rules: () => store.getSettings().tray
     })
 
     const { window: win } = createMainWindow({

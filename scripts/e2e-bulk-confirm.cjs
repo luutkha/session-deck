@@ -60,11 +60,11 @@ async function main() {
     t.check('Settings > Agents shows "More than 1" by default', (await ev(`document.querySelector('[data-bulk-confirm]').selectedOptions[0].text`)) === 'More than 1')
     const choose = (value) => ev(`(() => { const s = document.querySelector('[data-bulk-confirm]'); const set = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set; set.call(s, ${js(value)}); s.dispatchEvent(new Event('change', { bubbles: true })); return true })()`)
     await choose('3')
-    await waitFor(async () => ((await ev('window.api.getSettings()')).jarvis.bulkConfirmOver === 3 ? true : null), 5000, 200)
+    await waitFor(async () => ((await ev('window.api.getStore()')).data.settings.jarvis.bulkConfirmOver === 3 ? true : null), 5000, 200)
     const three = await call('bulk_action', { action: 'mark_read', sessions: ['bulk one', 'bulk two', 'bulk three'] })
     t.check('with "More than 3", 3 sessions pass without asking', three.startsWith('mark_read on 3 session(s)') && (await dialog()) === null, three.slice(0, 80))
     await choose('0')
-    await waitFor(async () => ((await ev('window.api.getSettings()')).jarvis.bulkConfirmOver === 0 ? true : null), 5000, 200)
+    await waitFor(async () => ((await ev('window.api.getStore()')).data.settings.jarvis.bulkConfirmOver === 0 ? true : null), 5000, 200)
     const never = await call('bulk_action', { action: 'mark_unread', which: 'all' })
     t.check('"Never ask" turns the question off', never.startsWith('mark_unread on') && (await dialog()) === null, never.slice(0, 80))
   } catch (error) {

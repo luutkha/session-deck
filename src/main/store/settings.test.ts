@@ -37,7 +37,11 @@ describe('parseStoredSettings / parseStoreData settings', () => {
   it('a complete valid settings object is kept', () => {
     const settings = {
       autoStatus: { enabled: false, working: 'todo', needsInput: null, finished: 'done' },
-      tray: { closeToTray: false, desktopNotifications: false, notifyOnlyWhenUnfocused: false },
+      tray: {
+        closeToTray: false, desktopNotifications: false, notifyOnlyWhenUnfocused: false,
+        notifyPermission: false, notifyDone: true, notifyIdle: true, notifyBell: false,
+        quietHoursEnabled: true, quietStart: '23:30', quietEnd: '06:15', quietSilencesSounds: false
+      },
       quota: {
         enabled: false,
         warnAtPercent: 50,
@@ -665,6 +669,13 @@ describe('settings: cursor agent (D81)', () => {
       agent: 'cursor',
       cursorModel: 'sonnet-4-thinking'
     })
+  })
+})
+
+describe('D123 (#31): quiet hours', () => {
+  it('a bad stored time drops the stored settings (like every invalid field); a good one is kept', () => {
+    expect(parseStoreData(storeWith({ tray: { quietStart: '25:00' } })).settings).toBeUndefined()
+    expect(parseStoreData(storeWith({ tray: { quietStart: '21:45' } })).settings?.tray.quietStart).toBe('21:45')
   })
 })
 

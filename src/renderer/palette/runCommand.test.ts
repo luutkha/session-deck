@@ -47,7 +47,8 @@ function fakeApi(): PaletteApi {
     markUnread: vi.fn(),
     detachChanges: vi.fn((): Promise<void> => Promise.resolve()),
     exportConversation: vi.fn((): Promise<string | null> => Promise.resolve('/tmp/x.md')),
-    openLink: vi.fn(() => Promise.resolve({ ok: true } as never))
+    openLink: vi.fn(() => Promise.resolve({ ok: true } as never)),
+    setSessionMuted: vi.fn((): Promise<void> => Promise.resolve())
   }
 }
 

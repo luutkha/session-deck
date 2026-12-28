@@ -25,6 +25,7 @@ import {
 } from '../../shared/types'
 import { MAX_OPENCODE_MODEL_LENGTH, OPENCODE_MODEL_RE } from '../opencode/values'
 import { isCursorModel } from './cursorValues'
+import { isTimeOfDay } from '../../shared/notifyRules'
 
 export const SETTINGS_SECTIONS = ['autoStatus', 'tray', 'quota', 'sleep', 'agents', 'hub', 'launch', 'away', 'reminder', 'code', 'jarvis'] as const
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number]
@@ -72,7 +73,15 @@ const FIELD_CHECKS: { readonly [S in SettingsSection]: Readonly<Record<string, F
   tray: {
     closeToTray: isBoolean,
     desktopNotifications: isBoolean,
-    notifyOnlyWhenUnfocused: isBoolean
+    notifyOnlyWhenUnfocused: isBoolean,
+    notifyPermission: isBoolean,
+    notifyDone: isBoolean,
+    notifyIdle: isBoolean,
+    notifyBell: isBoolean,
+    quietHoursEnabled: isBoolean,
+    quietStart: isTimeOfDay,
+    quietEnd: isTimeOfDay,
+    quietSilencesSounds: isBoolean
   },
   quota: {
     enabled: isBoolean,
@@ -269,6 +278,10 @@ export function settingsProblem(settings: AppSettings): string | null {
   if (typeof tray.closeToTray !== 'boolean') return 'tray.closeToTray must be a boolean'
   if (typeof tray.desktopNotifications !== 'boolean') return 'tray.desktopNotifications must be a boolean'
   if (typeof tray.notifyOnlyWhenUnfocused !== 'boolean') return 'tray.notifyOnlyWhenUnfocused must be a boolean'
+  for (const key of ['notifyPermission', 'notifyDone', 'notifyIdle', 'notifyBell', 'quietHoursEnabled', 'quietSilencesSounds'] as const) {
+    if (typeof tray[key] !== 'boolean') return `tray.${key} must be a boolean`
+  }
+  if (!isTimeOfDay(tray.quietStart) || !isTimeOfDay(tray.quietEnd)) return 'tray.quietStart and tray.quietEnd must be times like 22:00'
 
   const sleep = settings.sleep
   if (typeof sleep.enabled !== 'boolean') return 'sleep.enabled must be a boolean'
