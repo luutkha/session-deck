@@ -39,6 +39,22 @@ body,
 }
 
 /*
+ * D123 (#27): the system's "reduce motion" setting stops every animation and transition (spinners, pulsing dots, dialog
+ * zooms); state still shows through colour and text. Shadows stay (they are not motion).
+ */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    transition-delay: 0s !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/*
  * No-GPU support (D62): reduced visual effects on a software renderer (SwiftShader) or when the user picks
  * "Reduced". One attribute on <html> (App.tsx) turns off the animations, transitions, shadows and blurs that
  * repaint the whole window on the CPU. !important so it wins over Tailwind utilities and component recipes.

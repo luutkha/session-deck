@@ -42,3 +42,6 @@ D. Visual QA loop against the reference screenshots; fix the diffs.
 ## Addendum 2026-11-01 (Jarvis)
 - Jarvis lives in a right-side overlay panel (not a tab, not a sidebar entry): full height between the title row and the status bar, `bg-background`, left border, `shadow-2xl`, a drag handle on its left edge, header row like the tab bar (h-9, `bg-card`) with icon buttons (mic, speaker, schedules, undo, new conversation, close). It slides in/out (`translate-x`), keeping its terminal size. The toggle is a ghost button "Jarvis" with the `Bot` icon at the right end of the tab bar, pressed state = accent background.
 - Destructive Jarvis actions reuse the Orca confirm dialog (`Sidebar/ConfirmDialog.tsx`).
+
+## Accessibility tweaks (D123 #27)
+Muted text is one step stronger than Orca's (dark `#b0b0b0`, light `#666666`) and light red is `#d60012`, so small muted and red text passes WCAG AA (4.5:1) on the tinted sidebar rows. Do not fade muted text further with `/60`..`/80` on text; icons may stay faded. `scripts/e2e-a11y.cjs` checks it.

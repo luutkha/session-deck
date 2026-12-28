@@ -101,6 +101,7 @@ export function CostBars({ days, height = 160, compact = false, label, format = 
             fill="transparent"
             className="outline-none"
             tabIndex={0}
+            role="img"
             aria-label={`${dayLabel(day.dayStart)}: ${day.total > 0 ? format(day.total) : emptyText}`}
             data-cost-day={index}
             data-chart-day={`${dataName}:${String(index)}`}

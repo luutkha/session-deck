@@ -28,7 +28,6 @@ The user asked ("Notes others feature to plan, to implement in feature") to keep
 | 22 | Crash recovery report | M | On start, if the last quit was not clean (`quitState.ts`), show what was running and offer restore (`launchResume` already knows). |
 | 24 | CI for packaged build | M | GitHub workflow: `npm ci`, typechecks, `vitest run`, `electron-vite build`, `e2e:packaged` on Windows. Needs a workflow file and the user's OK to add CI. |
 | 26 | Visual regression | L | `scripts/visual/*.png` exist; compare screenshots with a tolerance after each build and report diffs. |
-| 27 | Accessibility pass | M | Keyboard order, labels, focus rings, reduced motion; check with axe in an e2e. |
 | 28 | Replace polling with file watching | M | `useWorktreeChanges` polls every 10 s per worktree; watch `.git` index/HEAD + the worktree folder with a debounce, keep polling as fallback. |
 
 ## Workflow polish

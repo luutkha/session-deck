@@ -342,13 +342,13 @@ export function SessionCardView(props: SessionCardProps): ReactElement {
           </Badge>
         )}
         {showFolder && (
-          <span className="truncate text-[11px] text-muted-foreground/70" title={session.cwd}>
+          <span className="truncate text-[11px] text-muted-foreground" title={session.cwd}>
             {folder}
           </span>
         )}
         <ChecklistChip checklist={session.checklist} hasNotes={!!session.notes?.trim()} queued={session.queue?.length ?? 0} />
       </div>
-      <div className="flex min-w-0 items-start justify-between text-[11px] text-muted-foreground/80">
+      <div className="flex min-w-0 items-start justify-between text-[11px] text-muted-foreground">
         <span className="min-w-0 flex-1">
           <span className="block truncate">{activityLabel(runtime)}</span>
           {detail !== null ? (

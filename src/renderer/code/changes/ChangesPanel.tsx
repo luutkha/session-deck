@@ -421,13 +421,13 @@ function fileRows(
 ): ReactElement {
   const { rows, anyUncommitted } = filesView
   return (
-    <ul role="listbox" aria-label="Changed files" className="flex flex-col gap-0.5 p-1">
+    <ul role="tree" aria-label="Changed files" className="flex flex-col gap-0.5 p-1">
       {rows.map((row): ReactElement => {
         if (row.node.kind === 'dir') {
           const dir = row.node
           const open = !tree.collapsed.has(dir.path)
           return (
-            <li key={'dir:' + dir.path} role="presentation">
+            <li key={'dir:' + dir.path} role="treeitem" aria-expanded={open} aria-selected={false} aria-label={dir.name}>
               <button
                 type="button"
                 data-changes-dir={dir.path}

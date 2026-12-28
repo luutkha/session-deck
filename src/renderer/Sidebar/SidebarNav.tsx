@@ -40,7 +40,7 @@ export function SidebarNav(props: SidebarNavProps): ReactElement {
       >
         <Plus className="size-4 shrink-0 text-sidebar-foreground/40" strokeWidth={1.75} aria-hidden="true" />
         <span className="flex-1 text-left">New session</span>
-        <span className="ml-auto inline-flex items-center gap-0.5 text-[10px] text-sidebar-foreground/40" data-new-session-keys="">
+        <span className="ml-auto inline-flex items-center gap-0.5 text-[10px] text-muted-foreground" data-new-session-keys="">
           {newSessionKeys.map((part, index) => (
             <span key={`${part}-${String(index)}`} className="inline-flex items-center gap-0.5">
               {index > 0 ? <span className="text-[9px]">+</span> : null}

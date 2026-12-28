@@ -51,7 +51,7 @@ export const ChangeRow = memo(function ChangeRow({ file, selected, onSelect, tic
     <Tooltip>
       <TooltipTrigger asChild>
         <li
-          role="option"
+          role="treeitem"
           aria-selected={selected}
           tabIndex={0}
           data-change-path={file.path}
@@ -147,7 +147,7 @@ export const ChangeRow = memo(function ChangeRow({ file, selected, onSelect, tic
               <Undo2 aria-hidden="true" />
             </Button>
           ) : null}
-          <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
+          <span className={cn('shrink-0 font-mono text-[11px] tabular-nums', selected ? 'text-foreground/80' : 'text-muted-foreground')}>
             {fileCountsLabel(file)}
           </span>
         </li>

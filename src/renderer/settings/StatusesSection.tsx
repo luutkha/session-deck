@@ -103,9 +103,9 @@ export function StatusesSection({ statuses, actions }: StatusesSectionProps): Re
         </p>
       ) : null}
 
-      <div className="flex flex-col gap-1.5">
+      <ul className="flex flex-col gap-1.5" aria-label="Statuses">
         {statuses.map((status, index) => (
-          <div key={status.id} className="flex items-start gap-1">
+          <li key={status.id} className="flex items-start gap-1">
             <div className="flex shrink-0 flex-col gap-0.5 pt-0.5">
               <Button
                 type="button"
@@ -143,9 +143,9 @@ export function StatusesSection({ statuses, actions }: StatusesSectionProps): Re
                 onCancelDelete={(): void => setPendingDelete(null)}
               />
             </div>
-          </div>
+          </li>
         ))}
-      </div>
+      </ul>
 
       <Button
         type="button"

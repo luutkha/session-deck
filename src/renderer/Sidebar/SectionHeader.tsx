@@ -10,11 +10,16 @@ export interface SectionHeaderProps {
   readonly icon?: ReactNode
   readonly leadingDot?: { color: string | null; ariaLabel: string }
   readonly onToggle: () => void
+  /**
+   * D123 (#27): the header sits in the sidebar's ARIA tree, so it is wrapped in a treeitem (a tree may only hold treeitems
+   * and groups). `bare` = the caller puts the treeitem role on its own wrapper (one that holds more buttons).
+   */
+  readonly bare?: boolean
 }
 
 export function SectionHeader(props: SectionHeaderProps): ReactElement {
-  const { id, label, count, collapsed, icon, leadingDot, onToggle } = props
-  return (
+  const { id, label, count, collapsed, icon, leadingDot, onToggle, bare = false } = props
+  const button = (
     <button
       type="button"
       id={id}
@@ -54,6 +59,11 @@ export function SectionHeader(props: SectionHeaderProps): ReactElement {
         </Badge>
       )}
     </button>
+  )
+  return bare ? button : (
+    <div role="treeitem" aria-expanded={!collapsed} aria-selected={false} aria-labelledby={id}>
+      {button}
+    </div>
   )
 }
 

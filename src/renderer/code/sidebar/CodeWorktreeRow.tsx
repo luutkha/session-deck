@@ -132,7 +132,7 @@ export function CodeWorktreeRowView(props: CodeWorktreeRowProps): ReactElement {
     <div role="group" aria-label={worktree.name} data-worktree-id={worktree.id} className="flex flex-col gap-0.5">
       <ContextMenu>
         <ContextMenuTrigger asChild>
-          <div className="group/wt relative flex h-7 min-w-0 items-center rounded-md hover:bg-worktree-sidebar-accent/40">
+          <div role="treeitem" aria-expanded={!collapsed} aria-selected={false} aria-label={worktree.name} className="group/wt relative flex h-7 min-w-0 items-center rounded-md hover:bg-worktree-sidebar-accent/40">
             <button
               type="button"
               aria-expanded={!collapsed}
@@ -152,7 +152,7 @@ export function CodeWorktreeRowView(props: CodeWorktreeRowProps): ReactElement {
                 </span>
               )}
               {showBranch && (
-                <span className="min-w-0 truncate text-[11px] text-muted-foreground/60">{worktree.branch}</span>
+                <span className="min-w-0 truncate text-[11px] text-muted-foreground">{worktree.branch}</span>
               )}
               {worktree.main === true ? null : <PrPill worktreeId={worktree.id} />}
               <WorktreeCounts changes={changeCounts.get(worktree.id)} />

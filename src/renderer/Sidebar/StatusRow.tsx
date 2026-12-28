@@ -77,7 +77,7 @@ export function StatusRow({
   const shownError = draftError ?? error
 
   return (
-    <li className="flex flex-col gap-1">
+    <div className="flex flex-col gap-1">
       <div className="flex min-w-0 items-center gap-2">
         <StatusSwatch
           color={color}
@@ -137,6 +137,6 @@ export function StatusRow({
           </Button>
         </div>
       ) : null}
-    </li>
+    </div>
   )
 }
