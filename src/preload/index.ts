@@ -24,6 +24,7 @@ import type {
   ConflictFile,
   ConflictPick,
   ConflictResult,
+  WorktreePrStatus,
   CommitResult,
   PushResult,
   PullResult,
@@ -707,6 +708,12 @@ const api: Api = {
   worktreeCompareChoices(worktreeId: Id): Promise<CompareChoices> {
     return ipcRenderer.invoke(IPC.worktreeCompareChoices, worktreeId)
   },
+  worktreePrStatus(worktreeId: Id, options?: { readonly allowCached?: boolean }): Promise<WorktreePrStatus> {
+    return ipcRenderer.invoke(IPC.worktreePrStatus, worktreeId, options)
+  },
+  openWorktreePr(worktreeId: Id): Promise<void> {
+    return ipcRenderer.invoke(IPC.worktreeOpenPr, worktreeId)
+  },
   sendPromptToSession(id: Id, text: string): Promise<string> {
     return ipcRenderer.invoke(IPC.sessionSendPrompt, id, text)
   },
@@ -791,6 +798,12 @@ const api: Api = {
     const handler = (_event: Electron.IpcRendererEvent, changes: WorktreeChanges) => cb(changes)
     ipcRenderer.on(IPC.evWorktreeChanges, handler)
     return () => ipcRenderer.off(IPC.evWorktreeChanges, handler)
+  },
+
+  onWorktreePr(cb: (status: WorktreePrStatus) => void): () => void {
+    const handler = (_event: Electron.IpcRendererEvent, status: WorktreePrStatus) => cb(status)
+    ipcRenderer.on(IPC.evWorktreePr, handler)
+    return () => ipcRenderer.off(IPC.evWorktreePr, handler)
   },
 
   onWindowState(cb: (state: WindowState) => void): () => void {

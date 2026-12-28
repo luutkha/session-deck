@@ -44,7 +44,7 @@ The user asked ("Notes others feature to plan, to implement in feature") to keep
 | 34 | Drag a file onto a session | M | Drop handler on the terminal pane that types the quoted path (Claude `@path`). |
 
 ## Larger bets (all need the user)
-35 Task board (cards linked to sessions/worktrees), 36 PR + CI status per worktree (GitHub auth, `gh`), 37 Remote/mobile read-only status page (security design first), 38 Plugin/extension API.
+35 Task board (cards linked to sessions/worktrees) and 37 Remote/mobile read-only status page (security design first): dropped for now (D124). 38 Plugin/extension API: not picked (D123). 36 PR + CI status shipped as COD-24.
 
 ## Performance leftovers (D87)
 | Idea | Size | Plan |

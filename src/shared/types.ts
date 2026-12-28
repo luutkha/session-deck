@@ -460,6 +460,31 @@ export interface BranchStatus {
   readonly error?: string
 }
 
+/** D123 (Wave 3): the GitHub pull request of a worktree's branch and its rolled-up CI checks (read with gh). */
+export interface WorktreePr {
+  readonly url: string
+  readonly number: number
+  readonly state: 'open' | 'merged' | 'closed'
+  /** 'none' = the repository has no checks on it. */
+  readonly checks: 'pending' | 'pass' | 'fail' | 'none'
+  readonly failing?: readonly string[]
+  readonly title?: string
+  readonly draft?: boolean
+  readonly checkedAt: number
+}
+
+/**
+ * D123: what the PR pill shows. pr null + reason = why there is no status: 'no-gh' (GitHub CLI missing or signed out),
+ * 'not-github' (no GitHub remote), 'no-branch' (detached HEAD), 'none' (no PR for the branch), 'error' (see error).
+ */
+export interface WorktreePrStatus {
+  readonly worktreeId: Id
+  readonly pr: WorktreePr | null
+  readonly reason?: 'no-gh' | 'not-github' | 'no-branch' | 'none' | 'error'
+  readonly error?: string
+  readonly checkedAt: number
+}
+
 /** D60: commit the given changed files of a worktree. */
 export interface CommitInput {
   readonly worktreeId: Id

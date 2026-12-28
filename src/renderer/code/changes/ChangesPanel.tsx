@@ -52,6 +52,8 @@ import { GitSection } from './GitSection'
 import { CompareBar } from './CompareBar'
 import { ConflictView } from './ConflictView'
 import { OperationBar } from './OperationBar'
+import { PrLine } from './PrPill'
+import { refreshPrStatus } from './prStatusStore'
 import { AskNoticeLine, FixDialog, useAskAgent } from './AskAgent'
 import { fixPrompt, hunkAt, reviewPrompt } from './reviewPrompts'
 import { useGitActions } from './useGitActions'
@@ -638,9 +640,10 @@ export function ChangesPanel({
   const [diffRefresh, setDiffRefresh] = useState(0)
   const refresh = useCallback((): void => {
     list.refresh()
+    refreshPrStatus(worktreeId)
     // A same-size edit leaves the content key unchanged: force the open file's diff to be re-read as well.
     setDiffRefresh((count: number): number => count + 1)
-  }, [list.refresh])
+  }, [list.refresh, worktreeId])
   const diff = useWorktreeFileDiff(worktreeId, selectedPath, contentKey, diffRefresh)
   const previewable = selectedPath !== null && isPreviewable(selectedPath)
   const selectedFile = selectedPath === null ? undefined : list.changes?.files.find((file) => file.path === selectedPath)
@@ -750,6 +753,7 @@ export function ChangesPanel({
   const gitSection = (
     <>
     <OperationBar worktreeId={worktreeId} changes={list.changes} onChanged={refresh} />
+    <PrLine worktreeId={worktreeId} />
     <GitSection
       git={git}
       changes={list.changes}

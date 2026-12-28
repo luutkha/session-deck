@@ -3,7 +3,7 @@ import type {
   AppSettings, ChecklistItem, JarvisConfirmRequest, JarvisUiCommand, JarvisSchedule, JarvisVoiceResult, QueuedPrompt, SessionPreset, ConversationSearchResult, CreateSessionInput, Group, Id, RuntimeState, Session, StatusDef, StoreData, LoginItemState, OpenLinkResult, QuotaAlert, ResolvedLink, SettingsPatch, SoundEvent, UsageRefreshResult, UsageState, WorkerInfo, TimelineTurn, AwaySummary, QuotaAutopilotState, CrashReport,
   Repo, RepoBranches, CreateWorktreeInput, CreateWorktreeResult, WorktreeChanges, FileDiff, DiscardResult, DiagnosticsReport, FilePreview, FileViewResult, FileViewRangeResult, FileViewStat, OpencodeInfo, WindowState, WindowRole,
   BranchStatus, CommitInput, CommitResult, OpenInEditorResult, PushResult, PullResult, PullRequestInput, PullRequestResult, MergeResult, WorktreeRemovalInfo, WorktreeRemoveOptions, WorktreeRemoveResult,
-  GpuInfo, GpuPref, CompareChoices, ConflictFile, ConflictPick, ConflictResult
+  GpuInfo, GpuPref, CompareChoices, ConflictFile, ConflictPick, ConflictResult, WorktreePrStatus
 } from './types'
 import type {
   OfficeAdvisorRole,
@@ -165,6 +165,8 @@ export const IPC = {
   worktreeConflictMark: 'worktree:conflictMark', // (worktreeId, path, 'keep' | 'delete') -> ConflictResult: git add / git rm (D123 #9)
   worktreeOperationContinue: 'worktree:operationContinue', // (worktreeId) -> ConflictResult: finishes the stopped merge/rebase/cherry-pick/revert (D123 #9)
   worktreeOperationAbort: 'worktree:operationAbort', // (worktreeId) -> ConflictResult: abandons it (D123 #9)
+  worktreePrStatus: 'worktree:prStatus', // (worktreeId, { allowCached? }) -> WorktreePrStatus: the branch's GitHub PR and CI checks via gh (D123)
+  worktreeOpenPr: 'worktree:openPr', // (worktreeId) -> void: opens the branch's PR page in the browser (D123)
   worktreeFileDiff: 'worktree:fileDiff', // (worktreeId, path) -> FileDiff; path must be one of the current changed files
   worktreeDiscardFile: 'worktree:discardFile', // (worktreeId, path) -> DiscardResult: reverts the uncommitted changes of one listed file (untracked file = deleted) (D86)
   worktreeDiscardHunk: 'worktree:discardHunk', // (worktreeId, path, hunkIndex, hunkHeader) -> DiscardResult: reverse-applies one hunk of the listed file's diff (D86)
@@ -185,6 +187,7 @@ export const IPC = {
   evTimeline: 'ev:timeline', // main -> renderer: (sessionId) that session's timeline changed; refetch with timelineGet
   evAwaySummary: 'ev:awaySummary', // main -> renderer: AwaySummary (non-empty) when the user comes back
   evQuotaAutopilot: 'ev:quotaAutopilot', // main -> renderer: QuotaAutopilotState changed
+  evWorktreePr: 'ev:worktreePr', // main -> renderer: WorktreePrStatus that differs from the last one (D123)
   evWorktreeChanges: 'ev:worktreeChanges', // main -> renderer: WorktreeChanges recomputed (after a turn ended in that worktree)
   evWindowState: 'ev:windowState', // main -> renderer: WindowState changed
   evJarvisReply: 'ev:jarvisReply', // main -> renderer: Jarvis's reply text after a turn (Claude engine), for reading aloud (D54)
@@ -230,6 +233,9 @@ export interface Api {
   setSessionTags(id: Id, tags: readonly string[]): Promise<void>
   setKeepAwake(id: Id, keepAwake: boolean): Promise<void>
   setSessionChecklist(id: Id, items: readonly ChecklistItem[]): Promise<void>
+  /** D123: the GitHub PR of the worktree's branch and its CI checks (allowCached: a result up to 90 s old). */
+  worktreePrStatus(worktreeId: Id, options?: { readonly allowCached?: boolean }): Promise<WorktreePrStatus>
+  openWorktreePr(worktreeId: Id): Promise<void>
   /** D123 (#3): sends a prompt the way Jarvis's send_prompt does (wake, type when idle, else queue); resolves to what happened. */
   sendPromptToSession(id: Id, text: string): Promise<string>
   /** D47: replaces the session's prompt queue (the first item is typed in when the current turn finishes). */
@@ -432,6 +438,8 @@ export interface Api {
   popOutCode(): Promise<void>
   dockCode(): Promise<void>
   onWorktreeChanges(cb: (changes: WorktreeChanges) => void): () => void
+  /** D123: a worktree's PR status changed (any window asked for it). */
+  onWorktreePr(cb: (status: WorktreePrStatus) => void): () => void
   onWindowState(cb: (state: WindowState) => void): () => void
   /** D79: a one-line advisory notice from main (shown in the existing banner, never an error by itself). */
   onNotice(cb: (message: string) => void): () => void
