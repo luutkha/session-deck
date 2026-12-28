@@ -20,7 +20,7 @@ async function main() {
     await sleep(1200)
     const s = await app.evaluate(`window.api.createSession({ cwd: ${JSON.stringify(proj)}, name: 'smoke-claude' })`)
     await sleep(1500)
-    await app.evaluate(`[...document.querySelectorAll('[role=treeitem]')].find((n) => n.innerText.includes('smoke-claude'))?.click()`)
+    await app.evaluate(`[...document.querySelectorAll('[role=treeitem][data-session-card]')].find((n) => n.innerText.includes('smoke-claude'))?.click()`)
     const endpoint = JSON.parse(fs.readFileSync(endpointFile, 'utf8'))
     // OpenCode v2 loads CONFIGURED plugins from package directories only (a file:/// entry is rejected).
     const pluginDir = path.join(app.userData, 'sessiondeck-attention', 'sessiondeck-worker-plugin')

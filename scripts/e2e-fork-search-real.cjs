@@ -48,7 +48,7 @@ async function main() {
       const r = await app.send('Page.captureScreenshot', { format: 'png' })
       fs.writeFileSync(path.join(process.env.E2E_SHOT_DIR, name + '.png'), Buffer.from(r.result.data, 'base64'))
     }
-    const card = (name) => `[...document.querySelectorAll('[role=treeitem]')].find((n) => n.innerText.includes(${js(name)}))`
+    const card = (name) => `[...document.querySelectorAll('[role=treeitem][data-session-card]')].find((n) => n.innerText.includes(${js(name)}))`
     const activeTab = () => ev(`document.querySelector('[role=tab][aria-selected=true]')?.getAttribute('data-tab-id') ?? null`)
     const startClaude = async (id) => {
       await waitFor(async () => /[A-Za-z]{6,}/.test(strip((await ev(`window.api.ptyReplay(${js(id)})`)).data)), 45000, 1000)

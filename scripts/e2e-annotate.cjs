@@ -72,7 +72,7 @@ async function main() {
 
     // ---- open the session's Changes panel and the file diff
     // ---- open the session's Changes panel and the file diff (all clicks retry: the panels mount async)
-    const clickSessionTree = (name) => ev(`[...document.querySelectorAll('[role=treeitem]')].find((n) => n.innerText.includes(${js(name)}))?.click()`)
+    const clickSessionTree = (name) => ev(`[...document.querySelectorAll('[role=treeitem][data-session-card]')].find((n) => n.innerText.includes(${js(name)}))?.click()`)
     const openNotes = async () => {
       if ((await ev(`${toggle}?.getAttribute('aria-pressed')`)) !== 'true') await ev(`${toggle}?.click()`)
       await sleep(400)
@@ -176,7 +176,7 @@ async function main() {
     // ---- an Ops session (no worktree) has no Changes tab and no annotation UI
     await click('[data-mode-switch] [data-mode="ops"]')
     await waitFor(() => ev('document.querySelector("[data-ui-mode]")?.dataset.uiMode === "ops"'), 4000, 200)
-    await ev(`[...document.querySelectorAll('[role=treeitem]')].find((n) => n.innerText.includes('ops-one'))?.click()`)
+    await ev(`[...document.querySelectorAll('[role=treeitem][data-session-card]')].find((n) => n.innerText.includes('ops-one'))?.click()`)
     await sleep(800)
     if ((await ev(`${toggle}?.getAttribute('aria-pressed')`)) !== 'true') await ev(`${toggle}?.click()`)
     await sleep(300)

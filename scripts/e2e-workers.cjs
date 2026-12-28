@@ -51,7 +51,7 @@ async function main() {
       await mod.default.setup({ directory: projA, event: { subscribe: async () => iterate() } })
       return (type, data) => push({ type, data })
     }
-    const clickSession = (name) => app.evaluate(`[...document.querySelectorAll('[role=treeitem]')].find((n) => n.innerText.includes(${JSON.stringify(name)}))?.click()`)
+    const clickSession = (name) => app.evaluate(`[...document.querySelectorAll('[role=treeitem][data-session-card]')].find((n) => n.innerText.includes(${JSON.stringify(name)}))?.click()`)
     const chips = () => app.evaluate(`[...document.querySelectorAll('[data-worker-id]')].map((n) => n.getAttribute('data-worker-status') + ':' + n.innerText.trim())`)
     const viewText = () => app.evaluate(`document.querySelector('[data-worker-view]')?.innerText ?? null`)
 

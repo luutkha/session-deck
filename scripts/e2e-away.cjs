@@ -44,7 +44,7 @@ async function main() {
       await app.send('Input.dispatchKeyEvent', { type: 'keyUp', key: k, code, windowsVirtualKeyCode: vk, modifiers })
     }
     const shift = () => key('Shift', 'ShiftLeft', 16)
-    const clickCard = (name) => app.evaluate(`[...document.querySelectorAll('[role=treeitem]')].find((n) => n.innerText.includes(${js(name)}))?.click()`)
+    const clickCard = (name) => app.evaluate(`[...document.querySelectorAll('[role=treeitem][data-session-card]')].find((n) => n.innerText.includes(${js(name)}))?.click()`)
     const shot = async (name) => {
       if (!process.env.E2E_SHOT_DIR) return
       const r = await app.send('Page.captureScreenshot', { format: 'png' })

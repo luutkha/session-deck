@@ -73,7 +73,7 @@ async function main() {
       }
       await sleep(300)
     }
-    const card = (name) => `[...document.querySelectorAll('[role=treeitem]')].find((n) => n.innerText.includes(${js(name)}))`
+    const card = (name) => `[...document.querySelectorAll('[role=treeitem][data-session-card]')].find((n) => n.innerText.includes(${js(name)}))`
 
     // idle: one finished turn; busy: a turn is running
     await postHook(idle.id, 'UserPromptSubmit')

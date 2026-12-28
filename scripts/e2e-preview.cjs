@@ -101,7 +101,7 @@ async function main() {
       await ev(`[...document.querySelectorAll('button')].find((b) => b.innerText.includes('All files'))?.click()`)
       await sleep(400)
     }
-    await ev(`[...document.querySelectorAll('[role=treeitem]')].find((n) => n.innerText.includes('docs'))?.click()`)
+    await ev(`[...document.querySelectorAll('[role=treeitem][data-session-card]')].find((n) => n.innerText.includes('docs'))?.click()`)
     await sleep(800)
     if ((await ev(`${toggle}?.getAttribute('aria-pressed')`)) !== 'true') await ev(`${toggle}?.click()`)
     await sleep(400)
@@ -159,7 +159,7 @@ async function main() {
     // ---- Ops mode: no preview toggle at all (scope rule)
     await click('[data-mode-switch] [data-mode="ops"]')
     await waitFor(() => ev('document.querySelector("[data-ui-mode]")?.dataset.uiMode === "ops"'), 4000, 200)
-    await ev(`[...document.querySelectorAll('[role=treeitem]')].find((n) => n.innerText.includes('ops-one'))?.click()`)
+    await ev(`[...document.querySelectorAll('[role=treeitem][data-session-card]')].find((n) => n.innerText.includes('ops-one'))?.click()`)
     await sleep(800)
     t.check('an Ops session has no preview toggle (no Changes tab)', (await ev('!!document.querySelector(\'[data-side-tab="changes"]\')')) === false)
   } catch (error) {

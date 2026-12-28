@@ -134,7 +134,7 @@ async function main() {
     const changesInRepo = await ev(`window.api.getWorktreeChanges(${js(wt.id)})`)
     t.check('the main repo is untouched (changes live in the worktree only)', git(repo, 'status', '--porcelain') === '' && changesInRepo.files.length === 2)
 
-    await ev(`[...document.querySelectorAll('[role=treeitem]')].find((n) => n.innerText.includes('Shell'))?.click()`)
+    await ev(`[...document.querySelectorAll('[role=treeitem][data-session-card]')].find((n) => n.innerText.includes('Shell'))?.click()`)
     await sleep(800)
     const toggle = `document.querySelector('[aria-label="Notes and checklist"]')`
     if ((await ev(`${toggle}?.getAttribute('aria-pressed')`)) !== 'true') await ev(`${toggle}?.click()`)

@@ -80,7 +80,7 @@ async function main() {
     }
 
     // ---- open the session and its Queue tab through the UI
-    await click(`[...document.querySelectorAll('[role=treeitem]')].find((n) => n.innerText.includes('queue-probe'))`, 'session card')
+    await click(`[...document.querySelectorAll('[role=treeitem][data-session-card]')].find((n) => n.innerText.includes('queue-probe'))`, 'session card')
     await click(`document.querySelector('[aria-label="Notes and checklist"]')`, 'side panel toggle')
     await click(`document.querySelector('[data-side-tab="queue"]')`, 'Queue tab')
     t.check('the side panel has a Queue tab with an input', !!(await waitFor(() => ev(`!!document.querySelector('textarea[aria-label="Prompt to queue"]')`), 5000, 200)))

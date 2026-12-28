@@ -144,6 +144,9 @@ Things that cost time once. Read the section for the area before touching it. Ad
 - Electron's default macOS menu owns Cmd+W (close window), Cmd+R (reload) and Cmd+= / Cmd+- (page zoom): those keys never reached the renderer. `main/app/macMenu.ts` replaces it with app / Edit / Window only (D123 #30).
 - A key combo must be built in the same modifier order the defaults are written in ("Cmd+Shift+K", not "Shift+Cmd+K"), or no default ever matches; and on macOS Option changes `event.key` (Option+P = "π"), so letters come from `event.code` (D123 #30).
 
+- Since D123 #27 the section headers and worktree rows are `treeitem`s too: a test that clicks "the first `[role=treeitem]` whose text includes X" may hit a worktree or group named like the session and toggle it. Click `[role=treeitem][data-session-card]` (every suite does now).
+- At night the Mac's display sleeps: Electron then never emits a window's `show` event (the window is visible), so `e2e.cjs`'s "window-events.log has show" check fails even on old commits. Re-run it with the display awake before calling it a regression.
+
 ## Tooling in this environment
 - **Shell quoting mangles code.** Heredocs, `sed`, `node -e` and `python -c` lose backslashes, `$1`-style text and quotes, and can write real CR/LF bytes into string literals. Write code with the Write/Edit tools, or put the script in a file and run the file. A JSON or heredoc edit spec turns a `
 ` meant for a string literal into a real line break (it broke `index.ts` and a test on 2026-11-08); type escapes with the Edit tool.

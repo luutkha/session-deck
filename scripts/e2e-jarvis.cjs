@@ -72,7 +72,7 @@ async function main() {
     t.check('create_session creates the session and types the first prompt', !created.error && /Created "jv shell"/.test(created.text) && /Typed into the shell/.test(created.text), created.text)
     const shell = await byName('jv shell')
     t.check('...the session is in the store with the folder and agent', !!shell && shell.cwd === folder && shell.agent === 'shell')
-    t.check('...and shows in the sidebar like any session', !!(await waitFor(() => ev(`[...document.querySelectorAll('[role=treeitem]')].some((n) => n.innerText.includes('jv shell'))`), 5000, 200)))
+    t.check('...and shows in the sidebar like any session', !!(await waitFor(() => ev(`[...document.querySelectorAll('[role=treeitem][data-session-card]')].some((n) => n.innerText.includes('jv shell'))`), 5000, 200)))
     const screen = await waitFor(async () => {
       const r = await tool('read_screen', { session: 'jv shell', lines: 60 })
       return /JARVIS_WAS_HERE\s*\n/.test(r.text.split('----- screen -----')[1] ?? '') ? r.text : null
@@ -192,7 +192,7 @@ async function main() {
     t.check('...on the right side, over the page, with a sized terminal', !!panelBox && panelBox.right === panelBox.win && panelBox.left > panelBox.win / 4 && panelBox.xw > 200 && panelBox.xh > 200, js(panelBox))
     t.check('...without opening a tab: the session on screen stays the same', (await ev(`document.querySelector('[role=tab][aria-selected=true]')?.getAttribute('data-tab-id') ?? null`)) === tabBefore)
     t.check('Jarvis is never a tab or a sidebar card', !(await ev(`[...document.querySelectorAll('[role=tab]')].some((n) => n.getAttribute('data-tab-id') === ${js(jarvis.id)})`)) &&
-      !(await ev(`[...document.querySelectorAll('[role=treeitem]')].some((n) => n.innerText.trim().startsWith('Jarvis'))`)))
+      !(await ev(`[...document.querySelectorAll('[role=treeitem][data-session-card]')].some((n) => n.innerText.trim().startsWith('Jarvis'))`)))
     t.check('the tab-bar button shows the panel is open', (await ev(`document.querySelector('[data-jarvis-toggle]')?.getAttribute('aria-pressed')`)) === 'true')
     const ready = await waitFor(async () => {
       const s = strip((await ev(`window.api.ptyReplay(${js(jarvis.id)})`)).data).slice(-3000)

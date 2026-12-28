@@ -221,7 +221,7 @@ async function main() {
     const listed = await tool('list_sessions')
     t.check('2b: list_sessions shows it with agent cursor and the model', /"cursor e2e"[^\n]*· cursor ·/.test(listed.text) && /"cursor e2e"[^\n]*model gpt-5/.test(listed.text), listed.text.split('\n').find((line) => line.includes('cursor e2e')) ?? listed.text.slice(0, 240))
     const badge = await waitFor(() => app.evaluate(`(() => {
-      const card = [...document.querySelectorAll('[role=treeitem]')].find((node) => node.innerText.includes('cursor e2e'))
+      const card = [...document.querySelectorAll('[role=treeitem][data-session-card]')].find((node) => node.innerText.includes('cursor e2e'))
       if (!card) return null
       const pill = card.querySelector('[aria-label="Cursor"]')
       return pill ? pill.innerText.trim() : null

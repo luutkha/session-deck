@@ -16,7 +16,7 @@ async function main() {
     const s = await ev(`window.api.createSession({ cwd: ${js(ROOT)}, name: 'queue real' })`)
     const sid = js(s.id)
     await sleep(1000)
-    await ev(`[...document.querySelectorAll('[role=treeitem]')].find((n) => n.innerText.includes('queue real'))?.click()`)
+    await ev(`[...document.querySelectorAll('[role=treeitem][data-session-card]')].find((n) => n.innerText.includes('queue real'))?.click()`)
     await waitFor(async () => /[A-Za-z]{6,}/.test(strip((await ev(`window.api.ptyReplay(${sid})`)).data)), 45000, 1000)
     await sleep(2000)
     // Same first-run dialog handling as scripts/e2e.cjs (trust prompt: move to "Yes" first; never a blind Enter on "No, exit").

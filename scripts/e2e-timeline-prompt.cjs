@@ -25,7 +25,7 @@ async function main() {
     await sleep(1500)
     await app.evaluate('window.api.updateSettings({ away: { enabled: true, afterMinutes: 1 } })')
     // Activate the session: the status-bar usage chip shows the ACTIVE session's usage.
-    await app.evaluate(`[...document.querySelectorAll('[role=treeitem]')].find((n) => n.innerText.includes('parity-one'))?.click()`)
+    await app.evaluate(`[...document.querySelectorAll('[role=treeitem][data-session-card]')].find((n) => n.innerText.includes('parity-one'))?.click()`)
     await sleep(1000)
 
     const endpoint = JSON.parse(fs.readFileSync(endpointFile, 'utf8'))

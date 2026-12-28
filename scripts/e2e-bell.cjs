@@ -27,7 +27,7 @@ async function main() {
     // Count every sound request main sends, to prove the user's own flag is silent.
     await app.evaluate(`window.__sounds = []; window.api.onAttentionSound((id, ev) => window.__sounds.push(id + ':' + ev)); true`)
 
-    const card = (name) => `[...document.querySelectorAll('[role=treeitem]')].find((n) => n.innerText.includes(${js(name)}))`
+    const card = (name) => `[...document.querySelectorAll('[role=treeitem][data-session-card]')].find((n) => n.innerText.includes(${js(name)}))`
     const clickCard = (name) => app.evaluate(`${card(name)}?.click()`)
     const cardBell = (name) => app.evaluate(`${card(name)}?.querySelector('[data-attention-bell]')?.getAttribute('data-attention-bell') ?? null`)
     const headerCount = () => app.evaluate(`Number(document.querySelector('[data-needs-you-button]')?.getAttribute('data-count') ?? -1)`)
