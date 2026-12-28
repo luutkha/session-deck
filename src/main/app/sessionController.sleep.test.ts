@@ -106,7 +106,8 @@ function createFakeAttention(): AttentionService {
     setSoundEnabled: () => {},
     suspend: (_id: string) => {},
     forget: (id: string) => map.delete(id),
-    raise: (id: string, reason: AttentionReason) => map.set(id, reason)
+    raise: (id: string, reason: AttentionReason) => map.set(id, reason),
+    injectHook: () => undefined
   }
 }
 

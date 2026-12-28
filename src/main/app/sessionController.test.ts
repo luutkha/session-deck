@@ -251,6 +251,7 @@ function createFakeAttention(): AttentionService {
     forget(id: string): void {
       attentionMap.delete(id)
     },
+    injectHook(): void {},
     raise(id: string, reason: AttentionReason): void {
       attentionMap.set(id, reason)
     }

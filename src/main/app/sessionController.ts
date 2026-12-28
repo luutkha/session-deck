@@ -1,4 +1,5 @@
 import type { AttentionReason, HookEvent, Id, Session, CreateSessionInput } from '../../shared/types'
+import { createCliActivity } from './cliActivity'
 import { resolveShellProgram, type ShellProgram } from './shellProgram'
 import { SESSION_MODEL_MAX, SESSION_MODEL_RE } from '../../shared/types'
 import { errorMessage } from '../../shared/guards'
@@ -223,6 +224,14 @@ export function createSessionController(deps: SessionControllerDeps): SessionCon
   const { store, pty, attention, runtime, sendPtyData, userDataDir } = deps
 
   let activeId: Id | null = null
+  // D123 (D92 phase 2): turns of the extra agent CLIs, read from their terminal and reported as hook events.
+  const cliActivity = createCliActivity({
+    isCliSession: (id) => { const s = store.get().sessions.find((x) => x.id === id); return s !== undefined && s.agent === 'shell' && s.cliAgent !== undefined },
+    emit: (event) => attention.injectHook(event),
+    now: () => Date.now(),
+    setTimer: (callback, ms) => setTimeout(callback, ms),
+    clearTimer: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>)
+  })
   const startState = new Map<Id, SessionStartState>()
   let initialized = false
   const restoredWithoutClaudeSessionId = new Set<Id>()
@@ -611,6 +620,7 @@ export function createSessionController(deps: SessionControllerDeps): SessionCon
 
   pty.onData((id: Id, data: string, seq: number) => {
     attention.noteOutput(id)
+    cliActivity.noteOutput(id)
     try {
       readScreenSignals(id, data)
     } catch (error) {
@@ -1166,6 +1176,7 @@ export function createSessionController(deps: SessionControllerDeps): SessionCon
       if (!findSession(id)) return
       attention.noteInput(id)
       if (!pty.isRunning(id)) return
+      cliActivity.noteInput(id, data)
       pty.write(id, data)
     },
 
