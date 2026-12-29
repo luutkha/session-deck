@@ -62,7 +62,7 @@ async function populated() {
   await sleep(1000)
   // Open three tabs; the last one clicked is active.
   for (const name of ['docs-site', 'blog redesign', 'api-server']) {
-    await click(app, byText('[role="treeitem"]', name), `card ${name}`)
+    await click(app, byText('[role="treeitem"][data-session-card]', name), `card ${name}`)
     await sleep(800)
   }
   console.log('waiting for claude to boot and attention to appear...')
@@ -87,7 +87,7 @@ async function populated() {
   await click(app, byText('button', 'Closed'), 'Closed header')
   await shot(app, 'closed-expanded')
 
-  await rightClick(app, byText('[role="treeitem"]', 'api-server'), 'card api-server')
+  await rightClick(app, byText('[role="treeitem"][data-session-card]', 'api-server'), 'card api-server')
   await shot(app, 'card-context-menu')
   await press(app, 'Escape')
 
