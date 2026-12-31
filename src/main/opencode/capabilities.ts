@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { runBounded } from '../app/boundedChild'
+import { runBounded, runShellSyncBounded } from '../app/boundedChild'
 import type { OpencodeInfo } from '../../shared/types'
 
 /**
@@ -121,12 +121,18 @@ const SYNC_PROBE_TIMEOUT_MS = 3000
  */
 function detectSupportsStandaloneSync(): boolean | null {
   try {
-    const shell = process.platform === 'win32'
-    const result = shell
-      ? spawnSync('opencode --help', { shell: true, timeout: SYNC_PROBE_TIMEOUT_MS, windowsHide: true, encoding: 'utf8' })
-      : spawnSync('opencode', ['--help'], { timeout: SYNC_PROBE_TIMEOUT_MS, windowsHide: true, encoding: 'utf8' })
-    if (result.error !== undefined) return null
-    const helpText = `${result.stdout ?? ''}${result.stderr ?? ''}`
+    let helpText: string
+    if (process.platform === 'win32') {
+      // Through cmd.exe (`opencode.cmd`), so the timeout must kill the tree, not only cmd.exe (runShellSyncBounded).
+      const result = runShellSyncBounded('opencode --help', SYNC_PROBE_TIMEOUT_MS, PROBE_MAX_BUFFER)
+      if (result.error !== null) return null
+      helpText = result.output
+    } else {
+      // No shell: spawnSync's timeout kills the CLI itself.
+      const result = spawnSync('opencode', ['--help'], { timeout: SYNC_PROBE_TIMEOUT_MS, windowsHide: true, encoding: 'utf8' })
+      if (result.error !== undefined) return null
+      helpText = `${result.stdout ?? ''}${result.stderr ?? ''}`
+    }
     if (helpText.trim().length === 0) return null
     return parseSupportsStandalone(helpText)
   } catch {

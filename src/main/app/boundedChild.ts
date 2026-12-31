@@ -136,3 +136,67 @@ export function killAllBoundedChildren(): void {
 export function liveBoundedChildCount(): number {
   return live.size
 }
+
+export interface BoundedSyncResult {
+  /** stdout + stderr of the command. */
+  readonly output: string
+  /** null when the command ran to its end (any exit code, like spawnSync); set on a timeout or a spawn failure. */
+  readonly error: Error | null
+}
+
+export interface BoundedSyncDeps {
+  readonly spawnSync: typeof spawnSync
+  /** The binary that runs the helper script: Electron's own (as Node, ELECTRON_RUN_AS_NODE) or node in tests. */
+  readonly execPath: string
+}
+
+/**
+ * The helper `runShellSyncBounded` runs. It starts the command through cmd.exe and, on timeout, kills the whole tree
+ * with `taskkill /T /F` while cmd.exe is still alive (spawnSync's own timeout kills only cmd.exe, and once it is gone
+ * its children can no longer be found from its PID). Exit 0 = finished, 2 = timed out, 3 = could not start.
+ */
+export const SYNC_TREE_HELPER = [
+  "const { spawn, spawnSync } = require('child_process')",
+  'const [cmd, ms, max] = [process.argv[1], Number(process.argv[2]), Number(process.argv[3])]',
+  "const c = spawn(cmd, { shell: true, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })",
+  'const out = []; let size = 0',
+  'const add = (d) => { size += d.length; if (size <= max) out.push(d) }',
+  "c.stdout.on('data', add); c.stderr.on('data', add)",
+  "const t = setTimeout(() => { spawnSync('taskkill', ['/T', '/F', '/PID', String(c.pid)], { windowsHide: true, stdio: 'ignore' }); process.exit(2) }, ms)",
+  "c.on('error', () => { clearTimeout(t); process.exit(3) })",
+  "c.on('close', () => { clearTimeout(t); process.stdout.write(Buffer.concat(out), () => process.exit(0)) })"
+].join('\n')
+
+/**
+ * Windows only: runs a cmd.exe command line synchronously, and a timeout kills its whole process tree, not only
+ * cmd.exe (for the start-up `opencode --help` fallback, which must answer synchronously). Blocks for at most
+ * `timeoutMs` plus the helper's start (~0.1 s) and a 2 s safety margin. Never throws; never pass user text.
+ */
+export function runShellSyncBounded(
+  commandLine: string,
+  timeoutMs: number,
+  maxBuffer: number,
+  deps: BoundedSyncDeps = { spawnSync, execPath: process.execPath }
+): BoundedSyncResult {
+  try {
+    const result = deps.spawnSync(
+      deps.execPath,
+      ['-e', SYNC_TREE_HELPER, commandLine, String(timeoutMs), String(maxBuffer)],
+      {
+        env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+        timeout: timeoutMs + 2000,
+        windowsHide: true,
+        encoding: 'utf8',
+        maxBuffer: maxBuffer + 1024,
+        stdio: ['ignore', 'pipe', 'pipe']
+      }
+    )
+    if (result.error !== undefined) return { output: '', error: result.error }
+    if (typeof result.status === 'number' && result.status !== 0) {
+      return { output: '', error: new Error(result.status === 2 ? `timed out after ${String(timeoutMs)} ms` : 'could not start') }
+    }
+    return { output: typeof result.stdout === 'string' ? result.stdout : '', error: null }
+  } catch (error) {
+    return { output: '', error: error instanceof Error ? error : new Error(String(error)) }
+  }
+}

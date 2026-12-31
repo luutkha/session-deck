@@ -7,7 +7,10 @@ import {
   killAllBoundedChildren,
   liveBoundedChildCount,
   runBounded,
-  type BoundedChildDeps
+  runShellSyncBounded,
+  SYNC_TREE_HELPER,
+  type BoundedChildDeps,
+  type BoundedSyncDeps
 } from './boundedChild'
 
 const spawnSync = vi.hoisted(() => vi.fn())
@@ -150,5 +153,29 @@ describe('defaultKillTree', () => {
     defaultKillTree('darwin', child as unknown as ChildProcess, false)
     expect(child.kill).toHaveBeenCalledWith('SIGTERM')
     expect(spawnSync).not.toHaveBeenCalled()
+  })
+})
+
+describe('runShellSyncBounded', () => {
+  const syncDeps = (result: object): BoundedSyncDeps & { spawnSync: ReturnType<typeof vi.fn> } => ({
+    spawnSync: vi.fn(() => result) as unknown as BoundedSyncDeps['spawnSync'] & ReturnType<typeof vi.fn>,
+    execPath: 'electron.exe'
+  })
+
+  it('runs the tree-kill helper as Node with the command, timeout and cap', () => {
+    const d = syncDeps({ status: 0, stdout: 'help --standalone' })
+    expect(runShellSyncBounded('opencode --help', 3000, 1024, d)).toEqual({ output: 'help --standalone', error: null })
+    const [file, args, options] = d.spawnSync.mock.calls[0]
+    expect(file).toBe('electron.exe')
+    expect(args).toEqual(['-e', SYNC_TREE_HELPER, 'opencode --help', '3000', '1024'])
+    expect(options).toMatchObject({ timeout: 5000, windowsHide: true, env: expect.objectContaining({ ELECTRON_RUN_AS_NODE: '1' }) })
+    expect(SYNC_TREE_HELPER).toContain("'taskkill', ['/T', '/F', '/PID'")
+  })
+
+  it('a timeout (helper exit 2), a start failure (3) or a spawn error is an error, never output', () => {
+    expect(runShellSyncBounded('x', 3000, 1024, syncDeps({ status: 2, stdout: 'partial' })).error?.message).toMatch(/timed out/)
+    expect(runShellSyncBounded('x', 3000, 1024, syncDeps({ status: 3, stdout: '' })).error?.message).toMatch(/could not start/)
+    const spawnError = syncDeps({ error: new Error('ETIMEDOUT'), status: null, stdout: '' })
+    expect(runShellSyncBounded('x', 3000, 1024, spawnError)).toEqual({ output: '', error: spawnError.spawnSync.mock.results[0]?.value?.error ?? expect.any(Error) })
   })
 })
