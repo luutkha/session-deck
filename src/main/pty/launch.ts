@@ -2,7 +2,7 @@
 // against a strict allow-list to prevent shell injection via cmd.exe (Windows)
 // or the shell (POSIX).
 // Internal args are TRUSTED (not validated) and placed BEFORE user claudeArgs.
-import type { ShellKind } from '../../shared/types'
+import type { ShellProgram } from '../app/shellProgram'
 
 const SAFE_ARG = /^[A-Za-z0-9_@=:,./\\-]+$/
 
@@ -13,7 +13,7 @@ const WIN_LAUNCHER_ARGS: readonly string[] = ['/d', '/c']
 export type CliCommand = string & { readonly __cliCommand: true }
 
 /** Which program a session launches: an agent binary, or a plain shell (Code mode Shell sessions). */
-export type LaunchCommand = 'claude' | 'opencode' | 'cursor-agent' | 'agent' | ShellKind | CliCommand
+export type LaunchCommand = 'claude' | 'opencode' | 'cursor-agent' | 'agent' | ShellProgram | CliCommand
 
 export interface LaunchSpec {
   readonly file: string

@@ -31,7 +31,7 @@ export type JarvisToolkit = readonly McpTool[] & {
   readonly undoLast: () => Promise<string>
 }
 
-/** The 44 core tools in the order the MCP list shows them (D53). The modules group the code, this list the order. */
+/** The 45 core tools in the order the MCP list shows them (D53). The modules group the code, this list the order. */
 const TOOL_ORDER = [
   'list_sessions',
   'read_screen',
@@ -42,6 +42,7 @@ const TOOL_ORDER = [
   'read_conversation',
   'get_usage',
   'get_away_summary',
+  'morning_brief',
   'create_session',
   'send_prompt',
   'broadcast_prompt',

@@ -51,8 +51,9 @@ export function CodeRepoSection({ node, view }: CodeRepoSectionProps): ReactElem
     <div role="group" aria-labelledby={headerId} data-repo-id={repo.id} className="flex flex-col gap-1 px-2 pt-1">
       <ContextMenu>
         <ContextMenuTrigger asChild>
-          <div className="group/repo relative rounded-md" title={repo.path}>
+          <div role="treeitem" aria-expanded={!collapsed} aria-selected={false} aria-labelledby={headerId} className="group/repo relative rounded-md" title={repo.path}>
             <SectionHeader
+              bare
               id={headerId}
               label={repo.name}
               count={worktrees.length}
@@ -78,7 +79,7 @@ export function CodeRepoSection({ node, view }: CodeRepoSectionProps): ReactElem
       {!collapsed && (
         <div className="flex flex-col gap-1 pl-2">
           {worktrees.length === 0 ? (
-            <p className="pl-4 text-[11px] italic text-muted-foreground/60">No worktrees yet</p>
+            <p className="pl-4 text-[11px] italic text-muted-foreground">No worktrees yet</p>
           ) : (
             worktrees.map((worktreeNode): ReactElement => (
               <CodeWorktreeRow key={worktreeNode.worktree.id} node={worktreeNode} view={view} />

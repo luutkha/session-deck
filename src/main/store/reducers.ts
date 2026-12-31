@@ -397,6 +397,18 @@ export function setKeepAwake(data: StoreData, id: Id, keepAwake: boolean): Store
   return { ...data, sessions }
 }
 
+/** D151 (#31): mutes or unmutes a session's desktop notices and sounds (unmuted = field removed). */
+export function setMuted(data: StoreData, id: Id, muted: boolean): StoreData {
+  const index = findSessionIndex(data, id)
+  if ((data.sessions[index].muted === true) === muted) return data
+  const sessions = data.sessions.map((s, i) => {
+    if (i !== index) return s
+    const { muted: _muted, ...rest } = s
+    return muted ? { ...rest, muted: true } : rest
+  })
+  return { ...data, sessions }
+}
+
 /** D137: sets or clears keep-cache (cleared = field removed). Same value again = same data back. */
 export function setKeepCache(data: StoreData, id: Id, keepCache: boolean): StoreData {
   const index = findSessionIndex(data, id)

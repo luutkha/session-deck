@@ -61,6 +61,20 @@ export interface TraySettings {
   readonly desktopNotifications: boolean
   /** Skip desktop notifications while the SessionDeck window is focused. */
   readonly notifyOnlyWhenUnfocused: boolean
+  /** D151 (#31): a desktop notice when a session asks for permission or a question (default on). */
+  readonly notifyPermission: boolean
+  /** D151 (#31): ... when a turn finished (default on). */
+  readonly notifyDone: boolean
+  /** D151 (#31): ... when a session sits idle waiting for input (default off). */
+  readonly notifyIdle: boolean
+  /** D151 (#31): ... when a session rings the terminal bell (default off). */
+  readonly notifyBell: boolean
+  /** D151 (#31): quiet hours, off by default ("Off, I set them"); "HH:MM" local, may cross midnight. */
+  readonly quietHoursEnabled: boolean
+  readonly quietStart: string
+  readonly quietEnd: string
+  /** D151 (#31): quiet hours also silence the attention sounds (default on). */
+  readonly quietSilencesSounds: boolean
 }
 
 
@@ -126,7 +140,8 @@ export interface CodeSettings {
 }
 
 
-export type ShellKind = 'powershell' | 'pwsh' | 'cmd'
+/** D151: 'system' = this computer's usual shell (PowerShell on Windows, the login shell on macOS/Linux). */
+export type ShellKind = 'system' | 'powershell' | 'pwsh' | 'cmd' | 'zsh' | 'bash' | 'fish'
 
 
 export interface AppSettings {
@@ -163,7 +178,11 @@ export interface SettingsPatch {
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
   autoStatus: { enabled: true, working: 'working', needsInput: 'waiting', finished: 'review' },
-  tray: { closeToTray: true, desktopNotifications: true, notifyOnlyWhenUnfocused: true },
+  tray: {
+    closeToTray: true, desktopNotifications: true, notifyOnlyWhenUnfocused: true,
+    notifyPermission: true, notifyDone: true, notifyIdle: false, notifyBell: false,
+    quietHoursEnabled: false, quietStart: '22:00', quietEnd: '07:00', quietSilencesSounds: true
+  },
   // Hands-off defaults (D33): sleep idle sessions at the critical level, wake + continue after the reset, no asking.
   quota: { enabled: true, warnAtPercent: 80, criticalAtPercent: 95, notifyOnReset: true, criticalAction: 'sleep', resetAction: 'wake', continueOnWake: true, showOpencodeGo: true, showAgentUsage: true },
   sleep: { enabled: false, afterMinutes: 30, allEnabled: false, allAfterMinutes: 60 },
@@ -172,7 +191,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   launch: { resumeRunning: true },
   away: { enabled: true, afterMinutes: 15 },
   reminder: { enabled: true, afterMinutes: 10 },
-  code: { worktreesRoot: '', shell: 'powershell', autoTrustWorktrees: false },
+  code: { worktreesRoot: '', shell: 'system', autoTrustWorktrees: false },
   // D53: "use sonnet first, changeable".
   jarvis: {
     model: 'sonnet',
@@ -181,7 +200,8 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
     cursorModel: '',
     watchEnabled: false,
     watchEveryMinutes: 10,
-    plansEnabled: false
+    plansEnabled: false,
+    bulkConfirmOver: 1
   },
   // D147: always on while the app runs; full Jarvis permission until Settings > MCP restricts it.
   mcp: { port: MCP_DEFAULT_PORT, allowAll: true, allowedTools: [] }

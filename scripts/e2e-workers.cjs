@@ -51,7 +51,7 @@ async function main() {
       await mod.default.setup({ directory: projA, event: { subscribe: async () => iterate() } })
       return (type, data) => push({ type, data })
     }
-    const clickSession = (name) => app.evaluate(`[...document.querySelectorAll('[role=treeitem]')].find((n) => n.innerText.includes(${JSON.stringify(name)}))?.click()`)
+    const clickSession = (name) => app.evaluate(`[...document.querySelectorAll('[role=treeitem][data-session-card]')].find((n) => n.innerText.includes(${JSON.stringify(name)}))?.click()`)
     const chips = () => app.evaluate(`[...document.querySelectorAll('[data-worker-id]')].map((n) => n.getAttribute('data-worker-status') + ':' + n.innerText.trim())`)
     const viewText = () => app.evaluate(`document.querySelector('[data-worker-view]')?.innerText ?? null`)
 
@@ -78,6 +78,17 @@ async function main() {
     await send('message.part.updated', { part: { id: 's1', sessionID: OC, messageID: 'm2', type: 'step-finish', cost: 0.0123, tokens: { total: 4200 } } })
     const live = await waitFor(async () => { const v = await viewText(); return v && v.includes('npm test') && v.includes('4.2k') ? v : null }, 5000, 300)
     t.check('new output streams into the open view live', !!live, String(live).slice(0, 140))
+
+    // D151: the view follows the Light theme (it was always dark before).
+    await app.evaluate(`document.documentElement.classList.remove('dark'); true`)
+    await sleep(300)
+    const light = await app.evaluate(`(() => { const v = document.querySelector('[data-worker-view]'); const st = getComputedStyle(v); return { bg: st.backgroundColor, color: st.color } })()`)
+    t.check('in the Light theme the worker view is light', light.bg === 'rgb(255, 255, 255)' && light.color !== 'rgb(229, 229, 229)', JSON.stringify(light))
+    if (process.env.E2E_SHOT_DIR) {
+      const shot = await app.send('Page.captureScreenshot', { format: 'png' })
+      fs.writeFileSync(path.join(process.env.E2E_SHOT_DIR, 'worker-light.png'), Buffer.from(shot.result.data, 'base64'))
+    }
+    await app.evaluate(`document.documentElement.classList.add('dark'); true`)
 
     await send('session.idle', { sessionID: OC })
     const done = await waitFor(async () => ((await chips())[0] || '').startsWith('done:'), 5000, 300)

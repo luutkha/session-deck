@@ -1,4 +1,4 @@
-import { AlertTriangle, Moon, X } from 'lucide-react'
+import { AlertTriangle, BellOff, Moon, X } from 'lucide-react'
 import { memo, useMemo, useRef, type HTMLAttributes, type ReactElement, type ReactNode, type MouseEvent, type Ref } from 'react'
 import type { AttentionReason, Id, RuntimeState, Session, SessionActivity, StatusDef } from '../../shared/types'
 import type { SelectClickModifiers } from '../state/multiSelect'
@@ -294,6 +294,9 @@ export function SessionCardView(props: SessionCardProps): ReactElement {
           keepAwake={session.keepAwake === true}
           keepCache={session.keepCache === true}
         />
+        {session.muted === true ? (
+          <BellOff data-session-muted="" role="img" aria-label="Notifications muted" className="size-3 shrink-0 text-muted-foreground" />
+        ) : null}
         {runtime?.opencodePlugin === 'missing' ? (
           // D79: advisory only. The session still runs; its busy/idle status is simply not reported.
           <span
@@ -347,14 +350,14 @@ export function SessionCardView(props: SessionCardProps): ReactElement {
           </Badge>
         )}
         {showFolder && (
-          <span className="truncate text-[11px] text-muted-foreground/70" title={session.cwd}>
+          <span className="truncate text-[11px] text-muted-foreground" title={session.cwd}>
             {folder}
           </span>
         )}
         <ChecklistChip checklist={session.checklist} hasNotes={!!session.notes?.trim()} queued={session.queue?.length ?? 0} />
         <NoteChips session={session} />
       </div>
-      <div className="flex min-w-0 items-start justify-between text-[11px] text-muted-foreground/80">
+      <div className="flex min-w-0 items-start justify-between text-[11px] text-muted-foreground">
         <span className="min-w-0 flex-1">
           <span className="block truncate">{activityLabel(runtime)}</span>
           {detail !== null ? (
@@ -391,6 +394,7 @@ function sameSession(prev: Session, next: Session): boolean {
   if (prev.id !== next.id || prev.name !== next.name || prev.cwd !== next.cwd) return false
   if (sessionAgent(prev) !== sessionAgent(next)) return false
   if ((prev.keepAwake === true) !== (next.keepAwake === true)) return false
+  if ((prev.muted === true) !== (next.muted === true)) return false
   if ((prev.keepCache === true) !== (next.keepCache === true)) return false
   if (hasNotes(prev) !== hasNotes(next)) return false
   if (!sameNoteChipData(prev, next)) return false

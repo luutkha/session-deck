@@ -2,6 +2,7 @@
 // these ids to actions, so the order and labels live here and are unit-tested.
 import { fileViewKindFor } from '../../../shared/fileViewKind'
 import type { ResolvedLink } from '../../../shared/types'
+import { revealLabel } from '../../platform'
 
 export type LinkMenuRowId =
   | 'preview'
@@ -19,7 +20,7 @@ export interface LinkMenuRow {
 
 const PREVIEW: LinkMenuRow = { id: 'preview', label: 'Open in Side Panel' }
 const OPEN: LinkMenuRow = { id: 'open', label: 'Open in Default App' }
-const REVEAL: LinkMenuRow = { id: 'reveal', label: 'Show in Explorer' }
+const REVEAL: LinkMenuRow = { id: 'reveal', label: revealLabel() }
 const COPY_PATH: LinkMenuRow = { id: 'copyPath', label: 'Copy Path' }
 const OPEN_FOLDER: LinkMenuRow = { id: 'openFolder', label: 'Open Folder' }
 const OPEN_URL: LinkMenuRow = { id: 'openUrl', label: 'Open in Browser' }

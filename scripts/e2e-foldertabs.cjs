@@ -14,7 +14,7 @@ async function main() {
     await sleep(1500)
     const tabs = () => app.evaluate(`[...document.querySelectorAll('[role=tab]')].map((n) => n.innerText.trim())`)
     const open = async (id) => { await app.evaluate(`window.api.setActiveSession(${JSON.stringify(id)})`); await sleep(500) }
-    const click = (name) => app.evaluate(`[...document.querySelectorAll('[role=treeitem]')].find((n) => n.innerText.includes(${JSON.stringify(name)}))?.click()`)
+    const click = (name) => app.evaluate(`[...document.querySelectorAll('[role=treeitem][data-session-card]')].find((n) => n.innerText.includes(${JSON.stringify(name)}))?.click()`)
     await click('same-one'); await click('same-two'); await sleep(800)
     let names = await tabs()
     t.check('same-folder sessions show together', names.length === 2 && names.some((n) => n.includes('same-one')) && names.some((n) => n.includes('same-two')), names.join(' | '))

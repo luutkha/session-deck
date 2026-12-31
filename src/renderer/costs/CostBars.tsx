@@ -10,6 +10,13 @@ export interface CostBarsProps {
   /** Compact: no axis labels (the side panel strip). */
   readonly compact?: boolean
   readonly label: string
+  /** D151 (#13): how a value is written (axis + tooltip); default dollars. */
+  readonly format?: (value: number) => string
+  /** D151 (#13): what a day with nothing is called in the tooltip; default "no cost". */
+  readonly emptyText?: string
+  /** Bar colour token; default --chart-1. */
+  readonly color?: string
+  readonly dataName?: string
 }
 
 // viewBox units; the 600-unit chart renders ~780px wide in the dialog, so 18 units draw at about 24px.
@@ -26,7 +33,7 @@ function columnPath(x: number, y: number, w: number, h: number): string {
   return `M${x},${y + h} V${y + r} Q${x},${y} ${x + r},${y} H${x + w - r} Q${x + w},${y} ${x + w},${y + r} V${y + h} Z`
 }
 
-export function CostBars({ days, height = 160, compact = false, label }: CostBarsProps): ReactElement {
+export function CostBars({ days, height = 160, compact = false, label, format = formatCost, emptyText = 'no cost', color = 'var(--chart-1)', dataName = 'cost' }: CostBarsProps): ReactElement {
   const [hover, setHover] = useState<number | null>(null)
   const width = 600
   const left = compact ? 0 : AXIS_W
@@ -37,10 +44,12 @@ export function CostBars({ days, height = 160, compact = false, label }: CostBar
   const slot = plotW / Math.max(1, days.length)
   const barW = Math.min(MAX_BAR, slot - GAP)
   const ticks = compact ? [] : [0, max / 2, max]
+  // About 8 day labels whatever the range (every 2nd of 14, every 4th of 30), counted back from today.
+  const labelStep = Math.max(1, Math.ceil(days.length / 8))
   const active = hover === null ? null : days[hover] ?? null
 
   return (
-    <div className="relative w-full" data-cost-chart="">
+    <div className="relative w-full" data-cost-chart={dataName === 'cost' ? '' : undefined} data-chart={dataName}>
       <svg viewBox={`0 0 ${width} ${height}`} className="block w-full" style={{ height }} role="img" aria-label={label}>
         {ticks.map((tick) => {
           const y = 4 + plotH - (tick / max) * plotH
@@ -48,7 +57,7 @@ export function CostBars({ days, height = 160, compact = false, label }: CostBar
             <g key={tick}>
               <line x1={left} x2={width} y1={y} y2={y} stroke="var(--border)" strokeWidth={1} />
               <text x={left - 6} y={y + 3} textAnchor="end" className="fill-muted-foreground" fontSize={10}>
-                {tick === 0 ? '$0' : formatCost(tick)}
+                {tick === 0 ? (format === formatCost ? '$0' : '0') : format(tick)}
               </text>
             </g>
           )
@@ -61,14 +70,14 @@ export function CostBars({ days, height = 160, compact = false, label }: CostBar
             <path
               key={day.dayStart}
               d={columnPath(x, y, barW, h)}
-              fill="var(--chart-1)"
+              fill={color}
               opacity={hover === null || hover === index ? 1 : 0.55}
             />
           )
         })}
         {!compact
           ? days.map((day, index) =>
-              index % 2 === (days.length - 1) % 2 ? (
+              (days.length - 1 - index) % labelStep === 0 ? (
                 <text
                   key={`l${day.dayStart}`}
                   x={left + index * slot + slot / 2}
@@ -92,8 +101,10 @@ export function CostBars({ days, height = 160, compact = false, label }: CostBar
             fill="transparent"
             className="outline-none"
             tabIndex={0}
-            aria-label={`${dayLabel(day.dayStart)}: ${day.total > 0 ? formatCost(day.total) : 'no cost'}`}
+            role="img"
+            aria-label={`${dayLabel(day.dayStart)}: ${day.total > 0 ? format(day.total) : emptyText}`}
             data-cost-day={index}
+            data-chart-day={`${dataName}:${String(index)}`}
             onMouseEnter={(): void => setHover(index)}
             onMouseLeave={(): void => setHover(null)}
             onFocus={(): void => setHover(index)}
@@ -114,7 +125,7 @@ export function CostBars({ days, height = 160, compact = false, label }: CostBar
         >
           <span className="font-medium">{dayLabel(active.dayStart)}</span>
           <span className="text-muted-foreground"> · </span>
-          {active.total > 0 ? formatCost(active.total) : 'no cost'}
+          {active.total > 0 ? format(active.total) : emptyText}
           {active.turns > 0 ? <span className="text-muted-foreground">{` · ${active.turns} ${active.turns === 1 ? 'turn' : 'turns'}`}</span> : null}
         </div>
       ) : null}

@@ -3,10 +3,11 @@
 // the jarvis:* IPC. Only the Jarvis session gets the MCP config; the user's ~/.claude is never touched.
 import { randomBytes, randomUUID } from 'node:crypto'
 import { appendFile, mkdir, readFile, stat, truncate, writeFile } from 'node:fs/promises'
-import { ipcMain } from 'electron'
-import type { HookEvent, JarvisConfirmRequest, JarvisMcpInfo, JarvisSchedule, JarvisSettings, JarvisUiAction, JarvisUiCommand, JarvisVoiceResult, Session, UiMode } from '../../shared/types'
+import { app, ipcMain } from 'electron'
+import { MAC_VOICE_HELPER, resolveBuildFile } from '../app/iconPaths'
+import { QUEUE_TEXT_MAX, type HookEvent, type JarvisConfirmRequest, type JarvisMcpInfo, type JarvisSchedule, type JarvisSettings, type JarvisUiAction, type JarvisUiCommand, type JarvisVoiceResult, type Session, type UiMode } from '../../shared/types'
 import { IPC } from '../../shared/ipc'
-import { assertBoolean, assertNonEmptyString } from '../app/ipcValidation'
+import { assertBoolean, assertId, assertNonEmptyString } from '../app/ipcValidation'
 import { sessionModelProblem, type SessionController } from '../app/sessionController'
 import type { SessionStore } from '../store'
 import { createMcpHttpServer, type McpCaller } from './mcpHttpServer'
@@ -242,8 +243,11 @@ export function createJarvisWiring(deps: JarvisWiringDeps): JarvisWiring {
     log('schedule_run', `${scheduleWhen(schedule)}: ${result}`)
   }
 
-  // D54: voice input (Windows speech recognition) -> the same sender as send_prompt, into Jarvis.
-  const voice = createVoiceListener({ wavFile: () => process.env.SESSIONDECK_VOICE_WAV ?? null, platform: process.platform })
+  // D54: voice input -> the same sender as send_prompt, into Jarvis. Windows speech recognition; D151: the macOS helper.
+  const macHelper = (): string | null => process.platform === 'darwin'
+    ? resolveBuildFile(MAC_VOICE_HELPER, { isPackaged: app.isPackaged, resourcesPath: process.resourcesPath, appPath: app.getAppPath(), exists: existsSync })
+    : null
+  const voice = createVoiceListener({ wavFile: () => process.env.SESSIONDECK_VOICE_WAV ?? null, platform: process.platform, macHelper })
   async function voiceCommand(): Promise<JarvisVoiceResult> {
     const heard = await voice.listen()
     if (heard === null) return { heard: null, result: null }
@@ -591,6 +595,17 @@ export function createJarvisWiring(deps: JarvisWiringDeps): JarvisWiring {
       ipcMain.handle(IPC.jarvisVoice, (): Promise<JarvisVoiceResult> => voiceCommand())
       ipcMain.handle(IPC.jarvisVoiceCancel, (): void => voice.cancel())
       ipcMain.handle(IPC.jarvisUndo, (): Promise<string> => tools.undoLast())
+      // D151 (#3): the Changes panel's "Ask to review" / "Ask to fix" (the same sender as send_prompt: wake, queue).
+      ipcMain.handle(IPC.sessionSendPrompt, async (_event, rawId: unknown, rawText: unknown): Promise<string> => {
+        const id = assertId(rawId, 'session id')
+        const text = assertNonEmptyString(rawText, 'prompt', QUEUE_TEXT_MAX)
+        const session = deps.store.get().sessions.find((candidate) => candidate.id === id)
+        if (session === undefined) throw new Error('The session no longer exists.')
+        if (session.role === 'jarvis') throw new Error('Pick a session of this worktree, not Jarvis.')
+        if ((session.agent ?? 'claude') === 'shell') throw new Error('A Shell session cannot take a prompt.')
+        log('send_prompt (Changes panel)', `"${session.name}": ${text.slice(0, 80)}`)
+        return tools.sendPrompt(session, text, 'auto')
+      })
       ipcMain.handle(IPC.jarvisSchedulesGet, (): readonly JarvisSchedule[] => schedules.list())
       ipcMain.handle(IPC.jarvisScheduleRemove, (_event, rawId: unknown): void => {
         const removed = schedules.remove(assertNonEmptyString(rawId, 'schedule id', 64))

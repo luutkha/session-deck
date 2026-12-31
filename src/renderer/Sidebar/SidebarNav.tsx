@@ -5,7 +5,8 @@ import { Button } from '../components/ui/button'
 import { Input } from '../components/ui/input'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../components/ui/tooltip'
 import { cn } from '../lib/utils'
-import { modChord, primaryModName } from '../shell/modLabel'
+import { comboParts, useShortcutHint } from '../shortcuts/useShortcutHint'
+import { modChord } from '../shell/modLabel'
 
 export interface SidebarNavProps {
   readonly searchOpen: boolean
@@ -22,9 +23,10 @@ export interface SidebarNavProps {
 }
 
 /** Small keycap chips for the New session row (matches the old look, uses Cmd on Mac). */
-function ShortcutChips({ parts }: { readonly parts: readonly string[] }): ReactElement {
+function ShortcutChips({ parts, ...rest }: { readonly parts: readonly string[]; readonly 'data-new-session-keys'?: string }): ReactElement {
+  // D151 (#27): text-muted-foreground, not a faded sidebar colour, so the chips pass the contrast check.
   return (
-    <span className="ml-auto inline-flex items-center gap-0.5 text-[10px] text-sidebar-foreground/40">
+    <span className="ml-auto inline-flex items-center gap-0.5 text-[10px] text-muted-foreground" {...rest}>
       {parts.map((part, index) => (
         <span key={`${part}-${String(index)}`} className="inline-flex items-center gap-0.5">
           {index > 0 ? <span className="text-[9px]">+</span> : null}
@@ -38,6 +40,8 @@ function ShortcutChips({ parts }: { readonly parts: readonly string[] }): ReactE
 }
 
 export function SidebarNav(props: SidebarNavProps): ReactElement {
+  // D151 (#30): the key chips follow Settings > Shortcuts (Cmd on macOS by default).
+  const newSessionKeys = comboParts(useShortcutHint('newSession'))
   const inputRef = useRef<HTMLInputElement | null>(null)
 
   useEffect((): void => {
@@ -59,11 +63,11 @@ export function SidebarNav(props: SidebarNavProps): ReactElement {
           >
             <Plus className="size-4 shrink-0 text-sidebar-foreground/40" strokeWidth={1.75} aria-hidden="true" />
             <span className="flex-1 text-left">New session</span>
-            <ShortcutChips parts={[primaryModName(), 'Shift', 'N']} />
+            <ShortcutChips parts={newSessionKeys} data-new-session-keys="" />
           </Button>
         </TooltipTrigger>
         <TooltipContent side="right" sideOffset={6}>
-          New session ({modChord('Shift+N')})
+          New session ({newSessionKeys.join('+')})
         </TooltipContent>
       </Tooltip>
       {props.onOpenHub !== undefined && (

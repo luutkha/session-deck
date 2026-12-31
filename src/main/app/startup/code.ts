@@ -1,8 +1,11 @@
 // App startup (D31, D30, D50, D60, D87): the Code-mode wiring (repos, worktrees, changes and diffs),
 // the quota guard, the launch resume and the startup steps that run before the window is created.
 import path from 'node:path'
-import { shell } from 'electron'
-import { appendFile, readFile, writeFile } from 'node:fs/promises'
+import { ipcMain, shell } from 'electron'
+import { appendFile, readFile, rm, writeFile } from 'node:fs/promises'
+import { createCrashRestore, RUN_MARKER_FILE } from '../crashRestore'
+import { logMainError } from '../errorLog'
+import { IPC } from '../../../shared/ipc'
 import { homedir } from 'node:os'
 import { createCodeWiring } from '../codeWiring'
 import { startQuotaWiring } from '../../quota/quotaWiring'
@@ -70,6 +73,28 @@ export async function createCodeWiringModule(ctx: StartupContext): Promise<void>
     ctx.office.start().catch((error: unknown) => ctx.onError('office start', error))
   ])
   launchResume.startTracking()
+
+  // D151 (#22): a run marker left by the last run means it did not quit cleanly; the notice says what was running.
+  const runMarkerFile = path.join(ctx.userData, RUN_MARKER_FILE)
+  const crashRestore = createCrashRestore({
+    readMarker: () => readFile(runMarkerFile, 'utf-8'),
+    writeMarker: (text) => writeFile(runMarkerFile, text, 'utf-8'),
+    removeMarker: () => rm(runMarkerFile, { force: true }),
+    now: () => Date.now(),
+    pid: process.pid,
+    resume: (id) => ctx.controller.resumeInBackground(id),
+    setTimeout: (callback, ms) => setTimeout(callback, ms),
+    onError: ctx.onError
+  })
+  ctx.crashRestore = crashRestore
+  await crashRestore.begin(resumeIds, ctx.store.get().sessions, ctx.store.getSettings().launch.resumeRunning)
+  const crashReport = crashRestore.report()
+  if (crashReport !== null) {
+    logMainError(ctx.userData, 'previous run', new Error(`ended without a clean quit; ${crashReport.sessions.length} session(s) were running (restarted: ${String(crashReport.restarted)})`))
+  }
+  ipcMain.handle(IPC.crashReportGet, async () => crashRestore.report())
+  ipcMain.handle(IPC.crashReportDismiss, async (): Promise<void> => crashRestore.dismiss())
+  ipcMain.handle(IPC.crashRestore, async (): Promise<number> => crashRestore.restore())
   // Test seam: lets an end-to-end script reach the hook server of this run. Does nothing unless the variable is set.
   if (process.env.SESSIONDECK_E2E_ENDPOINT_FILE) {
     writeFile(process.env.SESSIONDECK_E2E_ENDPOINT_FILE, JSON.stringify(ctx.attention.endpoint()), 'utf-8').catch((error: unknown) => ctx.onError('e2e endpoint file', error))

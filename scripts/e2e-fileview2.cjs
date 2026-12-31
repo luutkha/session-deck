@@ -6,7 +6,7 @@
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const { sleep, waitFor, makeChecker, launchApp } = require('./e2e-lib.cjs')
+const { sleep, waitFor, makeChecker, launchApp, hasCommand, APP_MOD } = require('./e2e-lib.cjs')
 
 const PORT = 9421
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEklEQVR4nGP4z8CAFWEXHbQSACj/P8Fu7N9hAAAAAElFTkSuQmCC'
@@ -29,7 +29,7 @@ async function main() {
     await sleep(1500)
     const s = await app.evaluate(`window.api.createSession({ cwd: ${JSON.stringify(dir)}, name: 'view two', agent: 'shell' })`)
     await sleep(1500)
-    await app.evaluate(`[...document.querySelectorAll('[role="treeitem"]')].find((n) => n.innerText.includes('view two')).click()`)
+    await app.evaluate(`[...document.querySelectorAll('[role="treeitem"][data-session-card]')].find((n) => n.innerText.includes('view two')).click()`)
     await sleep(2500)
 
     const cfg = JSON.parse(fs.readFileSync(path.join(app.userData, 'jarvis', 'mcp.json'), 'utf8')).mcpServers.sessiondeck
@@ -132,8 +132,8 @@ async function main() {
     t.check('dropping a file on the side panel previews it', !!dropped, `overlay=${overlay} name=${await shownName()}`)
 
     // ---- palette
-    await app.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'K', code: 'KeyK', windowsVirtualKeyCode: 75, modifiers: 10 })
-    await app.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'K', code: 'KeyK', windowsVirtualKeyCode: 75, modifiers: 10 })
+    await app.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'K', code: 'KeyK', windowsVirtualKeyCode: 75, modifiers: APP_MOD | 8 })
+    await app.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'K', code: 'KeyK', windowsVirtualKeyCode: 75, modifiers: APP_MOD | 8 })
     await sleep(600)
     await app.send('Input.insertText', { text: 'Preview file' })
     const item = await waitFor(() => ev(`[...document.querySelectorAll('[cmdk-item]')].some((n) => /Preview file/i.test(n.innerText))`), 4000, 200)
@@ -143,14 +143,19 @@ async function main() {
     await sleep(400)
 
     // ---- Settings > Agents: the OpenCode row
-    await tool('open_dialog', { name: 'settings', page: 'agents' })
-    const first = await ev(`document.querySelector('[data-opencode-probe]')?.innerText ?? ''`)
-    t.check('before the answer arrives the row says Checking (not a made-up version)', /checking/i.test(first) || /\d+\.\d+\.\d+/.test(first), first.replace(/\s+/g, ' ').slice(0, 80))
-    const row = await waitFor(async () => { const x = await ev(`document.querySelector('[data-opencode-probe]')?.innerText ?? ''`); return /\d+\.\d+\.\d+/.test(x) ? x : null }, 8000, 250)
-    t.check('Settings > Agents shows the OpenCode version and --standalone support', !!row && /\d+\.\d+\.\d+/.test(row) && /standalone/i.test(row), String(row).replace(/\s+/g, ' ').slice(0, 100))
-    await ev(`document.querySelector('[aria-label^="Re-check the OpenCode"]').click()`)
-    const again = await waitFor(async () => { const x = await ev(`document.querySelector('[data-opencode-probe]')?.innerText ?? ''`); return /\d+\.\d+\.\d+/.test(x) && !/checking/i.test(x) ? x : null }, 15000, 400)
-    t.check('Re-check probes again and shows the answer', !!again, String(again).replace(/\s+/g, ' ').slice(0, 100))
+    // It reports the real OpenCode's version, so it needs OpenCode installed.
+    if (!hasCommand('opencode')) {
+      console.log('SKIP  Settings > Agents OpenCode row: OpenCode is not installed on this PC')
+    } else {
+      await tool('open_dialog', { name: 'settings', page: 'agents' })
+      const first = await ev(`document.querySelector('[data-opencode-probe]')?.innerText ?? ''`)
+      t.check('before the answer arrives the row says Checking (not a made-up version)', /checking/i.test(first) || /\d+\.\d+\.\d+/.test(first), first.replace(/\s+/g, ' ').slice(0, 80))
+      const row = await waitFor(async () => { const x = await ev(`document.querySelector('[data-opencode-probe]')?.innerText ?? ''`); return /\d+\.\d+\.\d+/.test(x) ? x : null }, 8000, 250)
+      t.check('Settings > Agents shows the OpenCode version and --standalone support', !!row && /\d+\.\d+\.\d+/.test(row) && /standalone/i.test(row), String(row).replace(/\s+/g, ' ').slice(0, 100))
+      await ev(`document.querySelector('[aria-label^="Re-check the OpenCode"]').click()`)
+      const again = await waitFor(async () => { const x = await ev(`document.querySelector('[data-opencode-probe]')?.innerText ?? ''`); return /\d+\.\d+\.\d+/.test(x) && !/checking/i.test(x) ? x : null }, 15000, 400)
+      t.check('Re-check probes again and shows the answer', !!again, String(again).replace(/\s+/g, ' ').slice(0, 100))
+    }
     void s
   } catch (error) {
     t.check('run completed without exception', false, String((error && error.message) || error))

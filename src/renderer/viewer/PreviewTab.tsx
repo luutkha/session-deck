@@ -9,6 +9,7 @@ import { previewHistoryShortcut, type PreviewHistoryStep } from '../preview/prev
 import { FileActions } from './FileActions'
 import { fileNameFromText, type PreviewRequest } from './fileViewState'
 import { useFileView } from './useFileView'
+import { revealLabel } from '../platform'
 
 const EMPTY_MESSAGE = 'Click a file link in a terminal to preview it here.'
 const LOADING_MESSAGE = 'Loading file…'
@@ -133,7 +134,7 @@ export function PreviewTab({ request, onClose, nav }: PreviewTabProps): ReactEle
             {state.error}
           </p>
           <p data-preview-error-hint="" className="mt-1 text-muted-foreground">
-            You can still open it with the buttons above: Open in default app, Show in Explorer or Copy path.
+            You can still open it with the buttons above: Open in default app, {revealLabel()} or Copy path.
           </p>
         </div>
       ) : (

@@ -1,4 +1,5 @@
 import type { ReactElement, Ref } from 'react'
+import { exampleProjectPath } from '../platform'
 import { FolderOpen, History } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
@@ -139,7 +140,7 @@ function FolderField({ folder, busy, folderInputRef, recentFolders, onFolderChan
           type="text"
           value={folder}
           onChange={(event) => onFolderChange(event.target.value)}
-          placeholder="C:\path\to\project"
+          placeholder={exampleProjectPath()}
           className={`${INPUT_CLASS} min-w-0 flex-1`}
         />
         {recentFolders.length > 0 ? (

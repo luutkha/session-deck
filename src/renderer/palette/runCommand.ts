@@ -3,6 +3,9 @@
 import type { Id, UiMode } from '../../shared/types'
 import type { Api } from '../../shared/ipc'
 import type { PaletteCommand } from './paletteItems'
+import { errorText, showToast } from '../shell/toastBus'
+import { revealLabel } from '../platform'
+import { requestMorningBrief } from '../timeline/briefLogic'
 
 export interface PaletteHandlers {
   readonly openSession: (id: Id) => void
@@ -51,7 +54,7 @@ export interface PaletteHandlers {
 
 export type PaletteApi = Pick<
   Api,
-  'sleepSession' | 'setKeepAwake' | 'setKeepCache' | 'clearAttention' | 'markUnread' | 'detachChanges'
+  'sleepSession' | 'setKeepAwake' | 'setKeepCache' | 'clearAttention' | 'markUnread' | 'detachChanges' | 'exportConversation' | 'openLink' | 'setSessionMuted'
 >
 
 type MaybePromise = void | Promise<void>
@@ -100,6 +103,12 @@ function runSessionCommand(
       return attempt(command, () => handlers.showAwaySummary())
     case 'show-costs':
       return attempt(command, () => handlers.showCosts())
+    case 'set-muted':
+      return attempt(command, () => api.setSessionMuted(command.id, command.muted).then(() => {
+        showToast('ok', command.muted ? 'Muted: no desktop notice or sound from this session.' : 'Unmuted.')
+      }))
+    case 'show-brief':
+      return attempt(command, () => requestMorningBrief())
     case 'show-shortcuts':
       return attempt(command, () => handlers.showShortcuts())
     case 'fork-session':
@@ -142,6 +151,11 @@ function runSessionCommand(
       return attempt(command, () => api.markUnread(command.id))
     case 'detach-changes':
       return attempt(command, () => api.detachChanges(command.worktreeId))
+    case 'export-conversation':
+      // D151 (#17): the result is a toast (saved path + reveal, or main's reason); cancelling the dialog says nothing.
+      return attempt(command, () => api.exportConversation(command.id, command.format).then((saved) => {
+        if (saved !== null) showToast('ok', `Saved to ${saved}`, { label: revealLabel(), run: (): void => { void api.openLink(command.id, saved, true) } })
+      }, (error: unknown) => { showToast('error', errorText(error)) }))
     default:
       return console.error('Unknown palette command', JSON.stringify(command))
   }

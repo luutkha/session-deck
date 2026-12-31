@@ -17,6 +17,7 @@ import {
   JARVIS_MODEL_RE,
   MAX_WATCH_MINUTES,
   MIN_WATCH_MINUTES,
+  BULK_CONFIRM_MAX,
   MAX_REMINDER_MINUTES,
   MAX_SLEEP_MINUTES,
   MIN_REMINDER_MINUTES,
@@ -25,6 +26,7 @@ import {
 } from '../../shared/types'
 import { MAX_OPENCODE_MODEL_LENGTH, OPENCODE_MODEL_RE } from '../opencode/values'
 import { isCursorModel } from './cursorValues'
+import { isTimeOfDay } from '../../shared/notifyRules'
 import {
   isMcpAllowedTools,
   isMcpPort,
@@ -53,7 +55,7 @@ const isAgentKind: FieldCheck = (value) => value === 'claude' || value === 'open
 const isJarvisAgent: FieldCheck = (value) => value === 'claude' || value === 'opencode' || value === 'cursor'
 const isCursorModelString: FieldCheck = (value) =>
   typeof value === 'string' && (value.length === 0 || isCursorModel(value))
-const SHELL_KINDS: readonly unknown[] = ['powershell', 'pwsh', 'cmd']
+const SHELL_KINDS: readonly unknown[] = ['system', 'powershell', 'pwsh', 'cmd', 'zsh', 'bash', 'fish']
 const isShellKind: FieldCheck = (value) => SHELL_KINDS.includes(value)
 const isString: FieldCheck = (value) => typeof value === 'string'
 const WORKTREES_ROOT_MAX = 260
@@ -81,7 +83,15 @@ const FIELD_CHECKS: { readonly [S in SettingsSection]: Readonly<Record<string, F
   tray: {
     closeToTray: isBoolean,
     desktopNotifications: isBoolean,
-    notifyOnlyWhenUnfocused: isBoolean
+    notifyOnlyWhenUnfocused: isBoolean,
+    notifyPermission: isBoolean,
+    notifyDone: isBoolean,
+    notifyIdle: isBoolean,
+    notifyBell: isBoolean,
+    quietHoursEnabled: isBoolean,
+    quietStart: isTimeOfDay,
+    quietEnd: isTimeOfDay,
+    quietSilencesSounds: isBoolean
   },
   quota: {
     enabled: isBoolean,
@@ -130,7 +140,8 @@ const FIELD_CHECKS: { readonly [S in SettingsSection]: Readonly<Record<string, F
     cursorModel: isCursorModelString,
     watchEnabled: isBoolean,
     watchEveryMinutes: isInteger,
-    plansEnabled: isBoolean
+    plansEnabled: isBoolean,
+    bulkConfirmOver: isInteger
   },
   mcp: {
     port: isInteger,
@@ -251,7 +262,7 @@ function codeProblem(code: CodeSettings): string | null {
   if (code.worktreesRoot !== '' && !isAbsolute(code.worktreesRoot)) {
     return 'code.worktreesRoot must be an absolute path, or empty for the default folder'
   }
-  if (!isShellKind(code.shell)) return 'code.shell must be "powershell", "pwsh" or "cmd"'
+  if (!isShellKind(code.shell)) return 'code.shell must be "system", "powershell", "pwsh", "cmd", "zsh", "bash" or "fish"'
   if (typeof code.autoTrustWorktrees !== 'boolean') return 'code.autoTrustWorktrees must be a boolean'
   return null
 }
@@ -294,6 +305,10 @@ export function settingsProblem(settings: AppSettings): string | null {
   if (typeof tray.closeToTray !== 'boolean') return 'tray.closeToTray must be a boolean'
   if (typeof tray.desktopNotifications !== 'boolean') return 'tray.desktopNotifications must be a boolean'
   if (typeof tray.notifyOnlyWhenUnfocused !== 'boolean') return 'tray.notifyOnlyWhenUnfocused must be a boolean'
+  for (const key of ['notifyPermission', 'notifyDone', 'notifyIdle', 'notifyBell', 'quietHoursEnabled', 'quietSilencesSounds'] as const) {
+    if (typeof tray[key] !== 'boolean') return `tray.${key} must be a boolean`
+  }
+  if (!isTimeOfDay(tray.quietStart) || !isTimeOfDay(tray.quietEnd)) return 'tray.quietStart and tray.quietEnd must be times like 22:00'
 
   const sleep = settings.sleep
   if (typeof sleep.enabled !== 'boolean') return 'sleep.enabled must be a boolean'
@@ -344,6 +359,9 @@ export function settingsProblem(settings: AppSettings): string | null {
     settings.jarvis.watchEveryMinutes > MAX_WATCH_MINUTES
   ) {
     return `jarvis.watchEveryMinutes must be a whole number from ${MIN_WATCH_MINUTES} to ${MAX_WATCH_MINUTES}`
+  }
+  if (!Number.isInteger(settings.jarvis.bulkConfirmOver) || settings.jarvis.bulkConfirmOver < 0 || settings.jarvis.bulkConfirmOver > BULK_CONFIRM_MAX) {
+    return `jarvis.bulkConfirmOver must be a whole number from 0 to ${BULK_CONFIRM_MAX}`
   }
 
   return null

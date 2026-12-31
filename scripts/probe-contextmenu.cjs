@@ -10,10 +10,10 @@ async function main() {
   try {
     await app.evaluate(`window.api.createSession({ cwd: ${JSON.stringify(ROOT)}, name: 'ctx probe' })`)
     await sleep(2500)
-    const card = await app.evaluate(`(() => { const el = [...document.querySelectorAll('[role="treeitem"]')].find((n) => n.innerText.includes('ctx probe')); const r = el.getBoundingClientRect(); return { x: Math.round(r.left + 60), y: Math.round(r.top + 20) } })()`)
+    const card = await app.evaluate(`(() => { const el = [...document.querySelectorAll('[role="treeitem"][data-session-card]')].find((n) => n.innerText.includes('ctx probe')); const r = el.getBoundingClientRect(); return { x: Math.round(r.left + 60), y: Math.round(r.top + 20) } })()`)
     console.log('card point        =', JSON.stringify(card))
 
-    await app.evaluate(`(() => { const el = [...document.querySelectorAll('[role="treeitem"]')].find((n) => n.innerText.includes('ctx probe')); el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: ${card.x}, clientY: ${card.y}, button: 2 })) })()`)
+    await app.evaluate(`(() => { const el = [...document.querySelectorAll('[role="treeitem"][data-session-card]')].find((n) => n.innerText.includes('ctx probe')); el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: ${card.x}, clientY: ${card.y}, button: 2 })) })()`)
     await sleep(500)
     console.log('synthetic event   =', JSON.stringify(await menuRect(app)))
     await app.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape' })

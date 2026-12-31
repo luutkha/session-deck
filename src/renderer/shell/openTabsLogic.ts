@@ -2,7 +2,7 @@
 // No React, no DOM, no IPC. Every function returns new objects and never mutates its input.
 import type { Id, Session } from '../../shared/types'
 import { isRecord } from '../../shared/guards'
-import { hasPrimaryMod } from './primaryMod'
+import { bindingsOf, matchesCombo, matchesOutsideKey, type ShortcutBindings } from '../shortcuts/shortcutRegistry'
 
 export const OPEN_TABS_STORAGE_KEY = 'sessiondeck-open-tabs'
 
@@ -139,6 +139,8 @@ export interface ShortcutKeyEvent {
   readonly shiftKey: boolean
   readonly altKey: boolean
   readonly metaKey: boolean
+  /** D151 (#30): the physical key, so Option on macOS does not change the letter. */
+  readonly code?: string
 }
 
 export interface ShortcutContext {
@@ -155,27 +157,24 @@ export interface ShortcutContext {
  */
 export function decideTabShortcut(
   event: ShortcutKeyEvent,
-  context: ShortcutContext
+  context: ShortcutContext,
+  bindings: TabShortcutBindings = { close: bindingsOf('closeTab'), next: bindingsOf('nextTab'), previous: bindingsOf('previousTab') }
 ): TabShortcutAction | null {
   if (context.dialogOpen || context.inputFocused) {
     return null
   }
-  // Tab cycling stays Ctrl-only: Cmd+Tab is the macOS app switcher.
-  if (event.key === 'Tab') {
-    if (!event.ctrlKey || event.metaKey || event.altKey) {
-      return null
-    }
-    return event.shiftKey ? 'previous-tab' : 'next-tab'
-  }
-  if (!hasPrimaryMod(event) || event.key.toLowerCase() !== 'w') {
-    return null
-  }
-  if (event.shiftKey) {
-    return 'close-active'
-  }
-  // Cmd+W closes even in the terminal (Mac window/tab close). Ctrl+W in the terminal stays readline delete-word.
-  if (event.metaKey) {
-    return 'close-active'
-  }
-  return context.terminalFocused === true ? null : 'close-active'
+  // D151 (#30): from the shortcut registry; the "outside the terminal" key leaves the terminal its own key (Ctrl+W).
+  const inTerminal = context.terminalFocused === true
+  const fires = (b: ShortcutBindings): boolean => matchesCombo(event, b.anywhere) || matchesOutsideKey(event, b.outsideTerminal, inTerminal)
+  if (fires(bindings.next)) return 'next-tab'
+  if (fires(bindings.previous)) return 'previous-tab'
+  if (fires(bindings.close)) return 'close-active'
+  return null
 }
+
+export interface TabShortcutBindings {
+  readonly close: ShortcutBindings
+  readonly next: ShortcutBindings
+  readonly previous: ShortcutBindings
+}
+

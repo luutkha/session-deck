@@ -106,6 +106,17 @@ export interface QuotaAlert {
 }
 
 
+/**
+ * D151 (#22): the previous run ended without a clean quit (a crash, a kill, a power loss) while these sessions ran.
+ * `restarted` is true when Resume on launch (D50) already started them again; otherwise the notice offers Restore.
+ */
+export interface CrashReport {
+  /** When that run started (ms since epoch). */
+  readonly startedAt: number
+  readonly sessions: readonly { readonly id: Id; readonly name: string }[]
+  readonly restarted: boolean
+}
+
 /** Sessions the quota autopilot holds for the next 5-hour reset (persisted in <userData>/quota-autopilot.json). */
 export interface QuotaAutopilotState {
   /** Slept at the critical level by the autopilot (button or automatic). */

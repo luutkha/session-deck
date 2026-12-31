@@ -38,10 +38,14 @@ async function main() {
     await ev(`window.api.ptyWrite(${js(jarvis.id)}, '/mcp')`)
     await sleep(800)
     await ev(`window.api.ptyWrite(${js(jarvis.id)}, '\\r')`)
-    const mcp = await waitFor(async () => {
-      const s = (await screen(jarvis.id)).slice(-2500)
-      return /sessiondeck\s*\d+\s*tools/i.test(s) ? s : null
-    }, 20000, 1000)
+    const found = (s) => /sessiondeck\s*\d+\s*tools/i.test(s) ? s : null
+    let mcp = await waitFor(async () => found((await screen(jarvis.id)).slice(-2500)), 20000, 1000)
+    // A user with many MCP servers sees a scrolled list: step down through it until SessionDeck's row shows.
+    for (let step = 0; mcp === null && step < 40; step += 1) {
+      await ev(`window.api.ptyWrite(${js(jarvis.id)}, '\\x1b[B')`)
+      await sleep(250)
+      mcp = found((await screen(jarvis.id)).slice(-2500))
+    }
     t.check('...and SessionDeck\'s tools are connected (/mcp)', !!mcp && /✔\s*sessiondeck/i.test(mcp), String(mcp ?? (await screen(jarvis.id)).slice(-1200)))
     await ev(`window.api.ptyWrite(${js(jarvis.id)}, '\\x1b')`)
 

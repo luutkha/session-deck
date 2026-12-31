@@ -56,7 +56,7 @@ export function ModeSwitch({ mode, codePoppedOut, counts, onSwitch, onFocusCodeW
             onClick={(): void => (outOfWindow ? onFocusCodeWindow() : onSwitch(segment.mode))}
             className={cn(
               SEGMENT_CLASS,
-              pressed ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
+              pressed ? 'bg-background text-foreground shadow-sm' : 'text-foreground/70 hover:text-foreground'
             )}
           >
             {outOfWindow ? <ExternalLink className="size-3" aria-hidden="true" /> : null}

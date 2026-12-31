@@ -20,7 +20,7 @@ async function main() {
     const s = await app.evaluate(
       `window.api.createSession({ cwd: ${JSON.stringify(root)}, name: 'cut', agent: 'claude' })`
     )
-    await app.evaluate(`[...document.querySelectorAll('[role=treeitem]')].find((n) => n.innerText.includes('cut'))?.click()`)
+    await app.evaluate(`[...document.querySelectorAll('[role=treeitem][data-session-card]')].find((n) => n.innerText.includes('cut'))?.click()`)
     await sleep(4000)
     // Dismiss first-run dialogs (folder trust: "No, exit" preselected -> Down first).
     for (let i = 0; i < 3; i++) {

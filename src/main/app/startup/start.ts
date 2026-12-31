@@ -10,6 +10,7 @@ import { createCodeWiringModule } from './code'
 import { createMainWindowWiring } from './mainWindow'
 import { registerStartupIpc } from './ipc'
 import { attachStartupTray } from './tray'
+import { preparePlatform } from './platform'
 
 export interface StartupOptions {
   /** The preload script, resolved next to the built main entry (out/main/index.js). */
@@ -18,6 +19,7 @@ export interface StartupOptions {
 
 /** Builds the app: every service, the IPC handlers, the tray and the shutdown sequence. */
 export async function startApp(options: StartupOptions): Promise<void> {
+  preparePlatform()
   const ctx = new StartupContext()
   ctx.preloadPath = options.preloadPath
   const storeReady = await createStoreWiring(ctx)

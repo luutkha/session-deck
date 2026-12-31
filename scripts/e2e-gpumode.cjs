@@ -130,7 +130,11 @@ async function main() {
     t.check('the restarted app runs with the GPU process off', afterInfo?.accelerationDisabled === true && afterInfo?.mode === 'software', JSON.stringify(afterInfo))
     // Stop whatever is still running on this data dir.
     try {
-      require('node:child_process').execSync(`powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*${path.basename(root)}*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"`, { stdio: 'ignore' })
+      if (process.platform === 'win32') {
+        require('node:child_process').execSync(`powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*${path.basename(root)}*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"`, { stdio: 'ignore' })
+      } else {
+        require('node:child_process').execSync(`pkill -9 -f ${JSON.stringify(path.basename(root))}`, { stdio: 'ignore' })
+      }
     } catch { /* already gone */ }
     await sleep(1500)
     process.env.SESSIONDECK_GPU_NO_RESTART = '1'

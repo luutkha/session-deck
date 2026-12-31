@@ -12,7 +12,7 @@ export interface CodeMeta {
   readonly now: number
 }
 
-export type WorktreeDraft = Omit<Worktree, 'id' | 'createdAt' | 'collapsed'>
+export type WorktreeDraft = Omit<Worktree, 'id' | 'createdAt' | 'collapsed' | 'compareRef'>
 
 export interface AddRepoResult {
   readonly data: StoreData
@@ -127,5 +127,20 @@ export function setWorktreeCollapsed(data: StoreData, id: Id, collapsed: boolean
   return {
     ...data,
     worktrees: allWorktrees(data).map((w) => (w.id === id ? { ...w, collapsed } : w))
+  }
+}
+
+/** D151 (#8): the ref the Changes panel compares with; null = back to the base. Unknown id or same value = same data. */
+export function setWorktreeCompareRef(data: StoreData, id: Id, ref: string | null): StoreData {
+  const current = findWorktree(data, id)
+  if (!current || (current.compareRef ?? null) === ref) return data
+  return {
+    ...data,
+    worktrees: allWorktrees(data).map((w) => {
+      if (w.id !== id) return w
+      if (ref !== null) return { ...w, compareRef: ref }
+      const { compareRef: _dropped, ...rest } = w
+      return rest
+    })
   }
 }

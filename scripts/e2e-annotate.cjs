@@ -7,7 +7,10 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const { execFileSync } = require('node:child_process')
-const { sleep, waitFor, makeChecker, launchApp } = require('./e2e-lib.cjs')
+const { sleep, waitFor, makeChecker, launchApp, installIdleAgents } = require('./e2e-lib.cjs')
+
+// The OpenCode sessions only need to run and show what is typed: a fake on PATH, never the real CLI (D151).
+installIdleAgents(['opencode'])
 
 const PORT = 9447
 const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=e2e', '-c', 'user.email=e2e@example.com', ...args], { cwd, encoding: 'utf8' }).trim()
@@ -69,7 +72,7 @@ async function main() {
 
     // ---- open the session's Changes panel and the file diff
     // ---- open the session's Changes panel and the file diff (all clicks retry: the panels mount async)
-    const clickSessionTree = (name) => ev(`[...document.querySelectorAll('[role=treeitem]')].find((n) => n.innerText.includes(${js(name)}))?.click()`)
+    const clickSessionTree = (name) => ev(`[...document.querySelectorAll('[role=treeitem][data-session-card]')].find((n) => n.innerText.includes(${js(name)}))?.click()`)
     const openNotes = async () => {
       if ((await ev(`${toggle}?.getAttribute('aria-pressed')`)) !== 'true') await ev(`${toggle}?.click()`)
       await sleep(400)
@@ -173,7 +176,7 @@ async function main() {
     // ---- an Ops session (no worktree) has no Changes tab and no annotation UI
     await click('[data-mode-switch] [data-mode="ops"]')
     await waitFor(() => ev('document.querySelector("[data-ui-mode]")?.dataset.uiMode === "ops"'), 4000, 200)
-    await ev(`[...document.querySelectorAll('[role=treeitem]')].find((n) => n.innerText.includes('ops-one'))?.click()`)
+    await ev(`[...document.querySelectorAll('[role=treeitem][data-session-card]')].find((n) => n.innerText.includes('ops-one'))?.click()`)
     await sleep(800)
     if ((await ev(`${toggle}?.getAttribute('aria-pressed')`)) !== 'true') await ev(`${toggle}?.click()`)
     await sleep(300)

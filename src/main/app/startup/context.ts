@@ -31,6 +31,8 @@ import type { JarvisWiring } from '../../jarvis/jarvisWiring'
 import type { OfficeWiring } from '../../office/officeWiring'
 import type { CodeWiring } from '../codeWiring'
 import type { LaunchResume } from '../launchResume'
+import type { CrashRestore } from '../crashRestore'
+import type { PtyRouting } from '../ptyRouting'
 import type { DiagnosticsReport } from '../../../shared/types'
 import type { NoteLinkStatus } from '../../../shared/prLink'
 
@@ -115,6 +117,10 @@ export class StartupContext {
   // --- Code mode, the quota guard and the resume (code.ts) ---
   code!: CodeWiring
   launchResume!: LaunchResume
+  /** D151 (#22): the run marker and the crash notice (code.ts). */
+  crashRestore!: CrashRestore
+  /** D151 Wave 5 (M6): which window shows which session's terminal (services.ts). */
+  ptyRouting!: PtyRouting
 
   // --- the main window and the Notes readers (mainWindow.ts) ---
   win!: BrowserWindow

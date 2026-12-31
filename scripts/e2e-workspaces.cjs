@@ -17,7 +17,7 @@ async function main() {
     await sleep(1500)
 
     const headers = () => app.evaluate(`[...document.querySelectorAll('[data-workspace]')].map((n) => n.getAttribute('data-workspace-collapsed') + ':' + n.querySelector('button').innerText.replace(/\\s+/g, ' ').trim())`)
-    const rows = (name) => app.evaluate(`[...document.querySelectorAll('[role=treeitem]')].filter((n) => n.innerText.includes(${JSON.stringify(name)})).length`)
+    const rows = (name) => app.evaluate(`[...document.querySelectorAll('[role=treeitem][data-session-card]')].filter((n) => n.innerText.includes(${JSON.stringify(name)})).length`)
 
     const h = await headers()
     const rootName = path.basename(ROOT)

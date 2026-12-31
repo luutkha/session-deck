@@ -4,7 +4,7 @@
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const { sleep, waitFor, makeChecker, launchApp } = require('./e2e-lib.cjs')
+const { sleep, waitFor, makeChecker, launchApp, APP_MOD } = require('./e2e-lib.cjs')
 
 const CTRL = 2
 const SHIFT = 8
@@ -29,12 +29,12 @@ async function main() {
     const isOpen = () => app.evaluate('!!document.querySelector("[cmdk-input]")')
     const items = () => app.evaluate('[...document.querySelectorAll("[cmdk-item]")].map((n) => n.innerText.replace(/\\s+/g, " ").trim())')
     const activeTab = () => app.evaluate(`document.querySelector('[role=tab][aria-selected=true]')?.getAttribute('data-tab-id') ?? null`)
-    const clickCard = (name) => app.evaluate(`[...document.querySelectorAll('[role=treeitem]')].find((n) => n.innerText.includes(${js(name)}))?.click()`)
+    const clickCard = (name) => app.evaluate(`[...document.querySelectorAll('[role=treeitem][data-session-card]')].find((n) => n.innerText.includes(${js(name)}))?.click()`)
     const key = async (k, code, vk, modifiers = 0) => {
       await app.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: k, code, windowsVirtualKeyCode: vk, modifiers })
       await app.send('Input.dispatchKeyEvent', { type: 'keyUp', key: k, code, windowsVirtualKeyCode: vk, modifiers })
     }
-    const ctrlK = (shift) => key(shift ? 'K' : 'k', 'KeyK', 75, CTRL | (shift ? SHIFT : 0))
+    const ctrlK = (shift) => key(shift ? 'K' : 'k', 'KeyK', 75, APP_MOD | (shift ? SHIFT : 0))
     const typeText = (text) => app.send('Input.insertText', { text })
     const enter = () => key('Enter', 'Enter', 13)
     const escape = () => key('Escape', 'Escape', 27)

@@ -1,5 +1,6 @@
 // App startup (D53, D55, D58, D71, D81, D101, D103, D105, D143, D144): the Jarvis wiring (the assistant
 // panel and its tools) and the Office wiring (the team of Claude sessions) — the two late capabilities.
+import { briefText } from '../../timeline/morningBrief'
 import { app, clipboard, nativeImage, screen } from 'electron'
 import { readFile, stat } from 'node:fs/promises'
 import { cpus, totalmem, freemem, platform as osPlatform, release as osRelease, arch as osArch } from 'node:os'
@@ -51,6 +52,7 @@ export function createJarvisWiringModule(ctx: StartupContext): void {
       usage: () => ctx.usage.getState(),
       allTurns: () => ctx.features.timeline.all(),
       lastAway: () => ctx.features.lastAway(),
+      morningBrief: async () => briefText(await ctx.features.morningBrief('day')),
       // `code` is created below; these run only when Jarvis calls a tool, long after startup.
       code: {
         addRepo: (folder) => ctx.late.code().addRepo(folder),

@@ -258,7 +258,7 @@ async function main() {
     await sleep(1500)
     await app.evaluate(`window.api.createSession({ cwd: ${JSON.stringify(dir)}, name: ${JSON.stringify(SESSION)}, agent: 'shell' })`)
     await sleep(1500)
-    await app.evaluate(`[...document.querySelectorAll('[role="treeitem"]')].find((n) => n.innerText.includes(${JSON.stringify(SESSION)})).click()`)
+    await app.evaluate(`[...document.querySelectorAll('[role="treeitem"][data-session-card]')].find((n) => n.innerText.includes(${JSON.stringify(SESSION)})).click()`)
     await sleep(2500)
 
     const cfg = await waitFor(() => {

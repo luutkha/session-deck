@@ -59,7 +59,8 @@ export {
   removeRepo,
   removeWorktree,
   setRepoCollapsed,
-  setWorktreeCollapsed
+  setWorktreeCollapsed,
+  setWorktreeCompareRef
 } from './codeReducers'
 export { SessionStore } from './SessionStore'
 export type { SessionStoreDeps, SessionStoreSaver } from './SessionStore'

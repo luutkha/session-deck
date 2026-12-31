@@ -76,8 +76,44 @@ async function mainProfiler(port) {
   }
 }
 
-/** CPU seconds (user+kernel) of the app's whole process tree, via PowerShell. */
+/** D151: the same numbers on macOS / Linux from `ps` (cputime = user + system). */
+function treeCpuSecondsPosix(rootPid) {
+  const out = execFileSync('ps', ['-A', '-o', 'pid=,ppid=,time=,command='], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+  const all = out.split('\n').map((line) => /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/.exec(line)).filter(Boolean).map((m) => {
+    const parts = m[3].split(/[:.-]/).map(Number)
+    // [[dd-]hh:]mm:ss[.cc]
+    const t = m[3].includes('.') ? parts.slice(0, -1) : parts
+    const frac = m[3].includes('.') ? parts[parts.length - 1] / 100 : 0
+    const secs = t.reduce((acc, v) => acc * 60 + v, 0) + frac
+    return { pid: Number(m[1]), ppid: Number(m[2]), seconds: secs, command: m[4] }
+  })
+  const byParent = new Map()
+  for (const proc of all) byParent.set(proc.ppid, [...(byParent.get(proc.ppid) ?? []), proc])
+  const byPid = new Map(all.map((p) => [p.pid, p]))
+  const stack = [rootPid]
+  const seen = new Set()
+  const groups = { electron: 0, main: 0, gpu: 0, renderer: 0, utility: 0, pty: 0, other: 0 }
+  while (stack.length > 0) {
+    const pid = stack.pop()
+    if (seen.has(pid)) continue
+    seen.add(pid)
+    const proc = byPid.get(pid)
+    if (proc) {
+      if (/Electron|electron/.test(proc.command)) {
+        groups.electron += proc.seconds
+        const type = /--type=([a-z-]+)/.exec(proc.command)?.[1] ?? 'main'
+        groups[type === 'gpu-process' ? 'gpu' : type === 'renderer' ? 'renderer' : type === 'main' ? 'main' : 'utility'] += proc.seconds
+      } else if (/zsh|bash|sh$|fish/.test(proc.command)) groups.pty += proc.seconds
+      else groups.other += proc.seconds
+    }
+    for (const child of byParent.get(pid) ?? []) stack.push(child.pid)
+  }
+  return groups
+}
+
+/** CPU seconds (user+kernel) of the app's whole process tree, via PowerShell (ps on macOS / Linux). */
 function treeCpuSeconds(rootPid) {
+  if (process.platform !== 'win32') return treeCpuSecondsPosix(rootPid)
   const out = execFileSync(
     'powershell',
     ['-NoProfile', '-Command', '$p = Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,UserModeTime,KernelModeTime,CommandLine; $p | ConvertTo-Json -Compress'],

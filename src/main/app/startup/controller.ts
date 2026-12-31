@@ -26,7 +26,8 @@ export function createControllerWiring(ctx: StartupContext): void {
     activeSessions: ctx.activeSessions,
     sendPtyData: (id, data, seq) => {
       ctx.sleepScheduler.touch(id)
-      ctx.sendToWindow(IPC.evPtyData, id, data, seq)
+      // D151 Wave 5 (M6): only to the windows that show this session (see ptyRouting).
+      ctx.windows.broadcastWhere(IPC.evPtyData, (webContentsId) => ctx.ptyRouting.wants(webContentsId, id), id, data, seq)
     },
     userDataDir: ctx.userData,
     onUsageLimit: (id) => {

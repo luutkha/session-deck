@@ -5,13 +5,29 @@ import { createRoot } from 'react-dom/client'
 import { App } from './App'
 import './styles.css'
 import { applyTheme, readThemePref, subscribeTheme } from './theme/themePref'
+import { applyInterfaceZoom, readInterfaceZoom, subscribeInterfaceZoom } from './theme/interfaceZoom'
 
 // D89: every window loads this same bundle (main, viewer and detached Changes), so the saved theme is
 // applied before React paints and stays in sync when another window changes the shared preference.
 // index.html keeps class="dark" so the default never flashes; only a stored Light removes it here.
 applyTheme(document, readThemePref())
+// D151: main remembers it for the native window background (no dark frame before a Light page paints).
+const reportTheme = (theme: 'dark' | 'light'): void => {
+  try {
+    window.api?.reportTheme?.(theme)
+  } catch {
+    // no bridge (tests): nothing to tell
+  }
+}
+reportTheme(readThemePref())
 subscribeTheme((theme): void => {
   applyTheme(document, theme)
+  reportTheme(theme)
+})
+// D151 (#33): the interface size, the same way (every window, live).
+applyInterfaceZoom(readInterfaceZoom())
+subscribeInterfaceZoom((percent): void => {
+  applyInterfaceZoom(percent)
 })
 
 // D87: the two detached windows are separate chunks, so the main window does not parse their code at launch.

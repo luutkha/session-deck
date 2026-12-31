@@ -5,7 +5,7 @@
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const { sleep, waitFor, makeChecker, launchApp } = require('./e2e-lib.cjs')
+const { sleep, waitFor, makeChecker, launchApp, APP_MOD } = require('./e2e-lib.cjs')
 
 const CTRL = 2
 const SHIFT = 8
@@ -44,7 +44,7 @@ async function main() {
       await app.send('Input.dispatchKeyEvent', { type: 'keyUp', key: k, code, windowsVirtualKeyCode: vk, modifiers })
     }
     const shift = () => key('Shift', 'ShiftLeft', 16)
-    const clickCard = (name) => app.evaluate(`[...document.querySelectorAll('[role=treeitem]')].find((n) => n.innerText.includes(${js(name)}))?.click()`)
+    const clickCard = (name) => app.evaluate(`[...document.querySelectorAll('[role=treeitem][data-session-card]')].find((n) => n.innerText.includes(${js(name)}))?.click()`)
     const shot = async (name) => {
       if (!process.env.E2E_SHOT_DIR) return
       const r = await app.send('Page.captureScreenshot', { format: 'png' })
@@ -124,7 +124,7 @@ async function main() {
 
     // ---- palette reopens the last summary (after the away dialog has finished closing)
     await waitFor(() => app.evaluate('!document.querySelector("[role=dialog]")'), 3000, 100)
-    await key('K', 'KeyK', 75, CTRL | SHIFT)
+    await key('K', 'KeyK', 75, APP_MOD | SHIFT)
     await waitFor(() => app.evaluate('!!document.querySelector("[cmdk-input]")'), 3000, 100)
     // The full label matches only the action: 'away' alone also matches the sessions named away-*, and the first match is selected.
     await app.send('Input.insertText', { text: 'While you were away' })

@@ -78,6 +78,8 @@ export interface Session {
   readonly closedAt?: number
   /** True = never auto-sleep this session (the idle timer skips it; a manual Sleep still works). Absent = false. */
   readonly keepAwake?: boolean
+  /** D151 (#31): no desktop notice and no attention sound for this session (its bell and badges stay). */
+  readonly muted?: boolean
   /**
    * D137: True = keep the agent's prompt cache warm: never auto-sleep, and after the agent-specific idle
    * window send a no-op keep-cache prompt. Absent = false. Plain shell (no cliAgent) ignores the flag.

@@ -14,7 +14,7 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const { execFileSync } = require('node:child_process')
-const { sleep, strip, waitFor, makeChecker, launchApp, stopOpencodeService } = require('./e2e-lib.cjs')
+const { sleep, strip, waitFor, makeChecker, launchApp, stopOpencodeService, hasCommand } = require('./e2e-lib.cjs')
 
 const PORT = 9509
 // A cheap paid model: a Jarvis session starts without Claude and answers a short message for a fraction of a cent.
@@ -45,6 +45,10 @@ function jsonOf(text) {
 }
 
 async function main() {
+  if (!hasCommand('opencode')) {
+    console.log('SKIP  this suite runs real OpenCode sessions; OpenCode is not installed on this PC')
+    return
+  }
   const t = makeChecker()
   const js = (value) => JSON.stringify(value)
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sd-e2e-watch-'))

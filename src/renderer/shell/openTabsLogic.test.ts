@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Session } from '../../shared/types'
+import { defaultBindings } from '../shortcuts/shortcutRegistry'
 import {
   EMPTY_OPEN_TABS,
   cycleTab,
@@ -210,10 +211,12 @@ describe('decideTabShortcut', () => {
   })
 
   it('closes on Cmd+W (Mac) and never steals Cmd+Tab (app switcher)', () => {
-    expect(decideTabShortcut(key({ key: 'w', ctrlKey: false, metaKey: true }), FREE)).toBe('close-active')
+    const d = defaultBindings('darwin') // the macOS defaults (D151 #30)
+    const mac = { close: d.closeTab, next: d.nextTab, previous: d.previousTab }
+    expect(decideTabShortcut(key({ key: 'w', ctrlKey: false, metaKey: true }), FREE, mac)).toBe('close-active')
     const inTerminal = { dialogOpen: false, inputFocused: false, terminalFocused: true }
-    expect(decideTabShortcut(key({ key: 'w', ctrlKey: false, metaKey: true }), inTerminal)).toBe('close-active')
-    expect(decideTabShortcut(key({ key: 'Tab', ctrlKey: false, metaKey: true }), FREE)).toBeNull()
+    expect(decideTabShortcut(key({ key: 'w', ctrlKey: false, metaKey: true }), inTerminal, mac)).toBe('close-active')
+    expect(decideTabShortcut(key({ key: 'Tab', ctrlKey: false, metaKey: true }), FREE, mac)).toBeNull()
   })
 
   it('ignores combinations with Alt', () => {

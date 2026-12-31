@@ -39,7 +39,7 @@ async function main() {
 
     // Open both tabs through the sidebar (a created session only gets a tab when it is opened).
     for (const name of ['busy-two', 'busy-one']) {
-      await app.evaluate(`[...document.querySelectorAll('[role=treeitem]')].find((n) => n.innerText.includes(${js(name)}))?.click()`)
+      await app.evaluate(`[...document.querySelectorAll('[role=treeitem][data-session-card]')].find((n) => n.innerText.includes(${js(name)}))?.click()`)
       await sleep(1400)
     }
     t.check('both session tabs are open', (await app.evaluate('document.querySelectorAll(\'[role=tab][data-tab-id]\').length')) >= 2)

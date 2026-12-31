@@ -8,7 +8,7 @@ const { ROOT, sleep, waitFor, makeChecker, launchApp } = require('./e2e-lib.cjs'
 const runtimeOf = async (app, id) => (await app.evaluate('window.api.getStore()')).runtime.find((r) => r.sessionId === id)
 const isAsleep = async (app, id) => (await runtimeOf(app, id))?.sleeping === true
 const clickCard = (app, text) =>
-  app.evaluate(`[...document.querySelectorAll('[role="treeitem"]')].find((n) => n.innerText.includes(${JSON.stringify(text)})).click()`)
+  app.evaluate(`[...document.querySelectorAll('[role="treeitem"][data-session-card]')].find((n) => n.innerText.includes(${JSON.stringify(text)})).click()`)
 const clickButton = (app, text) =>
   app.evaluate(`[...document.querySelectorAll('[role=dialog] button')].find((n) => n.innerText.trim() === ${JSON.stringify(text)}).click()`)
 

@@ -47,7 +47,10 @@ function fakeApi(): PaletteApi {
     setKeepCache: vi.fn((): Promise<void> => Promise.resolve()),
     clearAttention: vi.fn(),
     markUnread: vi.fn(),
-    detachChanges: vi.fn((): Promise<void> => Promise.resolve())
+    detachChanges: vi.fn((): Promise<void> => Promise.resolve()),
+    exportConversation: vi.fn((): Promise<string | null> => Promise.resolve('/tmp/x.md')),
+    openLink: vi.fn(() => Promise.resolve({ ok: true } as never)),
+    setSessionMuted: vi.fn((): Promise<void> => Promise.resolve())
   }
 }
 
@@ -329,5 +332,17 @@ describe('runPaletteCommand: mode and window commands', () => {
     })
     expect(() => runPaletteCommand({ kind: 'switch-mode', mode: 'ops' }, handlers, fakeApi())).not.toThrow()
     expect(console.error).toHaveBeenCalled()
+  })
+})
+
+describe('export conversation (D151 #17)', () => {
+  it('exports through the api and shows a toast with the saved path', async () => {
+    const { currentToasts, dismissToast } = await import('../shell/toastBus')
+    const api = fakeApi()
+    runPaletteCommand({ kind: 'export-conversation', id: 's1', format: 'html' }, fakeHandlers(), api)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(api.exportConversation).toHaveBeenCalledWith('s1', 'html')
+    expect(currentToasts().at(-1)?.text).toBe('Saved to /tmp/x.md')
+    for (const t of currentToasts()) dismissToast(t.id)
   })
 })

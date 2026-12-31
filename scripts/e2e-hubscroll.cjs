@@ -21,7 +21,7 @@ async function openHub(app) {
 }
 
 async function leaveHub(app, sessionName) {
-  await app.evaluate(`[...document.querySelectorAll('[role=treeitem]')].find((n) => n.innerText.includes(${js(sessionName)}))?.click()`)
+  await app.evaluate(`[...document.querySelectorAll('[role=treeitem][data-session-card]')].find((n) => n.innerText.includes(${js(sessionName)}))?.click()`)
   await waitFor(async () => !(await app.evaluate(`!!${board}`)), 4000, 100)
 }
 

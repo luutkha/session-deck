@@ -19,7 +19,8 @@ export function createMainWindowWiring(ctx: StartupContext): void {
     store: ctx.store,
     runtime: ctx.runtime,
     notifySession: (id, title, body) => ctx.notifier.notifySession(id, title, body),
-    isFocused: ctx.isSessionOnScreen
+    isFocused: ctx.isSessionOnScreen,
+    rules: () => ctx.store.getSettings().tray
   })
 
   const { window: win } = createMainWindow({

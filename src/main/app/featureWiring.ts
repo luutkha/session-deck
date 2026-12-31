@@ -1,5 +1,5 @@
 import { ipcMain } from 'electron'
-import type { AwaySummary, HookEvent, Id, QuotaAlert, QuotaAutopilotState, RuntimeState, TimelineTurn } from '../../shared/types'
+import type { AwaySummary, HookEvent, MorningBrief, Id, QuotaAlert, QuotaAutopilotState, RuntimeState, TimelineTurn } from '../../shared/types'
 import { IPC } from '../../shared/ipc'
 import type { SessionStore } from '../store'
 import type { PtyManager } from '../pty/PtyManager'
@@ -8,6 +8,9 @@ import { wireProviderUsage } from '../usage/providers/providerUsageWiring'
 import { createTimelineService, type TimelineService } from '../timeline/timelineService'
 import { timelineFilePath } from '../timeline/timelineFile'
 import { buildAwaySummary } from '../timeline/awaySummary'
+import { BRIEF_MAX_WINDOW_MS, buildMorningBrief, briefWindow } from '../timeline/morningBrief'
+import { readFile, writeFile } from 'node:fs/promises'
+import path from 'node:path'
 import { createQuotaAutopilot } from '../quota/autopilot'
 import type { QuotaAutopilot } from '../quota/autopilotTypes'
 import { quotaAutopilotFilePath } from '../quota/autopilotStore'
@@ -41,6 +44,8 @@ export interface FeatureWiring {
   readonly presence: UserPresence
   /** D54: the last "While you were away" summary of this run (null before the first one). */
   lastAway(): AwaySummary | null
+  /** D151 (#18): the morning brief; 'start' = since the last one seen (at most 24 h), 'day' = the last 24 hours. */
+  morningBrief(mode: 'start' | 'day'): Promise<MorningBrief>
   onHookEvent(event: HookEvent): void
   /** A Claude turn submitted in this process was cut off by the usage limit. */
   onUsageLimit(id: Id): void
@@ -160,11 +165,31 @@ export function createFeatureWiring(deps: FeatureWiringDeps): FeatureWiring {
     autopilot.onUsageChanged()
   })
 
+  // D151 (#18): when the person last saw a brief (a small file, so a restart does not show the same news again).
+  const briefFile = path.join(deps.userDataDir, 'morning-brief.json')
+  async function lastBriefSeen(): Promise<number | null> {
+    try {
+      const parsed: unknown = JSON.parse(await readFile(briefFile, 'utf8'))
+      const at = typeof parsed === 'object' && parsed !== null ? (parsed as { seenAt?: unknown }).seenAt : undefined
+      return typeof at === 'number' && Number.isFinite(at) ? at : null
+    } catch {
+      return null
+    }
+  }
+  async function morningBrief(mode: 'start' | 'day'): Promise<MorningBrief> {
+    const now = Date.now()
+    // e2e seam: suites with seeded history do not get the start brief over their screens (e2e-lib sets it).
+    if (mode === 'start' && process.env.SESSIONDECK_E2E_NO_START_BRIEF === '1') return buildMorningBrief({ since: now, until: now, turns: [], sessions: [], runtime: new Map() })
+    const since = mode === 'day' ? now - BRIEF_MAX_WINDOW_MS : briefWindow(await lastBriefSeen(), now)
+    return buildMorningBrief({ since, until: now, turns: timeline.all(), sessions: store.get().sessions, runtime: runtimeMap(runtime) })
+  }
+
   return {
     timeline,
     autopilot,
     presence,
     lastAway: () => lastAway,
+    morningBrief,
     onHookEvent: (event) => timeline.onHook(event),
     onUsageLimit: (id) => {
       timeline.onUsageLimit(id)
@@ -180,6 +205,10 @@ export function createFeatureWiring(deps: FeatureWiringDeps): FeatureWiring {
     registerIpc: () => {
       ipcMain.handle(IPC.timelineGet, (_event, rawId: unknown): readonly TimelineTurn[] => timeline.get(assertId(rawId, 'session id')))
       ipcMain.handle(IPC.awayGetLast, (): AwaySummary | null => lastAway)
+      ipcMain.handle(IPC.briefGet, (_event, rawMode: unknown): Promise<MorningBrief> => morningBrief(rawMode === 'day' ? 'day' : 'start'))
+      ipcMain.handle(IPC.briefSeen, async (): Promise<void> => {
+        await writeFile(briefFile, JSON.stringify({ version: 1, seenAt: Date.now() }), 'utf8')
+      })
       ipcMain.handle(IPC.quotaAutopilotGet, async (): Promise<QuotaAutopilotState> => {
         await autopilotReady
         return autopilot.getState()

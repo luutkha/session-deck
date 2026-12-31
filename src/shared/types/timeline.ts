@@ -32,6 +32,37 @@ export interface TimelineTurn {
   readonly neededYou: boolean
 }
 
+/** D151 (#13): token counts (Claude transcripts). */
+export interface TokenCounts {
+  readonly input: number
+  readonly output: number
+  readonly cacheRead: number
+  readonly cacheWrite: number
+}
+
+/** D151 (#13): tokens of the last N days: per day (oldest first, the last is today), per session and per model. */
+export interface TokenReport {
+  readonly days: readonly (TokenCounts & { readonly dayStart: number })[]
+  readonly sessions: readonly (TokenCounts & { readonly sessionId: Id })[]
+  readonly models: readonly (TokenCounts & { readonly model: string })[]
+  /** Transcripts over 50 MB that were not read. */
+  readonly skipped: number
+  readonly computedAt: number
+}
+
+/** D151 (#18): the morning brief (local data, no tokens). */
+export interface MorningBrief {
+  readonly since: number
+  readonly until: number
+  readonly finished: readonly { readonly sessionId: Id; readonly name: string; readonly count: number; readonly lastPrompt: string }[]
+  readonly stopped: readonly { readonly sessionId: Id; readonly name: string; readonly why: 'limit' | 'exited' }[]
+  readonly needsYou: readonly { readonly sessionId: Id; readonly name: string; readonly why: 'question' }[]
+  readonly queued: readonly { readonly sessionId: Id; readonly name: string; readonly count: number }[]
+  readonly sleeping: number
+  readonly costUsd: number
+  readonly costTodayUsd: number
+}
+
 
 export interface AwaySessionSummary {
   readonly sessionId: Id

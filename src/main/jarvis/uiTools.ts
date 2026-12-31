@@ -2,7 +2,7 @@
 // worker tabs. Main resolves names to ids and picks the mode; the window runs the action with the same hooks its
 // buttons use and answers with what it did (jarvisWiring's ui round trip).
 import { stat } from 'node:fs/promises'
-import { win32 } from 'node:path'
+import { isAbsolute, normalize, resolve } from 'node:path'
 import type { Id, JarvisUiAction, Session, UiMode } from '../../shared/types'
 import { fileViewKindFor } from '../../shared/fileViewKind'
 import type { McpTool } from './mcpProtocol'
@@ -12,7 +12,7 @@ import type { JarvisToolDeps } from './jarvisTools'
 
 export const GRID_PRESETS = ['1x1', '2x1', '1x2', '2x2', '2x3', '3x2'] as const
 const GRID_CELLS: Readonly<Record<string, number>> = { '1x1': 1, '2x1': 2, '1x2': 2, '2x2': 4, '2x3': 6, '3x2': 6 }
-const SETTINGS_PAGES = ['general', 'agents', 'code', 'terminal', 'sound', 'automation', 'quota', 'statuses'] as const
+const SETTINGS_PAGES = ['general', 'agents', 'code', 'terminal', 'shortcuts', 'sound', 'automation', 'quota', 'statuses'] as const
 const MODE_PROP = { type: 'string', enum: ['ops', 'code', 'office'], description: 'Which mode (default: the one on screen).' }
 /** What the file viewer can show (shared/fileViewKind); used in errors so the model can pick another file. */
 const VIEWER_KINDS = 'Supported: Markdown (.md, .markdown), text (.txt, .log, .json, .yaml, .yml), images (.png, .jpg, .jpeg, .gif, .webp, .bmp, .svg, .ico, .avif), tables (.csv, .tsv, .xlsx, .xlsm), Word documents (.docx, .docm, .dotx) and PDF files (.pdf).'
@@ -251,8 +251,10 @@ export function createUiTools(deps: JarvisToolDeps): McpTool[] {
         const named = optionalText(args, 'session') !== undefined ? openSession(args) : undefined
         const target = named ?? await onScreenSession()
         // Say so when the file is not there (the tool used to answer "Showing ..." for a path that does not exist).
-        const absolute = win32.isAbsolute(filePath) ? win32.normalize(filePath) : win32.resolve(target.cwd, filePath)
-        if (absolute.startsWith('\\')) throw new Error('Network paths (UNC) are not previewed.')
+        // Network shares (\\server\share or //server/share) are never touched, not even a stat, on any system.
+        // The system's own path rules: win32 on Windows, POSIX on macOS/Linux (win32 everywhere broke every path on a Mac).
+        const absolute = isAbsolute(filePath) ? normalize(filePath) : resolve(target.cwd, filePath)
+        if ([filePath, absolute].some((p) => /^(\\\\|\/\/)/.test(p))) throw new Error('Network paths (UNC) are not previewed.')
         const info = await stat(absolute).catch((): null => null)
         if (info === null) throw new Error(`File not found: ${absolute}`)
         if (!info.isFile()) throw new Error(`Not a file: ${absolute}`)

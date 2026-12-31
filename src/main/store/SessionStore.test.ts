@@ -116,6 +116,18 @@ describe('SessionStore', () => {
     expect(store.get().sessions[0]).not.toHaveProperty('keepAwake')
   })
 
+  it('D151 (#31): setMuted sets and clears the flag, and a repeat changes nothing', () => {
+    const { store } = makeStore()
+    const session = store.createSession({ cwd: '/x' })
+    store.setMuted(session.id, true)
+    expect(store.get().sessions[0].muted).toBe(true)
+    const same = store.get()
+    store.setMuted(session.id, true)
+    expect(store.get()).toBe(same)
+    store.setMuted(session.id, false)
+    expect(store.get().sessions[0]).not.toHaveProperty('muted')
+  })
+
   it('setKeepCache sets and clears the flag, and a repeat changes nothing', () => {
     const { store } = makeStore()
     const session = store.createSession({ cwd: '/x' })

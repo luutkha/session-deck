@@ -7,7 +7,7 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const { execFileSync } = require('node:child_process')
-const { sleep, waitFor, makeChecker, launchApp } = require('./e2e-lib.cjs')
+const { sleep, waitFor, makeChecker, launchApp, JARVIS_TOOL_COUNT } = require('./e2e-lib.cjs')
 
 const PORT = 9475
 const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=e2e', '-c', 'user.email=e2e@example.com', ...args], { cwd, encoding: 'utf8' }).trim()
@@ -48,7 +48,7 @@ async function main() {
 
     const names = (await rpc('tools/list', {})).result.tools.map((x) => x.name)
     const added = ['sound_settings', 'sidebar_view', 'code_tree', 'open_file', 'terminal_search', 'switch_tab', 'attach_files', 'open_link', 'app_window', 'restart_jarvis']
-    t.check('tools/list offers the D58 tools (95 in all with D60, D74 and D86)', names.length === 95 && added.every((n) => names.includes(n)), `${names.length} missing: ${added.filter((n) => !names.includes(n))}`)
+    t.check(`tools/list offers the D58 tools (${JARVIS_TOOL_COUNT} in all)`, names.length === JARVIS_TOOL_COUNT && added.every((n) => names.includes(n)), `${names.length} missing: ${added.filter((n) => !names.includes(n))}`)
 
     for (const name of ['app alpha', 'app beta']) await tool('create_session', { folder, name, agent: 'shell' })
     await waitFor(async () => (await store()).runtime.filter((r) => r.run === 'running').length >= 2 || null, 15000, 300)

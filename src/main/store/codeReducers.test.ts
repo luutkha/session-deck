@@ -9,7 +9,8 @@ import {
   removeRepo,
   removeWorktree,
   setRepoCollapsed,
-  setWorktreeCollapsed
+  setWorktreeCollapsed,
+  setWorktreeCompareRef
 } from './codeReducers'
 
 const SHA = 'a'.repeat(40)
@@ -143,6 +144,20 @@ describe('removeWorktree', () => {
   it('an unknown id returns the same data object', () => {
     const data = sample()
     expect(removeWorktree(data, 'missing')).toBe(data)
+  })
+})
+
+describe('compare ref (D151 #8)', () => {
+  it('sets and clears the compare ref of one worktree; same value or unknown id = same data', () => {
+    const set = setWorktreeCompareRef(sample(), 'w2', 'dev')
+    expect(set.worktrees?.[1].compareRef).toBe('dev')
+    expect(set.worktrees?.[0]).not.toHaveProperty('compareRef')
+    expect(setWorktreeCompareRef(set, 'w2', 'dev')).toBe(set)
+    const cleared = setWorktreeCompareRef(set, 'w2', null)
+    expect(cleared.worktrees?.[1]).not.toHaveProperty('compareRef')
+    const data = sample()
+    expect(setWorktreeCompareRef(data, 'x', 'dev')).toBe(data)
+    expect(setWorktreeCompareRef(data, 'w1', null)).toBe(data)
   })
 })
 

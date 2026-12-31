@@ -9,11 +9,11 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const net = require('node:net')
-const { sleep, waitFor, makeChecker, launchApp } = require('./e2e-lib.cjs')
+const { sleep, waitFor, makeChecker, launchApp, JARVIS_TOOL_COUNT } = require('./e2e-lib.cjs')
 
 const PORT = 9525
 const DEFAULT_MCP_PORT = 47321
-const TOOL_COUNT = 120
+const TOOL_COUNT = JARVIS_TOOL_COUNT
 
 function listen(server, port) {
   return new Promise((resolve, reject) => {
@@ -114,7 +114,7 @@ async function main() {
     t.check('initialize answers with the tools capability', init.json && init.json.result && init.json.result.capabilities && init.json.result.capabilities.tools !== undefined, init.text.slice(0, 160))
     let extNames = await toolNames(cfg.url, externalToken)
     const jarvisNames = await toolNames(cfg.url, jarvisToken)
-    t.check('the outside token gets the full Jarvis tool set (120)', extNames.length === TOOL_COUNT && ['create_session', 'get_screen_state', 'set_view', 'office_submit_task', 'restart_jarvis'].every((name) => extNames.includes(name)), String(extNames.length))
+    t.check(`the outside token gets the full Jarvis tool set (${TOOL_COUNT})`, extNames.length === TOOL_COUNT && ['create_session', 'get_screen_state', 'set_view', 'office_submit_task', 'restart_jarvis'].every((name) => extNames.includes(name)), String(extNames.length))
     t.check('Jarvis own token gets the same 120 tools', jarvisNames.length === TOOL_COUNT, String(jarvisNames.length))
 
     // ---- real control of the app over the outside endpoint
@@ -157,8 +157,8 @@ async function main() {
     }
     const setPortText = async (value) => {
       await ev(pick('[data-mcp-port]') + '.focus()')
-      await keyDown('a', 'KeyA', 65, 2)
-      await keyUp('a', 'KeyA', 65, 2)
+      // Select the old text directly: Ctrl+A does not select on macOS (and Cmd+A needs CDP's editing command).
+      await ev(pick('[data-mcp-port]') + '.select()')
       await pressKey('Backspace', 'Backspace', 8)
       await typeText(String(value))
     }

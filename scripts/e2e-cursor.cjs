@@ -12,7 +12,7 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const { execFileSync } = require('node:child_process')
-const { ROOT, sleep, waitFor, makeChecker, launchApp } = require('./e2e-lib.cjs')
+const { ROOT, sleep, waitFor, makeChecker, launchApp, writeShim } = require('./e2e-lib.cjs')
 
 const PORT = 9515
 const HARNESS = path.join(ROOT, 'out', 'main', 'index.js')
@@ -86,7 +86,7 @@ rl.on('close', () => {
 function writeFakeAgent(shimDir) {
   fs.mkdirSync(shimDir, { recursive: true })
   fs.writeFileSync(path.join(shimDir, 'fake-cursor.cjs'), FAKE_AGENT_SOURCE, 'utf8')
-  fs.writeFileSync(path.join(shimDir, 'cursor-agent.cmd'), '@node "%~dp0fake-cursor.cjs" %*\r\n', 'utf8')
+  writeShim(shimDir, 'cursor-agent', 'fake-cursor.cjs')
 }
 
 function fileState(file) {
@@ -221,7 +221,7 @@ async function main() {
     const listed = await tool('list_sessions')
     t.check('2b: list_sessions shows it with agent cursor and the model', /"cursor e2e"[^\n]*· cursor ·/.test(listed.text) && /"cursor e2e"[^\n]*model gpt-5/.test(listed.text), listed.text.split('\n').find((line) => line.includes('cursor e2e')) ?? listed.text.slice(0, 240))
     const badge = await waitFor(() => app.evaluate(`(() => {
-      const card = [...document.querySelectorAll('[role=treeitem]')].find((node) => node.innerText.includes('cursor e2e'))
+      const card = [...document.querySelectorAll('[role=treeitem][data-session-card]')].find((node) => node.innerText.includes('cursor e2e'))
       if (!card) return null
       const pill = card.querySelector('[aria-label="Cursor"]')
       return pill ? pill.innerText.trim() : null

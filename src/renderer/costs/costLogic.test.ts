@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { TimelineTurn } from '../../shared/types'
-import { costTotals, dailyCosts, niceMax, sessionCostRows, startOfDay } from './costLogic'
+import { costTotals, dailyCosts, formatTokens, groupedCosts, niceMax, sessionCostRows, startOfDay, tokenTotal } from './costLogic'
 
 const NOW = new Date(2026, 9, 31, 15, 0, 0).getTime() // Oct 31, 15:00 local
 const at = (daysAgo: number, hour = 10): number => {
@@ -49,5 +49,26 @@ describe('sessionCostRows', () => {
 describe('niceMax', () => {
   it.each([[0, 1], [0.03, 0.05], [0.7, 1], [1.2, 2], [2.2, 2.5], [4, 5], [7, 10], [13, 20]])('%d -> %d', (value, expected) => {
     expect(niceMax(value)).toBeCloseTo(expected)
+  })
+})
+
+describe('cost dashboard (D151 #13)', () => {
+  const now = new Date(2026, 11, 28, 12).getTime()
+  const turn = (sessionId: string, daysAgo: number, costUsd: number | null) => ({ id: `${sessionId}${String(daysAgo)}${String(costUsd)}`, sessionId, prompt: '', startedAt: now - daysAgo * 86_400_000, endedAt: null, end: null, costUsd, neededYou: false })
+  const sessions = [
+    { id: 'a', name: 'A', cwd: '/w/api', agent: 'claude' as const },
+    { id: 'b', name: 'B', cwd: '/w/api', agent: 'opencode' as const },
+    { id: 'c', name: 'C', cwd: 'C:\\w\\web' }
+  ]
+  const turns = new Map([['a', [turn('a', 0, 1), turn('a', 10, 5)]], ['b', [turn('b', 1, 2), turn('b', 2, null)]], ['c', [turn('c', 3, 0.5)]]])
+
+  it('groups by agent and folder inside the range', () => {
+    expect(groupedCosts(sessions, turns, now, 7, 'agent').map((r) => [r.label, r.cost, r.turns])).toEqual([['OpenCode', 2, 1], ['Claude Code', 1.5, 2]])
+    expect(groupedCosts(sessions, turns, now, 30, 'folder').map((r) => [r.label, r.cost, r.sessions])).toEqual([['api', 8, 2], ['web', 0.5, 1]])
+  })
+
+  it('formats token counts', () => {
+    expect([0, 980, 12_345, 4_560_000, 1_200_000_000].map(formatTokens)).toEqual(['0', '980', '12.3k', '4.56M', '1.20B'])
+    expect(tokenTotal({ input: 1, output: 2, cacheRead: 3, cacheWrite: 4 })).toBe(10)
   })
 })

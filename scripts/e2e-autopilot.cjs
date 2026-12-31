@@ -9,7 +9,10 @@
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const { sleep, waitFor, makeChecker, launchApp } = require('./e2e-lib.cjs')
+const { sleep, waitFor, makeChecker, launchApp, installIdleAgents } = require('./e2e-lib.cjs')
+
+// The OpenCode sessions here only need to run idle: a fake on PATH, never the real CLI (D151).
+installIdleAgents(['opencode'])
 
 const RESET_IN_SEC = 50
 
@@ -49,7 +52,7 @@ async function main() {
 
     // Start all three (activating each starts its process), then make one busy.
     for (const s of [idle, busy, kept]) {
-      await app.evaluate(`[...document.querySelectorAll('[role=treeitem]')].find((n) => n.innerText.includes(${js(s.name)}))?.click()`)
+      await app.evaluate(`[...document.querySelectorAll('[role=treeitem][data-session-card]')].find((n) => n.innerText.includes(${js(s.name)}))?.click()`)
       await waitFor(() => running(s.id), 20000, 400)
     }
     await post(`/hook/${encodeURIComponent(busy.id)}/UserPromptSubmit`, { prompt: 'long job' })

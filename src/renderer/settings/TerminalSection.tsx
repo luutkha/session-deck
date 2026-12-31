@@ -3,7 +3,7 @@
 // Graphics (D62): which xterm renderer, reduced effects, and the GPU acceleration preference (applied at restart).
 import { useEffect, useState, type ReactElement } from 'react'
 import { useTermView } from '../Terminal/useTermView'
-import { SCROLLBACK_MAX, SCROLLBACK_MIN, clampScrollback } from '../Terminal/termView'
+import { SCROLLBACK_MAX, SCROLLBACK_MIN, clampScrollback, fontSizeFor } from '../Terminal/termView'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import {
@@ -236,8 +236,9 @@ export function TerminalSection(): ReactElement {
       <div className="flex flex-col gap-1.5">
         <div className="flex items-center justify-between gap-2">
           <Label className="text-[13px] font-medium text-foreground">Zoom</Label>
-          <span data-testid="termview-zoom" className="text-xs tabular-nums text-muted-foreground">
-            {String(termView.zoomPercent)}%
+          <span className="text-xs tabular-nums text-muted-foreground">
+            <span data-testid="termview-zoom">{String(termView.zoomPercent)}%</span>
+            <span data-testid="termview-font-size"> · font {String(fontSizeFor(termView.zoomPercent))} px</span>
           </span>
         </div>
         <div className="flex items-center gap-2">

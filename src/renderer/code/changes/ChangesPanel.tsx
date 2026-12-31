@@ -17,6 +17,8 @@ import {
   LoaderCircle,
   MessageSquare,
   PictureInPicture2,
+  FileSearch,
+  ScanSearch,
   RefreshCw,
   SendHorizontal,
   X,
@@ -47,6 +49,13 @@ import { useWorktreeFileDiff } from './useWorktreeFileDiff'
 import { useWorktreeFilePreview } from './useWorktreeFilePreview'
 import { PreviewView } from './PreviewView'
 import { GitSection } from './GitSection'
+import { CompareBar } from './CompareBar'
+import { ConflictView } from './ConflictView'
+import { OperationBar } from './OperationBar'
+import { PrLine } from './PrPill'
+import { refreshPrStatus } from './prStatusStore'
+import { AskNoticeLine, FixDialog, useAskAgent } from './AskAgent'
+import { fixPrompt, hunkAt, reviewPrompt } from './reviewPrompts'
 import { useGitActions } from './useGitActions'
 import { isPreviewable } from './preview'
 import { DiscardConfirm, type DiscardRequest } from './DiscardConfirm'
@@ -87,6 +96,8 @@ export interface ChangesTarget {
   readonly agent: AgentKind
   /** True when the session's process is running and not sleeping: the comments can be typed right away. */
   readonly active: boolean
+  /** D151 (#3): shown in the Ask to fix dialog; absent = "The session". */
+  readonly name?: string
 }
 
 interface Selection {
@@ -209,6 +220,8 @@ interface PanelHeaderProps {
   readonly onTreeView: (on: boolean) => void
   /** Side-by-side diff toggle; only the wide (split) layout offers it. */
   readonly sideBySide?: { readonly on: boolean; readonly set: (on: boolean) => void } | undefined
+  /** D151 (#3): asks the agent to review every change, or (file = true) the open file; absent = no buttons. */
+  readonly onAskReview?: ((file: boolean) => void) | undefined
 }
 
 const DIFF_TOGGLE_LABEL = 'Show the diff'
@@ -292,7 +305,8 @@ function PanelHeader({
   onOpenInEditor,
   treeView,
   onTreeView,
-  sideBySide
+  sideBySide,
+  onAskReview
 }: PanelHeaderProps): ReactElement {
   // The split layout shows list and diff together: there is no "back to the list" step, only the title.
   const showBack = layout === 'stack' && selectedPath !== null
@@ -346,6 +360,12 @@ function PanelHeader({
             icon={<ListTree aria-hidden="true" />}
           />
         )}
+        {onAskReview !== undefined && selectedPath !== null ? (
+          <HeaderIconButton label="Ask the agent to review this file" dataAttr="data-ask-review-file" onClick={(): void => onAskReview(true)} icon={<FileSearch aria-hidden="true" />} />
+        ) : null}
+        {onAskReview !== undefined ? (
+          <HeaderIconButton label="Ask the agent to review all these changes" dataAttr="data-ask-review" onClick={(): void => onAskReview(false)} icon={<ScanSearch aria-hidden="true" />} />
+        ) : null}
         {onDetach !== undefined ? <DetachButton onDetach={onDetach} /> : null}
         <RefreshButton loading={loading} onRefresh={onRefresh} />
       </div>
@@ -401,13 +421,13 @@ function fileRows(
 ): ReactElement {
   const { rows, anyUncommitted } = filesView
   return (
-    <ul role="listbox" aria-label="Changed files" className="flex flex-col gap-0.5 p-1">
+    <ul role="tree" aria-label="Changed files" className="flex flex-col gap-0.5 p-1">
       {rows.map((row): ReactElement => {
         if (row.node.kind === 'dir') {
           const dir = row.node
           const open = !tree.collapsed.has(dir.path)
           return (
-            <li key={'dir:' + dir.path} role="presentation">
+            <li key={'dir:' + dir.path} role="treeitem" aria-expanded={open} aria-selected={false} aria-label={dir.name}>
               <button
                 type="button"
                 data-changes-dir={dir.path}
@@ -433,7 +453,7 @@ function fileRows(
             {...(tree.on ? { depth: row.depth } : {})}
             viewed={isViewed(viewed.map, file)}
             onToggleViewed={viewed.toggle}
-            {...(file.uncommitted === true ? { onDiscard } : {})}
+            {...(file.uncommitted === true && file.conflict !== true ? { onDiscard } : {})}
             {...(anyUncommitted ? { ticked: !ticks.unticked.has(file.path), onToggleTick: ticks.toggle } : {})}
             {...(openInViewer !== null && canOpenInViewer(file) ? { onOpenViewer: openInViewer } : {})}
           />
@@ -542,6 +562,10 @@ export function ChangesPanel({
 }: ChangesPanelProps): ReactElement {
   const list = useWorktreeChanges(worktreeId)
   const git = useGitActions(worktreeId, list.changes, list.refresh)
+  // D151 (#3): review / fix prompts go to the target session (Claude, OpenCode, Cursor; never a Shell).
+  const askTarget = target !== undefined && target.agent !== 'shell' ? target : undefined
+  const ask = useAskAgent(askTarget?.sessionId ?? null)
+  const [fixing, setFixing] = useState<{ readonly path: string; readonly index: number } | null>(null)
   const [selection, setSelection] = useState<Selection | null>(null)
   const [annotations, setAnnotations] = useState<readonly DiffAnnotation[]>((): readonly DiffAnnotation[] =>
     readStoredAnnotations(worktreeId)
@@ -559,8 +583,9 @@ export function ChangesPanel({
   const treeNodes = useMemo(() => (treeView && files !== undefined ? buildTree(files) : null), [files, treeView])
   const filesView = useMemo<FileRowsView>(() => ({
     rows: treeNodes !== null ? flattenVisible(treeNodes, collapsed) : flatFileRows(files ?? []),
-    anyUncommitted: (files ?? []).some((file): boolean => file.uncommitted === true)
-  }), [files, treeNodes, collapsed])
+    // D151 (#9): no commit ticks while a merge/rebase is stopped (the operation bar finishes it).
+    anyUncommitted: list.changes?.operation === undefined && (files ?? []).some((file): boolean => file.uncommitted === true)
+  }), [files, treeNodes, collapsed, list.changes?.operation])
   // D86: "viewed" marks (per worktree, kept in localStorage; a mark vanishes when the file changes again).
   const [viewed, setViewed] = useState<ViewedMap>((): ViewedMap => readViewed(worktreeId))
   useEffect((): (() => void) => {
@@ -615,9 +640,10 @@ export function ChangesPanel({
   const [diffRefresh, setDiffRefresh] = useState(0)
   const refresh = useCallback((): void => {
     list.refresh()
+    refreshPrStatus(worktreeId)
     // A same-size edit leaves the content key unchanged: force the open file's diff to be re-read as well.
     setDiffRefresh((count: number): number => count + 1)
-  }, [list.refresh])
+  }, [list.refresh, worktreeId])
   const diff = useWorktreeFileDiff(worktreeId, selectedPath, contentKey, diffRefresh)
   const previewable = selectedPath !== null && isPreviewable(selectedPath)
   const selectedFile = selectedPath === null ? undefined : list.changes?.files.find((file) => file.path === selectedPath)
@@ -725,11 +751,15 @@ export function ChangesPanel({
   ), [viewerSessionId, viewerRoot])
 
   const gitSection = (
+    <>
+    <OperationBar worktreeId={worktreeId} changes={list.changes} onChanged={refresh} />
+    <PrLine worktreeId={worktreeId} />
     <GitSection
       git={git}
       changes={list.changes}
       {...(target !== undefined ? { onOpenUrl: (url: string): void => { void window.api.openLink(target.sessionId, url, false) } } : {})}
     />
+    </>
   )
   // Stable row callbacks: memo(ChangeRow) only helps when the props it compares do not change on every render.
   const selectFile = useCallback((path: string): void => setSelection({ worktreeId, path }), [worktreeId])
@@ -746,7 +776,13 @@ export function ChangesPanel({
       tree={{ on: treeView, collapsed, toggle: (dir: string): void => setCollapsed((current) => toggleCollapsed(current, dir)) }}
     />
   )
-  const fileView = selectedPath === null ? null : viewMode === 'preview' && previewable ? (
+  const openSelectedInEditor = (line: number): void => {
+    if (selectedFile === undefined) return
+    void window.api.openInEditor(worktreeId, selectedFile.path, line).catch((error: unknown) => setDiscardError(error instanceof Error ? error.message : String(error)))
+  }
+  const fileView = selectedPath === null ? null : selectedFile?.conflict === true ? (
+    <ConflictView worktreeId={worktreeId} path={selectedPath} contentKey={contentKey} onChanged={refresh} onOpenInEditor={(): void => openSelectedInEditor(1)} />
+  ) : viewMode === 'preview' && previewable ? (
     <PreviewView
       preview={preview.preview}
       loading={preview.loading}
@@ -762,7 +798,10 @@ export function ChangesPanel({
       {...(selectedFile !== undefined && selectedFile.kind !== 'deleted' && !(split && sideBySide)
         ? { onOpenLine: (line: number): void => { void window.api.openInEditor(worktreeId, selectedFile.path, line).catch((error: unknown) => setDiscardError(error instanceof Error ? error.message : String(error))) } }
         : {})}
-      {...(selectedFile !== undefined && selectedFile.kind !== 'untracked' && !(split && sideBySide)
+      {...(askTarget !== undefined && selectedFile !== undefined && !(split && sideBySide)
+        ? { onFixHunk: (index: number): void => setFixing({ path: selectedFile.path, index }) }
+        : {})}
+      {...(selectedFile !== undefined && selectedFile.kind !== 'untracked' && !(split && sideBySide) && list.changes?.compareRef === undefined
         ? {
             onDiscardHunk: (index: number, header: string): void => {
               setDiscardError(null)
@@ -806,8 +845,12 @@ export function ChangesPanel({
             writeTreePref(on)
           }}
           {...(split ? { sideBySide: { on: sideBySide, set: setSideBySide } } : {})}
+          {...(askTarget !== undefined && list.changes !== null && list.changes.files.length > 0 && list.changes.error === undefined
+            ? { onAskReview: (file: boolean): void => { if (list.changes !== null) void ask.send(reviewPrompt(list.changes, file ? selectedPath : null)) } }
+            : {})}
           {...(onDetach !== undefined ? { onDetach } : {})}
         />
+        {split || selectedPath === null ? <CompareBar worktreeId={worktreeId} changes={list.changes} onChanged={refresh} /> : null}
         {split ? (
           <div className="flex min-h-0 flex-1">
             <div data-changes-list="" className="flex w-[300px] shrink-0 flex-col border-r border-border">
@@ -834,6 +877,19 @@ export function ChangesPanel({
             void confirmDiscard()
           }}
           onCancel={(): void => setDiscardRequest(null)}
+        />
+        <AskNoticeLine notice={ask.notice} onDismiss={ask.dismiss} />
+        <FixDialog
+          open={fixing !== null}
+          path={fixing?.path ?? ''}
+          sessionName={askTarget?.name ?? 'The session'}
+          onCancel={(): void => setFixing(null)}
+          onSend={(instruction: string): void => {
+            const hunk = fixing !== null && diff.diff !== null && diff.diff.path === fixing.path ? hunkAt(diff.diff.diff, fixing.index) : null
+            setFixing(null)
+            // The answer (typed / queued / refused) shows in the notice line; typing can take a few seconds.
+            if (fixing !== null && hunk !== null) void ask.send(fixPrompt(fixing.path, hunk, instruction))
+          }}
         />
         {showStrip ? (
           <CommentsStrip

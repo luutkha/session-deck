@@ -218,6 +218,7 @@ export function createMainAttention(): AttentionService {
   const attentionMap = new Map<Id, AttentionReason | null>()
 
   return {
+    injectHook: () => undefined,
     async start() {
       started = true
     },

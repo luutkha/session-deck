@@ -1,14 +1,15 @@
-import { ipcMain } from 'electron'
+import { ipcMain, type WebContents } from 'electron'
 import path from 'node:path'
-import type { CreateWorktreeResult, DiscardResult, FileDiff, FilePreview, HookEvent, Id, Repo, RepoBranches, Worktree, WorktreeChanges } from '../../shared/types'
+import { isCompareRef, type CompareChoices, type ConflictFile, type ConflictPick, type ConflictResult, type CreateWorktreeResult, type DiscardResult, type FileDiff, type FilePreview, type HookEvent, type Id, type Repo, type RepoBranches, type Worktree, type WorktreeChanges, type WorktreePrStatus } from '../../shared/types'
 import { IPC } from '../../shared/ipc'
 import type { SessionStore } from '../store'
-import { createGitWorktree, defaultWorktreesRoot, discardFile, discardHunk, listBranches, readFileDiff, resolveCommit, readWorktreeChanges, readWorktreePreview, repoFolderName, resolveRepoRoot, validateWorktreeName } from '../git'
+import { createWorktreeWatcher, gitDirOf, readWorktreePr, abortOperation, continueOperation, markConflictResolved, readConflictFile, writeConflictPicks, compareRefError, createGitWorktree, readCompareChoices, resolveCompareRef, defaultWorktreesRoot, discardFile, discardHunk, listBranches, readFileDiff, resolveCommit, readWorktreeChanges, readWorktreePreview, repoFolderName, resolveRepoRoot, validateWorktreeName } from '../git'
 import { asCreateWorktreeInput, assertBoolean, assertId, assertNonEmptyString } from './ipcValidation'
 import type { SessionController } from './sessionController'
 import { createCodeGitOps, type CodeGitOps } from './codeGitOps'
 import { asCommitInput, asPullRequestInput, asWorktreeRemoveOptions } from './codeGitValidation'
 import { openInEditor } from './editorOpen'
+import { createLimiter } from '../git/limiter'
 import { createEditorDeps } from './editorOpenReal'
 import { errorMessage, isRecord } from '../../shared/guards'
 
@@ -19,9 +20,12 @@ const MAX_PATH_LENGTH = 4096
 /** Pollers read this IPC repeatedly (10 s per Changes panel, 30 s per sidebar badge); reuse a recent scan. */
 export const CHANGES_CACHE_TTL_MS = 4000
 
+/** D151: the PR pills poll every 2 minutes per worktree; a result this young is shared (gh calls cost a network trip). */
+export const PR_CACHE_TTL_MS = 90_000
+
 /** What makes two results different for the windows (the time they were computed does not). */
 function changesKey(changes: WorktreeChanges): string {
-  return JSON.stringify([changes.files, changes.truncated, changes.error ?? null])
+  return JSON.stringify([changes.files, changes.truncated, changes.error ?? null, changes.compareRef ?? null, changes.operation ?? null])
 }
 
 interface CachedChanges {
@@ -59,6 +63,19 @@ export interface CodeWiring {
   /** D55 (Jarvis): removes a repo with its worktrees and sessions; one file's diff (same paths as the IPC). */
   removeRepo(repoId: Id): void
   fileDiff(rawWorktreeId: unknown, rawPath: unknown): Promise<FileDiff>
+  /** D151 (#8): compare with a branch/tag/commit (resolved first), or null = the base again; returns the new changes. */
+  setCompareRef(worktreeId: Id, ref: string | null): Promise<WorktreeChanges>
+  compareChoices(worktreeId: Id): Promise<CompareChoices>
+  /** D151: the GitHub PR of the worktree's branch and its CI checks (cached PR_CACHE_TTL_MS unless fresh). */
+  prStatus(worktreeId: Id, allowCached?: boolean): Promise<WorktreePrStatus>
+  /** D151 (#9): the conflict view (read, pick sides, mark resolved) and Continue / Abort of the stopped operation. */
+  readonly conflicts: {
+    read(worktreeId: Id, path: string): Promise<ConflictFile>
+    pick(worktreeId: Id, path: string, picks: readonly (ConflictPick | null)[]): Promise<ConflictResult>
+    mark(worktreeId: Id, path: string, how: 'keep' | 'delete'): Promise<ConflictResult>
+    continueOperation(worktreeId: Id): Promise<ConflictResult>
+    abortOperation(worktreeId: Id): Promise<ConflictResult>
+  }
   /** D60: commit, push, pull request, merge, delete from disk (the Changes panel and Jarvis). */
   readonly git: CodeGitOps
   /** A turn ended in some session: refresh the changes of its worktree and push them to the windows. */
@@ -135,6 +152,7 @@ export function createCodeWiring(deps: CodeWiringDeps): CodeWiring {
   }
 
   function forget(worktreeId: Id): void {
+    prCache.delete(worktreeId)
     latest.delete(worktreeId)
     changesCache.delete(worktreeId)
     const pending = timers.get(worktreeId)
@@ -271,6 +289,126 @@ export function createCodeWiring(deps: CodeWiringDeps): CodeWiring {
     return computeChanges(worktree)
   }
 
+  async function setCompareRef(worktreeId: Id, rawRef: string | null): Promise<WorktreeChanges> {
+    const worktree = worktreeOrThrow(worktreeId)
+    const ref = rawRef === null ? null : rawRef.trim()
+    if (ref !== null) {
+      if (!isCompareRef(ref)) throw new Error(compareRefError(ref))
+      await resolveCompareRef(worktree.path, ref)
+    }
+    store.setWorktreeCompareRef(worktreeId, ref)
+    changesCache.delete(worktreeId)
+    return computeChanges(worktreeOrThrow(worktreeId), true)
+  }
+
+  function compareChoices(worktreeId: Id): Promise<CompareChoices> {
+    const worktree = worktreeOrThrow(worktreeId)
+    return readCompareChoices(worktree.path, worktree.baseBranch, worktree.compareRef ?? null)
+  }
+
+  /** Runs a conflict action on a freshly computed list, then recomputes so every window shows the new state. */
+  async function afterConflict(worktreeId: Id, action: (worktree: Worktree, current: WorktreeChanges) => Promise<ConflictResult>): Promise<ConflictResult> {
+    const worktree = worktreeOrThrow(worktreeId)
+    const current = await computeChanges(worktree, true)
+    const result = await action(worktree, current)
+    await computeChanges(worktree, true)
+    return result
+  }
+
+  const prCache = new Map<Id, WorktreePrStatus>()
+  /** gh makes a network call: a sidebar of many worktrees asks at most two at a time. */
+  const prSlots = createLimiter(2)
+  const prInFlight = new Map<Id, Promise<WorktreePrStatus>>()
+  function prKey(status: WorktreePrStatus): string {
+    return JSON.stringify([status.pr === null ? null : { ...status.pr, checkedAt: 0 }, status.reason ?? null, status.error ?? null])
+  }
+  function prStatus(worktreeId: Id, allowCached = false): Promise<WorktreePrStatus> {
+    const worktree = worktreeOrThrow(worktreeId)
+    const cached = prCache.get(worktreeId)
+    if (allowCached && cached !== undefined && deps.now() - cached.checkedAt < PR_CACHE_TTL_MS) return Promise.resolve(cached)
+    const running = prInFlight.get(worktreeId)
+    if (running !== undefined) return running
+    const next = prSlots(() => readWorktreePr(worktree, { ghReady: deps.ghReady, now: deps.now })).then((status) => {
+      const previous = prCache.get(worktreeId)
+      if (store.getWorktree(worktreeId) !== undefined) prCache.set(worktreeId, status)
+      if (previous === undefined || prKey(previous) !== prKey(status)) broadcast(IPC.evWorktreePr, status)
+      return status
+    }).finally(() => prInFlight.delete(worktreeId))
+    prInFlight.set(worktreeId, next)
+    return next
+  }
+
+  // D151 Wave 5 (#28): a worktree whose Changes view is open is watched (files + its git dir) instead of polled.
+  const watchedBy = new Map<number, { readonly sender: WebContents; readonly ids: Map<Id, number> }>()
+  const watcher = createWorktreeWatcher({
+    onChange: (worktreeId) => {
+      const worktree = store.getWorktree(worktreeId)
+      if (worktree === undefined) return
+      computeChanges(worktree, true).then((changes) => {
+        // Straight to every window watching it (a detached Changes window gets no broadcast).
+        for (const { sender, ids } of watchedBy.values()) {
+          if (ids.has(worktreeId) && !sender.isDestroyed()) sender.send(IPC.evWorktreeChanges, changes)
+        }
+      }, (error: unknown) => onError('worktree watch refresh', error))
+    }
+  })
+  async function setWatch(sender: WebContents, worktreeId: Id, on: boolean): Promise<boolean> {
+    const worktree = worktreeOrThrow(worktreeId)
+    let entry = watchedBy.get(sender.id)
+    if (on) {
+      const count = entry?.ids.get(worktreeId)
+      if (entry !== undefined && count !== undefined) {
+        entry.ids.set(worktreeId, count + 1)
+        return true
+      }
+      const gitDir = await gitDirOf(worktree.path)
+      const ok = watcher.acquire(worktreeId, gitDir !== null && !gitDir.startsWith(worktree.path) ? [worktree.path, gitDir] : [worktree.path])
+      if (!ok) return false
+      if (entry === undefined) {
+        entry = { sender, ids: new Map<Id, number>() }
+        watchedBy.set(sender.id, entry)
+        const senderId = sender.id
+        sender.once('destroyed', () => {
+          const gone = watchedBy.get(senderId)
+          if (gone === undefined) return
+          for (const id of gone.ids.keys()) watcher.release(id)
+          watchedBy.delete(senderId)
+        })
+      }
+      entry.ids.set(worktreeId, 1)
+      return true
+    }
+    const count = entry?.ids.get(worktreeId)
+    if (entry === undefined || count === undefined) return false
+    if (count > 1) entry.ids.set(worktreeId, count - 1)
+    else {
+      entry.ids.delete(worktreeId)
+      watcher.release(worktreeId)
+    }
+    return false
+  }
+
+  const PICKS: ReadonlySet<string> = new Set(['ours', 'theirs', 'both', 'base'])
+  const conflicts: CodeWiring['conflicts'] = {
+    read: async (worktreeId, filePath) => {
+      const worktree = worktreeOrThrow(worktreeId)
+      return readConflictFile(worktree, filePath, latest.get(worktreeId) ?? await computeChanges(worktree, true))
+    },
+    pick: (worktreeId, filePath, picks) => afterConflict(worktreeId, (wt, current) => writeConflictPicks(wt, filePath, picks, current)),
+    mark: (worktreeId, filePath, how) => afterConflict(worktreeId, (wt, current) => markConflictResolved(wt, filePath, how, current)),
+    continueOperation: (worktreeId) => afterConflict(worktreeId, (wt, current) => continueOperation(wt, current)),
+    abortOperation: (worktreeId) => afterConflict(worktreeId, (wt) => abortOperation(wt))
+  }
+
+  function asPicks(raw: unknown): (ConflictPick | null)[] {
+    if (!Array.isArray(raw) || raw.length > 1000) throw new Error('picks must be a list of at most 1000 entries')
+    return raw.map((pick: unknown): ConflictPick | null => {
+      if (pick === null) return null
+      if (typeof pick !== 'string' || !PICKS.has(pick)) throw new Error('a pick must be ours, theirs, both, base or null')
+      return pick as ConflictPick
+    })
+  }
+
   function removeWorktree(worktreeId: Id): void {
     forget(worktreeId)
     controller.removeWorktree(worktreeId)
@@ -305,7 +443,14 @@ export function createCodeWiring(deps: CodeWiringDeps): CodeWiring {
     ipcMain.handle(IPC.worktreeRemovalInfo, (_event, rawId: unknown) => git.removalInfo(assertId(rawId, 'worktree id')))
     ipcMain.handle(IPC.worktreeBranchStatus, (_event, rawId: unknown) => git.branchStatus(assertId(rawId, 'worktree id')))
     ipcMain.handle(IPC.worktreeCommit, (_event, raw: unknown) => git.commit(asCommitInput(raw)))
-    ipcMain.handle(IPC.worktreePush, (_event, rawId: unknown) => git.push(assertId(rawId, 'worktree id')))
+    // D151: a push or a new PR changes what the PR pill shows; read it again right after.
+    const refreshPr = (id: Id): void => { prStatus(id).catch((error: unknown) => onError('worktree pr status', error)) }
+    ipcMain.handle(IPC.worktreePush, async (_event, rawId: unknown) => {
+      const id = assertId(rawId, 'worktree id')
+      const result = await git.push(id)
+      refreshPr(id)
+      return result
+    })
     ipcMain.handle(IPC.worktreeOpenInEditor, (_event, rawId: unknown, rawPath: unknown, rawLine: unknown) => {
       const worktree = store.getWorktree(assertId(rawId, 'worktree id'))
       if (worktree === undefined) throw new Error('Worktree not found')
@@ -313,7 +458,12 @@ export function createCodeWiring(deps: CodeWiringDeps): CodeWiring {
       return openInEditor(createEditorDeps(), worktree.path, assertNonEmptyString(rawPath, 'file path'), line)
     })
     ipcMain.handle(IPC.worktreePull, (_event, rawId: unknown) => git.pull(assertId(rawId, 'worktree id')))
-    ipcMain.handle(IPC.worktreeCreatePr, (_event, rawId: unknown, raw: unknown) => git.createPr(assertId(rawId, 'worktree id'), asPullRequestInput(raw)))
+    ipcMain.handle(IPC.worktreeCreatePr, async (_event, rawId: unknown, raw: unknown) => {
+      const id = assertId(rawId, 'worktree id')
+      const result = await git.createPr(id, asPullRequestInput(raw))
+      refreshPr(id)
+      return result
+    })
     ipcMain.handle(IPC.worktreeMerge, (_event, rawId: unknown) => git.merge(assertId(rawId, 'worktree id')))
     ipcMain.handle(IPC.worktreeSetCollapsed, (_event, rawId: unknown, rawCollapsed: unknown): void => {
       store.setWorktreeCollapsed(assertId(rawId, 'worktree id'), assertBoolean(rawCollapsed, 'collapsed'))
@@ -323,6 +473,32 @@ export function createCodeWiring(deps: CodeWiringDeps): CodeWiring {
       (_event, rawId: unknown, rawOptions?: unknown): Promise<WorktreeChanges> =>
         changes(assertId(rawId, 'worktree id'), isRecord(rawOptions) && rawOptions.allowCached === true)
     )
+    ipcMain.handle(IPC.worktreeSetCompareRef, (_event, rawId: unknown, rawRef: unknown) => {
+      if (rawRef !== null && typeof rawRef !== 'string') throw new Error('compare ref must be a string or null')
+      return setCompareRef(assertId(rawId, 'worktree id'), rawRef)
+    })
+    ipcMain.handle(IPC.worktreeCompareChoices, (_event, rawId: unknown) => compareChoices(assertId(rawId, 'worktree id')))
+    const filePathArg = (raw: unknown): string => assertNonEmptyString(raw, 'file path', MAX_PATH_LENGTH)
+    ipcMain.handle(IPC.worktreeConflictRead, (_event, rawId: unknown, rawPath: unknown) => conflicts.read(assertId(rawId, 'worktree id'), filePathArg(rawPath)))
+    ipcMain.handle(IPC.worktreeConflictPick, (_event, rawId: unknown, rawPath: unknown, rawPicks: unknown) =>
+      conflicts.pick(assertId(rawId, 'worktree id'), filePathArg(rawPath), asPicks(rawPicks)))
+    ipcMain.handle(IPC.worktreeConflictMark, (_event, rawId: unknown, rawPath: unknown, rawHow: unknown) => {
+      if (rawHow !== 'keep' && rawHow !== 'delete') throw new Error('how must be keep or delete')
+      return conflicts.mark(assertId(rawId, 'worktree id'), filePathArg(rawPath), rawHow)
+    })
+    ipcMain.handle(IPC.worktreeOperationContinue, (_event, rawId: unknown) => conflicts.continueOperation(assertId(rawId, 'worktree id')))
+    ipcMain.handle(IPC.worktreeOperationAbort, (_event, rawId: unknown) => conflicts.abortOperation(assertId(rawId, 'worktree id')))
+    ipcMain.handle(IPC.worktreeWatchCount, (): number => watcher.size())
+    ipcMain.handle(IPC.worktreeWatch, (event, rawId: unknown, rawOn: unknown) =>
+      setWatch(event.sender, assertId(rawId, 'worktree id'), assertBoolean(rawOn, 'on')))
+    ipcMain.handle(IPC.worktreePrStatus, (_event, rawId: unknown, rawOptions?: unknown) =>
+      prStatus(assertId(rawId, 'worktree id'), isRecord(rawOptions) && rawOptions.allowCached === true))
+    // D151: opens the PR page main read from gh (never a URL from the renderer).
+    ipcMain.handle(IPC.worktreeOpenPr, async (_event, rawId: unknown): Promise<void> => {
+      const status = await prStatus(assertId(rawId, 'worktree id'), true)
+      if (status.pr === null) throw new Error('This worktree has no pull request.')
+      await deps.openExternal(status.pr.url)
+    })
     ipcMain.handle(IPC.worktreeFileDiff, (_event, rawId: unknown, rawPath: unknown) => fileDiff(rawId, rawPath))
     ipcMain.handle(IPC.worktreeDiscardFile, (_event, rawId: unknown, rawPath: unknown) => discardOneFile(rawId, rawPath))
     ipcMain.handle(IPC.worktreeDiscardHunk, (_event, rawId: unknown, rawPath: unknown, rawIndex: unknown, rawHeader: unknown) => discardOneHunk(rawId, rawPath, rawIndex, rawHeader))
@@ -339,6 +515,10 @@ export function createCodeWiring(deps: CodeWiringDeps): CodeWiring {
     removeWorktree,
     removeRepo,
     fileDiff,
+    setCompareRef,
+    compareChoices,
+    conflicts,
+    prStatus,
     git,
     onHookEvent: (event) => {
       if (event.event !== 'Stop') return
@@ -346,6 +526,7 @@ export function createCodeWiring(deps: CodeWiringDeps): CodeWiring {
       if (worktreeId !== undefined) scheduleRefresh(worktreeId)
     },
     shutdown: () => {
+      watcher.closeAll()
       for (const timer of timers.values()) clearTimeout(timer)
       timers.clear()
     }

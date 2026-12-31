@@ -94,6 +94,8 @@ export interface JarvisToolDeps {
   /** Every recorded turn of every session (cost today). */
   readonly allTurns: () => readonly TimelineTurn[]
   readonly lastAway: () => AwaySummary | null
+  /** D151 (#18): the morning brief text (local data, no tokens); absent = the tool says it is not available. */
+  readonly morningBrief?: () => Promise<string>
   /** D54: Jarvis's scheduled instructions (scheduleService). */
   readonly schedules: {
     list(): readonly JarvisSchedule[]

@@ -151,7 +151,8 @@ describe('jarvisSwitchPlan (D54/D79)', () => {
     cursorModel,
     watchEnabled: false,
     watchEveryMinutes: 10,
-    plansEnabled: false
+    plansEnabled: false,
+    bulkConfirmOver: 1
   })
 
   it('does nothing without a Jarvis, for the same engine, or for a Claude model change', () => {

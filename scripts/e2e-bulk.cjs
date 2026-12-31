@@ -3,11 +3,11 @@
 // group menus apply to the whole selection, drag-and-drop still works (D20 guard), and the Hub board
 // shares the same selection rules.
 // Run: node scripts/e2e-bulk.cjs
-const { ROOT, sleep, waitFor, makeChecker, launchApp } = require('./e2e-lib.cjs')
+const { ROOT, sleep, waitFor, makeChecker, launchApp, SELECT_MOD } = require('./e2e-lib.cjs')
 
 const PORT = 9458
 const js = (value) => JSON.stringify(value)
-const CTRL = 2
+const CTRL = SELECT_MOD // Cmd on macOS
 const SHIFT = 8
 
 const runtimeOf = async (app, id) => (await app.evaluate('window.api.getStore()')).runtime.find((r) => r.sessionId === id)
@@ -17,7 +17,7 @@ const barCount = (app, scope = '') => app.evaluate(`document.querySelector('${sc
 const selectedCards = (app, scope = '') => app.evaluate(`document.querySelectorAll('${scope}[data-selected="true"]').length`)
 
 function cardExpr(name, scope = '') {
-  return `[...document.querySelectorAll('${scope}[role="treeitem"]')].find((n) => n.innerText.includes(${js(name)}))`
+  return `[...document.querySelectorAll('${scope}[role="treeitem"][data-session-card]')].find((n) => n.innerText.includes(${js(name)}))`
 }
 
 /** Real pointer click on a sidebar card with optional Ctrl (2) / Shift (8) modifiers. */
@@ -83,7 +83,7 @@ async function pressEscape(app) {
 function dragPhase(app, type, name, targetName) {
   return app.evaluate(`(() => {
     window.__bulkDt = window.__bulkDt || new DataTransfer()
-    const cards = [...document.querySelectorAll('[role="treeitem"]')]
+    const cards = [...document.querySelectorAll('[role="treeitem"][data-session-card]')]
     const card = cards.find((n) => n.innerText.includes(${js(name)}))
     const target = cards.find((n) => n.innerText.includes(${js(targetName)}))
     if (!card || !target) return 'missing'

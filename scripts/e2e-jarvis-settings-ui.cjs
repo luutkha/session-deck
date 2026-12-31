@@ -5,7 +5,7 @@
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const { sleep, waitFor, makeChecker, launchApp } = require('./e2e-lib.cjs')
+const { sleep, waitFor, makeChecker, launchApp, selectAll } = require('./e2e-lib.cjs')
 
 const PORT = 9511
 // The exact user-facing texts of src/renderer/settings/AgentsSection.tsx.
@@ -79,8 +79,7 @@ async function main() {
     }
     const clearMinutes = async () => {
       await ev(`${q(byLabel(MINUTES_LABEL))}.focus()`)
-      await keyDown('a', 'KeyA', 65, 2)
-      await keyUp('a', 'KeyA', 65, 2)
+      await selectAll(app)
       await pressKey('Backspace', 'Backspace', 8)
       await sleep(150)
     }

@@ -68,7 +68,8 @@ async function main() {
     }, 20000, 300)
     t.check('three Shell sessions run', !!running)
     await moveAway()
-    t.check('Manual (default) keeps the creation order', js(await names()) === js(['b-two', 'a-one', 'c-three']), js(await names()))
+    const manual = await waitFor(async () => (js(await names()) === js(['b-two', 'a-one', 'c-three']) ? true : null), 5000, 200)
+    t.check('Manual (default) keeps the creation order', manual === true, js(await names()))
     t.check('the sort button says Manual', (await ev(`document.querySelector('[data-sort-menu]')?.dataset.sort`)) === 'manual')
 
     await chooseSort('name')

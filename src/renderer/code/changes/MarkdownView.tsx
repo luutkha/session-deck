@@ -1,8 +1,7 @@
 // Rendered Markdown (rich previews, Code mode): marked -> DOMPurify -> token CSS. DOMPurify is
 // non-negotiable (markdown is untrusted content); links never navigate the window — they go through
 // the existing open pipeline (D12), so the will-navigate guard stays untouched.
-import { useMemo, type MouseEvent, type ReactElement } from 'react'
-import { marked } from 'marked'
+import { useEffect, useState, type MouseEvent, type ReactElement } from 'react'
 import DOMPurify from 'dompurify'
 import type { Id } from '../../../shared/types'
 import { cn } from '../../lib/utils'
@@ -29,10 +28,24 @@ function openRenderedLink(event: MouseEvent<HTMLDivElement>): void {
   }
 }
 
+// D151 Wave 5 (R7): marked is loaded the first time a Markdown file is shown, not with the window (its own chunk).
+type Marked = typeof import('marked')['marked']
+let markedLoad: Promise<Marked> | null = null
+export function loadMarked(): Promise<Marked> {
+  markedLoad ??= import('marked').then((m) => m.marked)
+  return markedLoad
+}
+
 export function MarkdownView({ content, truncated, sessionId, className }: MarkdownViewProps): ReactElement {
-  const html = useMemo((): string => {
-    const raw = marked.parse(content, { async: false })
-    return DOMPurify.sanitize(typeof raw === 'string' ? raw : '')
+  const [html, setHtml] = useState<string | null>(null)
+  useEffect((): (() => void) => {
+    let live = true
+    void loadMarked().then((marked) => {
+      if (!live) return
+      const raw = marked.parse(content, { async: false })
+      setHtml(DOMPurify.sanitize(typeof raw === 'string' ? raw : ''))
+    })
+    return (): void => { live = false }
   }, [content])
   return (
     <div className={cn('min-h-0 flex-1 overflow-auto', className)}>
@@ -42,7 +55,8 @@ export function MarkdownView({ content, truncated, sessionId, className }: Markd
         data-session-id={sessionId}
         className="px-4 py-3"
         onClick={openRenderedLink}
-        dangerouslySetInnerHTML={{ __html: html }}
+        aria-busy={html === null}
+        dangerouslySetInnerHTML={{ __html: html ?? '' }}
       />
     </div>
   )

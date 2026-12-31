@@ -25,8 +25,14 @@ export type PaletteCommand =
   | { readonly kind: 'open-settings-diagnostics' }
   | { readonly kind: 'show-away-summary' }
   | { readonly kind: 'show-costs' }
+  /** D151 (#18): the morning brief of the last 24 hours. */
+  | { readonly kind: 'show-brief' }
+  /** D151 (#31): mute or unmute a session's desktop notices and sounds. */
+  | { readonly kind: 'set-muted'; readonly id: Id; readonly muted: boolean }
   | { readonly kind: 'show-shortcuts' }
   | { readonly kind: 'fork-session'; readonly id: Id }
+  /** D151 (#17): saves the conversation as Markdown or HTML. */
+  | { readonly kind: 'export-conversation'; readonly id: Id; readonly format: 'markdown' | 'html' }
   /** D88: moves an Ops session into a Code-mode worktree (fresh conversation there). */
   | { readonly kind: 'move-to-code'; readonly id: Id; readonly worktreeId: Id }
   /** D88: opens the New worktree dialog; creating it moves this Ops session in. */
@@ -337,6 +343,28 @@ function thisSessionItems(
       run: { kind: 'fork-session', id: session.id }
     })
   }
+  // D151 (#31): no desktop notice or attention sound from this session.
+  items.push({
+    id: `this:mute:${session.id}`,
+    group: 'This session',
+    label: session.muted === true ? 'Unmute notifications for this session' : 'Mute notifications for this session',
+    detail: session.muted === true ? 'Desktop notices and sounds come back' : 'No desktop notice or sound from it (the bell stays)',
+    keywords: 'mute unmute silence quiet notifications sound notify',
+    run: { kind: 'set-muted', id: session.id, muted: session.muted !== true }
+  })
+  // D151 (#17): Claude and OpenCode keep a saved conversation that can be exported.
+  if ((session.agent ?? 'claude') === 'claude' || session.agent === 'opencode') {
+    for (const [format, label] of [['markdown', 'Markdown'], ['html', 'HTML']] as const) {
+      items.push({
+        id: `this:export-${format}:${session.id}`,
+        group: 'This session',
+        label: `Export conversation as ${label}…`,
+        detail: format === 'markdown' ? 'Save the messages of this conversation as a .md file' : 'Save the messages of this conversation as a web page',
+        keywords: `export save download conversation transcript ${format} ${format === 'html' ? 'web page' : 'md'}`,
+        run: { kind: 'export-conversation', id: session.id, format }
+      })
+    }
+  }
   items.push(...moveToCodeItems(session, repos, worktrees, detail))
   return [...items, ...statusItems(session, detail, statuses)]
 }
@@ -523,6 +551,14 @@ function actionItems(input: PaletteInput): readonly PaletteItem[] {
     detail: `Cost per day and per session (${modChord('Shift+R')})`,
     keywords: 'cost usage spend money dollars report chart',
     run: { kind: 'show-costs' }
+  })
+  items.push({
+    id: 'action:show-brief',
+    group: 'Actions',
+    label: 'Show morning brief',
+    detail: 'What finished, stopped, needs you or waits in a queue (last 24 hours)',
+    keywords: 'morning brief summary today digest what happened overnight news',
+    run: { kind: 'show-brief' }
   })
   items.push({
     id: 'action:show-shortcuts',

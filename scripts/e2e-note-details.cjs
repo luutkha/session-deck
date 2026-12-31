@@ -9,7 +9,7 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const { execFileSync } = require('node:child_process')
-const { sleep, waitFor, makeChecker, launchApp } = require('./e2e-lib.cjs')
+const { sleep, waitFor, makeChecker, launchApp, JARVIS_TOOL_COUNT } = require('./e2e-lib.cjs')
 
 const PORT = 9531
 const BRANCH = 'feat/notes-e2e'
@@ -107,7 +107,7 @@ async function main() {
 
     // ---- the agent's new tools are served
     const names = await toolNames(cfg.url, token)
-    t.check('the MCP tool list has 120 tools including the three note tools', names.length === 120 && ['set_next_step', 'set_note_links', 'get_session_notes'].every((n) => names.includes(n)), String(names.length))
+    t.check(`the MCP tool list has ${JARVIS_TOOL_COUNT} tools including the three note tools`, names.length === JARVIS_TOOL_COUNT && ['set_next_step', 'set_note_links', 'get_session_notes'].every((n) => names.includes(n)), String(names.length))
 
     // ---- an agent creates the session in a git folder and opens the Notes panel
     const created = await toolCall(cfg.url, token, 'create_session', { folder, name: 'notes e2e', agent: 'shell' })

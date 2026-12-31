@@ -29,7 +29,7 @@ export function AddRepositoryButton({ onClick }: AddRepositoryButtonProps): Reac
 /** Shown when no repository was added yet. The Add repository button above is the action. */
 export function NoRepositoriesHint(): ReactElement {
   return (
-    <div className="flex flex-col items-center justify-center px-4 py-8 text-center text-[12px] text-muted-foreground/70">
+    <div className="flex flex-col items-center justify-center px-4 py-8 text-center text-[12px] text-muted-foreground">
       Add a git repository to create worktrees.
     </div>
   )
@@ -37,7 +37,7 @@ export function NoRepositoriesHint(): ReactElement {
 
 export function NoMatchesHint(): ReactElement {
   return (
-    <div className="flex flex-col items-center justify-center px-4 py-8 text-center text-[12px] text-muted-foreground/70">
+    <div className="flex flex-col items-center justify-center px-4 py-8 text-center text-[12px] text-muted-foreground">
       No repositories, worktrees or sessions match the search.
     </div>
   )

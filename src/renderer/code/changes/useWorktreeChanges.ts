@@ -24,6 +24,8 @@ import { publishChanges } from './changeSummaryStore'
 
 const SECOND_MS = 1000
 export const DEFAULT_POLL_MS = 10 * SECOND_MS
+/** D151 (#28): while main watches the worktree's files, the poll is only a safety net. */
+export const WATCHED_POLL_MS = 60 * SECOND_MS
 
 /**
  * A key of the changing CONTENT of a list, not of when it was computed. Main recomputes on every poll and on many
@@ -38,9 +40,10 @@ export function changesContentKey(changes: WorktreeChanges | null): string {
     file.oldPath ?? '',
     file.additions,
     file.deletions,
-    file.uncommitted === true
+    file.uncommitted === true,
+    file.conflict === true
   ])).sort()
-  return JSON.stringify({ files, truncated: changes.truncated, error: changes.error ?? null })
+  return JSON.stringify({ files, truncated: changes.truncated, error: changes.error ?? null, compareRef: changes.compareRef ?? null, operation: changes.operation ?? null })
 }
 
 /** True when a push for this worktree already refreshed the data during the last poll interval. */
@@ -71,7 +74,19 @@ export function useWorktreeChanges(
   worktreeId: Id | null,
   options?: UseWorktreeChangesOptions
 ): WorktreeChangesResult {
-  const pollMs = options?.pollMs ?? DEFAULT_POLL_MS
+  // D151 (#28): main watches the files while this view is open; the poll slows down once the watch is on.
+  const [watched, setWatched] = useState(false)
+  useEffect((): (() => void) | undefined => {
+    if (worktreeId === null || window.api?.watchWorktree === undefined) return undefined
+    let live = true
+    setWatched(false)
+    window.api.watchWorktree(worktreeId, true).then((ok) => { if (live) setWatched(ok) }, () => undefined)
+    return (): void => {
+      live = false
+      void window.api.watchWorktree(worktreeId, false).catch(() => undefined)
+    }
+  }, [worktreeId])
+  const pollMs = options?.pollMs ?? (watched ? WATCHED_POLL_MS : DEFAULT_POLL_MS)
   const [state, setState] = useState<ChangesViewState>(INITIAL_CHANGES_VIEW)
   const [gate] = useState<RequestGate>(createRequestGate)
   const [tick, setTick] = useState(0)

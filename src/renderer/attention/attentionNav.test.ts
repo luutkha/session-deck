@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { ShortcutContext, ShortcutKeyEvent } from '../shell/openTabsLogic'
 import { decideAttentionShortcut, pickAttentionTarget } from './attentionNav'
+import { defaultBindings } from '../shortcuts/shortcutRegistry'
+
+const MAC = defaultBindings('darwin')
 
 const key = (over: Partial<ShortcutKeyEvent>): ShortcutKeyEvent => ({ key: 'ArrowDown', ctrlKey: true, shiftKey: true, altKey: false, metaKey: false, ...over })
 const ctx = (over: Partial<ShortcutContext> = {}): ShortcutContext => ({ dialogOpen: false, inputFocused: false, terminalFocused: false, ...over })
@@ -17,7 +20,8 @@ describe('decideAttentionShortcut', () => {
     expect(decideAttentionShortcut(key({ shiftKey: false }), ctx())).toBeNull()
     expect(decideAttentionShortcut(key({ altKey: true }), ctx())).toBeNull()
     expect(decideAttentionShortcut(key({ metaKey: true }), ctx())).toBeNull() // Ctrl+Cmd together
-    expect(decideAttentionShortcut(key({ ctrlKey: false, metaKey: true }), ctx())).toBe('next')
+    // The Cmd variant is the macOS default (D125 / D151 #30).
+    expect(decideAttentionShortcut(key({ ctrlKey: false, metaKey: true }), ctx(), { next: MAC.nextAttention, previous: MAC.previousAttention })).toBe('next')
     expect(decideAttentionShortcut(key({ key: 'ArrowLeft' }), ctx())).toBeNull()
     expect(decideAttentionShortcut(key({ key: 'a' }), ctx())).toBeNull()
   })

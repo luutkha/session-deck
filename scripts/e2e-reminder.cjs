@@ -33,7 +33,7 @@ async function main() {
     await sleep(600)
 
     // Put one real session on screen: its bell still shows, but it must never remind.
-    const card = (name) => `[...document.querySelectorAll('[role=treeitem]')].find((n) => n.innerText.includes(${js(name)}))`
+    const card = (name) => `[...document.querySelectorAll('[role=treeitem][data-session-card]')].find((n) => n.innerText.includes(${js(name)}))`
     await ev(`${card('reminder-shown')}?.click()`)
     const active = await waitFor(
       () => ev(`document.querySelector('[role=tab][aria-selected=true]')?.getAttribute('data-tab-id') ?? null`),

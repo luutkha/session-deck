@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest'
-import type { TraySettings } from '../../shared/types'
+import { DEFAULT_APP_SETTINGS, type TraySettings } from '../../shared/types'
 import {
   createDesktopNotifier,
   DEDUPE_WINDOW_MS,
@@ -33,7 +33,7 @@ class FakeNotification {
   }
 }
 
-const ALL_ON: TraySettings = { closeToTray: true, desktopNotifications: true, notifyOnlyWhenUnfocused: true }
+const ALL_ON: TraySettings = { ...DEFAULT_APP_SETTINGS.tray, closeToTray: true, desktopNotifications: true, notifyOnlyWhenUnfocused: true }
 
 interface Harness {
   readonly deps: DesktopNotifierDeps

@@ -15,6 +15,7 @@ import { createHookHandler } from './hooks'
 import { createLifecycle } from './lifecycle'
 import { createFork } from './fork'
 import { createModelCapability } from './model'
+import { createCliActivity } from '../cliActivity'
 import type { SessionControllerContext } from './context'
 import type { SessionController, SessionControllerDeps } from './types'
 
@@ -96,8 +97,18 @@ export function createSessionController(deps: SessionControllerDeps): SessionCon
   const fork = createFork(context, startup)
   const model = createModelCapability(context, lifecycle)
 
+  // D151 (D92 phase 2): turns of the extra agent CLIs, read from their terminal and reported as hook events.
+  const cliActivity = createCliActivity({
+    isCliSession: (id) => { const s = store.get().sessions.find((x) => x.id === id); return s !== undefined && s.agent === 'shell' && s.cliAgent !== undefined },
+    emit: (event) => attention.injectHook(event),
+    now: () => Date.now(),
+    setTimer: (callback, ms) => setTimeout(callback, ms),
+    clearTimer: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>)
+  })
+
   pty.onData((id: Id, data: string, seq: number) => {
     attention.noteOutput(id)
+    cliActivity.noteOutput(id)
     try {
       signals.readScreenSignals(id, data)
     } catch (error) {
@@ -195,6 +206,7 @@ export function createSessionController(deps: SessionControllerDeps): SessionCon
       if (!findSession(id)) return
       attention.noteInput(id)
       if (!pty.isRunning(id)) return
+      cliActivity.noteInput(id, data)
       pty.write(id, data)
     },
 

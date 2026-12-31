@@ -244,6 +244,7 @@ export function createSleepPty(): SleepFakePty {
 export function createSleepAttention(): AttentionService {
   const map = new Map<Id, AttentionReason | null>()
   return {
+    injectHook: () => undefined,
     async start() {},
     async stop() {},
     claudeArgs: () => ['--settings', '/fake/settings.json'],

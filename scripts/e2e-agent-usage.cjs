@@ -9,7 +9,7 @@ const fs = require('node:fs')
 const http = require('node:http')
 const os = require('node:os')
 const path = require('node:path')
-const { sleep, waitFor, makeChecker, launchApp } = require('./e2e-lib.cjs')
+const { sleep, waitFor, makeChecker, launchApp, writeShim } = require('./e2e-lib.cjs')
 
 const PORT = 9489
 const js = (v) => JSON.stringify(v)
@@ -28,7 +28,7 @@ async function main() {
   fs.mkdirSync(codexHome)
   fs.writeFileSync(path.join(codexHome, 'auth.json'), js({ tokens: { access_token: TOKEN, account_id: 'acct-e2e' } }))
   fs.writeFileSync(path.join(bin, 'fake.js'), `console.log('FAKE-CODEX READY'); setInterval(() => {}, 1000)`)
-  fs.writeFileSync(path.join(bin, 'codex.cmd'), '@node "%~dp0fake.js" %*\r\n')
+  writeShim(bin, 'codex', 'fake.js')
 
   const requests = []
   let primaryPercent = 37

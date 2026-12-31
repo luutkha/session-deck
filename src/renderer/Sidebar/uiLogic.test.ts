@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import type { AttentionReason, Id } from '../../shared/types'
+import { defaultBindings } from '../shortcuts/shortcutRegistry'
 import {
   decideNewSessionShortcut,
   type NewSessionShortcutEvent,
@@ -297,8 +298,10 @@ describe('decideNewSessionShortcut', () => {
   })
 
   it('starts a session on Cmd+N / Cmd+Shift+N (Mac), including in the terminal', () => {
-    expect(decideNewSessionShortcut(ev({ ctrlKey: false, metaKey: true }), FREE)).toBe(true)
-    expect(decideNewSessionShortcut(ev({ ctrlKey: false, metaKey: true }), IN_TERMINAL)).toBe(true)
-    expect(decideNewSessionShortcut(ev({ ctrlKey: false, metaKey: true, shiftKey: true }), IN_TERMINAL)).toBe(true)
+    // The macOS defaults (D125 / D151 #30); Cmd keys work in the terminal too.
+    const mac = defaultBindings('darwin').newSession
+    expect(decideNewSessionShortcut(ev({ ctrlKey: false, metaKey: true }), FREE, mac)).toBe(true)
+    expect(decideNewSessionShortcut(ev({ ctrlKey: false, metaKey: true }), IN_TERMINAL, mac)).toBe(true)
+    expect(decideNewSessionShortcut(ev({ ctrlKey: false, metaKey: true, shiftKey: true }), IN_TERMINAL, mac)).toBe(true)
   })
 })

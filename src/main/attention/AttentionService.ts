@@ -79,6 +79,8 @@ export interface AttentionService {
   suspend(id: string): void
   forget(id: string): void
   raise(id: string, reason: AttentionReason): void
+  /** D151 (D92 phase 2): a hook event SessionDeck made itself (an extra CLI agent's turn, read from its terminal). */
+  injectHook(event: HookEvent): void
 }
 
 export function createAttentionService(deps: AttentionServiceDeps): AttentionService {
@@ -163,6 +165,7 @@ export function createAttentionService(deps: AttentionServiceDeps): AttentionSer
   }
 
   return {
+    injectHook: (event: HookEvent): void => handleHook(event),
     async start(): Promise<void> {
       if (started) return
 

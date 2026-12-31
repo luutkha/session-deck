@@ -1,7 +1,8 @@
 // The start of a session (D03, D50, D88): starting it, resuming it, the fallback when a resume fails and the
 // Claude conversation id (D01) every Claude session is tracked by.
 
-import type { Id, Session, ShellKind } from '../../../shared/types'
+import type { Id, Session } from '../../../shared/types'
+import { resolveShellProgram, type ShellProgram } from '../shellProgram'
 import { randomUUID } from 'node:crypto'
 import { shouldFallbackToNew, shouldRotateSessionId } from '../claudeLaunch'
 import { transcriptExists } from '../transcript'
@@ -95,9 +96,9 @@ export function createStartup(
     return false
   }
 
-  /** The program a Shell session runs (Settings > Code). */
-  function shellProgram(): ShellKind {
-    return store.getSettings().code.shell
+  /** The program a Shell session runs (Settings > Code), resolved for this system (D151). */
+  function shellProgram(): ShellProgram {
+    return resolveShellProgram(store.getSettings().code.shell, process.platform, process.env.SHELL)
   }
 
   function ensureClaudeSessionId(session: Session): Session {

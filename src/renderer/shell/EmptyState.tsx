@@ -38,7 +38,7 @@ export function EmptyState({
       </div>
       <Button onClick={onNewSession}>{buttonLabel}</Button>
       {note !== null ? <p role="alert" className="max-w-md text-xs text-destructive">{note}</p> : null}
-      <p className="text-[11px] text-muted-foreground/70" data-empty-shortcuts-hint="">
+      <p className="text-[11px] text-muted-foreground" data-empty-shortcuts-hint="">
         Press {modChord('/')} for all keyboard shortcuts.
       </p>
     </div>

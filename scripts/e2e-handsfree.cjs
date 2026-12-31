@@ -7,7 +7,10 @@
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const { sleep, waitFor, makeChecker, launchApp } = require('./e2e-lib.cjs')
+const { sleep, waitFor, makeChecker, launchApp, installIdleAgents } = require('./e2e-lib.cjs')
+
+// The OpenCode sessions here only need to run idle: a fake on PATH, never the real CLI (D151).
+installIdleAgents(['opencode'])
 
 const RESET_IN_SEC = 45
 const LIMIT_PHRASE = 'You have hit your usage limit, your limit will reset at 5pm'
@@ -118,7 +121,7 @@ async function main() {
 
     // Start 'cut' and get its Claude TUI to a ready prompt (trust + bypass-permission dialogs, "No" preselected).
     // NEVER send a blind Enter: before the dialog renders, a CR would land on it later and confirm "No, exit".
-    await app.evaluate(`[...document.querySelectorAll('[role=treeitem]')].find((n) => n.innerText.includes('cut'))?.click()`)
+    await app.evaluate(`[...document.querySelectorAll('[role=treeitem][data-session-card]')].find((n) => n.innerText.includes('cut'))?.click()`)
     await sleep(5000)
     for (let i = 0; i < 40; i++) {
       const visible = await screen(cut.id)
@@ -143,7 +146,7 @@ async function main() {
     t.check("the Claude TUI of 'cut' is at its prompt", ready)
 
     // Start 'sleeper' (an idle OpenCode session reports no usage itself, so the fake numbers stand).
-    await app.evaluate(`[...document.querySelectorAll('[role=treeitem]')].find((n) => n.innerText.includes('sleeper'))?.click()`)
+    await app.evaluate(`[...document.querySelectorAll('[role=treeitem][data-session-card]')].find((n) => n.innerText.includes('sleeper'))?.click()`)
     await waitFor(async () => running(sleeper.id), 20000, 400)
 
     // ---- arm the limit edge, then paste the limit phrase: the TUI echo = the screen the real limit message would show

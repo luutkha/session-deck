@@ -7,7 +7,7 @@
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const { sleep, waitFor, makeChecker, launchApp } = require('./e2e-lib.cjs')
+const { sleep, waitFor, makeChecker, launchApp, writeShim } = require('./e2e-lib.cjs')
 
 const PORT = 9486
 const js = (v) => JSON.stringify(v)
@@ -31,7 +31,7 @@ async function main() {
     `process.stdin.on('data', (d) => { fs.appendFileSync(${js(log)}, JSON.stringify({ typed: String(d) }) + String.fromCharCode(10)) })`,
     `setInterval(() => {}, 1000)`
   ].join(String.fromCharCode(10)))
-  fs.writeFileSync(path.join(bin, 'codex.cmd'), '@node "%~dp0fake.js" %*\r\n')
+  writeShim(bin, 'codex', 'fake.js')
   process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`
   const records = () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [])
 

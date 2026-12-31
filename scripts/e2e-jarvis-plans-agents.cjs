@@ -9,7 +9,7 @@
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const { ROOT, sleep, waitFor, makeChecker, launchApp, stopOpencodeService } = require('./e2e-lib.cjs')
+const { ROOT, sleep, waitFor, makeChecker, launchApp, stopOpencodeService, hasCommand } = require('./e2e-lib.cjs')
 
 const PORT = 9510
 const MODEL = 'opencode-go/deepseek-v4.1-flash'
@@ -17,6 +17,10 @@ const BAD_CWD = 'C:\\definitely\\not\\here'
 const END = /: (done|failed|cancelled)\b/
 
 async function main() {
+  if (!hasCommand('opencode')) {
+    console.log('SKIP  this suite runs real OpenCode sessions; OpenCode is not installed on this PC')
+    return
+  }
   stopOpencodeService()
   const t = makeChecker()
   const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sd-e2e-plans-agents-'))

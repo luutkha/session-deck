@@ -14,11 +14,13 @@ import {
   SelectValue
 } from '@/components/ui/select'
 import {
-  SHELL_OPTIONS,
   WORKTREES_PLACEHOLDER,
   errorDetail,
   isShellKind,
-  normalizeWorktreesRoot
+  normalizeWorktreesRoot,
+  rendererPlatform,
+  shellOptionsFor,
+  shownShell
 } from '../mode/codeSettingsLogic'
 
 export interface CodeSectionProps {
@@ -141,7 +143,7 @@ export function CodeSection({ settings, actions }: CodeSectionProps): ReactEleme
       <div className="flex flex-col gap-1">
         <span className="text-[13px] font-medium text-foreground">Shell for Shell sessions</span>
         <Select
-          value={settings.code.shell}
+          value={shownShell(settings.code.shell, rendererPlatform())}
           onValueChange={(next: string): void => {
             void changeShell(next)
           }}
@@ -150,7 +152,7 @@ export function CodeSection({ settings, actions }: CodeSectionProps): ReactEleme
             <SelectValue />
           </SelectTrigger>
           <SelectContent position="popper">
-            {SHELL_OPTIONS.map((option) => (
+            {shellOptionsFor(rendererPlatform()).map((option) => (
               <SelectItem key={option.value} value={option.value} className="text-xs">
                 {option.label}
               </SelectItem>

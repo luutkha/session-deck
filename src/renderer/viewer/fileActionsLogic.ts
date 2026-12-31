@@ -1,6 +1,7 @@
 // D74: the pure rules of the Preview header's file actions (Copy path / Open / Show in Explorer), so the copy
 // check-flash and the header error line are unit-tested without React. FileActions owns the clipboard and IPC calls.
 import type { OpenLinkResult } from '../../shared/types'
+import { fileManagerName } from '../platform'
 
 /** How long the Copy path button shows a check instead of the copy icon. */
 export const COPY_FEEDBACK_MS = 1500
@@ -34,7 +35,7 @@ export function copyPathLabel(copied: boolean): string {
 export type FileAction = 'open' | 'reveal'
 
 export const OPEN_FAILED_TEXT = 'Could not open the file.'
-export const REVEAL_FAILED_TEXT = 'Could not show the file in Explorer.'
+export const REVEAL_FAILED_TEXT = `Could not show the file in ${fileManagerName()}.`
 
 /** A failed OpenLinkResult becomes the short header line; a success says nothing. */
 export function openLinkMessage(result: OpenLinkResult, action: FileAction): string | null {

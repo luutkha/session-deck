@@ -9,7 +9,7 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const { execFileSync } = require('node:child_process')
-const { sleep, waitFor, makeChecker, launchApp } = require('./e2e-lib.cjs')
+const { sleep, waitFor, makeChecker, launchApp, APP_MOD } = require('./e2e-lib.cjs')
 
 const js = (value) => JSON.stringify(value)
 
@@ -137,7 +137,7 @@ async function main() {
     t.check('D142: no match says so', await ev(`!!document.querySelector('[data-shortcuts-empty]')`))
     await escape()
     t.check('D142: Esc closes the sheet', await ev(`!document.querySelector('[data-shortcuts-dialog]')`))
-    await key('K', 'KeyK', 75, CTRL | SHIFT)
+    await key('K', 'KeyK', 75, APP_MOD | SHIFT) // the palette key is Cmd on macOS (D151 #30)
     await waitFor(() => ev(`document.querySelector('[cmdk-input]') ? true : null`), 4000, 200)
     await app.send('Input.insertText', { text: 'keyboard shortcuts' })
     await sleep(400)

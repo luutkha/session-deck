@@ -55,6 +55,8 @@ function sameSession(a: Session, b: Session): boolean {
   if (a.id !== b.id || a.name !== b.name || a.cwd !== b.cwd) return false
   if (sessionAgent(a) !== sessionAgent(b)) return false
   if ((a.keepAwake === true) !== (b.keepAwake === true)) return false
+  // D151 (#31): the card shows a muted icon.
+  if ((a.muted === true) !== (b.muted === true)) return false
   if ((a.notes ?? '').trim() !== (b.notes ?? '').trim()) return false
   if ((a.queue?.length ?? 0) !== (b.queue?.length ?? 0)) return false
   const tagsA = a.tags ?? []

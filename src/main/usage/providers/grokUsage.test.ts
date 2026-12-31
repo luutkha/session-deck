@@ -1,3 +1,4 @@
+import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { fetchGrokUsage } from './grokUsage'
 import { PROVIDER_HTTP_TIMEOUT_MS } from './providerUsageTypes'
@@ -5,7 +6,7 @@ import type { ProviderHttpInit, ProviderHttpResponse, ProviderUsageDeps } from '
 
 const NOW_MS = Date.parse('2026-11-27T12:00:00Z')
 const HOME = 'C:\\Users\\Test User'
-const AUTH_PATH = `${HOME}\\.grok\\auth.json`
+const AUTH_PATH = join(HOME, '.grok', 'auth.json')
 const CREDITS_URL = 'https://cli-chat-proxy.grok.com/v1/billing?format=credits'
 const DEFAULT_URL = 'https://cli-chat-proxy.grok.com/v1/billing'
 const ISSUER = 'https://auth.x.ai'

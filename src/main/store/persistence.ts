@@ -116,6 +116,7 @@ function parseSession(raw: unknown, index: number): Session {
     ...(agentFields.agent === 'shell' && isCliAgentId(raw.cliAgent) ? { cliAgent: raw.cliAgent } : {}),
     ...(raw.closedAt !== undefined ? { closedAt: raw.closedAt as number } : {}),
     ...(raw.keepAwake === true ? { keepAwake: true } : {}),
+    ...(raw.muted === true ? { muted: true } : {}),
     ...(raw.keepCache === true ? { keepCache: true } : {}),
     ...(notes !== undefined ? { notes } : {}),
     ...(nextStep !== undefined ? { nextStep } : {}),

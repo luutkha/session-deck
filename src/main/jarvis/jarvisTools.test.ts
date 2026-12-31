@@ -148,7 +148,7 @@ describe('jarvis tools', () => {
   it('rejects a relative or missing folder', async () => {
     const { call } = setup([])
     await expect(call('create_session', { folder: 'relative/path' })).rejects.toThrow('Use a full folder path')
-    await expect(call('create_session', { folder: 'C:/definitely/not/here/xyz' })).rejects.toThrow('Folder not found')
+    await expect(call('create_session', { folder: join(tmpdir(), 'sd-definitely-not-here-xyz') })).rejects.toThrow('Folder not found')
   })
 
   it('presses named keys one by one', async () => {
@@ -556,7 +556,7 @@ describe('Jarvis app tools (D55)', () => {
   })
 
   it('runs a bulk action through the single-session tools and reports each one', async () => {
-    const t = setup([session('a', 'API', { groupId: 'g1' }), session('b', 'Web', { groupId: 'g1' }), session('c', 'Docs')], [running('a'), running('b'), running('c', { sleeping: true })])
+    const t = setup([session('a', 'API', { groupId: 'g1' }), session('b', 'Web', { groupId: 'g1' }), session('c', 'Docs')], [running('a'), running('b'), running('c', { sleeping: true })], { confirm: true })
     const out = await t.call('bulk_action', { action: 'sleep', which: 'running', group: 'Backend' })
     expect(out).toContain('2 session(s)')
     expect(t.controller.sleepSession.mock.calls.map((c) => c[0])).toEqual(['a', 'b'])
@@ -566,6 +566,20 @@ describe('Jarvis app tools (D55)', () => {
     expect(t.app.markUnread).toHaveBeenCalledWith('c')
     expect(await t.call('bulk_action', { action: 'wake', which: 'closed' })).toContain('No sessions match')
     await expect(t.call('bulk_action', { action: 'sleep' })).rejects.toThrow('Say which sessions')
+  })
+
+  it('D151 (#21): asks before acting on more sessions than allowed; No changes nothing; one session never asks', async () => {
+    const t = setup([session('a', 'API'), session('b', 'Web')], [running('a'), running('b')])
+    const refused = await t.call('bulk_action', { action: 'sleep', which: 'running' })
+    expect(refused).toBe('The user did not allow put to sleep on 2 sessions. Nothing was done.')
+    expect(t.controller.sleepSession).not.toHaveBeenCalled()
+    const asked = (t.deps.confirm as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as { title: string; message: string }
+    expect(asked.title).toBe('Jarvis: put to sleep 2 sessions')
+    expect(asked.message).toContain('“API”, “Web”')
+    expect(asked.message).toContain('more than 1 session is touched at once (Settings > Agents)')
+    await t.call('bulk_action', { action: 'sleep', sessions: ['API'] })
+    expect(t.controller.sleepSession).toHaveBeenCalledWith('a')
+    expect(await t.call('broadcast_prompt', { sessions: ['API', 'Web'], text: 'hi' })).toContain('did not allow send a prompt to on 2 sessions')
   })
 
   it('lists who needs the user and marks read or unread', async () => {

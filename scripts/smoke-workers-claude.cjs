@@ -16,7 +16,7 @@ async function main() {
     await sleep(1200)
     const s = await app.evaluate(`window.api.createSession({ cwd: ${JSON.stringify(proj)}, name: 'real-claude' })`)
     await sleep(1500)
-    await app.evaluate(`[...document.querySelectorAll('[role=treeitem]')].find((n) => n.innerText.includes('real-claude'))?.click()`)
+    await app.evaluate(`[...document.querySelectorAll('[role=treeitem][data-session-card]')].find((n) => n.innerText.includes('real-claude'))?.click()`)
     const write = (data) => app.evaluate(`window.api.ptyWrite(${JSON.stringify(s.id)}, ${JSON.stringify(data)})`)
     const screen = () => app.evaluate(`window.api.ptyReplay(${JSON.stringify(s.id)}).then((r) => r.data.slice(-6000))`)
     await waitFor(async () => /[A-Za-z]{6,}/.test(await screen()), 40000, 1000)

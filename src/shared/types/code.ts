@@ -36,6 +36,33 @@ export interface Worktree {
   readonly collapsed: boolean
   /** D57: the repo's own folder (its main checkout), opened as a workspace; no branch was created for it. */
   readonly main?: boolean
+  /**
+   * D151 (#8): a branch, tag or commit the Changes panel compares with instead of merge-base(baseBranch, HEAD).
+   * Absent = the base as before. Validated by `isCompareRef`.
+   */
+  readonly compareRef?: string
+}
+
+/** D151 (#8): longest compare ref accepted (a branch, tag, sha or `main~3`). */
+export const COMPARE_REF_MAX = 200
+const COMPARE_REF_PATTERN = /^[A-Za-z0-9._/@~^{}+-]+$/
+
+/** A compare ref git can read as one revision: no leading dash (never an option), no range, no whitespace. */
+export function isCompareRef(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0 && value.length <= COMPARE_REF_MAX && !value.startsWith('-') &&
+    !value.includes('..') && !value.includes('@{') && COMPARE_REF_PATTERN.test(value)
+}
+
+/** D151 (#8): what the Compare picker offers for one worktree. */
+export interface CompareChoices {
+  readonly baseBranch: string
+  readonly compareRef: string | null
+  /** Local branches, then remote-tracking ones (`origin/main`), at most 100 in all. */
+  readonly branches: readonly string[]
+  /** Newest tags first, at most 30. */
+  readonly tags: readonly string[]
+  /** The last commits of HEAD, newest first, at most 20. */
+  readonly commits: readonly { readonly sha: string; readonly subject: string }[]
 }
 
 
@@ -100,6 +127,32 @@ export interface ChangedFile {
   readonly deletions: number | null
   /** D60: true = the file also differs from HEAD (staged, unstaged or untracked), so it can still be committed. Absent = committed already. */
   readonly uncommitted?: boolean
+  /** D151 (#9): git lists the path as unmerged (a merge, rebase, cherry-pick or revert stopped on it). */
+  readonly conflict?: boolean
+}
+
+/** D151 (#9): a git operation stopped half way in a worktree (conflicts to resolve, then Continue or Abort). */
+export type ConflictOperation = 'merge' | 'rebase' | 'cherry-pick' | 'revert'
+
+/** D151 (#9): the text of one conflicted file, read for the conflict view (capped at CONFLICT_FILE_MAX_BYTES). */
+export interface ConflictFile {
+  readonly worktreeId: Id
+  readonly path: string
+  /** null = the file is not in the working tree (deleted on one side): keep or delete it as a whole. */
+  readonly text: string | null
+  /** The file was too large to resolve here: open it in the editor. */
+  readonly tooLarge: boolean
+}
+
+export const CONFLICT_FILE_MAX_BYTES = 1024 * 1024
+
+/** D151 (#9): what one conflict block becomes. */
+export type ConflictPick = 'ours' | 'theirs' | 'both' | 'base'
+
+/** D151 (#9): a conflict action's answer; error = a readable sentence, nothing changed. */
+export interface ConflictResult {
+  readonly ok: boolean
+  readonly error?: string
 }
 
 
@@ -127,6 +180,31 @@ export interface BranchStatus {
   readonly ghReady: boolean
   /** Readable reason when the status could not be read (other fields are then defaults). */
   readonly error?: string
+}
+
+/** D151 (Wave 3): the GitHub pull request of a worktree's branch and its rolled-up CI checks (read with gh). */
+export interface WorktreePr {
+  readonly url: string
+  readonly number: number
+  readonly state: 'open' | 'merged' | 'closed'
+  /** 'none' = the repository has no checks on it. */
+  readonly checks: 'pending' | 'pass' | 'fail' | 'none'
+  readonly failing?: readonly string[]
+  readonly title?: string
+  readonly draft?: boolean
+  readonly checkedAt: number
+}
+
+/**
+ * D151: what the PR pill shows. pr null + reason = why there is no status: 'no-gh' (GitHub CLI missing or signed out),
+ * 'not-github' (no GitHub remote), 'no-branch' (detached HEAD), 'none' (no PR for the branch), 'error' (see error).
+ */
+export interface WorktreePrStatus {
+  readonly worktreeId: Id
+  readonly pr: WorktreePr | null
+  readonly reason?: 'no-gh' | 'not-github' | 'no-branch' | 'none' | 'error'
+  readonly error?: string
+  readonly checkedAt: number
 }
 
 
@@ -236,6 +314,12 @@ export interface WorktreeChanges {
   readonly computedAt: number // epoch ms
   /** User-readable reason when the changes could not be read (folder missing, git missing...). files is [] then. */
   readonly error?: string
+  /** D151 (#8): set when this result was compared with the worktree's compare ref instead of its base. */
+  readonly compareRef?: string
+  /** D151 (#8): the base branch the default comparison uses (shown in the Compare picker). */
+  readonly baseBranch?: string
+  /** D151 (#9): a merge/rebase/cherry-pick/revert is in progress in this worktree. */
+  readonly operation?: ConflictOperation
 }
 
 

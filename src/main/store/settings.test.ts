@@ -37,7 +37,11 @@ describe('parseStoredSettings / parseStoreData settings', () => {
   it('a complete valid settings object is kept', () => {
     const settings = {
       autoStatus: { enabled: false, working: 'todo', needsInput: null, finished: 'done' },
-      tray: { closeToTray: false, desktopNotifications: false, notifyOnlyWhenUnfocused: false },
+      tray: {
+        closeToTray: false, desktopNotifications: false, notifyOnlyWhenUnfocused: false,
+        notifyPermission: false, notifyDone: true, notifyIdle: true, notifyBell: false,
+        quietHoursEnabled: true, quietStart: '23:30', quietEnd: '06:15', quietSilencesSounds: false
+      },
       quota: {
         enabled: false,
         warnAtPercent: 50,
@@ -63,7 +67,8 @@ describe('parseStoredSettings / parseStoreData settings', () => {
         cursorModel: '',
         watchEnabled: true,
         watchEveryMinutes: 15,
-        plansEnabled: true
+        plansEnabled: true,
+        bulkConfirmOver: 3
       },
       mcp: { port: 48000, allowAll: false, allowedTools: ['list_sessions'] }
     }
@@ -88,7 +93,8 @@ describe('parseStoredSettings / parseStoreData settings', () => {
       cursorModel: '',
       watchEnabled: false,
       watchEveryMinutes: 10,
-      plansEnabled: false
+      plansEnabled: false,
+      bulkConfirmOver: 1
     })
   })
 
@@ -109,7 +115,7 @@ describe('parseStoredSettings / parseStoreData settings', () => {
 
   it('settings saved before the code section existed get the code defaults', () => {
     const data = parseStoreData(storeWith({ hub: { scrollToBusiest: true } }))
-    expect(data.settings?.code).toEqual({ worktreesRoot: '', shell: 'powershell', autoTrustWorktrees: false })
+    expect(data.settings?.code).toEqual({ worktreesRoot: '', shell: 'system', autoTrustWorktrees: false })
   })
 
   it('settings saved before the away section existed get the away defaults', () => {
@@ -664,5 +670,19 @@ describe('settings: cursor agent (D81)', () => {
       agent: 'cursor',
       cursorModel: 'sonnet-4-thinking'
     })
+  })
+})
+
+describe('D151 (#31): quiet hours', () => {
+  it('a bad stored time drops the stored settings (like every invalid field); a good one is kept', () => {
+    expect(parseStoreData(storeWith({ tray: { quietStart: '25:00' } })).settings).toBeUndefined()
+    expect(parseStoreData(storeWith({ tray: { quietStart: '21:45' } })).settings?.tray.quietStart).toBe('21:45')
+  })
+})
+
+describe('D151 (#21): jarvis.bulkConfirmOver', () => {
+  it('defaults to 1 and keeps 0..100', () => {
+    expect(parseStoreData(storeWith({ jarvis: { bulkConfirmOver: 0 } })).settings?.jarvis.bulkConfirmOver).toBe(0)
+    expect(parseStoreData(storeWith({ hub: { scrollToBusiest: true } })).settings?.jarvis.bulkConfirmOver).toBe(1)
   })
 })

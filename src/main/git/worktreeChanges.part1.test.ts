@@ -56,6 +56,7 @@ describe('readWorktreeChanges', () => {
     const changes = await readWorktreeChanges(newWorktree('clean'), now)
     expect(changes).toEqual({
       worktreeId: expect.any(String),
+      baseBranch: 'main',
       files: [],
       truncated: false,
       additions: 0,

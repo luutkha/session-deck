@@ -15,13 +15,13 @@ const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=e2e', '-c', 
 
 const runtimeOf = async (app, id) => (await app.evaluate('window.api.getStore()')).runtime.find((r) => r.sessionId === id)
 const click = (app, text) =>
-  app.evaluate(`[...document.querySelectorAll('[role="treeitem"]')].find((n) => n.innerText.includes(${js(text)})).click()`)
+  app.evaluate(`[...document.querySelectorAll('[role="treeitem"][data-session-card]')].find((n) => n.innerText.includes(${js(text)})).click()`)
 const clickSelector = (target, selector) =>
   target.evaluate(`(() => { const n = document.querySelector(${js(selector)}); if (!n) return false; n.click(); return true })()`)
 /** Clicks the session card with this text; the worktree row is not a treeitem, so the name cannot hit it. */
 const clickSessionRow = (target, text) =>
   target.evaluate(`(() => {
-    const n = [...document.querySelectorAll('[role="treeitem"]')].find((x) => x.innerText.includes(${js(text)}))
+    const n = [...document.querySelectorAll('[role="treeitem"][data-session-card]')].find((x) => x.innerText.includes(${js(text)}))
     if (!n) return false
     n.click()
     return true

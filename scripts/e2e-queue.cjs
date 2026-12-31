@@ -7,14 +7,14 @@
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const { sleep, waitFor, makeChecker, launchApp } = require('./e2e-lib.cjs')
+const { sleep, waitFor, makeChecker, launchApp, writeShim } = require('./e2e-lib.cjs')
 
 const PORT = 9431
 
 function writeFakeClaude(binDir) {
   const events = path.join(binDir, 'events.log')
   fs.writeFileSync(events, '')
-  fs.writeFileSync(path.join(binDir, 'claude.cmd'), '@echo off\r\nnode "%~dp0fake-claude.js" %*\r\n')
+  writeShim(binDir, 'claude', 'fake-claude.js')
   fs.writeFileSync(
     path.join(binDir, 'fake-claude.js'),
     `const fs = require('node:fs')
@@ -80,7 +80,7 @@ async function main() {
     }
 
     // ---- open the session and its Queue tab through the UI
-    await click(`[...document.querySelectorAll('[role=treeitem]')].find((n) => n.innerText.includes('queue-probe'))`, 'session card')
+    await click(`[...document.querySelectorAll('[role=treeitem][data-session-card]')].find((n) => n.innerText.includes('queue-probe'))`, 'session card')
     await click(`document.querySelector('[aria-label="Notes and checklist"]')`, 'side panel toggle')
     await click(`document.querySelector('[data-side-tab="queue"]')`, 'Queue tab')
     t.check('the side panel has a Queue tab with an input', !!(await waitFor(() => ev(`!!document.querySelector('textarea[aria-label="Prompt to queue"]')`), 5000, 200)))

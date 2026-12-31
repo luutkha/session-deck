@@ -1,5 +1,5 @@
 import { useState, useMemo, useCallback, useEffect, useRef, Fragment, type ReactElement } from 'react'
-import { MessageSquarePlus, Undo2, X } from 'lucide-react'
+import { MessageSquarePlus, Undo2, Wrench, X } from 'lucide-react'
 import { DIFF_MAX_BYTES, type FileDiff } from '../../../shared/types'
 import { cn } from '../../lib/utils'
 import { Button } from '../../components/ui/button'
@@ -30,6 +30,8 @@ export interface DiffViewProps {
   readonly onDiscardHunk?: (index: number, header: string) => void
   /** D89: provided = the new-side line number of a context/added line opens the file at that line. */
   readonly onOpenLine?: (line: number) => void
+  /** D151 (#3): provided = every hunk header offers "Ask to fix" (index among the file's hunks + the @@ header text). */
+  readonly onFixHunk?: (index: number, header: string) => void
 }
 
 const BINARY_MESSAGE = 'Binary file, no text diff.'
@@ -40,6 +42,7 @@ const TRUNCATED_MESSAGE = `Diff cut at ${String(DIFF_MAX_BYTES / BYTES_PER_KB)} 
 const LIMIT_MESSAGE = `Showing the first ${String(MAX_RENDERED_DIFF_LINES)} lines.`
 const ADD_LABEL = 'Comment on this line'
 const DISCARD_HUNK_LABEL = 'Discard this block of changes'
+const FIX_HUNK_LABEL = 'Ask the agent to fix this block'
 
 function Notice({ text }: { readonly text: string }): ReactElement {
   return <p className="px-3 py-2 font-sans text-xs text-muted-foreground">{text}</p>
@@ -108,6 +111,7 @@ function DiffRow({
   canAnnotate,
   onOpenEditor,
   onDiscard,
+  onFix,
   onOpenLine
 }: {
   readonly line: DiffLine
@@ -116,6 +120,8 @@ function DiffRow({
   readonly onOpenEditor: () => void
   /** D86: set on a hunk header row only. */
   readonly onDiscard?: () => void
+  /** D151 (#3): set on a hunk header row only. */
+  readonly onFix?: () => void
   readonly onOpenLine?: (line: number) => void
 }): ReactElement {
   const annotated = annotation !== null
@@ -149,20 +155,39 @@ function DiffRow({
         />
       ) : null}
       <span className="whitespace-pre pr-12">{line.text}</span>
-      {onDiscard !== undefined ? (
-        <Button
-          type="button"
-          variant="ghost"
-          size="xs"
-          aria-label={DISCARD_HUNK_LABEL}
-          title={DISCARD_HUNK_LABEL}
-          data-discard-hunk=""
-          className="absolute right-1 top-1/2 h-5 -translate-y-1/2 px-1.5 font-sans text-[11px] opacity-0 transition-opacity hover:text-destructive focus-visible:opacity-100 group-focus-within/dl:opacity-100 group-hover/dl:opacity-100"
-          onClick={onDiscard}
-        >
-          <Undo2 className="size-3" aria-hidden="true" />
-          Discard block
-        </Button>
+      {onDiscard !== undefined || onFix !== undefined ? (
+        <span className="absolute right-1 top-1/2 flex -translate-y-1/2 gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-focus-within/dl:opacity-100 group-hover/dl:opacity-100">
+          {onFix !== undefined ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              aria-label={FIX_HUNK_LABEL}
+              title={FIX_HUNK_LABEL}
+              data-fix-hunk=""
+              className="h-5 px-1.5 font-sans text-[11px]"
+              onClick={onFix}
+            >
+              <Wrench className="size-3" aria-hidden="true" />
+              Ask to fix
+            </Button>
+          ) : null}
+          {onDiscard !== undefined ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              aria-label={DISCARD_HUNK_LABEL}
+              title={DISCARD_HUNK_LABEL}
+              data-discard-hunk=""
+              className="h-5 px-1.5 font-sans text-[11px] hover:text-destructive"
+              onClick={onDiscard}
+            >
+              <Undo2 className="size-3" aria-hidden="true" />
+              Discard block
+            </Button>
+          ) : null}
+        </span>
       ) : null}
       {canAnnotate ? (
         <Button
@@ -223,6 +248,7 @@ function DiffText({
   annotations,
   onAddComment,
   onDiscardHunk,
+  onFixHunk,
   onOpenLine,
   layout
 }: {
@@ -230,6 +256,7 @@ function DiffText({
   readonly annotations: readonly DiffAnnotation[]
   readonly onAddComment?: DiffViewProps['onAddComment']
   readonly onDiscardHunk?: DiffViewProps['onDiscardHunk']
+  readonly onFixHunk?: DiffViewProps['onFixHunk']
   readonly onOpenLine?: DiffViewProps['onOpenLine']
   readonly layout: 'inline' | 'split'
 }): ReactElement {
@@ -314,6 +341,9 @@ function DiffText({
           {...(onDiscardHunk !== undefined && line.kind === 'hunk' && hunkIndexes.has(line)
             ? { onDiscard: (): void => onDiscardHunk(hunkIndexes.get(line) ?? 0, line.text) }
             : {})}
+          {...(onFixHunk !== undefined && line.kind === 'hunk' && hunkIndexes.has(line)
+            ? { onFix: (): void => onFixHunk(hunkIndexes.get(line) ?? 0, line.text) }
+            : {})}
         />
         {editor !== null && editor.line === line ? (
           <CommentEditor
@@ -393,6 +423,7 @@ export function DiffView({
   annotations = [],
   onAddComment,
   onDiscardHunk,
+  onFixHunk,
   onOpenLine,
   layout = 'inline'
 }: DiffViewProps): ReactElement {
@@ -409,5 +440,5 @@ export function DiffView({
   if (diff.binary) {
     return <Notice text={BINARY_MESSAGE} />
   }
-  return <DiffText diff={diff} annotations={annotations} onAddComment={onAddComment} onDiscardHunk={onDiscardHunk} onOpenLine={onOpenLine} layout={layout} />
+  return <DiffText diff={diff} annotations={annotations} onAddComment={onAddComment} onDiscardHunk={onDiscardHunk} onFixHunk={onFixHunk} onOpenLine={onOpenLine} layout={layout} />
 }

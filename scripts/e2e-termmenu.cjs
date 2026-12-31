@@ -59,9 +59,9 @@ async function main() {
     const a = await ev(`window.api.createSession({ cwd: ${js(proj)}, name: 'menu alpha', agent: 'shell' })`)
     const b = await ev(`window.api.createSession({ cwd: ${js(proj)}, name: 'menu beta', agent: 'shell' })`)
     await sleep(1500)
-    await ev(`[...document.querySelectorAll('[role="treeitem"]')].find((n) => n.innerText.includes('menu beta')).click()`)
+    await ev(`[...document.querySelectorAll('[role="treeitem"][data-session-card]')].find((n) => n.innerText.includes('menu beta')).click()`)
     await sleep(600)
-    await ev(`[...document.querySelectorAll('[role="treeitem"]')].find((n) => n.innerText.includes('menu alpha')).click()`)
+    await ev(`[...document.querySelectorAll('[role="treeitem"][data-session-card]')].find((n) => n.innerText.includes('menu alpha')).click()`)
     await waitFor(() => ev(`!!document.querySelector('[data-session-id=${js(a.id)}] .xterm-screen')`), 15000, 300)
     await sleep(1500)
 

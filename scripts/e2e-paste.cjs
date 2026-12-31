@@ -5,7 +5,7 @@
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const { ROOT, sleep, strip, makeChecker, launchApp } = require('./e2e-lib.cjs')
+const { ROOT, sleep, strip, makeChecker, launchApp, emulateFocus } = require('./e2e-lib.cjs')
 
 async function rightClick(app, x, y) {
   await app.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none' })
@@ -29,7 +29,7 @@ async function pasteCount(app, name, probe, claudeArgs, mode = 'paste') {
   await app.evaluate(`localStorage.setItem('sessiondeck.rightclick.v1', ${JSON.stringify(mode)})`)
   const s = await app.evaluate(`window.api.createSession({ cwd: ${JSON.stringify(ROOT)}, name: ${JSON.stringify(name)}, claudeArgs: ${JSON.stringify(claudeArgs)} })`)
   await sleep(1500)
-  await app.evaluate(`[...document.querySelectorAll('[role="treeitem"]')].find((n) => n.innerText.includes(${JSON.stringify(name)}))?.click()`)
+  await app.evaluate(`[...document.querySelectorAll('[role="treeitem"][data-session-card]')].find((n) => n.innerText.includes(${JSON.stringify(name)}))?.click()`)
   await sleep(10000)
   const replay = async () => (await app.evaluate('window.api.ptyReplay(' + JSON.stringify(s.id) + ')')).data
   // Claude enables mouse reporting a moment after it starts, with whichever of the X10/button/any-motion modes it likes.
@@ -61,6 +61,7 @@ async function main() {
     const settings = path.join(dir, 'tui-fullscreen.json')
     fs.writeFileSync(settings, JSON.stringify({ tui: 'fullscreen' }))
     app = await launchApp({ port: 9391 })
+    await emulateFocus(app)
     await sleep(1500)
 
     // The paste probes need a working OS clipboard. In some remote/headless Windows sessions the clipboard API

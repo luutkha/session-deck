@@ -26,6 +26,7 @@ import {
   removeWorktree as removeWorktreeReducer,
   setRepoCollapsed as setRepoCollapsedReducer,
   setWorktreeCollapsed as setWorktreeCollapsedReducer,
+  setWorktreeCompareRef as setWorktreeCompareRefReducer,
   type AddRepoInput,
   type WorktreeDraft
 } from './codeReducers'
@@ -58,6 +59,7 @@ import {
   setOpencodeSessionId as setOpencodeSessionIdReducer,
   setSessionModel as setSessionModelReducer,
   setKeepAwake as setKeepAwakeReducer,
+  setMuted as setMutedReducer,
   setKeepCache as setKeepCacheReducer,
   setLastActiveAt as setLastActiveAtReducer,
   setGroupCollapsed as setGroupCollapsedReducer,
@@ -239,6 +241,15 @@ export class SessionStore {
     this.commitIfChanged(setSessionModelReducer(this.data, id, model))
   }
 
+  /** D151 (#31): no desktop notice or attention sound for this session (persisted). */
+  setMuted(id: Id, muted: boolean): void {
+    const next = setMutedReducer(this.data, id, muted)
+    if (next === this.data) return
+    this.data = next
+    this.saver.schedule(next)
+    this.emit(next)
+  }
+
   /** Exempts the session from (or returns it to) the idle sleep timer (persisted). */
   setKeepAwake(id: Id, keepAwake: boolean): void {
     const next = setKeepAwakeReducer(this.data, id, keepAwake)
@@ -371,6 +382,11 @@ export class SessionStore {
 
   setWorktreeCollapsed(id: Id, collapsed: boolean): void {
     this.commitIfChanged(setWorktreeCollapsedReducer(this.data, id, collapsed))
+  }
+
+  /** D151 (#8): what the Changes panel compares this worktree with (null = its base). */
+  setWorktreeCompareRef(id: Id, ref: string | null): void {
+    this.commitIfChanged(setWorktreeCompareRefReducer(this.data, id, ref))
   }
 
   getRepo(id: Id): Repo | undefined {

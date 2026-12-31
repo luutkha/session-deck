@@ -29,7 +29,7 @@ async function main() {
       const body = await r.json()
       return { text: body.result.content[0].text, error: body.result.isError === true }
     }
-    const select = (name) => ev(`[...document.querySelectorAll('[role="treeitem"]')].find((n) => n.innerText.includes(${js(name)}))?.click()`)
+    const select = (name) => ev(`[...document.querySelectorAll('[role="treeitem"][data-session-card]')].find((n) => n.innerText.includes(${js(name)}))?.click()`)
     const shown = () => ev(`document.querySelector('[data-preview-name]')?.textContent ?? ''`)
     const waitShown = (name) => waitFor(async () => ((await shown()) === name ? name : null), 8000, 200)
     const enabled = (sel) => ev(`(() => { const n = document.querySelector(${js(sel)}); return !!n && !n.disabled })()`)

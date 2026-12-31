@@ -100,7 +100,7 @@ export interface WorkspaceUiContext {
   readonly requestChangesFile: (request: ChangesFileRequest) => void
 }
 
-const SETTINGS_SECTIONS: readonly SettingsSection[] = ['general', 'agents', 'code', 'terminal', 'sound', 'automation', 'quota', 'statuses']
+const SETTINGS_SECTIONS: readonly SettingsSection[] = ['general', 'agents', 'code', 'terminal', 'shortcuts', 'sound', 'automation', 'quota', 'statuses']
 
 function nameOf(ctx: WorkspaceUiContext, id: Id | null): string {
   return id === null ? '(empty)' : `"${ctx.names.get(id) ?? id}"`

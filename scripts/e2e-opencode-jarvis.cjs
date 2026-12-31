@@ -41,7 +41,7 @@ async function main() {
     const id = JSON.stringify(s.id)
     t.check('the default OpenCode permission policy is yolo (nothing stored)', s.opencodePermissions === undefined || s.opencodePermissions === 'yolo', String(s.opencodePermissions))
     await sleep(1500)
-    await app.evaluate(`[...document.querySelectorAll('[role="treeitem"]')].find((n) => n.innerText.includes('oc digest')).click()`)
+    await app.evaluate(`[...document.querySelectorAll('[role="treeitem"][data-session-card]')].find((n) => n.innerText.includes('oc digest')).click()`)
     const up = await waitFor(async () => (await runtimeOf(s.id))?.run === 'running', 40000, 1000)
     t.check('the OpenCode TUI starts', !!up)
     await sleep(4000)

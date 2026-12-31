@@ -4,7 +4,8 @@ import { app, session } from 'electron'
 import { attachTrayWiring } from '../trayWiring'
 import { isQuitting, markQuitting } from '../quitState'
 import { logMainError } from '../errorLog'
-import type { StartupContext } from './context'
+import { showMainWindow } from '../window'
+import { currentMainWindow, type StartupContext } from './context'
 
 /** Attaches the tray and the shutdown sequence. */
 export function attachStartupTray(ctx: StartupContext): void {
@@ -50,6 +51,8 @@ export function attachStartupTray(ctx: StartupContext): void {
     await runShutdownStep('dispose pty', () => ctx.pty.dispose())
     await runShutdownStep('stop attention', () => ctx.attention.stop())
     await runShutdownStep('dispose tray', () => trayWiring.stop())
+    // D151 (#22): last of all, so a quit cut short anywhere above still counts as not clean at the next start.
+    await runShutdownStep('run marker', () => ctx.crashRestore.end())
   }
 
   let shutdownStarted = false
@@ -66,6 +69,11 @@ export function attachStartupTray(ctx: StartupContext): void {
       shutdownDone = true
       app.quit()
     })
+  })
+
+  // D151: macOS keeps the app in the Dock after its window is closed to the tray; clicking the Dock icon brings it back.
+  app.on('activate', () => {
+    showMainWindow(currentMainWindow())
   })
 
   app.on('window-all-closed', () => {

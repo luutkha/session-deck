@@ -4,6 +4,7 @@ import { resolveSession, targetSessions } from '../targets'
 import { clip, optionalBool, optionalText, schema, SESSION_PROP, text } from '../toolArgs'
 import { canTypeInto } from '../../queue/promptQueue'
 import type { JarvisToolContext } from './context'
+import { guardBulk } from '../bulkConfirm'
 import { agentOf, isTypeable, KEYS } from './shared'
 
 export function promptTools(ctx: JarvisToolContext): McpTool[] {
@@ -42,6 +43,8 @@ export function promptTools(ctx: JarvisToolContext): McpTool[] {
           ? targetSessions(data).filter((s) => agentOf(s) !== 'shell' && canTypeInto(s, deps.getRuntime(s.id)))
           : refs.map((ref) => resolveSession(data, ref))
         if (targets.length === 0) throw new Error('No sessions to send to.')
+        const refused = await guardBulk(deps.confirm, deps.app.getSettings().jarvis.bulkConfirmOver, 'send a prompt to', 'Send', targets.map((s) => s.name))
+        if (refused !== null) return refused
         deps.log('broadcast_prompt', `${targets.length} session(s): ${clip(prompt, 80)}`)
         const results = await Promise.all(targets.map(async (s) => {
           try {

@@ -7,7 +7,7 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const { execFileSync } = require('node:child_process')
-const { sleep, strip, waitFor, makeChecker, launchApp } = require('./e2e-lib.cjs')
+const { sleep, strip, waitFor, makeChecker, launchApp, JARVIS_TOOL_COUNT, APP_MOD } = require('./e2e-lib.cjs')
 
 const PORT = 9462
 const CTRL = 2
@@ -61,7 +61,7 @@ async function main() {
     t.check('initialize answers with the tools capability', init.body?.result?.capabilities?.tools !== undefined, js(init.body))
     const list = await rpc('tools/list', {})
     const names = list.body.result.tools.map((x) => x.name)
-    t.check('every tool is offered (120)', names.length === 120, names.join(','))
+    t.check(`every tool is offered (${JARVIS_TOOL_COUNT})`, names.length === JARVIS_TOOL_COUNT, names.join(','))
 
     // ---- the pinned sidebar entry before Jarvis exists
     t.check('the tab bar has the Jarvis button, the panel is not open yet', (await waitFor(() => ev(`!!document.querySelector('[data-jarvis-toggle]') || null`), 5000, 200)) === true &&
@@ -72,7 +72,7 @@ async function main() {
     t.check('create_session creates the session and types the first prompt', !created.error && /Created "jv shell"/.test(created.text) && /Typed into the shell/.test(created.text), created.text)
     const shell = await byName('jv shell')
     t.check('...the session is in the store with the folder and agent', !!shell && shell.cwd === folder && shell.agent === 'shell')
-    t.check('...and shows in the sidebar like any session', !!(await waitFor(() => ev(`[...document.querySelectorAll('[role=treeitem]')].some((n) => n.innerText.includes('jv shell'))`), 5000, 200)))
+    t.check('...and shows in the sidebar like any session', !!(await waitFor(() => ev(`[...document.querySelectorAll('[role=treeitem][data-session-card]')].some((n) => n.innerText.includes('jv shell'))`), 5000, 200)))
     const screen = await waitFor(async () => {
       const r = await tool('read_screen', { session: 'jv shell', lines: 60 })
       return /JARVIS_WAS_HERE\s*\n/.test(r.text.split('----- screen -----')[1] ?? '') ? r.text : null
@@ -166,8 +166,8 @@ async function main() {
     // ---- Ctrl+Shift+J opens the Jarvis panel over the current session (real claude, no prompt)
     const panelState = () => ev(`document.querySelector('[data-jarvis-panel]')?.getAttribute('data-jarvis-panel') ?? 'none'`)
     const pressJ = async () => {
-      await app.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'J', code: 'KeyJ', windowsVirtualKeyCode: 74, modifiers: CTRL | SHIFT })
-      await app.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'J', code: 'KeyJ', windowsVirtualKeyCode: 74, modifiers: CTRL | SHIFT })
+      await app.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'J', code: 'KeyJ', windowsVirtualKeyCode: 74, modifiers: APP_MOD | SHIFT })
+      await app.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'J', code: 'KeyJ', windowsVirtualKeyCode: 74, modifiers: APP_MOD | SHIFT })
       await sleep(300)
     }
     const modeButton = (label) => `[...document.querySelectorAll('[aria-label=Mode] button, [aria-label=Mode] [role=radio]')].find((b) => b.innerText.trim().startsWith(${js(label)}))`
@@ -176,12 +176,12 @@ async function main() {
     await pressJ()
     t.check('Ctrl+Shift+J opens the Jarvis panel', (await waitFor(async () => (await panelState()) === 'open' || null, 5000, 200)) === true)
     const jarvis = await waitFor(async () => (await store()).data.sessions.find((s) => s.role === 'jarvis') ?? null, 10000, 300)
-    t.check('...creating the Jarvis session (named Jarvis, in <userData>/jarvis)', !!jarvis && jarvis.name === 'Jarvis' && jarvis.cwd === path.join(app.userData, 'jarvis'))
+    t.check('...creating the Jarvis session (named Jarvis, in <userData>/jarvis)', !!jarvis && jarvis.name === 'Jarvis' && fs.realpathSync(jarvis.cwd) === fs.realpathSync(path.join(app.userData, 'jarvis')), jarvis && jarvis.cwd) // macOS: /var is /private/var
     const panelBox = await waitFor(() => ev(`(() => { const p = document.querySelector('[data-jarvis-panel=open]'); const x = p?.querySelector('.xterm'); if (!p || !x) return null; const a = p.getBoundingClientRect(); const b = x.getBoundingClientRect(); return { right: Math.round(a.right), left: Math.round(a.left), win: window.innerWidth, xw: Math.round(b.width), xh: Math.round(b.height) } })()`), 10000, 300)
     t.check('...on the right side, over the page, with a sized terminal', !!panelBox && panelBox.right === panelBox.win && panelBox.left > panelBox.win / 4 && panelBox.xw > 200 && panelBox.xh > 200, js(panelBox))
     t.check('...without opening a tab: the session on screen stays the same', (await ev(`document.querySelector('[role=tab][aria-selected=true]')?.getAttribute('data-tab-id') ?? null`)) === tabBefore)
     t.check('Jarvis is never a tab or a sidebar card', !(await ev(`[...document.querySelectorAll('[role=tab]')].some((n) => n.getAttribute('data-tab-id') === ${js(jarvis.id)})`)) &&
-      !(await ev(`[...document.querySelectorAll('[role=treeitem]')].some((n) => n.innerText.trim().startsWith('Jarvis'))`)))
+      !(await ev(`[...document.querySelectorAll('[role=treeitem][data-session-card]')].some((n) => n.innerText.trim().startsWith('Jarvis'))`)))
     t.check('the tab-bar button shows the panel is open', (await ev(`document.querySelector('[data-jarvis-toggle]')?.getAttribute('aria-pressed')`)) === 'true')
     const ready = await waitFor(async () => {
       const s = strip((await ev(`window.api.ptyReplay(${js(jarvis.id)})`)).data).slice(-3000)
@@ -241,8 +241,8 @@ async function main() {
     t.check('Jarvis\'s tools cannot act on Jarvis', self.error && /No session matches "Jarvis"/.test(self.text), self.text)
 
     // ---- palette and settings
-    await app.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'K', code: 'KeyK', windowsVirtualKeyCode: 75, modifiers: CTRL | SHIFT })
-    await app.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'K', code: 'KeyK', windowsVirtualKeyCode: 75, modifiers: CTRL | SHIFT })
+    await app.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'K', code: 'KeyK', windowsVirtualKeyCode: 75, modifiers: APP_MOD | SHIFT })
+    await app.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'K', code: 'KeyK', windowsVirtualKeyCode: 75, modifiers: APP_MOD | SHIFT })
     await waitFor(() => ev('!!document.querySelector("[cmdk-input]")'), 3000, 100)
     await app.send('Input.insertText', { text: 'jarvis' })
     await sleep(300)

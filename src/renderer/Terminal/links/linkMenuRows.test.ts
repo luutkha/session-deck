@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ResolvedLink } from '../../../shared/types'
 import { linkMenuHeading, linkMenuRows } from './linkMenuRows'
+import { revealLabel } from '../../platform'
 
 const ids = (link: ResolvedLink): readonly string[] => linkMenuRows(link, 'x').map((row) => row.id)
 const labels = (link: ResolvedLink): readonly string[] => linkMenuRows(link, 'x').map((row) => row.label)
@@ -42,12 +43,12 @@ describe('linkMenuRows (D76)', () => {
     expect(labels({ kind: 'file', target: 'C:\\work\\notes.md' })).toEqual([
       'Open in Side Panel',
       'Open in Default App',
-      'Show in Explorer',
+      revealLabel(),
       'Copy Path'
     ])
     expect(labels({ kind: 'file', target: 'C:\\work\\app.exe' })).toEqual([
       'Open in Default App',
-      'Show in Explorer',
+      revealLabel(),
       'Copy Path'
     ])
     expect(labels({ kind: 'folder', target: 'C:\\work' })).toEqual(['Open Folder', 'Copy Path'])

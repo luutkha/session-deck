@@ -1,6 +1,8 @@
 // App startup (D31, D44, D87): the desktop notifier, the pty, the runtime registry, the usage service,
 // the sound relay, the quota delivery and the OpenCode worker hub — the services the sessions run on.
-import { Notification, shell } from 'electron'
+import { ipcMain, Notification, shell } from 'electron'
+import { asSessionIdList, createPtyRouting } from '../ptyRouting'
+import { appendFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { PtyManager } from '../../pty/PtyManager'
@@ -18,9 +20,17 @@ import { currentMainWindow, type StartupContext } from './context'
 
 /** Builds the services every session and every window talks to. */
 export function createServiceWiring(ctx: StartupContext): void {
+  // e2e seam (D151 #31): SESSIONDECK_E2E_NOTIFY_FILE records each desktop notice as a JSON line instead of showing it.
+  const e2eNotifyFile = process.env.SESSIONDECK_E2E_NOTIFY_FILE
+  const recording = e2eNotifyFile !== undefined && e2eNotifyFile.length > 0
+  const RecordedNotification = class {
+    constructor(private readonly options: { title: string; body: string }) {}
+    on(): this { return this }
+    show(): void { appendFileSync(e2eNotifyFile as string, JSON.stringify({ title: this.options.title, body: this.options.body }) + '\n') }
+  }
   const notifier = createDesktopNotifier({
-    NotificationCtor: Notification,
-    isSupported: () => Notification.isSupported(),
+    NotificationCtor: recording ? RecordedNotification : Notification,
+    isSupported: () => recording || Notification.isSupported(),
     getSettings: () => ctx.store.getSettings().tray,
     isWindowFocused: ctx.isMainWindowFocused,
     onClickSession: (id) => ctx.focusSession(id),
@@ -39,6 +49,25 @@ export function createServiceWiring(ctx: StartupContext): void {
   ctx.sendToWindow = (channel: string, ...args: unknown[]): void => {
     ctx.windows.broadcast(channel, ...args)
   }
+
+  // D151 Wave 5 (M6): terminal output goes only to the windows that show the session (they say which over IPC).
+  const ptyRouting = createPtyRouting()
+  ctx.ptyRouting = ptyRouting
+  const subscribedSenders = new Set<number>()
+  ipcMain.on(IPC.ptySubscribe, (event, raw: unknown) => {
+    try {
+      const ids = asSessionIdList(raw)
+      const senderId = event.sender.id
+      const first = !subscribedSenders.has(senderId)
+      ptyRouting.subscribe(senderId, ids)
+      if (first) {
+        subscribedSenders.add(senderId)
+        event.sender.once('destroyed', () => { ptyRouting.forget(senderId); subscribedSenders.delete(senderId) })
+      }
+    } catch (error) {
+      logMainError(ctx.userData, 'pty subscribe', error)
+    }
+  })
 
   const runtime = createRuntimeRegistry()
   ctx.runtime = runtime

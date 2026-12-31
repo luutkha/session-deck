@@ -54,7 +54,7 @@ async function main() {
     await sleep(1500)
     const s = await app.evaluate(`window.api.createSession({ cwd: ${JSON.stringify(dir)}, name: 'big pdf', agent: 'shell' })`)
     await sleep(1500)
-    await app.evaluate(`[...document.querySelectorAll('[role="treeitem"]')].find((n) => n.innerText.includes('big pdf')).click()`)
+    await app.evaluate(`[...document.querySelectorAll('[role="treeitem"][data-session-card]')].find((n) => n.innerText.includes('big pdf')).click()`)
     await sleep(2500)
 
     // ---- main: streamed, no bytes

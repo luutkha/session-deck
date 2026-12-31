@@ -51,11 +51,12 @@ export const ChangeRow = memo(function ChangeRow({ file, selected, onSelect, tic
     <Tooltip>
       <TooltipTrigger asChild>
         <li
-          role="option"
+          role="treeitem"
           aria-selected={selected}
           tabIndex={0}
           data-change-path={file.path}
           data-uncommitted={file.uncommitted === true ? 'true' : undefined}
+          data-conflict={file.conflict === true ? 'true' : undefined}
           data-viewed={viewed === true ? 'true' : undefined}
           onClick={(): void => onSelect(file.path)}
           onKeyDown={onKeyDown}
@@ -88,6 +89,9 @@ export const ChangeRow = memo(function ChangeRow({ file, selected, onSelect, tic
             <span className="shrink-0 font-semibold text-foreground">{name}</span>
             <span className="min-w-0 truncate text-[11px] text-muted-foreground">{depth === undefined ? dir : null}</span>
           </span>
+          {file.conflict === true ? (
+            <span data-conflict-badge="" className="shrink-0 rounded bg-destructive/15 px-1 text-[10px] font-semibold text-destructive">Conflict</span>
+          ) : null}
           {onOpenViewer !== undefined ? (
             <Button
               type="button"
@@ -143,7 +147,7 @@ export const ChangeRow = memo(function ChangeRow({ file, selected, onSelect, tic
               <Undo2 aria-hidden="true" />
             </Button>
           ) : null}
-          <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
+          <span className={cn('shrink-0 font-mono text-[11px] tabular-nums', selected ? 'text-foreground/80' : 'text-muted-foreground')}>
             {fileCountsLabel(file)}
           </span>
         </li>

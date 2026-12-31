@@ -59,6 +59,12 @@ export function usageTools(ctx: JarvisToolContext): McpTool[] {
           ...(lines.length > 0 ? lines : ['(nothing happened)'])
         ].join('\n')
       }
+    },
+    {
+      name: 'morning_brief',
+      description: 'D151: the morning brief of the last 24 hours, from local data (no model call): sessions that finished turns, stopped (usage limit or the program exited), need the user now, queued prompts, asleep, and the known cost. Use it when the user asks what happened, what is left, or for a summary of the day.',
+      inputSchema: schema({}),
+      run: async () => (deps.morningBrief === undefined ? 'The morning brief is not available here.' : deps.morningBrief())
     }
   ]
 }

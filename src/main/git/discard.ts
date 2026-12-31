@@ -16,6 +16,7 @@ const STALE = 'This file changed since the diff was shown. Reload and try again.
 const NO_MATCH = 'The working copy no longer matches this hunk.'
 const UNTRACKED_HUNK = 'Cannot discard one hunk of an untracked file. Discard the whole file instead.'
 const BINARY_HUNK = 'Cannot discard one hunk of a binary file. Discard the whole file instead.'
+const COMPARE_HUNK = 'Hunks can be discarded only while comparing with the base. Switch Compare back to the base first.'
 const DIRECTORY = 'Refusing to delete a directory.'
 const HUNK_PREFIX = '@@ '
 const LF = '\n'
@@ -141,6 +142,8 @@ export async function discardHunk(
   if (file === undefined) return failed(NOT_LISTED)
   if (!isSafeRelative(filePath) || insideWorktree(wt, filePath) === null) return failed(INVALID_PATH)
   if (file.kind === 'untracked') return failed(UNTRACKED_HUNK)
+  // D151 (#8): against another ref a hunk can hold that ref's lines; reversing it would not mean "undo my edit".
+  if (wt.compareRef !== undefined) return failed(COMPARE_HUNK)
 
   let diff: string
   try {

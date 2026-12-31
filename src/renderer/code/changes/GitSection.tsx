@@ -58,7 +58,8 @@ function BranchLine({ git }: { readonly git: GitActions }): ReactElement {
 
 function CommitBox({ git, changes }: { readonly git: GitActions; readonly changes: WorktreeChanges | null }): ReactElement | null {
   const candidates = commitCandidates(changes).length
-  if (candidates === 0) return null
+  // D151 (#9): a stopped merge/rebase finishes with the operation bar's Continue, not a partial commit.
+  if (candidates === 0 || changes?.operation !== undefined) return null
   const state = commitState(git.message, git.chosen.length, git.busy)
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
     if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {

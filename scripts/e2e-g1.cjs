@@ -58,7 +58,7 @@ async function main() {
     await escape(app)
 
     // ---------- Auto status from REAL hooks
-    await click(app, byText('[role="treeitem"]', 'auto probe'), 'session card')
+    await click(app, byText('[role="treeitem"][data-session-card]', 'auto probe'), 'session card')
     await waitFor(async () => /[A-Za-z]{6,}/.test(strip((await app.evaluate(`window.api.ptyReplay(${sid})`)).data)), 45000, 1000)
     for (let i = 0; i < 3; i += 1) { await app.evaluate(`window.api.ptyWrite(${sid}, '\\r')`); await sleep(2500) }
     await app.evaluate(`window.api.ptyWrite(${sid}, 'Count from 1 to 60 separated by commas, nothing else')`)
@@ -71,9 +71,9 @@ async function main() {
     t.check('Claude finished -> status moves to "review" (Stop hook)', !!review)
 
     // ---------- Split panes (needs a second open tab)
-    await click(app, byText('[role="treeitem"]', 'second pane'), 'second card')
+    await click(app, byText('[role="treeitem"][data-session-card]', 'second pane'), 'second card')
     await sleep(1500)
-    await click(app, byText('[role="treeitem"]', 'auto probe'), 'auto card')
+    await click(app, byText('[role="treeitem"][data-session-card]', 'auto probe'), 'auto card')
     await shot(app, 'before-split.png')
     await click(app, `document.querySelector('[aria-label="Split view"]')`, 'Split view button')
     await click(app, byText('[role="menuitem"]', 'Split right'), 'Split right')

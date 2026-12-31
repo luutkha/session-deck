@@ -1,5 +1,6 @@
-import { contextBridge, ipcRenderer, webUtils } from 'electron'
+import { contextBridge, ipcRenderer, webFrame, webUtils } from 'electron'
 import type { Api } from '../shared/ipc'
+import type { StorePatch } from '../shared/storePatch'
 import { IPC } from '../shared/ipc'
 import type {
   OfficeAdvisorRole,
@@ -20,6 +21,13 @@ import type {
 import type {
   BranchStatus,
   CommitInput,
+  CompareChoices,
+  ConflictFile,
+  ConflictPick,
+  ConflictResult,
+  WorktreePrStatus,
+  TokenReport,
+  MorningBrief,
   CommitResult,
   PushResult,
   PullResult,
@@ -51,6 +59,7 @@ import type {
   TimelineTurn,
   AwaySummary,
   QuotaAutopilotState,
+  CrashReport,
   QuotaAlert,
   RuntimeState,
   Session,
@@ -121,7 +130,7 @@ const api: Api = {
   changesWindowRequest: readChangesWindowRequest(),
   platform: process.platform,
 
-  getStore(): Promise<{ data: StoreData; runtime: readonly RuntimeState[] }> {
+  getStore(): Promise<{ data: StoreData; runtime: readonly RuntimeState[]; rev?: number }> {
     return ipcRenderer.invoke(IPC.storeGet)
   },
 
@@ -165,6 +174,9 @@ const api: Api = {
     return ipcRenderer.invoke(IPC.sessionReopen, id)
   },
 
+  setSessionMuted(id: Id, muted: boolean): Promise<void> {
+    return ipcRenderer.invoke(IPC.sessionSetMuted, id, muted)
+  },
   setKeepAwake(id: Id, keepAwake: boolean): Promise<void> {
     return ipcRenderer.invoke(IPC.sessionSetKeepAwake, id, keepAwake)
   },
@@ -456,6 +468,18 @@ const api: Api = {
     return ipcRenderer.invoke(IPC.quotaAutopilotGet)
   },
 
+  getCrashReport(): Promise<CrashReport | null> {
+    return ipcRenderer.invoke(IPC.crashReportGet)
+  },
+
+  dismissCrashReport(): Promise<void> {
+    return ipcRenderer.invoke(IPC.crashReportDismiss)
+  },
+
+  restoreCrashedSessions(): Promise<number> {
+    return ipcRenderer.invoke(IPC.crashRestore)
+  },
+
   quotaSleepIdle(): Promise<readonly Id[]> {
     return ipcRenderer.invoke(IPC.quotaSleepIdle)
   },
@@ -535,6 +559,15 @@ const api: Api = {
     return webUtils.getPathForFile(file)
   },
 
+  reportTheme(theme: 'dark' | 'light'): void {
+    ipcRenderer.send(IPC.uiThemeReport, theme)
+  },
+
+  setInterfaceZoom(factor: number): void {
+    if (typeof factor !== 'number' || !Number.isFinite(factor)) return
+    webFrame.setZoomFactor(Math.min(2, Math.max(0.5, factor)))
+  },
+
   sleepSession(id: Id): Promise<void> {
     return ipcRenderer.invoke(IPC.sessionSleep, id)
   },
@@ -591,6 +624,11 @@ const api: Api = {
     return ipcRenderer.invoke(IPC.pickSoundFile)
   },
 
+  onStorePatch(cb: (patch: StorePatch) => void): () => void {
+    const handler = (_event: Electron.IpcRendererEvent, patch: StorePatch) => cb(patch)
+    ipcRenderer.on(IPC.evStorePatch, handler)
+    return () => ipcRenderer.off(IPC.evStorePatch, handler)
+  },
   onStoreChanged(cb: (data: StoreData) => void): () => void {
     const handler = (_event: Electron.IpcRendererEvent, data: StoreData) => cb(data)
     ipcRenderer.on(IPC.evStoreChanged, handler)
@@ -722,6 +760,57 @@ const api: Api = {
   getWorktreeFileDiff(worktreeId: Id, path: string): Promise<FileDiff> {
     return ipcRenderer.invoke(IPC.worktreeFileDiff, worktreeId, path)
   },
+  setWorktreeCompareRef(worktreeId: Id, ref: string | null): Promise<WorktreeChanges> {
+    return ipcRenderer.invoke(IPC.worktreeSetCompareRef, worktreeId, ref)
+  },
+  worktreeCompareChoices(worktreeId: Id): Promise<CompareChoices> {
+    return ipcRenderer.invoke(IPC.worktreeCompareChoices, worktreeId)
+  },
+  getMorningBrief(mode: 'start' | 'day'): Promise<MorningBrief> {
+    return ipcRenderer.invoke(IPC.briefGet, mode)
+  },
+  markMorningBriefSeen(): Promise<void> {
+    return ipcRenderer.invoke(IPC.briefSeen)
+  },
+  getTokenReport(days: number): Promise<TokenReport> {
+    return ipcRenderer.invoke(IPC.usageTokens, days)
+  },
+  exportConversation(id: Id, format: 'markdown' | 'html'): Promise<string | null> {
+    return ipcRenderer.invoke(IPC.sessionExportConversation, id, format)
+  },
+  worktreePrStatus(worktreeId: Id, options?: { readonly allowCached?: boolean }): Promise<WorktreePrStatus> {
+    return ipcRenderer.invoke(IPC.worktreePrStatus, worktreeId, options)
+  },
+  subscribePty(sessionIds: readonly Id[]): void {
+    ipcRenderer.send(IPC.ptySubscribe, [...sessionIds])
+  },
+  watchedWorktreeCount(): Promise<number> {
+    return ipcRenderer.invoke(IPC.worktreeWatchCount)
+  },
+  watchWorktree(worktreeId: Id, on: boolean): Promise<boolean> {
+    return ipcRenderer.invoke(IPC.worktreeWatch, worktreeId, on)
+  },
+  openWorktreePr(worktreeId: Id): Promise<void> {
+    return ipcRenderer.invoke(IPC.worktreeOpenPr, worktreeId)
+  },
+  sendPromptToSession(id: Id, text: string): Promise<string> {
+    return ipcRenderer.invoke(IPC.sessionSendPrompt, id, text)
+  },
+  readConflictFile(worktreeId: Id, path: string): Promise<ConflictFile> {
+    return ipcRenderer.invoke(IPC.worktreeConflictRead, worktreeId, path)
+  },
+  pickConflictSides(worktreeId: Id, path: string, picks: readonly (ConflictPick | null)[]): Promise<ConflictResult> {
+    return ipcRenderer.invoke(IPC.worktreeConflictPick, worktreeId, path, picks)
+  },
+  markConflictResolved(worktreeId: Id, path: string, how: 'keep' | 'delete'): Promise<ConflictResult> {
+    return ipcRenderer.invoke(IPC.worktreeConflictMark, worktreeId, path, how)
+  },
+  continueWorktreeOperation(worktreeId: Id): Promise<ConflictResult> {
+    return ipcRenderer.invoke(IPC.worktreeOperationContinue, worktreeId)
+  },
+  abortWorktreeOperation(worktreeId: Id): Promise<ConflictResult> {
+    return ipcRenderer.invoke(IPC.worktreeOperationAbort, worktreeId)
+  },
   discardWorktreeFile(worktreeId: Id, path: string): Promise<DiscardResult> {
     return ipcRenderer.invoke(IPC.worktreeDiscardFile, worktreeId, path)
   },
@@ -788,6 +877,12 @@ const api: Api = {
     const handler = (_event: Electron.IpcRendererEvent, changes: WorktreeChanges) => cb(changes)
     ipcRenderer.on(IPC.evWorktreeChanges, handler)
     return () => ipcRenderer.off(IPC.evWorktreeChanges, handler)
+  },
+
+  onWorktreePr(cb: (status: WorktreePrStatus) => void): () => void {
+    const handler = (_event: Electron.IpcRendererEvent, status: WorktreePrStatus) => cb(status)
+    ipcRenderer.on(IPC.evWorktreePr, handler)
+    return () => ipcRenderer.off(IPC.evWorktreePr, handler)
   },
 
   onWindowState(cb: (state: WindowState) => void): () => void {

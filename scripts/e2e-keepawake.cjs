@@ -10,7 +10,7 @@ async function main() {
     await sleep(1500)
     const s = await app.evaluate(`window.api.createSession({ cwd: ${JSON.stringify(ROOT)}, name: 'ka session' })`)
     await sleep(1200)
-    const card = `[...document.querySelectorAll('[role="treeitem"]')].find((n) => n.innerText.includes('ka session'))`
+    const card = `[...document.querySelectorAll('[role="treeitem"][data-session-card]')].find((n) => n.innerText.includes('ka session'))`
     const rect = await app.evaluate(`(() => { const r = ${card}.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 } })()`)
     const rightClick = async () => {
       await app.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: rect.x, y: rect.y, button: 'none' })

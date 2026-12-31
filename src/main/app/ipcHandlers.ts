@@ -43,12 +43,18 @@ import type { AttentionService } from '../attention'
 import type { RuntimeRegistry } from './runtimeRegistry'
 import { retryWhileStopping } from './retryWhileStopping'
 import { createCoalescedBroadcast } from './storeBroadcast'
+import { diffStore, isEmptyPatch } from '../../shared/storePatch'
 import { logMainError } from './errorLog'
 import type { UsageRefresher, UsageService } from '../usage'
 import type { LoginItem } from './loginItem'
 import type { WorkerHub } from '../workers'
 import type { PromptQueue } from '../queue/promptQueue'
 import type { ConversationSearch } from '../transcripts/conversationSearch'
+import { conversationHtml, conversationMarkdown, exportFileName, type ExportFormat } from '../transcripts/conversationExport'
+import { readdir as fsReaddir, readFile as fsReadFile, stat as fsStat, writeFile } from 'node:fs/promises'
+import { createTokenUsage } from '../usage/tokenUsage'
+import { claudeConfigDir } from './transcript'
+import path from 'node:path'
 import { markQuitting } from './quitState'
 import { asSettingsPatch } from './settingsValidation'
 
@@ -136,8 +142,23 @@ export function registerIpcHandlers(deps: IpcHandlersDeps): void {
 
   // A burst of store changes (notes, status, rename...) must not send the whole store per change:
   // the first change goes out at once, the rest at most once per interval with the latest state.
+  // D151 Wave 5 (M4): after the first full send, a change goes out as a patch on the last sent revision.
+  let lastSent: StoreData | null = null
+  let storeRev = 0
+  const sendStore = (data: StoreData): void => {
+    if (lastSent === null) {
+      storeRev += 1
+      broadcast(IPC.evStoreChanged, data)
+    } else {
+      const patch = diffStore(lastSent, data, storeRev, storeRev + 1)
+      if (isEmptyPatch(patch)) return
+      storeRev += 1
+      broadcast(IPC.evStorePatch, patch)
+    }
+    lastSent = data
+  }
   const storeChanged = createCoalescedBroadcast<StoreData, ReturnType<typeof setTimeout>>({
-    send: (data) => broadcast(IPC.evStoreChanged, data),
+    send: sendStore,
     getLatest: () => store.get(),
     intervalMs: STORE_BROADCAST_INTERVAL_MS,
     setTimer: (callback, milliseconds) => setTimeout(callback, milliseconds),
@@ -151,8 +172,10 @@ export function registerIpcHandlers(deps: IpcHandlersDeps): void {
   store.subscribe(() => storeChanged.notify())
   runtime.subscribe(sendRuntime)
 
-  ipcMain.handle(IPC.storeGet, async (): Promise<{ data: StoreData; runtime: readonly RuntimeState[] }> => {
-    return { data: store.get(), runtime: runtime.snapshot() }
+  ipcMain.handle(IPC.storeGet, async (): Promise<{ data: StoreData; runtime: readonly RuntimeState[]; rev: number }> => {
+    // `rev` = the revision the next store patch builds on (a window applies patches from there).
+    if (lastSent === null) lastSent = store.get()
+    return { data: store.get(), runtime: runtime.snapshot(), rev: storeRev }
   })
 
   ipcMain.handle(IPC.sessionCreate, async (_event, raw: unknown): Promise<Session> => {
@@ -162,6 +185,55 @@ export function registerIpcHandlers(deps: IpcHandlersDeps): void {
   ipcMain.handle(IPC.conversationSearch, async (_event, raw: unknown): Promise<ConversationSearchResult> => {
     if (typeof raw !== 'string') throw new Error('Search text must be a string')
     return conversationSearch.search(store.get().sessions, raw)
+  })
+
+  // D151 (#13): tokens per day / session / model from the Claude transcripts of SessionDeck's sessions.
+  const tokenUsage = createTokenUsage({
+    configDir: claudeConfigDir,
+    readdir: (dir) => fsReaddir(dir),
+    stat: async (file) => { try { const info = await fsStat(file); return { size: info.size, mtimeMs: info.mtimeMs } } catch { return null } },
+    readFile: (file) => fsReadFile(file, 'utf8'),
+    now: () => Date.now()
+  })
+  ipcMain.handle(IPC.usageTokens, async (_event, rawDays: unknown) => {
+    const days = typeof rawDays === 'number' && Number.isInteger(rawDays) && rawDays >= 1 && rawDays <= 30 ? rawDays : 14
+    const sessions = store.get().sessions
+      .filter((s) => typeof s.claudeSessionId === 'string' && s.claudeSessionId.length > 0)
+      .map((s) => ({ id: s.id, conversationId: s.claudeSessionId as string }))
+    return tokenUsage.report(sessions, days)
+  })
+
+  // D151 (#17): the saved conversation as Markdown or HTML, written where the person picks (a save dialog).
+  // e2e seam: SESSIONDECK_E2E_EXPORT_DIR saves there without a dialog.
+  ipcMain.handle(IPC.sessionExportConversation, async (event, rawId: unknown, rawFormat: unknown): Promise<string | null> => {
+    const id = assertId(rawId, 'session id')
+    if (rawFormat !== 'markdown' && rawFormat !== 'html') throw new Error('format must be markdown or html')
+    const format: ExportFormat = rawFormat
+    const session = store.get().sessions.find((candidate) => candidate.id === id)
+    if (session === undefined) throw new Error('The session no longer exists.')
+    const agent = session.agent ?? 'claude'
+    if (agent === 'shell' || agent === 'cursor' || session.cliAgent !== undefined) throw new Error('Only Claude and OpenCode conversations are saved, so only those can be exported.')
+    const messages = await conversationSearch.messagesOfSession(session)
+    if (messages === null || messages.length === 0) throw new Error('This session has no saved conversation yet.')
+    const meta = { sessionName: session.name, agent, folder: session.cwd, exportedAt: Date.now() }
+    const name = exportFileName(meta, format)
+    let target: string | null
+    const e2eDir = process.env.SESSIONDECK_E2E_EXPORT_DIR
+    if (e2eDir !== undefined && e2eDir.length > 0) {
+      target = path.join(e2eDir, name)
+    } else {
+      const parent = windowForSender(event.sender.id)
+      const options = {
+        title: 'Export conversation',
+        defaultPath: path.join(app.getPath('documents'), name),
+        filters: format === 'markdown' ? [{ name: 'Markdown', extensions: ['md'] }] : [{ name: 'Web page', extensions: ['html'] }]
+      }
+      const picked = parent === null ? await dialog.showSaveDialog(options) : await dialog.showSaveDialog(parent, options)
+      target = picked.canceled || picked.filePath === undefined || picked.filePath.length === 0 ? null : picked.filePath
+    }
+    if (target === null) return null
+    await writeFile(target, format === 'markdown' ? conversationMarkdown(messages, meta) : conversationHtml(messages, meta), 'utf8')
+    return target
   })
 
   ipcMain.handle(IPC.sessionFork, async (_event, raw: unknown): Promise<Session> => {
@@ -214,6 +286,11 @@ export function registerIpcHandlers(deps: IpcHandlersDeps): void {
   ipcMain.handle(IPC.sessionSetKeepCache, async (_event, rawId: unknown, raw: unknown): Promise<void> => {
     if (typeof raw !== 'boolean') throw new Error('keepCache must be a boolean')
     store.setKeepCache(assertId(rawId, 'session id'), raw)
+  })
+
+  ipcMain.handle(IPC.sessionSetMuted, async (_event, rawId: unknown, raw: unknown): Promise<void> => {
+    if (typeof raw !== 'boolean') throw new Error('muted must be a boolean')
+    store.setMuted(assertId(rawId, 'session id'), raw)
   })
 
   ipcMain.handle(IPC.sessionSetTags, async (_event, rawId: unknown, rawTags: unknown): Promise<void> => {

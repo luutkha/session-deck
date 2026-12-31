@@ -7,7 +7,7 @@
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const { sleep, waitFor, makeChecker, launchApp } = require('./e2e-lib.cjs')
+const { sleep, waitFor, makeChecker, launchApp, APP_MOD } = require('./e2e-lib.cjs')
 
 const PORT = 9441
 const CTRL = 2
@@ -80,7 +80,7 @@ async function main() {
     const row = (name) => ev(`[...document.querySelectorAll('[data-cost-row=${js(name)}] td')].map((c) => c.innerText.trim())`)
     const openReport = async () => {
       await ev('document.activeElement && document.activeElement.blur(); true')
-      await key('K', 'KeyK', 75, CTRL | SHIFT)
+      await key('K', 'KeyK', 75, APP_MOD | SHIFT)
       await waitFor(() => ev('!!document.querySelector("[cmdk-input]")'), 3000, 100)
       await app.send('Input.insertText', { text: 'cost report' })
       await sleep(300)
@@ -99,8 +99,8 @@ async function main() {
     const tip = await ev(`document.querySelector('[data-cost-tooltip]')?.innerText ?? ''`)
     t.check('hovering today shows its cost and turn count', /\$1\.00/.test(tip) && /1 turn/.test(tip), tip)
     await shot('cost-report')
-    t.check('the table lists API work first (most expensive) with 30-day $15.00', js(await row('API work')) === js(['API work', '$1.00', '$3.00', '$15.00', '4']), js(await row('API work')))
-    t.check('...and Docs work with $0.50', js(await row('Docs work')) === js(['Docs work', '$0.00', '$0.50', '$0.50', '1']), js(await row('Docs work')))
+    t.check('the table lists API work first (most expensive) with 30-day $15.00', js(await row('API work')) === js(['API work', '$1.00', '$3.00', '$15.00', '4', '0']), js(await row('API work')))
+    t.check('...and Docs work with $0.50', js(await row('Docs work')) === js(['Docs work', '$0.00', '$0.50', '$0.50', '1', '0']), js(await row('Docs work')))
 
     // ---- a live turn updates the open report
     const endpoint = JSON.parse(fs.readFileSync(endpointFile, 'utf8'))

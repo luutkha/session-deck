@@ -1,5 +1,6 @@
 // App startup (D44, D53, D102, D145): the attention service (the hook server, the bell and the
 // reminders) and the sleep scheduler that parks idle sessions.
+import { attentionDelivery } from '../../../shared/notifyRules'
 import { createAttentionService } from '../../attention'
 import { createSleepScheduler } from '../../sleep/SleepScheduler'
 import { attentionNotice } from '../../notify/attentionNotice'
@@ -34,7 +35,10 @@ export function createAttentionWiring(ctx: StartupContext): void {
     isFocused: ctx.isSessionOnScreen,
     // D102: Office sessions never play attention sounds (the Office plays its own for questions and reports).
     beep: (id, reason) => {
-      if (ctx.store.get().sessions.some((s) => s.id === id && s.officeRole !== undefined)) return
+      const owner = ctx.store.get().sessions.find((s) => s.id === id)
+      if (owner?.officeRole !== undefined) return
+      // D151 (#31): a muted session, or quiet hours that silence sounds, play nothing.
+      if (!attentionDelivery(ctx.store.getSettings().tray, reason, owner?.muted === true, new Date()).sound) return
       ctx.relaySound(id, reason)
     },
     flash: (on: boolean) => {

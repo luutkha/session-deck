@@ -5,8 +5,14 @@ import { resolveGroup, resolveSession, resolveStatus, targetSessions } from '../
 import { optionalText, schema, text } from '../toolArgs'
 import type { JarvisToolDeps } from '../jarvisTools'
 import type { ToolContext } from './context'
+import { guardBulk } from '../bulkConfirm'
 
 const BULK_MAX = 100
+/** D151 (#21): bulk_action actions in the Yes/No text. */
+const BULK_VERBS: Readonly<Record<string, string>> = {
+  sleep: 'put to sleep', wake: 'wake', close: 'close', set_status: 'set the status of', move_to_group: 'move',
+  keep_awake: 'change keep-awake of', keep_cache: 'change keep-cache of', mark_read: 'mark read', mark_unread: 'mark unread'
+}
 
 export function bulkTools(deps: JarvisToolDeps, ctx: ToolContext): McpTool[] {
   /** The sessions a bulk action or selection means. */
@@ -84,6 +90,9 @@ export function bulkTools(deps: JarvisToolDeps, ctx: ToolContext): McpTool[] {
         const targets = selectSessions(args)
         if (targets.length === 0) return 'No sessions match; nothing was done.'
         if (targets.length > BULK_MAX) throw new Error(`That is ${targets.length} sessions; at most ${BULK_MAX} at once.`)
+        const verb = BULK_VERBS[action] ?? action.replace(/_/g, ' ')
+        const refused = await guardBulk(deps.confirm, deps.app.getSettings().jarvis.bulkConfirmOver, verb, 'Go ahead', targets.map((s) => s.name))
+        if (refused !== null) return refused
         const tool = ctx.tool(step[0])
         const lines: string[] = []
         for (const s of targets) {

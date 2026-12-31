@@ -7,7 +7,7 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const { execFileSync } = require('node:child_process')
-const { sleep, waitFor, makeChecker, launchApp } = require('./e2e-lib.cjs')
+const { sleep, waitFor, makeChecker, launchApp, writeShim } = require('./e2e-lib.cjs')
 
 const PORT = 9497
 const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=e2e', '-c', 'user.email=e2e@example.com', '-c', 'core.quotepath=false', ...args], { cwd, encoding: 'utf8' }).trim()
@@ -44,7 +44,7 @@ function makeRepo(root) {
 function writeFakeAgents(binDir) {
   fs.mkdirSync(binDir, { recursive: true })
   fs.writeFileSync(path.join(binDir, 'fake-claude.js'), "process.stdout.write('fake claude ready\\r\\n> ')\nprocess.stdin.resume()\nsetInterval(() => {}, 1 << 30)\n")
-  fs.writeFileSync(path.join(binDir, 'claude.cmd'), '@echo off\r\nnode "%~dp0fake-claude.js" %*\r\n')
+  writeShim(binDir, 'claude', 'fake-claude.js')
   fs.writeFileSync(path.join(binDir, 'fake-opencode.js'), [
     "const argv = process.argv.slice(2)",
     "if (argv.includes('--help')) { process.stdout.write('fake opencode help\\n'); process.exit(0) }",
@@ -53,9 +53,9 @@ function writeFakeAgents(binDir) {
     'process.stdin.resume()',
     'setInterval(() => {}, 1 << 30)'
   ].join('\n') + '\n')
-  fs.writeFileSync(path.join(binDir, 'opencode.cmd'), '@echo off\r\nnode "%~dp0fake-opencode.js" %*\r\n')
+  writeShim(binDir, 'opencode', 'fake-opencode.js')
   fs.writeFileSync(path.join(binDir, 'fake-cursor.js'), "process.stdout.write('fake cursor ready\\r\\n')\nprocess.stdin.resume()\nsetInterval(() => {}, 1 << 30)\n")
-  fs.writeFileSync(path.join(binDir, 'cursor-agent.cmd'), '@echo off\r\nnode "%~dp0fake-cursor.js" %*\r\n')
+  writeShim(binDir, 'cursor-agent', 'fake-cursor.js')
 }
 
 function statOf(file) {
