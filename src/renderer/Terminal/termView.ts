@@ -3,15 +3,23 @@
 import { readStorageItem, writeStorageItem } from '../shell/shellPrefs'
 import { isRecord } from '../../shared/guards'
 
+/** D155: the text weight of every pane. Light suits the GPU renderer's grey-scale anti-aliasing (no ClearType). */
+export type TermFontWeight = 'light' | 'regular'
+
 export interface TermView {
   /** 50..200; 100 = the base font size. */
   readonly zoomPercent: number
   /** 1000..100000 lines of scrollback per pane. */
   readonly scrollbackLines: number
+  /** D155: 1.0..1.5, the row height as a multiple of the font's (live). */
+  readonly lineHeight: number
+  /** D155: live. */
+  readonly fontWeight: TermFontWeight
 }
 
 export const TERM_VIEW_STORAGE_KEY = 'sessiondeck.termview.v1'
-export const BASE_FONT_SIZE = 14
+/** D155: 13 px like the app's UI text (was 14, which looked heavy next to the 13 px sidebar). */
+export const BASE_FONT_SIZE = 13
 export const MIN_FONT_SIZE = 7
 export const MAX_FONT_SIZE = 32
 export const ZOOM_MIN = 50
@@ -19,7 +27,32 @@ export const ZOOM_MAX = 200
 export const ZOOM_STEP = 10
 export const SCROLLBACK_MIN = 1_000
 export const SCROLLBACK_MAX = 100_000
-export const DEFAULT_TERM_VIEW: TermView = { zoomPercent: 100, scrollbackLines: 10_000 }
+export const LINE_HEIGHT_MIN = 1.0
+export const LINE_HEIGHT_MAX = 1.5
+export const LINE_HEIGHT_STEP = 0.05
+export const DEFAULT_LINE_HEIGHT = 1.1
+export const DEFAULT_FONT_WEIGHT: TermFontWeight = 'regular'
+export const DEFAULT_TERM_VIEW: TermView = {
+  zoomPercent: 100,
+  scrollbackLines: 10_000,
+  lineHeight: DEFAULT_LINE_HEIGHT,
+  fontWeight: DEFAULT_FONT_WEIGHT
+}
+
+/** The xterm `fontWeight` / `fontWeightBold` pair for a weight choice. */
+export function fontWeightsFor(weight: TermFontWeight): { readonly normal: number; readonly bold: number } {
+  return weight === 'light' ? { normal: 300, bold: 600 } : { normal: 400, bold: 700 }
+}
+
+/** Clamped to 1.0..1.5 and rounded to 2 decimals (steps of 0.05 stay exact). */
+export function clampLineHeight(value: number): number {
+  if (!Number.isFinite(value)) return DEFAULT_LINE_HEIGHT
+  return Math.round(Math.min(LINE_HEIGHT_MAX, Math.max(LINE_HEIGHT_MIN, value)) * 100) / 100
+}
+
+function fontWeightOf(value: unknown): TermFontWeight {
+  return value === 'light' || value === 'regular' ? value : DEFAULT_FONT_WEIGHT
+}
 /** W4-H: scrollback for NEW panes on a software GPU (no saved terminal profile). */
 export const REDUCED_SCROLLBACK_LINES = 2_000
 
@@ -48,7 +81,12 @@ export function fontSizeFor(zoomPercent: number): number {
 }
 
 export function normalizeTermView(view: TermView): TermView {
-  return { zoomPercent: clampZoom(view.zoomPercent), scrollbackLines: clampScrollback(view.scrollbackLines) }
+  return {
+    zoomPercent: clampZoom(view.zoomPercent),
+    scrollbackLines: clampScrollback(view.scrollbackLines),
+    lineHeight: clampLineHeight(view.lineHeight),
+    fontWeight: fontWeightOf(view.fontWeight)
+  }
 }
 
 /** Parses a stored record; malformed JSON or wrong shapes → null (caller falls back to defaults). */
@@ -64,7 +102,14 @@ export function parseTermView(raw: string | null): TermView | null {
   const zoomPercent = parsed['zoomPercent']
   const scrollbackLines = parsed['scrollbackLines']
   if (typeof zoomPercent !== 'number' || typeof scrollbackLines !== 'number') return null
-  return normalizeTermView({ zoomPercent, scrollbackLines })
+  // D155: profiles saved before line height / weight existed keep working with the defaults.
+  const lineHeight = parsed['lineHeight']
+  return normalizeTermView({
+    zoomPercent,
+    scrollbackLines,
+    lineHeight: typeof lineHeight === 'number' ? lineHeight : DEFAULT_LINE_HEIGHT,
+    fontWeight: fontWeightOf(parsed['fontWeight'])
+  })
 }
 
 export function serializeTermView(view: TermView): string {

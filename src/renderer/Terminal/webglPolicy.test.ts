@@ -101,45 +101,10 @@ describe('planRenderers: WebGL (performance step 2)', () => {
   })
 })
 
-describe('planRenderers: Canvas (no-GPU support)', () => {
-  it('attaches every visible pane with no cap', () => {
-    const panes: RendererPaneState[] = []
-    for (let index = 0; index < MAX_WEBGL_PANES + 12; index += 1) {
-      panes.push(pane(`p${String(index)}`, true, null))
-    }
-    const plan = planRenderers(panes, 'canvas')
-    expect(plan.attach).toHaveLength(panes.length)
-    expect(plan.attach[0]).toEqual({ id: 'p0', kind: 'canvas' })
-  })
-
-  it('detaches hidden panes and never attaches them', () => {
-    const plan = planRenderers([pane('a', false, 'canvas'), pane('b', true, null)], 'canvas')
-    expect(plan.detach).toEqual(['a'])
-    expect(plan.attach).toEqual([{ id: 'b', kind: 'canvas' }])
-  })
-
-  it('keeps a visible pane that already holds Canvas', () => {
-    const plan = planRenderers([pane('a', true, 'canvas'), pane('b', true, null)], 'canvas')
-    expect(plan.detach).toEqual([])
-    expect(plan.attach).toEqual([{ id: 'b', kind: 'canvas' }])
-  })
-
-  it('switches a visible WebGL pane: detach first, then attach Canvas', () => {
-    const plan = planRenderers([pane('a', true, 'webgl'), pane('b', true, 'canvas')], 'canvas')
-    expect(plan.detach).toEqual(['a'])
-    expect(plan.attach).toEqual([{ id: 'a', kind: 'canvas' }])
-  })
-
-  it('skips a pane whose Canvas attach already failed', () => {
-    const plan = planRenderers([pane('a', true, null, true), pane('b', true, null)], 'canvas')
-    expect(plan.attach).toEqual([{ id: 'b', kind: 'canvas' }])
-  })
-})
-
 describe('planRenderers: DOM (no GPU addon)', () => {
   it('detaches every addon, hidden or visible', () => {
     const plan = planRenderers(
-      [pane('a', false, 'webgl'), pane('b', true, 'canvas'), pane('c', true, null)],
+      [pane('a', false, 'webgl'), pane('b', true, 'webgl'), pane('c', true, null)],
       'dom'
     )
     expect(plan.detach).toEqual(['a', 'b'])
@@ -151,29 +116,10 @@ describe('planRenderers: DOM (no GPU addon)', () => {
   })
 })
 
-describe('planRenderers: switching kinds', () => {
-  it('moves live panes from Canvas to WebGL up to the cap', () => {
-    const plan = planRenderers(
-      [pane('a', true, 'canvas'), pane('b', true, 'canvas'), pane('c', true, null)],
-      'webgl',
-      2
-    )
-    expect(plan.detach).toEqual(['a', 'b'])
-    expect(plan.attach).toEqual([
-      { id: 'a', kind: 'webgl' },
-      { id: 'b', kind: 'webgl' }
-    ])
-  })
-
-  it('leaves a Canvas pane alone when the WebGL cap is already taken', () => {
-    const plan = planRenderers([pane('a', true, 'webgl'), pane('b', true, 'canvas')], 'webgl', 1)
+describe('planRenderers: WebGL only (D155, xterm 6 has no Canvas renderer)', () => {
+  it('attaches only WebGL (no other GPU kind exists)', () => {
+    const plan = planRenderers([pane('a', true, null), pane('b', false, null)], 'webgl')
+    expect(plan.attach).toEqual([{ id: 'a', kind: 'webgl' }])
     expect(plan.detach).toEqual([])
-    expect(plan.attach).toEqual([])
-  })
-
-  it('detaches hidden panes of the other kind too', () => {
-    const plan = planRenderers([pane('a', false, 'canvas')], 'webgl')
-    expect(plan.detach).toEqual(['a'])
-    expect(plan.attach).toEqual([])
   })
 })

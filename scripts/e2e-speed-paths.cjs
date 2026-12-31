@@ -31,7 +31,9 @@ async function main() {
     const b = await mk('speed hidden')
     for (const id of [a.id, b.id]) await waitFor(async () => (strip((await ev(`window.api.ptyReplay(${js(id)})`)).data).trim().length > 0 ? true : null), 15000, 300)
     // Both print a line every 100 ms.
-    for (const id of [a.id, b.id]) await ev(`window.api.ptyWrite(${js(id)}, 'while true; do echo tick-$RANDOM; sleep 0.1; done\\r')`)
+    // Windows sessions run PowerShell, where the bash loop is a parse error that prints nothing.
+    const tick = process.platform === 'win32' ? 'while ($true) { "tick-$(Get-Random)"; Start-Sleep -Milliseconds 100 }\r' : 'while true; do echo tick-$RANDOM; sleep 0.1; done\r'
+    for (const id of [a.id, b.id]) await ev(`window.api.ptyWrite(${js(id)}, ${js(tick)})`)
     await ev(`document.querySelector('[data-session-card=${js(a.id)}]')?.click()`)
     await sleep(800)
     await ev('window.__pty = {}; true')

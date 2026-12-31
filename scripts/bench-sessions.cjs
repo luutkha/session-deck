@@ -2,7 +2,7 @@
 // Starts N Shell sessions that each print a line every ~20 ms, opens every one once (so each gets a terminal pane),
 // parks on one session, then measures for DURATION seconds: pty messages per second, renderer busy time (CDP
 // Performance.getMetrics), frames per second, long tasks, JS heap, and CPU seconds of the whole app process tree.
-// Run: npx electron-vite build && node scripts/bench-sessions.cjs [sessions=20] [seconds=15] [churn] [gpu=real|off|swiftshader] [renderer=auto|webgl|canvas|dom] [flood]
+// Run: npx electron-vite build && node scripts/bench-sessions.cjs [sessions=20] [seconds=15] [churn] [gpu=real|off|swiftshader] [renderer=auto|webgl|dom] [flood]
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
@@ -17,7 +17,7 @@ const CHURN = process.argv.includes('churn')
 // GPU modes, to imitate a VM without a GPU: `gpu=off` (--disable-gpu: no WebGL, software compositing),
 // `gpu=swiftshader` (WebGL on the CPU). Default: the real GPU of this PC.
 const GPU = (process.argv.find((a) => a.startsWith('gpu=')) ?? 'gpu=real').slice(4)
-// `renderer=auto|webgl|canvas|dom` sets the terminal renderer preference (localStorage) before the run.
+// `renderer=auto|webgl|dom` sets the terminal renderer preference (localStorage) before the run (xterm 6 has no Canvas, D155).
 const RENDERER = (process.argv.find((a) => a.startsWith('renderer=')) ?? 'renderer=auto').slice(9)
 // `flood`: each session prints ~4,000 long lines per second (a build log / `cat bigfile`) instead of one line per 20 ms.
 const FLOOD = process.argv.includes('flood')

@@ -50,7 +50,7 @@ describe('runWindowAction (D71 terminal preferences)', () => {
   it('runs the terminal preferences of the window and still leaves workspace actions alone', () => {
     let renderer: RendererPref = 'auto'
     let effects: EffectsPref = 'auto'
-    let view: TermView = { zoomPercent: 100, scrollbackLines: 10_000 }
+    let view: TermView = { zoomPercent: 100, scrollbackLines: 10_000, lineHeight: 1.1, fontWeight: 'regular' }
     let rightClick: RightClickMode = 'menu'
     const deps: WindowUiDeps = {
       ...soundDeps(),
@@ -68,7 +68,7 @@ describe('runWindowAction (D71 terminal preferences)', () => {
     expect(text).toContain('Terminal renderer: dom (auto = WebGL with a GPU, DOM without).')
     expect(text).toContain('Zoom: 120%.')
     expect(renderer).toBe('dom')
-    expect(view).toEqual({ zoomPercent: 120, scrollbackLines: 10_000 })
+    expect(view).toEqual({ zoomPercent: 120, scrollbackLines: 10_000, lineHeight: 1.1, fontWeight: 'regular' })
     expect(rightClick).toBe('paste')
     expect(runWindowAction({ kind: 'zoom', action: 'in' }, deps)).toBeNull()
   })

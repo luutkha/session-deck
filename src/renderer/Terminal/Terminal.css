@@ -4,8 +4,9 @@
   display: flex;
   width: 100%;
   height: 100%;
-  padding: 8px;
-  background: var(--terminal-surface, #000000);
+  /* D155: more room on the left (text no longer touches the sidebar); the scrollbar gives the right side its own gap. */
+  padding: 8px 6px 8px 12px;
+  background: var(--terminal-surface, #0a0a0a);
   overflow: hidden;
 }
 
@@ -14,8 +15,8 @@
   display: flex;
   width: 100%;
   height: 100%;
-  padding: 8px;
-  background: var(--terminal-surface, #000000);
+  padding: 8px 6px 8px 12px;
+  background: var(--terminal-surface, #0a0a0a);
   overflow: hidden;
 }
 
@@ -114,47 +115,19 @@
   outline-offset: 1px;
 }
 
-/* Sleek terminal scrollbar, copied from Orca's `.scrollbar-sleek` (MIT, (c) 2026 Lovecast Inc.): thin, transparent
-   track, muted thumb, no arrow buttons. xterm hard-codes an opaque black viewport background: let the theme show. */
+/* xterm hard-codes an opaque black viewport background: let the theme show. */
 .xterm:not(.allow-transparency) .xterm-viewport {
   background-color: transparent;
 }
 
+/* D155: since xterm 6 the terminal draws its own scrollbar (VS Code's, `.xterm-scrollable-element > .scrollbar`):
+   no arrow buttons, it fades in while scrolling, and its colours come from the xterm theme
+   (`scrollbarSlider*Background` in terminalOptions.ts). The ::-webkit-scrollbar rules this file had for the old
+   native viewport scrollbar are gone with it. xterm.css still gives `.xterm-viewport` `overflow-y: scroll`, and with
+   the app-wide `*` scrollbar rule Windows then draws an empty native bar (11px, arrow buttons) next to xterm's own:
+   hide it. Nothing scrolls in that element any more (its scrollHeight equals its height). */
 .xterm .xterm-viewport {
-  overflow-y: scroll;
-  scrollbar-width: thin;
-  scrollbar-color: color-mix(in srgb, var(--muted-foreground, #737373) 34%, transparent) transparent;
-}
-
-.xterm .xterm-viewport:hover {
-  scrollbar-color: color-mix(in srgb, var(--muted-foreground, #737373) 48%, transparent) transparent;
-}
-
-.xterm .xterm-viewport::-webkit-scrollbar {
-  width: 12px;
-}
-
-/* Orca's scrollbar has no arrow buttons; Windows' default WebKit styling draws them on the track. */
-.xterm .xterm-viewport::-webkit-scrollbar-button {
-  display: none;
-  width: 0;
-  height: 0;
-}
-
-.xterm .xterm-viewport::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.xterm .xterm-viewport::-webkit-scrollbar-thumb {
-  background: color-mix(in srgb, var(--muted-foreground, #737373) 28%, transparent);
-  border: 3px solid transparent;
-  border-radius: 0;
-  background-clip: padding-box;
-  min-height: 28px;
-}
-
-.xterm .xterm-viewport::-webkit-scrollbar-thumb:hover {
-  background-color: color-mix(in srgb, var(--muted-foreground, #737373) 48%, transparent);
+  scrollbar-width: none;
 }
 
 /* Terminal search (W3): a small dark widget in the bottom-right corner of the terminal area, like Orca's. */

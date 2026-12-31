@@ -1,4 +1,5 @@
-import { execFile, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
+import { runBounded, runShellSyncBounded } from '../app/boundedChild'
 import type { OpencodeInfo } from '../../shared/types'
 
 /**
@@ -27,30 +28,14 @@ export interface OpencodeProbeResult {
 const PROBE_TIMEOUT_MS = 8000
 const PROBE_MAX_BUFFER = 1024 * 1024
 
-/** `execFile` (never spawnSync), `shell: true` on win32 so `opencode.cmd` resolves like in the user's terminal. */
+/** `runBounded` (never spawnSync), through cmd.exe on win32 so `opencode.cmd` resolves like in the user's terminal. */
 function defaultRunner(arg: '--help' | '--version'): Promise<string | null> {
-  return new Promise((resolve): void => {
-    const shell = process.platform === 'win32'
-    // The argument is one of two literals, so building the shell command here is safe (no user text).
-    const file = shell ? `opencode ${arg}` : 'opencode'
-    const args = shell ? [] : [arg]
-    try {
-      execFile(
-        file,
-        args,
-        { shell, timeout: PROBE_TIMEOUT_MS, windowsHide: true, encoding: 'utf8', maxBuffer: PROBE_MAX_BUFFER },
-        (error, stdout, stderr): void => {
-          if (error !== null) {
-            resolve(null)
-            return
-          }
-          resolve(`${stdout ?? ''}${stderr ?? ''}`)
-        }
-      )
-    } catch {
-      resolve(null)
-    }
-  })
+  const shell = process.platform === 'win32'
+  // The argument is one of two literals, so building the shell command here is safe (no user text).
+  const file = shell ? `opencode ${arg}` : 'opencode'
+  return runBounded(file, shell ? [] : [arg], { shell, timeoutMs: PROBE_TIMEOUT_MS, maxBuffer: PROBE_MAX_BUFFER }).then(
+    (result) => (result.error !== null ? null : `${result.stdout}${result.stderr}`)
+  )
 }
 
 let runner: OpencodeProbeRunner = defaultRunner
@@ -136,12 +121,18 @@ const SYNC_PROBE_TIMEOUT_MS = 3000
  */
 function detectSupportsStandaloneSync(): boolean | null {
   try {
-    const shell = process.platform === 'win32'
-    const result = shell
-      ? spawnSync('opencode --help', { shell: true, timeout: SYNC_PROBE_TIMEOUT_MS, windowsHide: true, encoding: 'utf8' })
-      : spawnSync('opencode', ['--help'], { timeout: SYNC_PROBE_TIMEOUT_MS, windowsHide: true, encoding: 'utf8' })
-    if (result.error !== undefined) return null
-    const helpText = `${result.stdout ?? ''}${result.stderr ?? ''}`
+    let helpText: string
+    if (process.platform === 'win32') {
+      // Through cmd.exe (`opencode.cmd`), so the timeout must kill the tree, not only cmd.exe (runShellSyncBounded).
+      const result = runShellSyncBounded('opencode --help', SYNC_PROBE_TIMEOUT_MS, PROBE_MAX_BUFFER)
+      if (result.error !== null) return null
+      helpText = result.output
+    } else {
+      // No shell: spawnSync's timeout kills the CLI itself.
+      const result = spawnSync('opencode', ['--help'], { timeout: SYNC_PROBE_TIMEOUT_MS, windowsHide: true, encoding: 'utf8' })
+      if (result.error !== undefined) return null
+      helpText = `${result.stdout ?? ''}${result.stderr ?? ''}`
+    }
     if (helpText.trim().length === 0) return null
     return parseSupportsStandalone(helpText)
   } catch {

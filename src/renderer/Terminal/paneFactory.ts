@@ -1,13 +1,12 @@
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
-import { CanvasAddon } from '@xterm/addon-canvas'
 import { WebglAddon } from '@xterm/addon-webgl'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { SearchAddon } from '@xterm/addon-search'
 import type { Id } from '../../shared/types'
 import { DEFAULT_THEME, type Theme } from '../theme/themePref'
-import { terminalOptionsFor, terminalThemeFor } from './terminalOptions'
-import { DEFAULT_TERM_VIEW, fontSizeFor, type TermView } from './termView'
+import { scrollSensitivityFor, terminalOptionsFor, terminalThemeFor, windowsPtyFor } from './terminalOptions'
+import { DEFAULT_TERM_VIEW, fontSizeFor, fontWeightsFor, type TermView } from './termView'
 import type { RendererKind } from './terminalRenderer'
 import { registerLinkProvider } from './links/linkProvider'
 import { getHoveredLink, type HoveredLink } from './links/hoveredLink'
@@ -22,6 +21,7 @@ import {
 import { readRightClickMode } from './rightClickPref'
 import { isAnywhereShortcut } from '../shortcuts/shortcutRegistry'
 import {
+  altWordJumpSequence,
   decideRightClick,
   isRightButton,
   decideKeyAction,
@@ -55,7 +55,7 @@ export interface TerminalView {
   readonly fitAddon: FitAddon
   /** One search provider per pane (W3): searches this pane's buffer only. */
   readonly searchAddon: SearchAddon
-  /** The attached WebGL/Canvas addon; null on xterm's DOM renderer (kind 'dom' never loads one). */
+  /** The attached WebGL addon; null on xterm's DOM renderer (kind 'dom' never loads one). */
   gpuAddon: { dispose(): void } | null
   /** Which renderer is attached now (null = DOM, the same as 'dom' but also "nothing chosen yet"). */
   gpuKind: RendererKind | null
@@ -173,7 +173,15 @@ function attachKeyHandling(view: TerminalView): void {
   view.term.attachCustomKeyEventHandler((event: KeyboardEvent): boolean => {
     // D151 (#30): a key the person bound as an app shortcut "anywhere" never reaches the program (the window handles it).
     if (event.type === 'keydown' && isAnywhereShortcut(event)) return false
-    const decision = decideKeyAction(toKeyInfo(event), view.term.hasSelection())
+    const info = toKeyInfo(event)
+    // D155: xterm 6 no longer turns Alt+arrow into a word jump; send what xterm 5 sent (through onData, like typing).
+    const wordJump = altWordJumpSequence(info, window.api.platform)
+    if (wordJump !== null) {
+      event.preventDefault()
+      view.term.input(wordJump, true)
+      return false
+    }
+    const decision = decideKeyAction(info, view.term.hasSelection())
     switch (decision) {
       case 'copy':
         void copySelectionToClipboard(view.term)
@@ -225,10 +233,13 @@ export function buildTerminalView(
     readonly onContextMenu?: (point: ContextMenuPoint) => void
   } = {}
 ): TerminalView {
-  const term = new Terminal(terminalOptionsFor(options.termView ?? DEFAULT_TERM_VIEW, {
-    reducedEffects: options.reducedEffects ?? false,
-    explicit: options.explicitTermView ?? false
-  }, options.theme ?? DEFAULT_THEME))
+  const term = new Terminal({
+    ...terminalOptionsFor(options.termView ?? DEFAULT_TERM_VIEW, {
+      reducedEffects: options.reducedEffects ?? false,
+      explicit: options.explicitTermView ?? false
+    }, options.theme ?? DEFAULT_THEME, windowsPtyFor(window.api.platform, window.api.osVersion)),
+    scrollSensitivity: scrollSensitivityFor(window.api.platform)
+  })
 
   const fitAddon = new FitAddon()
   term.loadAddon(fitAddon)
@@ -284,11 +295,11 @@ export function buildTerminalView(
 }
 
 /**
- * Loads a GPU renderer (WebGL or Canvas) into an OPENED terminal (xterm needs a parent element first).
- * The pane registry decides when and which kind: visible panes only, and WebGL only near the context cap.
- * A failure is remembered per kind (failedKinds) so the policy does not retry that pane forever.
+ * Loads the WebGL renderer into an OPENED terminal (xterm needs a parent element first). The pane registry decides
+ * when: visible panes only, up to the context cap. A failure is remembered (failedKinds) so the policy does not retry
+ * that pane forever. (xterm 6 has no Canvas renderer any more, D155.)
  */
-export function attachRenderer(view: TerminalView, kind: 'webgl' | 'canvas'): void {
+export function attachRenderer(view: TerminalView, kind: 'webgl'): void {
   if (view.gpuKind === kind) {
     return
   }
@@ -299,22 +310,20 @@ export function attachRenderer(view: TerminalView, kind: 'webgl' | 'canvas'): vo
     return
   }
   try {
-    const addon: WebglAddon | CanvasAddon = kind === 'webgl' ? new WebglAddon() : new CanvasAddon()
-    if (addon instanceof WebglAddon) {
-      addon.onContextLoss((): void => {
-        // A newer addon may already be attached when an old one reports a late loss.
-        if (view.gpuAddon !== addon) {
-          return
-        }
-        // Disposing the addon makes xterm fall back to the DOM renderer. The context is gone for good
-        // (usually Chromium's per-renderer limit), so this pane stops asking for WebGL.
-        view.gpuAddon = null
-        view.gpuKind = null
-        view.failedKinds.add('webgl')
-        view.rendererFailed = true
-        addon.dispose()
-      })
-    }
+    const addon = new WebglAddon()
+    addon.onContextLoss((): void => {
+      // A newer addon may already be attached when an old one reports a late loss.
+      if (view.gpuAddon !== addon) {
+        return
+      }
+      // Disposing the addon makes xterm fall back to the DOM renderer. The context is gone for good
+      // (usually Chromium's per-renderer limit), so this pane stops asking for WebGL.
+      view.gpuAddon = null
+      view.gpuKind = null
+      view.failedKinds.add('webgl')
+      view.rendererFailed = true
+      addon.dispose()
+    })
     view.term.loadAddon(addon)
     view.gpuAddon = addon
     view.gpuKind = kind
@@ -467,16 +476,29 @@ export function fitTerminalView(view: TerminalView, element: HTMLElement): void 
 }
 
 /**
- * Live zoom (terminal comfort): applies a profile's zoom to ONE mounted pane and refits it so the pty
- * receives the new cols/rows through the single existing fit path (no second resize path).
+ * Live text settings (terminal comfort, D155): applies a profile's zoom, line height and weight to ONE mounted pane
+ * and refits it so the pty receives the new cols/rows through the single existing fit path (no second resize path).
+ * Nothing changed = nothing is written (each option write makes xterm re-measure and repaint).
  */
-export function applyTerminalFontSize(view: TerminalView, zoomPercent: number): void {
-  const fontSize = fontSizeFor(zoomPercent)
-  if (view.term.options.fontSize === fontSize) {
-    return
+export function applyTerminalTypography(view: TerminalView, termView: Pick<TermView, 'zoomPercent' | 'lineHeight' | 'fontWeight'>): void {
+  const options = view.term.options
+  const fontSize = fontSizeFor(termView.zoomPercent)
+  const weights = fontWeightsFor(termView.fontWeight)
+  let changed = false
+  if (options.fontSize !== fontSize) {
+    options.fontSize = fontSize
+    changed = true
   }
-  view.term.options.fontSize = fontSize
-  if (view.openedElement !== null) {
+  if (options.lineHeight !== termView.lineHeight) {
+    options.lineHeight = termView.lineHeight
+    changed = true
+  }
+  if (options.fontWeight !== weights.normal || options.fontWeightBold !== weights.bold) {
+    options.fontWeight = weights.normal
+    options.fontWeightBold = weights.bold
+    changed = true
+  }
+  if (changed && view.openedElement !== null) {
     fitTerminalView(view, view.openedElement)
   }
 }

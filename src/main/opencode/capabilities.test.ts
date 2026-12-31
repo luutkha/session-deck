@@ -19,8 +19,8 @@ vi.mock('node:child_process', () => ({
   spawnSync: vi.fn((): never => {
     throw new Error('spawnSync must not run in tests')
   }),
-  execFile: vi.fn((): never => {
-    throw new Error('execFile must not run in tests')
+  spawn: vi.fn((): never => {
+    throw new Error('spawn must not run in tests')
   })
 }))
 

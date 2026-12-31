@@ -121,6 +121,21 @@ export function decideKeyAction(event: KeyInfo, hasSelection: boolean): KeyDecis
   return 'allow'
 }
 
+/**
+ * D155: Alt+Left / Alt+Right jump a word, as they did with xterm 5, which rewrote them itself: ESC b / ESC f on macOS
+ * (readline's word keys, what Option+arrow does in Terminal.app) and Ctrl+arrow's `ESC [1;5D` / `ESC [1;5C`
+ * elsewhere (PowerShell and bash bind those to word moves). xterm 6 dropped that rewrite and would send the plain
+ * Alt sequences, which PowerShell and most shells ignore. Only bare Alt+arrow (no Shift/Ctrl/Meta) on keydown;
+ * null = leave the key to xterm.
+ */
+export function altWordJumpSequence(event: KeyInfo, platform: string): string | null {
+  if (event.type !== KEY_DOWN || !event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return null
+  const mac = platform === 'darwin'
+  if (event.key === 'ArrowLeft') return mac ? '\x1bb' : '\x1b[1;5D'
+  if (event.key === 'ArrowRight') return mac ? '\x1bf' : '\x1b[1;5C'
+  return null
+}
+
 const RIGHT_MOUSE_BUTTON = 2
 
 /** The right button is SessionDeck's (copy/paste); it is never reported to the app running in the pane. */
