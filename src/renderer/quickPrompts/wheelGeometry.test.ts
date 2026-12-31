@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { clampCenter, sliceAt, slotOffset, WHEEL_DEAD_ZONE } from './wheelGeometry'
+import { clampCenter, sliceAt, slotOffset, wedgePath, WHEEL_DEAD_ZONE, WHEEL_SLOTS } from './wheelGeometry'
 
 describe('quick-prompt wheel geometry (D156)', () => {
   it('slot 0 is up and the rest go clockwise', () => {
@@ -33,6 +33,30 @@ describe('quick-prompt wheel geometry (D156)', () => {
         expect(sliceAt(o.x, o.y, count)).toBe(i)
       }
     }
+  })
+
+  it('a wedge is an outer arc, an inner arc back, closed; slot 0 straddles straight up', () => {
+    const d = wedgePath(0, 8, 200, 200, 50, 150, 0)
+    expect(d.startsWith('M ')).toBe(true)
+    expect(d.endsWith('Z')).toBe(true)
+    expect(d.match(/ A /g)).toHaveLength(2)
+    const nums = d.replace(/[MALZ]/g, ' ').trim().split(/\s+/).map(Number)
+    // M x y | A r r 0 0 1 x y | L x y | A r r 0 0 0 x y
+    const [mx, my] = [nums[0], nums[1]]
+    const [ex, ey] = [nums[7], nums[8]]
+    expect(mx).toBeLessThan(200)
+    expect(ex).toBeGreaterThan(200)
+    expect(my).toBeCloseTo(ey)
+    expect(my).toBeLessThan(200 - 130)
+    // 45 degrees wide: the outer corners are at +-22.5 degrees from up.
+    expect(200 - mx).toBeCloseTo(Math.sin(Math.PI / 8) * 150, 1)
+  })
+
+  it('the gap trims each wedge so neighbours do not touch', () => {
+    const tight = wedgePath(1, 8, 0, 0, 50, 150, 0)
+    const gapped = wedgePath(1, 8, 0, 0, 50, 150, 6)
+    expect(gapped).not.toBe(tight)
+    expect(WHEEL_SLOTS).toBe(8)
   })
 
   it('keeps the wheel inside the window', () => {

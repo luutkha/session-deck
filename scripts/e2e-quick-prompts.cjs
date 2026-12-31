@@ -102,8 +102,10 @@ async function main() {
     for (let i = 0; i < 4; i++) { await sleep(90); await down('g', { autoRepeat: true }) }
     const opened = await waitFor(() => ev(`document.querySelector('[data-quick-wheel]')?.getAttribute('data-quick-wheel-target') ?? null`), 3000, 50)
     t.check('holding g opens the wheel for the pane under the mouse', opened === s.id, String(opened))
-    const slots = await ev(`[...document.querySelectorAll('[data-quick-slot]')].map((n) => n.innerText.replace(/\\s+/g, ' ').trim())`)
-    t.check('...showing the saved prompts in order', slots.length === 3 && slots[0].includes('Alpha') && slots[2].includes('Gamma'), js(slots))
+    const wedges = await ev(`document.querySelectorAll('svg path[data-quick-slot]').length`)
+    t.check('...as a ring of 8 wedges', wedges === 8, String(wedges))
+    const slots = await ev(`[...document.querySelectorAll('[data-quick-slot-label]')].map((n) => n.innerText.replace(/\\s+/g, ' ').trim())`)
+    t.check('...the saved prompts in order, the other 5 empty', slots.length === 8 && slots[0].includes('Alpha') && slots[1].includes('Beta') && slots[2].includes('Gamma') && slots.slice(3).every((s) => s.includes('Empty')), js(slots))
     t.check('...and no g was typed while holding', typedText() === '', js(typedText()))
 
     // 5. Point up (slot 0 = Alpha, run) and let go: typed with Enter.
@@ -123,13 +125,13 @@ async function main() {
     await waitFor(() => ev(`document.querySelector('[data-toast]')?.innerText ?? null`), 30000, 200)
     t.check('a note says where it went', /Alpha/.test(String(await ev(`[...document.querySelectorAll('[data-toast]')].map((n) => n.innerText).join(' | ')`))))
 
-    // 6. Insert: Beta is slot 2 of 3 (lower right); its text arrives with no Enter.
+    // 6. Insert: Beta is wedge 2 (upper right); its text arrives with no Enter.
     await sleep(600)
     clearTyped()
     await mouse('mouseMoved', center)
     await down('g')
     await waitFor(() => wheelOpen().then((o) => o || null), 3000, 50)
-    const beta = await ev(`(() => { const r = document.querySelector('[data-quick-slot="1"]').getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) } })()`)
+    const beta = await ev(`(() => { const r = document.querySelector('[data-quick-slot-label="1"]').getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) } })()`)
     await mouse('mouseMoved', beta)
     await sleep(100)
     t.check('pointing at Beta highlights it', (await ev(`document.querySelector('[data-quick-slot-active]')?.getAttribute('data-quick-slot') ?? null`)) === '1')
@@ -137,6 +139,18 @@ async function main() {
     const inserted = await waitFor(() => (typedText().includes('BETA-INSERT') ? typedText() : null), 5000, 100)
     await sleep(800)
     t.check('Put in the input only types the prompt without Enter', inserted !== null && typedText() === 'BETA-INSERT', js(typedText()))
+
+    // 6b. An empty wedge (5, straight down) picks nothing.
+    clearTyped()
+    await mouse('mouseMoved', center)
+    await down('g')
+    await waitFor(() => wheelOpen().then((o) => o || null), 3000, 50)
+    await mouse('mouseMoved', { x: center.x, y: center.y + 100 })
+    await sleep(100)
+    t.check('pointing down highlights empty wedge 5', (await ev(`document.querySelector('[data-quick-slot-active]')?.getAttribute('data-quick-slot') ?? null`)) === '4')
+    await up('g')
+    await sleep(800)
+    t.check('...and letting go there sends nothing', (await wheelOpen()) === false && typedText() === '', js(typedText()))
 
     // 7. Esc cancels: nothing typed.
     clearTyped()

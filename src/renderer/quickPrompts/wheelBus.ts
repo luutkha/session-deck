@@ -3,13 +3,12 @@
 // the open terminals by session id, so a pick can go to the pane under the mouse.
 import type { Id } from '../../shared/types'
 import { createHoldKey, type HoldCallbacks, type HoldKey } from './holdKey'
-import { clampCenter, sliceAt, type Point } from './wheelGeometry'
-import { readQuickPromptPrefs } from './quickPromptPrefs'
+import { clampCenter, sliceAt, WHEEL_SLOTS, type Point } from './wheelGeometry'
 
 export interface WheelState {
   /** The wheel's centre: the pointer when it opened, moved in from the window edges. */
   readonly center: Point
-  /** How many slots it shows (the saved prompts when it opened). */
+  /** How many wedges it shows (always WHEEL_SLOTS; a wedge with no prompt picks nothing). */
   readonly count: number
   /** The session the prompt goes to: the pane under the pointer, else the pane that had the key. */
   readonly targetId: Id
@@ -83,7 +82,7 @@ export function openWheel(originId: Id): void {
   const targetId = sessionAt(pointer) ?? originId
   const width = typeof window === 'undefined' ? 0 : window.innerWidth
   const height = typeof window === 'undefined' ? 0 : window.innerHeight
-  wheel = { center: clampCenter(pointer, width, height), count: readQuickPromptPrefs().prompts.length, targetId }
+  wheel = { center: clampCenter(pointer, width, height), count: WHEEL_SLOTS, targetId }
   emit()
 }
 
