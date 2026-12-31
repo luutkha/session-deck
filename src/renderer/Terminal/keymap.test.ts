@@ -46,6 +46,31 @@ describe('decideKeyAction', () => {
       const ev = key({ key: 'V', ctrlKey: true, shiftKey: true })
       expect(decideKeyAction(ev, false)).toBe('paste')
     })
+
+    it('pastes on Cmd+V (Mac, D124)', () => {
+      expect(decideKeyAction(key({ key: 'v', metaKey: true }), false)).toBe('paste')
+      expect(decideKeyAction(key({ key: 'V', metaKey: true, shiftKey: true }), true)).toBe('paste')
+    })
+  })
+
+  describe('Cmd shortcuts (Mac, D124/D125)', () => {
+    it('copies on Cmd+C when there is a selection', () => {
+      expect(decideKeyAction(key({ key: 'c', metaKey: true }), true)).toBe('copy')
+    })
+
+    it('does not treat Cmd+C without a selection as SIGINT', () => {
+      expect(decideKeyAction(key({ key: 'c', metaKey: true }), false)).toBe('allow')
+    })
+
+    it('maps Cmd+Shift+N / Cmd+F / Cmd+A / Cmd zoom like Mac apps', () => {
+      expect(decideKeyAction(key({ key: 'n', metaKey: true, shiftKey: true }), false)).toBe('app-shortcut')
+      expect(decideKeyAction(key({ key: 'f', metaKey: true }), false)).toBe('search')
+      expect(decideKeyAction(key({ key: 'f', metaKey: true, shiftKey: true }), false)).toBe('search')
+      expect(decideKeyAction(key({ key: 'a', metaKey: true }), false)).toBe('select-all')
+      expect(decideKeyAction(key({ key: '=', metaKey: true }), false)).toBe('zoom-in')
+      expect(decideKeyAction(key({ key: '-', metaKey: true }), false)).toBe('zoom-out')
+      expect(decideKeyAction(key({ key: '0', metaKey: true }), false)).toBe('zoom-reset')
+    })
   })
 
   describe('pass-through combos', () => {
@@ -99,14 +124,17 @@ describe('decideKeyAction', () => {
       expect(decideKeyAction(ev, true)).toBe('allow')
     })
 
-    it('does not copy when Meta is held instead of Ctrl', () => {
-      const ev = key({ key: 'c', metaKey: true })
-      expect(decideKeyAction(ev, true)).toBe('allow')
+    it('does not steal unrelated Cmd shortcuts (e.g. Cmd+N)', () => {
+      expect(decideKeyAction(key({ key: 'n', metaKey: true }), false)).toBe('allow')
     })
 
     it('does not paste on Ctrl+Alt+V', () => {
       const ev = key({ key: 'v', ctrlKey: true, altKey: true })
       expect(decideKeyAction(ev, false)).toBe('allow')
+    })
+
+    it('does not paste on Cmd+Alt+V (Alt still belongs to the program)', () => {
+      expect(decideKeyAction(key({ key: 'v', metaKey: true, altKey: true }), false)).toBe('allow')
     })
   })
 })
@@ -180,9 +208,10 @@ describe('decideRightClick (D59)', () => {
     expect(decideRightClick('menu', true, true)).toBe('menu')
   })
 
-  it('paste mode copies a selection or pastes, and Ctrl+right-click still opens the menu', () => {
+  it('paste mode copies a selection or pastes, and Ctrl/Cmd+right-click still opens the menu', () => {
     expect(decideRightClick('paste', false, true)).toBe('copy')
     expect(decideRightClick('paste', false, false)).toBe('paste')
     expect(decideRightClick('paste', true, false)).toBe('menu')
+    expect(decideRightClick('paste', false, false, true)).toBe('menu')
   })
 })

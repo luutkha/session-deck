@@ -29,6 +29,26 @@ import { errorMessage } from '../../shared/guards'
 import { Input } from '@/components/ui/input'
 import { PresetMenu } from '../presets/PresetMenu'
 import { formFromPreset, presetFromInput, presetIdForName, suggestedPresetName } from '../presets/presetLogic'
+import { createBlockedReason, moreOptionsSummary, recentFolders } from './newSessionQuick'
+
+// D142: whether "More options" was left open (a per-viewer convenience; storage may be unavailable).
+const MORE_OPEN_KEY = 'sessiondeck.newSession.moreOpen'
+
+function readMoreOpen(): boolean {
+  try {
+    return window.localStorage.getItem(MORE_OPEN_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+function storeMoreOpen(open: boolean): void {
+  try {
+    window.localStorage.setItem(MORE_OPEN_KEY, open ? '1' : '0')
+  } catch {
+    // Not remembered this time; the fold still works.
+  }
+}
 
 export interface NewSessionDialogProps {
   readonly data: StoreData
@@ -89,10 +109,23 @@ export function NewSessionDialog({
   const [presetNotice, setPresetNotice] = useState<string | null>(null)
   const folderInputRef = useRef<HTMLInputElement | null>(null)
   const presets = data.presets ?? []
+  // D142: a caller's preselected group counts as a set option, so the fold opens to show it.
+  const [moreOpen, setMoreOpen] = useState((): boolean => readMoreOpen() || (defaultGroupId ?? null) !== null)
+  const recent = recentFolders(data.sessions)
+  const moreValues = {
+    groupName: groupChoice === NEW_GROUP_CHOICE
+      ? (newGroupName.trim().length > 0 ? newGroupName.trim() : 'New group')
+      : (data.groups.find((g) => g.id === groupChoice)?.name ?? null),
+    statusName: data.statuses.find((st) => st.id === statusChoice)?.name ?? null,
+    argsRaw: agent === 'opencode' || agent === 'cursor' || cliAgent !== undefined ? '' : argsRaw,
+    remoteControl: agent === 'opencode' || agent === 'cursor' || cliAgent !== undefined ? false : remoteControl,
+    askPermissions: agent === 'opencode' && askPermissions
+  }
 
   const creatingGroup = groupChoice === NEW_GROUP_CHOICE
   const modelResult = agent === 'cursor' ? validateCursorModel(modelRaw) : validateOpenCodeModel(modelRaw)
   const modelError = (agent === 'opencode' || agent === 'cursor') && !modelResult.ok ? modelResult.error : null
+  const blockedReason = createBlockedReason({ folder, modelError, busy })
 
   function changeAgent(next: AgentKind): void {
     setCliAgent(undefined)
@@ -123,6 +156,8 @@ export function NewSessionDialog({
     setArgsRaw(form.argsRaw)
     setModelRaw(form.modelRaw)
     setRemoteControl(form.remoteControl)
+    // D142: show what the preset filled in the folded fields (not remembered as the person's choice).
+    if (form.groupId !== null || form.statusId !== null || form.argsRaw.trim().length > 0 || form.remoteControl) setMoreOpen(true)
     setError(null)
     setPresetNotice(`Filled from "${preset.name}"`)
   }
@@ -267,6 +302,13 @@ export function NewSessionDialog({
             statuses={data.statuses}
             busy={busy}
             folderInputRef={folderInputRef}
+            recentFolders={recent}
+            moreOpen={moreOpen}
+            onMoreOpenChange={(open): void => {
+              setMoreOpen(open)
+              storeMoreOpen(open)
+            }}
+            moreSummary={moreOptionsSummary(moreValues)}
             onAgentChange={changeAgent}
             cliAgent={cliAgent}
             onCliAgentChange={(id): void => {
@@ -309,6 +351,12 @@ export function NewSessionDialog({
                 Cancel
               </Button>
             </div>
+          ) : null}
+
+          {blockedReason !== null ? (
+            <p className="text-right text-[11px] text-muted-foreground" data-new-session-blocked="">
+              {blockedReason}
+            </p>
           ) : null}
 
           <DialogFooter>

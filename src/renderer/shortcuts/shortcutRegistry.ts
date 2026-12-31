@@ -104,6 +104,16 @@ export function matchesCombo(event: ShortcutKeyLike, combo: string | null): bool
   return combo !== null && comboFromEvent(event) === combo
 }
 
+/**
+ * D125 + D153: the "outside the terminal" key of New session and Close tab. A Cmd combo also fires while the terminal
+ * has the focus (Cmd keys never reach the terminal program on macOS, like Cmd+N / Cmd+W in Mac apps); a Ctrl combo
+ * leaves the terminal its own key (Ctrl+N, Ctrl+W).
+ */
+export function matchesOutsideKey(event: ShortcutKeyLike, combo: string | null, terminalFocused: boolean): boolean {
+  if (!matchesCombo(event, combo)) return false
+  return !terminalFocused || (combo as string).split('+').includes('Cmd')
+}
+
 /** "Cmd+Shift+K" shown with the arrow names shortened. */
 export function formatCombo(combo: string | null): string {
   if (combo === null) return '—'

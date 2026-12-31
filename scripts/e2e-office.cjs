@@ -23,7 +23,9 @@ const os = require('node:os')
 const path = require('node:path')
 const { sleep, waitFor, makeChecker, launchApp, writeShim } = require('./e2e-lib.cjs')
 
-const PORT = 9471
+// The CDP port; overridable so two runs on one machine (another agent's suite, a parallel check) never attach to each
+// other's window: a shared port is exactly how one run's app.kill() kills the other run's test.
+const PORT = Number(process.env.E2E_CDP_PORT ?? 9471)
 const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=e2e', '-c', 'user.email=e2e@example.com', ...args], { cwd, encoding: 'utf8' }).trim()
 
 /** A request to the phone page as a phone makes it: no redirect followed, so the page's own status is what is read. */
@@ -145,13 +147,37 @@ function cursorLaunches(logFile) {
   }
 }
 
+// A fresh socket per call (`agent: false`): the Office MCP server closes idle keep-alive sockets after a few seconds,
+// and a reused one makes the next POST fail with ECONNRESET. That is a transport detail, not an Office answer, so the
+// suite must not see it as one.
 async function rpcServer(server, method, params) {
-  const response = await fetch(server.url, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...server.headers },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params })
+  const url = new URL(server.url)
+  const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method, params })
+  const text = await new Promise((resolve, reject) => {
+    const request = http.request(
+      {
+        hostname: url.hostname,
+        port: url.port,
+        path: `${url.pathname}${url.search}`,
+        method: 'POST',
+        agent: false,
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          'content-length': Buffer.byteLength(body),
+          ...server.headers
+        }
+      },
+      (response) => {
+        let answer = ''
+        response.setEncoding('utf8')
+        response.on('data', (chunk) => { answer += chunk })
+        response.on('end', () => resolve(answer))
+      }
+    )
+    request.on('error', reject)
+    request.end(body)
   })
-  const text = await response.text()
   return text.length > 0 ? JSON.parse(text) : null
 }
 
@@ -165,6 +191,22 @@ function toolText(response) {
   const content = response?.result?.content
   if (!Array.isArray(content)) return ''
   return content.map((part) => (typeof part.text === 'string' ? part.text : '')).join('\n')
+}
+
+/** A port nothing already answers on: the asked one, else the next free one (a stale listener must not block a run). */
+function pickPort(preferred) {
+  return new Promise((resolve) => {
+    const attempt = (port) => {
+      if (port >= preferred + 40) {
+        resolve(preferred)
+        return
+      }
+      const server = net.createServer()
+      server.once('error', () => attempt(port + 1))
+      server.listen(port, '127.0.0.1', () => server.close(() => resolve(port)))
+    }
+    attempt(preferred)
+  })
 }
 
 async function main() {
@@ -209,7 +251,7 @@ async function main() {
   const js = (value) => JSON.stringify(value)
 
   try {
-    app = await launchApp({ port: PORT })
+    app = await launchApp({ port: await pickPort(PORT) })
     await sleep(1500)
     const ev = (expression) => app.evaluate(expression)
     const click = async (expr, label) => {
@@ -223,6 +265,44 @@ async function main() {
       }
       await sleep(400)
     }
+    // D141: New task, Setup and Settings are dialogs opened from the header; the board is under them, so every
+    // step that clicks the board closes them first (the click helper uses real mouse coordinates).
+    const pressEscape = async () => {
+      await app.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+      await app.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+    }
+    // A closing dialog stays in the DOM while it animates out (data-state="closed"): only an OPEN one counts, and the
+    // next click waits until the closing one is gone (its overlay would catch the click).
+    const openDialog = async (button, marker, label) => {
+      if (await ev(`!!document.querySelector('[${marker}][data-state="open"]')`)) return
+      await closeDialogs()
+      await click(`document.querySelector('[${button}]')`, label)
+      const shown = await waitFor(() => ev(`document.querySelector('[${marker}][data-state="open"]') ? true : null`), 8000, 150)
+      if (!shown) {
+        // What took the click: the element under the button's centre, and any open popover or dialog layer.
+        const seen = await ev(`(() => {
+          const button = document.querySelector('[${button}]')
+          if (!button) return 'button missing'
+          const r = button.getBoundingClientRect()
+          const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+          const describe = (n) => n ? n.tagName + (n.id ? '#' + n.id : '') + ' ' + [...n.attributes].map((a) => a.name).filter((a) => a.startsWith('data-')).join(',') : 'none'
+          const layers = [...document.querySelectorAll('[data-radix-popper-content-wrapper],[role="dialog"],[data-state="open"]')].map(describe).slice(0, 6)
+          return 'disabled=' + button.disabled + ' at=' + describe(at) + ' layers=' + layers.join(' | ')
+        })()`)
+        throw new Error('dialog did not open: ' + label + ' (' + seen + ')')
+      }
+      await sleep(250)
+    }
+    const closeDialogs = async () => {
+      for (let i = 0; i < 4 && (await ev(`!!document.querySelector('[role="dialog"][data-state="open"]')`)); i++) {
+        await pressEscape()
+        await sleep(300)
+      }
+      await waitFor(() => ev(`document.querySelector('[role="dialog"]') ? null : true`), 5000, 100)
+    }
+    const openNewTask = () => openDialog('data-office-open-new-task', 'data-office-new-task-dialog', 'New task button')
+    const openSetup = () => openDialog('data-office-open-setup', 'data-office-setup-dialog', 'Setup button')
+    const openSettings = () => openDialog('data-office-open-settings', 'data-office-settings-dialog', 'Settings button')
 
     // ---------- the mode and its screen
     await click(`document.querySelector('[data-mode="office"]')`, 'Office mode button')
@@ -339,6 +419,7 @@ async function main() {
 
     // ---------- the real person sends a task through the form
     const typeInto = async (selector, text) => {
+      if (selector.startsWith('[data-office-task-')) await openNewTask()
       await click(`document.querySelector(${js(selector)})`, selector)
       await app.send('Input.insertText', { text })
       await sleep(250)
@@ -382,8 +463,20 @@ async function main() {
       console.log('DEBUG notes:', JSON.stringify(state.tasks.find((x) => x.title === 'Add dark mode')?.notes))
       console.log('DEBUG replay tail:', JSON.stringify(String(replay.data || replay).slice(-500)))
     }
-    const cleared = await waitFor(() => ev(`document.querySelector('[data-office-task-title]').value === ''`), 120000, 500)
-    t.check('the form clears after sending', cleared === true)
+    const cleared = await waitFor(() => ev(`document.querySelector('[data-office-new-task-dialog][data-state="open"]') ? null : true`), 120000, 500)
+    t.check('D141: the New task dialog closes after sending', cleared === true)
+    await openNewTask()
+    const emptyAgain = await ev(`document.querySelector('[data-office-task-title]')?.value === ''`)
+    t.check('D141: the reopened New task form is empty after a send', emptyAgain === true)
+    // A draft survives closing the dialog without sending.
+    await typeInto('[data-office-task-title]', 'Draft kept')
+    await closeDialogs()
+    await openNewTask()
+    const draftKept = await ev(`document.querySelector('[data-office-task-title]')?.value`)
+    t.check('D141: closing the New task dialog keeps the draft', draftKept === 'Draft kept', String(draftKept))
+    await ev(`(() => { const n = document.querySelector('[data-office-task-title]'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(n, ''); n.dispatchEvent(new Event('input', { bubbles: true })) })()`)
+    await sleep(200)
+    await closeDialogs()
 
     // ======================================================================== D102 (Office v2)
     const replayOf = async (sessionId) => {
@@ -468,8 +561,15 @@ async function main() {
     snap = await ev('window.api.officeState()')
     const doneTask = snap.tasks.find((x) => x.id === sent.id)
     t.check('D102: the task is done with an unread report', doneTask?.status === 'done' && doneTask.report?.read === false)
-    const reportSound = await waitFor(() => ev(`window.__sounds.some((s) => s.event === 'office-report') ? true : null`), 8000, 200)
-    t.check('D102: the report plays the report sound', !!reportSound)
+    // D145: completion reports keep an inbox badge but no longer play the office-report sound.
+    await sleep(600)
+    const reportSounded = await ev(`window.__sounds.some((s) => s.event === 'office-report')`)
+    t.check('D145: a completion report does not play the report sound', reportSounded === false)
+    // D145: Reports/Metrics stay collapsed until the person opens them.
+    const reportsCollapsed = await ev(`document.querySelector('[data-office-reports-body]') ? false : true`)
+    t.check('D145: Reports starts collapsed', reportsCollapsed === true)
+    await click(`document.querySelector('[data-office-reports-toggle]')`, 'expand Reports')
+    await waitFor(() => ev(`document.querySelector('[data-office-reports-body]') ? true : null`), 8000, 200)
     await click(`document.querySelector('[data-office-report=${js(sent.id)}]')`, 'report row')
     const shown = await waitFor(() => ev(`(() => { const d = document.querySelector('[data-office-report-dialog]'); return d && /Added a toggle/.test(d.innerText) ? true : null })()`), 10000, 300)
     t.check('D102: the report opens in the viewer', !!shown)
@@ -523,10 +623,10 @@ async function main() {
     const askTool = (await rpc(byRole.techlead, 'tools/list', {})).result.tools.find((x) => x.name === 'office_ask')
     const askEnum = askTool?.inputSchema?.properties?.role?.enum || []
     t.check('D102: the Tech Lead can ask the custom role, not the switched-off one', askEnum.includes('custom-qa') && !askEnum.includes('dba'), askEnum.join(','))
-    await click(`document.querySelector('[data-office-tab="setup"]')`, 'Setup tab')
+    await openSetup()
     const roleItem = await waitFor(() => ev(`!!document.querySelector('[data-office-role-card="custom-qa"]') || null`), 8000, 200)
     t.check('D102: the template editor lists the custom role', !!roleItem)
-    await click(`document.querySelector('[data-office-tab="team"]')`, 'Team tab')
+    await closeDialogs()
 
     // ---------- Office sessions never play attention sounds
     const officeIds = new Set((await ev('window.api.getStore()')).data.sessions.filter((s) => s.officeRole !== undefined).map((s) => s.id))
@@ -681,6 +781,7 @@ async function main() {
       return state.knowledge.find((k) => k.folder.toLowerCase() === knowledgeFolder.toLowerCase() && k.status === 'building') || null
     }, 8000, 250)
     t.check('D103: the knowledge entry is building', !!buildingEntry)
+    await openSetup()
     const buildingRow = await waitFor(() => ev(`(() => { const row = document.querySelector('[data-office-repo=${js(officeRepo.id)}]'); return row && row.querySelector('[data-office-knowledge-status="building"]') ? true : null })()`), 8000, 250)
     t.check('D103: the repo row shows Jarvis building the knowledge', !!buildingRow)
     const buildAgain = await ev(`window.api.officeBuildKnowledge(${js(knowledgeFolder)}).then(() => 'asked', (e) => String((e && e.message) || e))`)
@@ -696,7 +797,7 @@ async function main() {
     t.check('D103: the repo row says the knowledge is built', !!readyRow)
 
     // ---------- the Office setup screen: presets, role cards, the Tester's job description and the pin
-    await click(`document.querySelector('[data-office-tab="setup"]')`, 'Setup tab')
+    await openSetup()
     const setupScreen = await waitFor(() => ev(`(() => {
       const current = document.querySelector('[data-office-preset-current]')
       const pressed = [...document.querySelectorAll('[data-office-preset][aria-pressed="true"]')].map((n) => n.getAttribute('data-office-preset'))
@@ -745,8 +846,8 @@ async function main() {
       return state.settings.workflow.intake.includes('ba') ? state : null
     }, 15000, 300)
     t.check('D103: pinning an adviser saves it as always consulted', !!pinned, pinned?.settings.workflow.intake.join(','))
-    await click(`document.querySelector('[data-office-tab="team"]')`, 'Team tab')
-    const teamShown = await waitFor(() => ev(`document.querySelector('[data-office-tab="team"]')?.getAttribute('aria-selected') === 'true' ? true : null`), 8000, 200)
+    await closeDialogs()
+    const teamShown = await waitFor(() => ev(`document.querySelector('[role="dialog"]') ? null : true`), 8000, 200)
     t.check('D103: the Team screen is back at the end', !!teamShown)
 
     // ======================================================================== D104 (Office v4)
@@ -958,6 +1059,7 @@ async function main() {
       JSON.stringify(remoteOff.remote).slice(0, 200))
 
     // ---------- the New task form starts on the first office repo
+    await openNewTask()
     const repoShown = await waitFor(() => ev(`(() => {
       const trigger = document.querySelector('[data-office-task-repo]')
       if (!trigger) return null
@@ -989,6 +1091,7 @@ async function main() {
     t.check('D104: the project memory holds the lesson', (snap?.lessonsCount ?? 0) >= 1, String(snap?.lessonsCount))
     // The first send is done only when the form has cleared itself; typing earlier lands in a form that is reset after.
     await waitFor(() => ev(`(() => {
+      if (!document.querySelector('[data-office-new-task-dialog][data-state="open"]')) return true
       const title = document.querySelector('[data-office-task-title]')
       return title && !title.disabled && title.value === '' ? true : null
     })()`), 30000, 250)
@@ -1057,8 +1160,10 @@ async function main() {
     // Saving a template writes its own file (no task change), and the window reads the form's templates from a pushed
     // snapshot; a task update is the push (the card's own Save as template goes through the window's hook).
     await ev(`window.api.officeSetTaskPriority(${js(backlogTask.id)}, 2)`)
+    await openNewTask()
     const templateChoice = await waitFor(() => ev(`!!document.querySelector('[data-office-task-template]')`), 8000, 200)
     t.check('D105: the New task form shows a template choice', !!templateChoice)
+    await closeDialogs()
     const deletedTemplate = template === undefined ? null : await ev(`window.api.officeDeleteTemplate(${js(template.id)})`)
     t.check('D105: officeDeleteTemplate removes the template',
       !!deletedTemplate && !deletedTemplate.templates.some((x) => x.id === template.id))
@@ -1260,14 +1365,14 @@ async function main() {
     if (flowPromptTask !== undefined) await ev(`window.api.officeSetTaskPriority(${js(flowPromptTask.id)}, 1)`)
 
     // ---------- the Setup tab has the workflow prompt editor, showing the built-in text while the prompt is empty
-    await click(`document.querySelector('[data-office-tab="setup"]')`, 'Setup tab')
+    await openSetup()
     const flowEditor = await waitFor(() => ev(`(() => {
       const area = document.querySelector('[data-office-workflow-prompt]')
       return area && area.value.includes('You own this task and the team') ? area.value : null
     })()`), 8000, 200)
     const editorDetail = flowEditor !== null ? '' : JSON.stringify(await ev(`(() => {
       const areas = [...document.querySelectorAll('[data-office-workflow-prompt]')]
-      const panel = document.querySelector('[data-office-setup-panel]')
+      const panel = document.querySelector('[data-office-setup-dialog]')
       return {
         areas: areas.length,
         value: areas.length > 0 ? String(areas[0].value).slice(0, 200) : null,
@@ -1276,7 +1381,7 @@ async function main() {
       }
     })()`))
     t.check('D106: the Setup tab has the workflow prompt editor with the built-in text', !!flowEditor, editorDetail)
-    await click(`document.querySelector('[data-office-tab="team"]')`, 'Team tab')
+    await closeDialogs()
 
     // ---------- Export / Import: the OS dialogs cannot be answered from the e2e (officeWiring takes deps.dialogs and has
     // no env hook), so the built app is only checked for the two window.api calls; the dialog + file path is unit-tested
@@ -1324,6 +1429,7 @@ async function main() {
     // Let this Claude session's process start (its fake args file) before the OpenCode check counts Claude launches.
     if (multiDev !== null) await waitRunning(multiDev.id)
     await sleep(1000)
+    await openNewTask()
     const repoChips = await waitFor(() => ev(`(() => {
       const chips = [...document.querySelectorAll('[data-office-task-repo-option]')].map((n) => n.getAttribute('data-office-task-repo-option'))
       return chips.length > 0 ? chips : null
@@ -1331,6 +1437,7 @@ async function main() {
     t.check('D106: the New task form shows one chip per office repo',
       !!repoChips && repoChips.includes(officeRepo.id) && !!officeRepoB && repoChips.includes(officeRepoB.id) && repoChips.length === (repoBAdded.repos?.length ?? -1),
       JSON.stringify(repoChips))
+    await closeDialogs()
 
     // ---------- an OpenCode developer: the session and the snapshot say opencode; no Claude process starts for it
     const argsBeforeOlive = fs.readdirSync(argsDir).filter((f) => f.startsWith('args-')).length
@@ -2100,13 +2207,13 @@ async function main() {
         (restoredRound.settings.jiraGuide ?? '') === (beforeRound.jiraGuide ?? '') &&
         (restoredRound.settings.templates?.ba?.effort ?? '') === (beforeRound.templates?.ba?.effort ?? '') &&
         (restoredRound.settings.workflow.maxParallelDevelopers ?? 0) === (beforeRound.workflow.maxParallelDevelopers ?? 0))
-    await click(`document.querySelector('[data-office-tab="setup"]')`, 'Setup tab')
+    await openSetup()
     const autoFlowText = await waitFor(() => ev(`(() => {
       const flow = document.querySelector('[data-office-flow]')
       return flow && flow.innerText.includes('The app moves tasks along by itself') ? true : null
     })()`), 8000, 200)
     t.check('D120: the Office setup screen shows "The app moves tasks along by itself"', !!autoFlowText)
-    await click(`document.querySelector('[data-office-tab="team"]')`, 'Team tab')
+    await closeDialogs()
 
     // ---------- 11. Continue all
     const continueAll = await ev(`window.api.officeContinueAll().then((s) => ({ ok: true, tasks: s.tasks.length }), (e) => ({ ok: false, message: String((e && e.message) || e) }))`)
@@ -2171,7 +2278,7 @@ async function main() {
       JSON.stringify({ docs: d121DocsTask?.flowRouteId, plain: d121PlainTask?.flowRouteId }).slice(0, 240))
 
     // ---------- 4. Office setup shows the "Your flow" section and the saved plan
-    await click(`document.querySelector('[data-office-tab="setup"]')`, 'Setup tab')
+    await openSetup()
     const d121SetupText = await waitFor(() => ev(`(() => {
       const heading = document.getElementById('office-flow-title')
       const status = document.querySelector('section[aria-labelledby="office-flow-title"] [data-office-flow-status]')
@@ -2180,7 +2287,7 @@ async function main() {
     })()`), 8000, 200)
     t.check('D121: the Office setup screen shows "Your flow" with the saved routes', d121SetupText !== null,
       String(d121SetupText ?? '').slice(0, 240))
-    await click(`document.querySelector('[data-office-tab="team"]')`, 'Team tab')
+    await closeDialogs()
 
     // ---------- 5. Compile refuses an empty prompt before it asks the PM
     const d121Empty = await refused(`window.api.officeCompileFlow('')`)
@@ -2425,6 +2532,12 @@ async function main() {
 
     // ---------- 8. the two new UI controls render: the Metrics tab and Your flow's Edit / Dry run
     await d122Set({ flowPlan: d122Plan })
+    // D145: expand Reports first (collapsed by default).
+    const reportsOpen = await ev(`document.querySelector('[data-office-reports-body]') ? true : false`)
+    if (!reportsOpen) {
+      await click(`document.querySelector('[data-office-reports-toggle]')`, 'expand Reports for Metrics')
+      await waitFor(() => ev(`document.querySelector('[data-office-reports-body]') ? true : null`), 8000, 200)
+    }
     const d122MetricsTab = await waitFor(() => ev(`(() => {
       const tab = document.querySelector('[data-office-report-tab="metrics"]')
       return tab && /Metrics/.test(tab.innerText) ? true : null
@@ -2434,7 +2547,7 @@ async function main() {
       const view = document.querySelector('[data-office-metrics]')
       return view && /First-pass/i.test(view.innerText) ? true : null
     })()`), 8000, 300) : null
-    await click(`document.querySelector('[data-office-tab="setup"]')`, 'Setup tab')
+    await openSetup()
     const d122EditDry = await waitFor(() => ev(`(() => {
       const section = document.querySelector('section[aria-labelledby="office-flow-title"]')
       if (!section) return null
@@ -2449,10 +2562,61 @@ async function main() {
       !!d122MetricsShown && !!d122EditDry,
       JSON.stringify({ tab: d122MetricsTab, metrics: d122MetricsShown, editDry: d122EditDry }).slice(0, 300)
     )
-    await click(`document.querySelector('[data-office-tab="team"]')`, 'Team tab')
+    await closeDialogs()
 
     // ['D122'] the section leaves every setting as it found it for the rest of the suite.
     await ev(`window.api.officeSetSettings(${js(d122Start)})`)
+
+    // ---------- D145: Question hub always shows free-text; Setup has Auto-start backlog; FIFO auto-start
+    await call(byRole.techlead, 'office_raise_question', {
+      task_id: d122SizeTask.id,
+      context: 'D145 free-text check.',
+      questions: [
+        {
+          text: 'Pick a colour?',
+          kind: 'single',
+          options: [{ id: 'red', label: 'Red' }, { id: 'blue', label: 'Blue' }],
+          allow_other: false,
+          recommended: 'red'
+        }
+      ]
+    })
+    const freeText = await waitFor(() => ev(`(() => {
+      const card = document.querySelector('[data-office-questions] [data-office-question]')
+      if (!card) return null
+      const label = [...card.querySelectorAll('label')].find((el) => /Your answer/i.test(el.textContent || ''))
+      const input = card.querySelector('textarea, input[type="text"]')
+      return label && input ? true : null
+    })()`), 10000, 250)
+    t.check('D145: Question hub always shows a free-text Your answer field', !!freeText)
+
+    await openSetup()
+    const autoStartSwitch = await waitFor(() => ev(`document.querySelector('[data-office-auto-start-backlog]') ? true : null`), 8000, 200)
+    t.check('D145: Setup shows Auto-start backlog', !!autoStartSwitch)
+    await closeDialogs()
+
+    // Auto-start: clear open work, then a new backlog item starts itself when the board is clear.
+    for (const task of (await office()).tasks) {
+      if (task.status === 'backlog' || task.status === 'done' || task.status === 'cancelled') continue
+      await ev(`window.api.officeTaskAction(${js(task.id)}, 'cancel')`).catch(() => undefined)
+    }
+    const autoTitle = 'D145 auto-start backlog item'
+    const autoMade = await ev(
+      `window.api.officeSubmitTask(${js(autoTitle)}, 'Oldest first when the board is clear.', ${js(officeRepo.id)}, { backlog: true, priority: 2 })`
+    )
+    const autoId = autoMade.tasks.find((x) => x.title === autoTitle)?.id
+    const autoStarted =
+      autoId === undefined
+        ? null
+        : await waitFor(async () => {
+            const next = await taskNow(autoId)
+            return next && next.status !== 'backlog' ? next.status : null
+          }, 20000, 400)
+    t.check(
+      'D145: Auto-start backlog starts the next backlog task when the board is clear',
+      autoStarted === 'planning',
+      String(autoStarted)
+    )
 
     // ---------- screenshot
     if (process.env.E2E_SHOT_DIR) {
@@ -2489,9 +2653,9 @@ async function main() {
       await waitFor(() => ev(`document.querySelector('[data-office-task-drawer]') ? true : null`), 8000, 200)
       await shotTo('v4-drawer-timeline.png')
       await escape()
-      await click(`document.querySelector('[data-office-tab="setup"]')`, 'Setup tab')
+      await openSetup()
       await shotTo('v4-setup.png')
-      await click(`document.querySelector('[data-office-tab="team"]')`, 'Team tab')
+      await closeDialogs()
       const freePort = await new Promise((resolve) => { const srv = net.createServer(); srv.listen(0, () => { const p = srv.address().port; srv.close(() => resolve(p)) }) })
       await ev(`window.api.officeSetSettings({ ...${JSON.stringify((await office()).settings)}, remoteAnswers: { enabled: true, port: ${freePort} } })`)
       await call(byRole.techlead, 'office_raise_question', {
@@ -2502,7 +2666,7 @@ async function main() {
           { text: 'Include the totals row?', kind: 'confirm', recommended: 'yes' }
         ]
       })
-      await click(`document.querySelector('[data-office-settings-toggle]')`, 'Settings toggle')
+      await openSettings()
       await waitFor(() => ev(`document.querySelector('[data-office-remote]') ? true : null`), 8000, 200)
       await ev(`document.querySelector('[data-office-remote]').scrollIntoView({ block: 'center' })`)
       await shotTo('v4-phone-card.png')

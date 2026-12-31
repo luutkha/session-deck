@@ -18,9 +18,10 @@ import type {
 } from '../../shared/officeTypes'
 import type { RuntimeState, Session, TimelineTurn } from '../../shared/types'
 import type { OfficeTask, OfficeTaskStatus } from './officeContract'
-import { budgetWarn, daySpend, localDayStart, taskSpend } from './officeBudget'
+import { budgetWarn, daySpend, localDayStart, spendByRole, taskSpend } from './officeBudget'
 import { blockedBy } from './officeTasksRules'
-import { openQuestionsForTask } from './officeWiringLogic'
+import { isOpenOfficeTask, openQuestionsForTask } from './officeWiringLogic'
+import { nextStuckCheckAt } from './officeAutoRecovery'
 
 /** A task this status no longer needs a developer (nothing to show next to its session). */
 const INACTIVE_TASK_STATUSES: readonly OfficeTaskStatus[] = ['done', 'cancelled']
@@ -165,6 +166,12 @@ function taskView(task: OfficeTask, ctx: TaskViewContext): OfficeTaskView {
   const costUsd =
     developerCost === undefined ? (adviserCost > 0 ? adviserCost : undefined) : developerCost + adviserCost
   const capUsd = budgetCap(task, ctx)
+  // D143: a stuck task that the watchdog still works on says when it tries next (paused or on hold: it does not).
+  const watched = task.paused === undefined && task.status !== 'pending-question' && isOpenOfficeTask(task)
+  const autoCheckAt =
+    task.stuck === undefined || !watched
+      ? undefined
+      : nextStuckCheckAt({ lastAt: task.lastStep?.at ?? task.updatedAt, markAt: task.stuck.at, stage: task.stuck.count })
   return {
     id: task.id,
     title: task.title,
@@ -178,6 +185,8 @@ function taskView(task: OfficeTask, ctx: TaskViewContext): OfficeTaskView {
     ...(task.testRef !== undefined ? { testRef: task.testRef } : {}),
     ...(task.ownerRole !== undefined ? { ownerRole: task.ownerRole } : {}),
     notes: task.notes,
+    // D145: the renderer sorts the backlog by createdAt (FIFO).
+    createdAt: task.createdAt,
     updatedAt: task.updatedAt,
     origin: task.origin,
     ...(task.parentId !== undefined ? { parentId: task.parentId } : {}),
@@ -205,6 +214,7 @@ function taskView(task: OfficeTask, ctx: TaskViewContext): OfficeTaskView {
     // D105: the pause, the priority, the imported issue, the review mark, the cap and the stale test.
     ...(task.paused !== undefined ? { paused: task.paused } : {}),
     ...(task.stuck !== undefined ? { stuck: task.stuck } : {}),
+    ...(autoCheckAt !== undefined ? { autoCheckAt } : {}),
     ...(task.priority !== undefined ? { priority: task.priority } : {}),
     ...(task.issue !== undefined ? { issue: task.issue } : {}),
     ...(task.reviewed !== undefined ? { reviewed: task.reviewed } : {}),
@@ -311,6 +321,8 @@ export function buildOfficeSnapshot(input: OfficeSnapshotInput): OfficeSnapshot 
     templates: input.templates ?? [],
     // D105: what the developers spent today (the local day), the same rule the budget check uses.
     todayCostUsd: daySpend(input.tasks, input.turnsOf, localDayStart(input.now), input.now),
+    // D144: today's spend of the open Office sessions by role (advisers included), largest first.
+    todaySpendByRole: spendByRole(input.sessions, input.turnsOf, localDayStart(input.now), input.now),
     // D120: the day cap in force (0/absent = no cap) and the developer slots, only when the caller knows them.
     ...(input.dayCapUsd !== undefined && input.dayCapUsd > 0 ? { todayCapUsd: input.dayCapUsd } : {}),
     ...(input.developerSlots !== undefined

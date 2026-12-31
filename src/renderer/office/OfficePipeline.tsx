@@ -25,12 +25,14 @@ import {
   OFFICE_LAND_MODE_LABELS,
   autoFlowOn,
   autoLandOn,
+  autoStartBacklogOn,
   effectiveTemplate,
   landMode,
   maxParallelDevelopers,
   setApprovePlan,
   setAutoFlow,
   setAutoLand,
+  setAutoStartBacklog,
   setLandMode,
   setMaxParallelDevelopers,
   setReviewBeforeLand,
@@ -355,6 +357,24 @@ export function OfficePipeline({ settings, onChange }: OfficePipelineProps): Rea
                   Turn off &apos;review before land&apos; first.
                 </span>
               ) : null}
+            </span>
+          </div>
+
+          <div className="flex items-start gap-2">
+            <Switch
+              id="office-auto-start-backlog"
+              checked={autoStartBacklogOn(settings)}
+              aria-label="Auto-start backlog"
+              data-office-auto-start-backlog=""
+              onCheckedChange={(checked): void => onChange(setAutoStartBacklog(settings, checked === true))}
+            />
+            <span className="flex flex-col gap-0.5">
+              <Label htmlFor="office-auto-start-backlog" className="text-[11px] font-medium leading-snug">
+                Auto-start backlog
+              </Label>
+              <span className="text-[10px] leading-snug text-muted-foreground">
+                When nothing else is unfinished, start the next backlog task (priority, then oldest first).
+              </span>
             </span>
           </div>
         </div>

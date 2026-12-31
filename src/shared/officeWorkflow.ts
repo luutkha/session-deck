@@ -36,7 +36,9 @@ export const DEFAULT_WORKFLOW: OfficeWorkflow = {
   autoFlow: true,
   landMode: 'merge',
   autoLand: false,
-  maxParallelDevelopers: 0
+  maxParallelDevelopers: 0,
+  // D145: drain the backlog one-at-a-time when the board is otherwise clear.
+  autoStartBacklog: true
 }
 
 /** The D102 default intake: a v2 file that still holds exactly this was never chosen by the person (D103 migration). */
@@ -103,6 +105,25 @@ export function defaultOfficeSettingsFile(): OfficeSettingsFile {
     repoCommands: {},
     jiraGuide: '',
     autoContinueAfterRestart: false
+  }
+}
+
+/** D144: the models a new office starts with: Economy (the Team cards' preset) and sonnet for small tasks. */
+export const NEW_OFFICE_ECONOMY: Readonly<Record<'pm' | 'ba' | 'sa' | 'dba', { readonly model: string; readonly effort: 'low' }>> = {
+  pm: { model: 'haiku', effort: 'low' },
+  ba: { model: 'sonnet', effort: 'low' },
+  sa: { model: 'sonnet', effort: 'low' },
+  dba: { model: 'sonnet', effort: 'low' }
+}
+export const NEW_OFFICE_SMALL_TASK_MODEL = 'sonnet'
+
+/** D144: the settings of a brand-new office: the defaults with Economy models and sonnet as the small-task model. */
+export function newOfficeSettingsFile(): OfficeSettingsFile {
+  const base = defaultOfficeSettingsFile()
+  return {
+    ...base,
+    templates: { ...base.templates, ...NEW_OFFICE_ECONOMY },
+    workflow: { ...base.workflow, smallTaskModel: NEW_OFFICE_SMALL_TASK_MODEL }
   }
 }
 

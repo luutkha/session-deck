@@ -18,6 +18,7 @@ import { TitleBarRegion } from './TitleBarRegion'
 import { WorkerTabs, type WorkerTabsProps } from '../workers/WorkerTabs'
 import type { TabModel } from './tabStatus'
 import { toggleJarvisPanel, useJarvisPanelOpen } from '../jarvis/jarvisPanelStore'
+import { modChord } from './modLabel'
 
 export interface TabBarSplit {
   /** A split layout (2+ panes) is currently shown. */
@@ -88,6 +89,7 @@ export function TabBar(props: TabBarProps): ReactElement {
   return (
     <TitleBarRegion
       reserveWindowControls
+      reserveTrafficLights={sidebarCollapsed}
       className="flex h-9 shrink-0 items-stretch border-b border-border bg-card"
     >
       {sidebarCollapsed ? (
@@ -105,24 +107,31 @@ export function TabBar(props: TabBarProps): ReactElement {
               </Button>
             </TooltipTrigger>
             <TooltipContent side="bottom" sideOffset={6}>
-              Show sidebar
+              Show sidebar ({modChord('B')})
             </TooltipContent>
           </Tooltip>
         </div>
       ) : null}
-      <button
-        type="button"
-        aria-pressed={props.hubActive}
-        aria-label="Hub"
-        onClick={props.onOpenHub}
-        className={cn(
-          'app-no-drag flex shrink-0 items-center gap-1.5 border-r border-border px-3 text-[12px] font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/50',
-          props.hubActive ? 'bg-background text-foreground' : 'text-muted-foreground hover:text-foreground'
-        )}
-      >
-        <LayoutDashboard className="size-3.5" aria-hidden="true" />
-        Hub
-      </button>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <button
+            type="button"
+            aria-pressed={props.hubActive}
+            aria-label="Hub"
+            onClick={props.onOpenHub}
+            className={cn(
+              'app-no-drag flex shrink-0 items-center gap-1.5 border-r border-border px-3 text-[12px] font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/50',
+              props.hubActive ? 'bg-background text-foreground' : 'text-muted-foreground hover:text-foreground'
+            )}
+          >
+            <LayoutDashboard className="size-3.5" aria-hidden="true" />
+            Hub
+          </button>
+        </TooltipTrigger>
+        <TooltipContent side="bottom" sideOffset={6}>
+          Hub ({modChord('Shift+U')})
+        </TooltipContent>
+      </Tooltip>
       <div
         ref={stripRef}
         role="tablist"
@@ -169,7 +178,7 @@ export function TabBar(props: TabBarProps): ReactElement {
               </Button>
             </TooltipTrigger>
             <TooltipContent side="bottom" sideOffset={6}>
-              Notes and checklist
+              Notes and checklist ({modChord('Shift+E')})
             </TooltipContent>
           </Tooltip>
         </div>
@@ -195,7 +204,7 @@ export function TabBar(props: TabBarProps): ReactElement {
                 </DropdownMenuTrigger>
               </TooltipTrigger>
               <TooltipContent side="bottom" sideOffset={6}>
-                Grid view
+                Grid view ({modChord('Shift+G')})
               </TooltipContent>
             </Tooltip>
             <DropdownMenuContent align="end">
@@ -234,7 +243,7 @@ export function TabBar(props: TabBarProps): ReactElement {
                 </Button>
               </TooltipTrigger>
               <TooltipContent side="bottom" sideOffset={6}>
-                Exit grid (back to one terminal)
+                Exit grid ({modChord('Shift+G')})
               </TooltipContent>
             </Tooltip>
           ) : null}
@@ -296,7 +305,7 @@ export function TabBar(props: TabBarProps): ReactElement {
             </Button>
           </TooltipTrigger>
           <TooltipContent side="bottom" sideOffset={6}>
-            New session
+            New session ({modChord('Shift+N')})
           </TooltipContent>
         </Tooltip>
       </div>

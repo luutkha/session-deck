@@ -296,8 +296,9 @@ export function QuotaSection({ settings, actions }: QuotaSectionProps): ReactEle
       </div>
 
       <p className="text-xs text-muted-foreground">
-        The OpenCode plugin reads the Go allowance from opencode.ai/zen/go/v1/usage. Your Go key stays
-        inside OpenCode and never reaches SessionDeck; without a Go login no bars appear.
+        While an OpenCode session is open, SessionDeck reads OpenCode's own sign-in from this computer (a Go key,
+        OPENCODE_API_KEY or the OpenCode Console login) and asks opencode.ai/zen/go/v1/usage for your Go allowance
+        (read-only). The key is never stored or logged; without a Go plan no bars appear.
       </p>
 
       <div className="flex items-center justify-between gap-3">

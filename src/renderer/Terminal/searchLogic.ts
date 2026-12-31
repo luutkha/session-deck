@@ -1,5 +1,6 @@
 // Pure decisions for the terminal search bar (W3). No React, no DOM, so the shortcut, the
 // Enter / Shift+Enter cycling and the match-count label are unit-tested without xterm.
+import { hasPrimaryMod } from '../shell/primaryMod'
 
 /** Minimal view of a keyboard event, like keymap.ts's KeyInfo. */
 export interface SearchKeyInfo {
@@ -23,12 +24,25 @@ const SEARCH_KEY = 'f'
  */
 export const MATCH_COUNT_CAP = 200
 
-/** Ctrl+Shift+F opens search everywhere (the Ctrl+Shift+K palette precedent); plain Ctrl+F stays with the program. */
+/**
+ * Opens terminal find: Ctrl/Cmd+Shift+F everywhere; also plain Cmd+F on Mac (D127).
+ * Plain Ctrl+F stays with the program (readline forward-char).
+ */
 export function isSearchShortcut(event: SearchKeyInfo): boolean {
-  if (event.altKey === true || event.metaKey === true || event.ctrlKey !== true) {
+  if (!hasPrimaryMod({
+    ctrlKey: event.ctrlKey === true,
+    metaKey: event.metaKey === true,
+    altKey: event.altKey === true
+  })) {
     return false
   }
-  return event.shiftKey === true && event.key.toLowerCase() === SEARCH_KEY
+  if (event.key.toLowerCase() !== SEARCH_KEY) {
+    return false
+  }
+  if (event.shiftKey === true) {
+    return true
+  }
+  return event.metaKey === true && event.ctrlKey !== true
 }
 
 /** Keys inside the search input: Esc closes, Enter finds the next match, Shift+Enter the previous one. */

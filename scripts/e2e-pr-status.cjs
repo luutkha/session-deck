@@ -1,110 +1,173 @@
-// D151 (Wave 3): PR + CI status per worktree in the built app. A fake `gh` first on PATH (signed in; `pr view` answers
-// from a JSON file the test rewrites; no file = "no pull requests found") and a GitHub remote: no pill without a PR;
-// failing checks show a red "#7" pill in the Code sidebar with the failing check names and a "Checks failing (lint)"
-// line in the Changes window; passing turns it green, merged violet; Open opens the PR page main read from gh.
-// Never the real gh or network. Run: npx electron-vite build && node scripts/e2e-pr-status.cjs
+// E2E (D149): live GitHub / GitLab PR/MR status on the notes link chips (item 5 of the D148 list). The built app runs
+// on a temp profile; SESSIONDECK_E2E_LINK_STATUS_FILE answers gh / glab calls from a JSON map (no network, no CLI).
+// The Notes panel shows an Open + checks passing GitHub PR badge and an Open + checks failing GitLab MR badge, a doc
+// link gets no badge, clicking a badge refreshes (merged / closed), a PR whose CLI call fails shows one muted note,
+// and a later successful read turns it into a pending-checks badge. An outside MCP agent writes the links.
+// Run: node scripts/e2e-pr-status.cjs
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const { execFileSync } = require('node:child_process')
-const { sleep, waitFor, makeChecker, launchApp, connectPage, pageTargets, writeShim } = require('./e2e-lib.cjs')
+const { sleep, waitFor, makeChecker, launchApp } = require('./e2e-lib.cjs')
 
-const PORT = 9540
-const js = (v) => JSON.stringify(v)
-const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=e2e', '-c', 'user.email=e2e@example.com', ...args], { cwd, encoding: 'utf8' }).trim()
+const PORT = 9532
+const GH1 = 'https://github.com/acme/app/pull/12'
+const GH2 = 'https://github.com/acme/app/pull/99'
+const GL1 = 'https://gitlab.com/acme/app/-/merge_requests/7'
+const DOC = 'https://acme.atlassian.net/wiki/spaces/ENG/pages/1/Design'
+
+const configPath = (userData) => path.join(userData, 'jarvis', 'mcp.json')
+const tokenPath = (userData) => path.join(userData, 'jarvis', 'mcp-token')
+const readConfig = (userData) => JSON.parse(fs.readFileSync(configPath(userData), 'utf8')).mcpServers.sessiondeck
+const readToken = (userData) => fs.readFileSync(tokenPath(userData), 'utf8').trim()
 
 async function main() {
   const t = makeChecker()
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'sd-e2e-pr-')))
-  const userData = path.join(root, 'userdata')
-  fs.mkdirSync(userData)
-  const bin = path.join(root, 'bin')
-  fs.mkdirSync(bin)
-  const prFile = path.join(root, 'pr.json')
-  const ghLog = path.join(root, 'gh.log')
-  const opened = path.join(root, 'opened.txt')
-  fs.writeFileSync(path.join(bin, 'fake-gh.js'), [
-    `const fs = require('node:fs')`,
-    `const args = process.argv.slice(2)`,
-    `fs.appendFileSync(${js(ghLog)}, args.join(' ') + '\\n')`,
-    `if (args[0] === 'auth') { process.stdout.write('Logged in\\n'); process.exit(0) }`,
-    `if (args[0] === 'pr' && args[1] === 'view') {`,
-    `  if (!fs.existsSync(${js(prFile)})) { process.stderr.write('no pull requests found for branch "' + args[2] + '"\\n'); process.exit(1) }`,
-    `  process.stdout.write(fs.readFileSync(${js(prFile)}, 'utf8')); process.exit(0)`,
-    `}`,
-    `process.exit(2)`
-  ].join('\n'))
-  writeShim(bin, 'gh', 'fake-gh.js')
-  process.env.PATH = bin + path.delimiter + (process.env.PATH ?? '')
-  process.env.SESSIONDECK_E2E_OPENED_URLS_FILE = opened
-  delete process.env.SESSIONDECK_E2E_NO_GH
-  const repo = path.join(root, 'pr-app')
-  fs.mkdirSync(repo)
-  git(repo, 'init', '-q', '-b', 'main')
-  fs.writeFileSync(path.join(repo, 'a.txt'), 'a\n')
-  git(repo, 'add', '.')
-  git(repo, 'commit', '-q', '-m', 'init')
-  git(repo, 'remote', 'add', 'origin', 'https://github.com/e2e-owner/pr-app.git')
-  const pr = (extra) => fs.writeFileSync(prFile, JSON.stringify({ url: 'https://github.com/e2e-owner/pr-app/pull/7', number: 7, state: 'OPEN', title: 'Add the a file', isDraft: false, statusCheckRollup: [], ...extra }))
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'sd-e2e-prstatus-'))
+  const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'sd-e2e-prstatus-profile-'))
+  const statusFile = path.join(os.tmpdir(), `sd-e2e-prstatus-map-${process.pid}-${Date.now()}.json`)
+  let statusMap = {
+    ['gh|' + GH1]: {
+      code: 0,
+      stdout: JSON.stringify({ url: GH1, number: 12, state: 'OPEN', isDraft: false, reviewDecision: 'APPROVED', statusCheckRollup: [{ __typename: 'CheckRun', name: 'test', status: 'COMPLETED', conclusion: 'SUCCESS' }] }),
+      stderr: ''
+    },
+    ['glab|' + GL1]: { code: 0, stdout: JSON.stringify({ state: 'opened', draft: false, pipeline: { status: 'failed' } }), stderr: '' }
+  }
+  const writeStatus = () => fs.writeFileSync(statusFile, JSON.stringify(statusMap))
+  writeStatus()
+  process.env.SESSIONDECK_E2E_LINK_STATUS_FILE = statusFile
   let app
-  let page
   try {
     app = await launchApp({ port: PORT, userData })
-    await sleep(1000)
-    const ev = (e) => app.evaluate(e)
-    await ev(`window.api.updateSettings({ code: { worktreesRoot: ${js(path.join(root, 'wt'))} } })`)
-    const r = await ev(`window.api.addRepo(${js(repo)})`)
-    const wt = (await ev(`window.api.createWorktree({ repoId: ${js(r.id)}, name: 'pr work', agent: 'shell', baseBranch: 'main', source: 'new' })`)).worktree
-    await ev(`document.querySelector('[data-mode-switch] [data-mode="code"]')?.click()`)
-    await waitFor(() => ev(`!!document.querySelector('[data-worktree-id=${js(wt.id)}]') || null`), 10000, 200)
-    const pill = () => ev(`(() => { const n = document.querySelector('[data-worktree-id=${js(wt.id)}] [data-pr-pill]'); return n ? { tone: n.getAttribute('data-pr-pill'), text: n.innerText.trim(), title: n.getAttribute('title') } : null })()`)
-    await sleep(1500)
-    t.check('no pill while the branch has no PR', (await pill()) === null, js(await pill()))
-    t.check('...and gh was asked about the worktree branch', fs.readFileSync(ghLog, 'utf8').includes(`pr view ${wt.branch} --json`), fs.readFileSync(ghLog, 'utf8').slice(-200))
-
-    pr({ statusCheckRollup: [{ name: 'lint', status: 'COMPLETED', conclusion: 'FAILURE' }, { name: 'unit', status: 'COMPLETED', conclusion: 'SUCCESS' }] })
-    const before = new Set((await pageTargets(PORT)).map((p) => p.id))
-    await ev(`window.api.detachChanges(${js(wt.id)})`)
-    const target = await waitFor(async () => (await pageTargets(PORT)).find((p) => !before.has(p.id)) ?? null, 15000, 300)
-    page = await connectPage(target.webSocketDebuggerUrl)
-    const refresh = async () => { await page.click('[aria-label="Refresh changes"]') }
-    const line = () => page.evaluate(`document.querySelector('[data-pr-line]')?.innerText.replace(/\\s+/g, ' ').trim() ?? null`)
-    await waitFor(() => page.evaluate(`!!document.querySelector('[aria-label="Refresh changes"]') || null`), 10000, 200)
-    await refresh()
-    const failLine = await waitFor(async () => { const l = await line(); return l !== null && l.includes('failing') ? l : null }, 10000, 300)
-    t.check('the Changes window shows "PR #7 · Checks failing (lint)"', failLine === 'PR #7 · Checks failing (lint) Open', String(await line()))
-    const red = await waitFor(async () => { const p = await pill(); return p !== null && p.tone === 'fail' ? p : null }, 10000, 300)
-    t.check('the sidebar row gets a red #7 pill (main pushed it to the window)', red !== null && red.text === '#7', js(await pill()))
-    if (process.env.E2E_SHOT_DIR) {
-      for (const [name, sender] of [['pr-sidebar', app], ['pr-changes', page]]) {
-        const shot = await sender.send('Page.captureScreenshot', { format: 'png' })
-        fs.writeFileSync(path.join(process.env.E2E_SHOT_DIR, name + '.png'), Buffer.from((shot.result ?? shot).data, 'base64'))
-      }
+    await sleep(1200)
+    const ev = (expression) => app.evaluate(expression)
+    const store = async () => ev('window.api.getStore()')
+    await ev("(() => { window.__e2eErrors = []; window.addEventListener('error', (e) => window.__e2eErrors.push('uncaught: ' + String((e && (e.message || e.error)) || ''))); window.addEventListener('unhandledrejection', (e) => window.__e2eErrors.push('rejection: ' + String(e && e.reason))); if (!window.__e2eConsoleHooked) { window.__e2eConsoleHooked = true; const original = console.error; console.error = (...args) => { window.__e2eErrors.push('console.error: ' + args.map((a) => String(a)).join(' ')); original(...args) } } return true })()")
+    const pick = (selector) => 'document.querySelector(' + JSON.stringify(selector) + ')'
+    const textOf = (selector) => ev('(' + pick(selector) + ')?.innerText ?? ""')
+    const centerOf = (pickExpr) => ev('(() => { const el = ' + pickExpr + '; if (!el) return null; el.scrollIntoView({ block: "center" }); const r = el.getBoundingClientRect(); if (r.width === 0 || r.height === 0) return null; return { x: r.left + r.width / 2, y: r.top + r.height / 2 } })()')
+    const press = async (point) => {
+      await app.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: point.x, y: point.y, button: 'none', buttons: 0 })
+      await app.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: point.x, y: point.y, button: 'left', buttons: 1, clickCount: 1 })
+      await app.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: point.x, y: point.y, button: 'left', buttons: 1, clickCount: 1 })
+      await sleep(250)
     }
-    t.check('...whose tooltip names the PR and the failing check', !!red && red.title.includes('PR #7 · Add the a file') && red.title.includes('Checks failing: lint'))
+    const click = async (pickExpr, label) => {
+      const point = await waitFor(() => centerOf(pickExpr), 8000, 200)
+      if (!point) throw new Error('target not found: ' + label)
+      await press(point)
+    }
 
-    pr({ statusCheckRollup: [{ name: 'lint', status: 'COMPLETED', conclusion: 'SUCCESS' }] })
-    await refresh()
-    const green = await waitFor(async () => { const p = await pill(); return p !== null && p.tone === 'pass' ? p : null }, 10000, 300)
-    t.check('passing checks turn it green', green !== null, js(await pill()))
-    t.check('...and the line says Checks passing', ((await line()) ?? '').startsWith('PR #7 · Checks passing'))
-    pr({ state: 'OPEN', isDraft: true, statusCheckRollup: [{ name: 'lint', status: 'IN_PROGRESS' }] })
-    await refresh()
-    t.check('running checks on a draft: amber and "(draft)"', (await waitFor(async () => (((await line()) ?? '').startsWith('PR #7 (draft) · Checks running') ? true : null), 10000, 300)) === true && (await pill())?.tone === 'pending')
-    pr({ state: 'MERGED' })
-    await refresh()
-    t.check('a merged PR is violet and says Merged', (await waitFor(async () => ((await pill())?.tone === 'merged' ? true : null), 10000, 300)) === true && ((await line()) ?? '').startsWith('PR #7 · Merged'))
+    const rpcId = { value: 0 }
+    const postJson = async (url, token, body) => {
+      const headers = { 'content-type': 'application/json' }
+      if (token) headers.authorization = 'Bearer ' + token
+      const response = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body) })
+      const text = await response.text()
+      let json = null
+      try { json = text ? JSON.parse(text) : null } catch { /* non-JSON */ }
+      return { status: response.status, json, text }
+    }
+    const rpc = (url, token, method, params) => postJson(url, token, { jsonrpc: '2.0', id: ++rpcId.value, method, params })
+    const toolCall = async (url, token, name, args = {}) => {
+      const answer = await rpc(url, token, 'tools/call', { name, arguments: args })
+      if (answer.json && answer.json.error) return { text: answer.json.error.message, error: true }
+      return { text: answer.json.result.content[0].text, error: answer.json.result.isError === true }
+    }
 
-    await page.click('[data-pr-open]')
-    const url = await waitFor(() => { try { return fs.readFileSync(opened, 'utf8').trim() || null } catch { return null } }, 5000, 200)
-    t.check('Open opens the PR page read from gh', url === 'https://github.com/e2e-owner/pr-app/pull/7', String(url))
+    const filesReady = await waitFor(() => (fs.existsSync(configPath(userData)) && fs.existsSync(tokenPath(userData)) ? true : null), 15000, 200)
+    if (!filesReady) throw new Error('MCP files were not written')
+    const cfg = readConfig(userData)
+    const token = readToken(userData)
+    const ready = await waitFor(async () => {
+      try {
+        const answer = await rpc(cfg.url, token, 'tools/list', {})
+        return answer.status === 200 ? true : null
+      } catch { return null }
+    }, 15000, 250)
+    if (!ready) throw new Error('MCP endpoint did not answer')
+
+    const created = await toolCall(cfg.url, token, 'create_session', { folder, name: 'pr e2e', agent: 'shell' })
+    if (created.error) throw new Error('create_session failed: ' + created.text)
+    const session = await waitFor(async () => (await store()).data.sessions.find((x) => x.name === 'pr e2e') || null, 6000, 200)
+    if (!session) throw new Error('session was not stored')
+    await toolCall(cfg.url, token, 'side_panel', { open: true, tab: 'notes', session: 'pr e2e' })
+    const panelShown = await waitFor(() => ev('!!document.querySelector("[data-note-details]") || null'), 8000, 200)
+    t.check('side_panel opens the Notes panel', !!panelShown)
+
+    const links = [
+      { label: 'app PR', url: GH1 },
+      { label: 'MR 7', url: GL1 },
+      { label: 'Design doc', url: DOC }
+    ]
+    const setLinks = await toolCall(cfg.url, token, 'set_note_links', { session: 'pr e2e', links })
+    t.check('set_note_links stores the PR, MR and doc links', !setLinks.error && /Set 3 link\(s\)/.test(setLinks.text), setLinks.text)
+    const rowsShown = await waitFor(() => ev('document.querySelectorAll("[data-note-link]").length === 3 ? true : null'), 6000, 200)
+    t.check('the Notes panel shows three link chips', !!rowsShown)
+
+    const badgeInfo = () => ev('[...document.querySelectorAll("[data-note-link]")].map((li) => { const b = li.querySelector("[data-note-link-status]"); return { label: li.querySelector("[data-note-link-open]")?.innerText.trim() ?? "", state: b?.getAttribute("data-pr-state") ?? "", checks: b?.getAttribute("data-pr-checks") ?? "", text: b?.innerText.trim() ?? "", title: b?.getAttribute("title") ?? "" } })')
+    const chips = await waitFor(async () => { const list = await badgeInfo(); return list.filter((c) => c.state !== '').length === 2 ? list : null }, 10000, 250) ?? await badgeInfo()
+    const ghChip = chips.find((c) => c.label === 'app PR')
+    const glChip = chips.find((c) => c.label === 'MR 7')
+    const docChip = chips.find((c) => c.label === 'Design doc')
+    t.check('the GitHub PR chip shows Open with a passing-checks mark', !!ghChip && ghChip.state === 'open' && ghChip.checks === 'passing' && ghChip.text.includes('Open') && ghChip.text.includes('✓'), JSON.stringify(ghChip))
+    t.check('the GitHub PR tooltip names the PR, its checks and the approval', !!ghChip && ghChip.title === 'PR #12: Open · checks passing · approved', ghChip && ghChip.title)
+    t.check('the GitLab MR chip shows Open with a failing-checks mark', !!glChip && glChip.state === 'open' && glChip.checks === 'failing' && glChip.text.includes('✗'), JSON.stringify(glChip))
+    t.check('the doc link gets no status badge', !!docChip && docChip.state === '' && docChip.text === '', JSON.stringify(docChip))
+    const noNote = await ev('document.querySelector("[data-note-link-status-note]") ? true : false')
+    t.check('no status note is shown while every PR read works', noNote === false)
+
+    // ---- rewrite the answer file and click a badge: every badge refreshes
+    statusMap = {
+      ['gh|' + GH1]: {
+        code: 0,
+        stdout: JSON.stringify({ url: GH1, number: 12, state: 'MERGED', isDraft: false, statusCheckRollup: [{ __typename: 'CheckRun', name: 'test', status: 'COMPLETED', conclusion: 'SUCCESS' }] }),
+        stderr: ''
+      },
+      ['glab|' + GL1]: { code: 0, stdout: JSON.stringify({ state: 'closed', pipeline: { status: 'skipped' } }), stderr: '' }
+    }
+    writeStatus()
+    await click('document.querySelector("[data-note-link-status]")', 'PR status badge')
+    const refreshed = await waitFor(async () => { const list = await badgeInfo(); const g = list.find((c) => c.label === 'app PR'); const l = list.find((c) => c.label === 'MR 7'); return g && l && g.state === 'merged' && l.state === 'closed' ? list : null }, 8000, 250) ?? await badgeInfo()
+    const mergedChip = refreshed.find((c) => c.label === 'app PR')
+    const closedChip = refreshed.find((c) => c.label === 'MR 7')
+    t.check('clicking a badge refreshes it to Merged', !!mergedChip && mergedChip.state === 'merged' && mergedChip.text.startsWith('Merged') && mergedChip.text.includes('✓') && mergedChip.checks === 'passing', JSON.stringify(mergedChip))
+    t.check('the GitLab MR refreshes to Closed with no checks mark', !!closedChip && closedChip.state === 'closed' && closedChip.checks === 'none' && closedChip.text === 'Closed', JSON.stringify(closedChip))
+
+    // ---- a PR whose CLI call fails: no badge, one muted note; a later good read turns it into a pending badge
+    statusMap['gh|' + GH2] = { code: 1, stdout: '', stderr: 'not logged in to github.com' }
+    writeStatus()
+    const fourLinks = [...links, { label: 'broken PR', url: GH2 }]
+    await toolCall(cfg.url, token, 'set_note_links', { session: 'pr e2e', links: fourLinks })
+    const noteShown = await waitFor(async () => { const text = await textOf('[data-note-link-status-note]'); return text === 'Live PR/MR status unavailable: not logged in to github.com' ? text : null }, 8000, 250)
+    t.check('a failed PR read shows one muted unavailable note', !!noteShown, String(noteShown))
+    const brokenChip = (await badgeInfo()).find((c) => c.label === 'broken PR')
+    t.check('the failing PR link has no badge while its status is unknown', !!brokenChip && brokenChip.state === '', JSON.stringify(brokenChip))
+
+    statusMap['gh|' + GH2] = {
+      code: 0,
+      stdout: JSON.stringify({ url: GH2, number: 99, state: 'OPEN', isDraft: false, statusCheckRollup: [{ __typename: 'CheckRun', name: 'ci', status: 'IN_PROGRESS', conclusion: null }] }),
+      stderr: ''
+    }
+    writeStatus()
+    await click('document.querySelector("[data-note-link-status]")', 'PR status badge')
+    const pendingChip = await waitFor(async () => { const found = (await badgeInfo()).find((c) => c.label === 'broken PR'); return found && found.state === 'open' && found.checks === 'pending' ? found : null }, 8000, 250)
+    t.check('a later successful read shows the PR as Open with pending checks', !!pendingChip && pendingChip.text.includes('Open') && pendingChip.text.includes('…'), JSON.stringify(pendingChip))
+    const noteGone = await waitFor(() => ev('!document.querySelector("[data-note-link-status-note]") ? true : null'), 6000, 200)
+    t.check('the unavailable note disappears once every PR reads', noteGone === true)
+
+    const errors = await ev('window.__e2eErrors || []')
+    t.check('no renderer errors were logged', Array.isArray(errors) && errors.length === 0, JSON.stringify(errors).slice(0, 300))
   } catch (error) {
-    t.check('no unexpected error', false, String((error && error.stack) || error))
+    t.check('run completed without exception', false, String((error && error.stack) || error))
   } finally {
-    if (page) page.close()
     if (app) app.kill()
+    await sleep(600)
+    try { fs.rmSync(folder, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 }) } catch { /* temp cleanup */ }
+    try { fs.rmSync(userData, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 }) } catch { /* temp cleanup */ }
+    try { fs.rmSync(statusFile, { force: true }) } catch { /* temp cleanup */ }
   }
-  process.exitCode = t.summary() === 0 ? 0 : 1
+  process.exit(t.summary() ? 1 : 0)
 }
 
 main()

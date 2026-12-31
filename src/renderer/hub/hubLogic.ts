@@ -7,6 +7,7 @@ import type {
   StatusDef,
   StoreData
 } from '../../shared/types'
+import { noteDetailsMatchQuery } from '../notes/noteDetailsLogic'
 import { isClosed, splitClosed } from '../state/selectors'
 import { lastPathSegment } from '../Sidebar/uiLogic'
 import { formatCost, formatPercent } from '../usage/usageLogic'
@@ -41,7 +42,8 @@ function activityAt(session: Session, lastChange: ReadonlyMap<Id, number>): numb
 
 function matchesQuery(session: Session, query: string): boolean {
   if (session.name.toLowerCase().includes(query)) return true
-  return lastPathSegment(session.cwd).toLowerCase().includes(query)
+  if (lastPathSegment(session.cwd).toLowerCase().includes(query)) return true
+  return noteDetailsMatchQuery(session, query)
 }
 
 function compareByActivity(

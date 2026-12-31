@@ -24,7 +24,10 @@ import type { PreviewNav } from '../viewer/PreviewTab'
 import { requestFileView } from '../viewer/previewBus'
 import { TagEditor } from '../tags/TagEditor'
 import { ChecklistSection } from './ChecklistSection'
+import { NoteDetailsSection } from './NoteDetailsSection'
+import { repoLabelFor } from './noteDetailsLogic'
 import { NotesSection } from './NotesSection'
+import { cleanNextStep } from '../../shared/noteDetails'
 import { useChecklistDraft } from './checklistDrafts'
 import { parseSteps } from './parseSteps'
 import { previewDropFor } from './previewDrop'
@@ -32,7 +35,9 @@ import { useSessionNotes } from './useSessionNotes'
 
 export interface NotesPanelProps {
   readonly session: Session
-  readonly actions: Pick<SessionActions, 'setSessionNotes' | 'setSessionChecklist' | 'setSessionQueue' | 'sendQueuedNow'>
+  readonly actions: Pick<SessionActions, 'setSessionNotes' | 'setSessionNextStep' | 'setSessionNoteLinks' | 'setSessionChecklist' | 'setSessionQueue' | 'sendQueuedNow'>
+  /** D148: repo name for the Branch row (a Code worktree's repo); absent = the folder name. */
+  readonly repoLabel?: string
   /** The session's runtime state: the Queue tab says whether the next prompt waits or goes out at once (D47). */
   readonly runtimeState?: RuntimeState
   readonly onClose: () => void
@@ -81,13 +86,14 @@ export function NotesPanel(props: NotesPanelProps): ReactElement {
   const width = visibleSidePanelWidth(props.width ?? SIDE_PANEL_WIDTH_DEFAULT, props.maxWidth ?? Number.POSITIVE_INFINITY)
   const { onResizeDrag, onResizeCommit, onResizeReset, onResizingChange } = props
   const notes = useSessionNotes(session, actions)
+  const [branch, setBranch] = useState<string | null>(null)
   const [draft, setDraft] = useChecklistDraft(session.id)
   const [storedTab, setStoredTab] = useState<SidePanelTab>((): SidePanelTab => readSidePanelTab(storageKey))
   const worktreeId = session.worktreeId
   const hasChanges = worktreeId !== undefined
   const hasPreview = previewRequest !== null
   const tab = resolveSidePanelTab(storedTab, hasChanges, hasPreview)
-  const unsaved = notes.notes !== (session.notes ?? '') || parseSteps(draft).length > 0
+  const unsaved = notes.notes !== (session.notes ?? '') || cleanNextStep(notes.nextStep) !== (session.nextStep ?? '') || parseSteps(draft).length > 0
 
   // D74: dropping a file on the panel previews it. The overlay follows the pointer's depth so moving over a child
   // does not blink it; the unsupported notice clears itself. The terminal's own drop (typing paths to the agent) lives
@@ -100,6 +106,25 @@ export function NotesPanel(props: NotesPanelProps): ReactElement {
   useEffect((): (() => void) => (): void => {
     if (noticeTimer.current !== null) window.clearTimeout(noticeTimer.current)
   }, [])
+
+  // D148: the checked-out branch of the session folder (main runs git once per folder and caches it briefly).
+  useEffect(() => {
+    let alive = true
+    setBranch(null)
+    const api = window.api
+    if (api === undefined || typeof api.sessionBranch !== 'function') return
+    void api.sessionBranch(session.id).then(
+      (value) => {
+        if (alive) setBranch(value)
+      },
+      () => {
+        if (alive) setBranch(null)
+      }
+    )
+    return () => {
+      alive = false
+    }
+  }, [session.id, session.cwd])
 
   function showDropNotice(text: string): void {
     setDropNotice(text)
@@ -289,6 +314,19 @@ export function NotesPanel(props: NotesPanelProps): ReactElement {
 
           <ScrollArea className="min-h-0 flex-1">
             <div className="flex flex-col gap-5 px-3 py-3">
+              <NoteDetailsSection
+                session={session}
+                nextStep={notes.nextStep}
+                onNextStepChange={notes.setNextStep}
+                onNextStepBlur={(): void => {
+                  void notes.flush()
+                }}
+                links={notes.links}
+                onAddLink={notes.addLink}
+                onRemoveLink={notes.removeLink}
+                branch={branch}
+                repoLabel={props.repoLabel ?? repoLabelFor(session, null)}
+              />
               <ChecklistSection
                 draft={draft}
                 onDraftChange={setDraft}

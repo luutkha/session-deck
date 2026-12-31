@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import type { Session } from '../../../shared/types'
-import { wantedProviders } from './providerUsageWiring'
+import { wantedGo, wantedProviders } from './providerUsageWiring'
 
 function session(partial: Partial<Session>): Session {
   return { id: 's', name: 'n', cwd: 'C:/x', agent: 'claude', createdAt: 0, ...partial } as Session
@@ -37,6 +37,19 @@ describe('wantedProviders', () => {
       true
     )
     expect(wanted.size).toBe(0)
+  })
+})
+
+describe('wantedGo (D140, gated by an open OpenCode session as chosen in D95)', () => {
+  it('wants Go only for an open OpenCode session with the switch on', () => {
+    expect([...wantedGo([session({ agent: 'opencode' })], true, {})]).toEqual(['opencode-go'])
+    expect(wantedGo([session({ agent: 'opencode' })], false, {}).size).toBe(0)
+    expect(wantedGo([session({ agent: 'opencode', closedAt: 1 })], true, {}).size).toBe(0)
+    expect(wantedGo([session({ agent: 'claude' }), session({ agent: 'cursor' })], true, {}).size).toBe(0)
+  })
+
+  it('the e2e seam turns it off', () => {
+    expect(wantedGo([session({ agent: 'opencode' })], true, { SESSIONDECK_E2E_GO_USAGE: 'off' }).size).toBe(0)
   })
 })
 

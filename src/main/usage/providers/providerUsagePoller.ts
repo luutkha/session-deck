@@ -1,40 +1,43 @@
-// Polls the four extra agents' plan quotas (D96). Each agent has its own timer and its own in-flight fetch, so a
+// Polls the extra agents' plan quotas (D96; OpenCode Go joins with its own instance, D140). Each agent has its own timer and its own in-flight fetch, so a
 // slow or broken provider never delays the others. The poller knows nothing about UsageService: it only decides WHEN
 // to call a fetcher and hands the result to `ingest`, which the caller wires up.
 import type {
   PolledProvider,
+  QuotaPolledProvider,
   ProviderUsageDeps,
   ProviderUsageFetcher,
   ProviderUsageResult,
   ProviderWindows
 } from './providerUsageTypes'
 
-export interface ProviderUsagePollerDeps {
-  readonly fetchers: Readonly<Record<PolledProvider, ProviderUsageFetcher>>
+export interface ProviderUsagePollerDeps<P extends QuotaPolledProvider = PolledProvider> {
+  /** The providers this poller owns; defaults to the four D96 agents. */
+  readonly providers?: readonly P[]
+  readonly fetchers: Readonly<Record<P, ProviderUsageFetcher>>
   readonly makeDeps: () => ProviderUsageDeps
   /** Called with the windows, or null to clear that provider's bar. */
-  readonly ingest: (provider: PolledProvider, windows: ProviderWindows | null) => void
+  readonly ingest: (provider: P, windows: ProviderWindows | null) => void
   /** Providers that currently have an open session of that agent AND are enabled; asked on every decision. */
-  readonly wanted: () => ReadonlySet<PolledProvider>
+  readonly wanted: () => ReadonlySet<P>
   readonly now: () => number
   readonly setTimeout: (cb: () => void, ms: number) => unknown
   readonly clearTimeout: (handle: unknown) => void
   readonly onError: (where: string, error: unknown) => void
   /** Last outcome for the Settings explanation; null clears it (provider no longer polled). Optional. */
-  readonly status?: (provider: PolledProvider, status: ProviderPollStatus | null) => void
+  readonly status?: (provider: P, status: ProviderPollStatus | null) => void
 }
 
 export interface ProviderPollStatus {
-  readonly kind: 'ok' | 'not-signed-in' | 'unauthorized' | 'rate-limited' | 'unavailable'
+  readonly kind: 'ok' | 'not-signed-in' | 'no-plan' | 'unauthorized' | 'rate-limited' | 'unavailable'
   readonly retryAt: number | null
 }
 
-export interface ProviderUsagePoller {
+export interface ProviderUsagePoller<P extends QuotaPolledProvider = PolledProvider> {
   /** Re-evaluate which providers are wanted (sessions opened/closed, setting changed): a newly wanted provider is
    * fetched at once, an unwanted one stops polling. */
   refreshWanted(): void
   /** Fetch one provider now if wanted (window focus), ignoring the interval but NOT a 'rate-limited' wait. */
-  pollNow(provider: PolledProvider): Promise<void>
+  pollNow(provider: P): Promise<void>
   stop(): void
 }
 
@@ -74,12 +77,15 @@ function freshState(): ProviderState {
   return { timer: null, pending: null, wanted: false, suspended: false, failures: 0, generation: 0, inFlight: null }
 }
 
-export function createProviderUsagePoller(deps: ProviderUsagePollerDeps): ProviderUsagePoller {
-  const states: Record<PolledProvider, ProviderState> = {
-    codex: freshState(),
-    cursor: freshState(),
-    kimi: freshState(),
-    grok: freshState()
+export function createProviderUsagePoller<P extends QuotaPolledProvider = PolledProvider>(
+  deps: ProviderUsagePollerDeps<P>
+): ProviderUsagePoller<P> {
+  const providers: readonly P[] = deps.providers ?? (POLLED_PROVIDERS as readonly QuotaPolledProvider[] as readonly P[])
+  const states = new Map<P, ProviderState>(providers.map((provider) => [provider, freshState()]))
+  const stateOf = (provider: P): ProviderState => {
+    const st = states.get(provider)
+    if (st === undefined) throw new Error(`provider usage poller does not own ${provider}`)
+    return st
   }
   let stopped = false
 
@@ -101,7 +107,7 @@ export function createProviderUsagePoller(deps: ProviderUsagePollerDeps): Provid
   }
 
   function schedule(
-    provider: PolledProvider,
+    provider: P,
     st: ProviderState,
     gen: number,
     delayMs: number,
@@ -118,7 +124,7 @@ export function createProviderUsagePoller(deps: ProviderUsagePollerDeps): Provid
   }
 
   /** Ingest never throws into a timer: a failure is logged and treated like an unavailable fetch. */
-  function tryIngest(provider: PolledProvider, windows: ProviderWindows | null): boolean {
+  function tryIngest(provider: P, windows: ProviderWindows | null): boolean {
     try {
       deps.ingest(provider, windows)
       return true
@@ -128,14 +134,14 @@ export function createProviderUsagePoller(deps: ProviderUsagePollerDeps): Provid
     }
   }
 
-  function applyUnavailable(provider: PolledProvider, st: ProviderState, gen: number): void {
+  function applyUnavailable(provider: P, st: ProviderState, gen: number): void {
     const delay = Math.min(UNAVAILABLE_BASE_MS * 2 ** st.failures, MAX_UNAVAILABLE_RETRY_MS)
     st.failures += 1
     report(provider, { kind: 'unavailable', retryAt: deps.now() + delay })
     schedule(provider, st, gen, delay, 'unavailable')
   }
 
-  function report(provider: PolledProvider, status: ProviderPollStatus | null): void {
+  function report(provider: P, status: ProviderPollStatus | null): void {
     try {
       deps.status?.(provider, status)
     } catch (error) {
@@ -143,7 +149,7 @@ export function createProviderUsagePoller(deps: ProviderUsagePollerDeps): Provid
     }
   }
 
-  function handleResult(provider: PolledProvider, st: ProviderState, gen: number, result: ProviderUsageResult): void {
+  function handleResult(provider: P, st: ProviderState, gen: number, result: ProviderUsageResult): void {
     if (result.ok) {
       if (!tryIngest(provider, result.windows)) {
         applyUnavailable(provider, st, gen)
@@ -157,12 +163,13 @@ export function createProviderUsagePoller(deps: ProviderUsagePollerDeps): Provid
 
     switch (result.reason) {
       case 'not-signed-in':
-        // Keep the normal cadence: the user may sign in later without opening a new session.
+      case 'no-plan':
+        // Keep the normal cadence: the user may sign in (or subscribe) later without opening a new session.
         if (!tryIngest(provider, null)) {
           applyUnavailable(provider, st, gen)
           return
         }
-        report(provider, { kind: 'not-signed-in', retryAt: null })
+        report(provider, { kind: result.reason, retryAt: null })
         st.failures = 0
         schedule(provider, st, gen, POLL_INTERVAL_MS, 'interval')
         return
@@ -193,8 +200,8 @@ export function createProviderUsagePoller(deps: ProviderUsagePollerDeps): Provid
     }
   }
 
-  async function runFetch(provider: PolledProvider, gen: number): Promise<void> {
-    const st = states[provider]
+  async function runFetch(provider: P, gen: number): Promise<void> {
+    const st = stateOf(provider)
     if (stopped || !st.wanted || st.suspended || st.generation !== gen || st.inFlight !== null) return
     st.inFlight = gen
     try {
@@ -217,8 +224,8 @@ export function createProviderUsagePoller(deps: ProviderUsagePollerDeps): Provid
   function refreshWanted(): void {
     if (stopped) return
     const wanted = deps.wanted()
-    for (const provider of POLLED_PROVIDERS) {
-      const st = states[provider]
+    for (const provider of providers) {
+      const st = stateOf(provider)
       const next = wanted.has(provider)
       if (next === st.wanted) continue
       st.wanted = next
@@ -228,9 +235,9 @@ export function createProviderUsagePoller(deps: ProviderUsagePollerDeps): Provid
     }
   }
 
-  async function pollNow(provider: PolledProvider): Promise<void> {
-    if (stopped) return
-    const st = states[provider]
+  async function pollNow(provider: P): Promise<void> {
+    if (stopped || !states.has(provider)) return
+    const st = stateOf(provider)
     if (!st.wanted || st.suspended || st.inFlight !== null) return
     // A 429 carries the server's deadline: a focus event must not override it. An 'unavailable' backoff is ours,
     // so a manual fetch is allowed to try recovering (and will restart the backoff if it fails again).
@@ -243,8 +250,8 @@ export function createProviderUsagePoller(deps: ProviderUsagePollerDeps): Provid
   function stop(): void {
     if (stopped) return
     stopped = true
-    for (const provider of POLLED_PROVIDERS) {
-      const st = states[provider]
+    for (const provider of providers) {
+      const st = stateOf(provider)
       st.wanted = false
       restart(st)
     }

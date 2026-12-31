@@ -119,15 +119,16 @@ export function draftProblem(question: OfficeQuestion, draft: AnswerDraft): stri
       ? null
       : 'Choose Yes or No.'
   }
+  // D145: single/multi always accept free text as a full answer (the person can answer freely).
   if (kind === 'single') {
     if (draft.selected.length > 0) return null
-    if (question.allowOther === true && hasText) return null
-    return question.allowOther === true ? 'Pick one option, or write an answer.' : 'Pick one option.'
+    if (hasText) return null
+    return 'Pick one option, or write an answer.'
   }
   // multi
   if (draft.selected.length > 0) return null
-  if (question.allowOther === true && hasText) return null
-  return question.allowOther === true ? 'Pick at least one option, or write one.' : 'Pick at least one option.'
+  if (hasText) return null
+  return 'Pick at least one option, or write one.'
 }
 
 /** True when every question in the group can be answered, so the card's Submit can be enabled. */

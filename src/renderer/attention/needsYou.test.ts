@@ -50,6 +50,16 @@ describe('needsYouItems', () => {
     const items = needsYouItems([session('a', 'A')], new Map([['a', state('a', 'permission', 42)]]))
     expect(items[0]).toEqual({ id: 'a', name: 'A', cwd: 'C:/work/a', reason: 'permission', at: 42 })
   })
+
+  it('D145: skips Office team sessions even when they have a bell', () => {
+    const office = { ...session('o', 'Tech Lead'), officeRole: 'techlead' as const }
+    const sessions = [session('a', 'API'), office]
+    const runtime = new Map([
+      ['a', state('a', 'done', 10)],
+      ['o', state('o', 'permission', 20)]
+    ])
+    expect(needsYouItems(sessions, runtime).map((item) => item.id)).toEqual(['a'])
+  })
 })
 
 describe('needsYouReasonText', () => {

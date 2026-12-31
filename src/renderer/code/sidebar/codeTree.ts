@@ -1,6 +1,7 @@
 // Pure tree model for the Code mode sidebar: repo > worktree > sessions. No React, no IPC.
 import type { Id, Repo, Session, StoreData, Worktree } from '../../../shared/types'
 import { tagsMatchQuery } from '../../tags/tagLogic'
+import { noteDetailsMatchQuery } from '../../notes/noteDetailsLogic'
 
 export interface CodeWorktreeNode {
   readonly worktree: Worktree
@@ -80,7 +81,7 @@ function filterWorktree(node: CodeWorktreeNode, query: string): readonly CodeWor
   if (matches(worktree.name, query) || matches(worktree.branch, query)) {
     return [node]
   }
-  const matching = sessions.filter((session): boolean => matches(session.name, query) || tagsMatchQuery(session, query))
+  const matching = sessions.filter((session): boolean => matches(session.name, query) || tagsMatchQuery(session, query) || noteDetailsMatchQuery(session, query))
   return matching.length > 0 ? [{ worktree, sessions: matching }] : []
 }
 
@@ -105,7 +106,7 @@ export function filterCodeTree(tree: CodeTree, query: string): CodeTree {
   }
   return {
     repos: tree.repos.flatMap((node): readonly CodeRepoNode[] => filterRepo(node, normalized)),
-    closed: tree.closed.filter((session): boolean => matches(session.name, normalized) || tagsMatchQuery(session, normalized))
+    closed: tree.closed.filter((session): boolean => matches(session.name, normalized) || tagsMatchQuery(session, normalized) || noteDetailsMatchQuery(session, normalized))
   }
 }
 

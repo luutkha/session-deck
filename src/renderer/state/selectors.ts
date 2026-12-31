@@ -1,6 +1,7 @@
 import type { StoreData, Group, Id, Session, StatusDef } from '../../shared/types'
 import { folderKey } from '../shell/projectTabs'
 import { tagsMatchQuery } from '../tags/tagLogic'
+import { noteDetailsMatchQuery } from '../notes/noteDetailsLogic'
 
 export interface Section {
   readonly group: Group | null
@@ -291,7 +292,8 @@ export function filterBySearch(
       if (name.includes(trimmed)) return true
       const lastSegment = lastPathSegment(session.cwd).toLowerCase()
       if (lastSegment.includes(trimmed)) return true
-      return tagsMatchQuery(session, query)
+      if (tagsMatchQuery(session, query)) return true
+      return noteDetailsMatchQuery(session, query)
     })
   }))
 }
@@ -312,7 +314,8 @@ export function filterStatusSectionsBySearch(
       if (name.includes(trimmed)) return true
       const lastSegment = lastPathSegment(session.cwd).toLowerCase()
       if (lastSegment.includes(trimmed)) return true
-      return tagsMatchQuery(session, query)
+      if (tagsMatchQuery(session, query)) return true
+      return noteDetailsMatchQuery(session, query)
     })
   }))
 }

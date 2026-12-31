@@ -14,6 +14,11 @@ async function main() {
 
     // ---- the dialog: Remote Control checkbox -> --remote-control in the created session
     await app.evaluate(`document.querySelector('[aria-label="New session"], [aria-label="New Session"]')?.click()`)
+    // D142: Remote Control sits under "More options".
+    await waitFor(() => app.evaluate(`!!document.querySelector('[role=dialog] [data-new-session-more]')`), 5000, 300)
+    if (!(await app.evaluate(`!!document.querySelector('[role=dialog] #new-session-remote')`))) {
+      await app.evaluate(`document.querySelector('[role=dialog] [data-new-session-more]')?.click()`)
+    }
     const dlg = await waitFor(() => app.evaluate(`!!document.querySelector('[role=dialog] #new-session-remote')`), 5000, 300)
     t.check('New Session dialog shows a Remote Control checkbox (Claude)', !!dlg)
     await app.evaluate(`document.querySelector('[role=dialog] #new-session-remote')?.click()`)

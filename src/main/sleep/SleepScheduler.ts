@@ -13,6 +13,8 @@ export interface SleepSchedulerSession {
   readonly id: Id
   readonly closedAt?: number
   readonly keepAwake?: boolean
+  /** D137: keep-cache sessions are never auto-slept (same as keep awake). */
+  readonly keepCache?: boolean
 }
 
 export interface SleepSchedulerDeps {
@@ -39,6 +41,8 @@ export interface SleepScheduler {
   forget(id: Id): void
   /** Records keyboard / mouse input in SessionDeck ("the user is here now"). */
   noteUserInput(): void
+  /** Snapshot of last-touch times (D137 keep-cache pings share this clock). */
+  getLastTouchAt(): ReadonlyMap<Id, number>
   start(): void
   stop(): void
 }
@@ -83,7 +87,11 @@ export function createSleepScheduler(deps: SleepSchedulerDeps): SleepScheduler {
       nowMs: now(),
       settings: getSettings(),
       onScreenSessionIds: getOnScreenSessionIds(),
-      sessions: getSessions().map((s) => ({ id: s.id, closed: s.closedAt !== undefined, keepAwake: s.keepAwake === true })),
+      sessions: getSessions().map((s) => ({
+        id: s.id,
+        closed: s.closedAt !== undefined,
+        keepAwake: s.keepAwake === true || s.keepCache === true
+      })),
       runtime: getRuntime()
     }
   }
@@ -146,6 +154,10 @@ export function createSleepScheduler(deps: SleepSchedulerDeps): SleepScheduler {
 
     noteUserInput(): void {
       lastUserInputAt = now()
+    },
+
+    getLastTouchAt(): ReadonlyMap<Id, number> {
+      return lastTouchAt
     },
 
     start(): void {

@@ -3,6 +3,7 @@
 // no login flow is started, and the token stays here (never in a result, error or log).
 import { dirname, join } from 'node:path'
 import { isRecord } from '../../../shared/guards'
+import { CURSOR_KEYCHAIN_ACCOUNT, CURSOR_KEYCHAIN_SERVICE } from '../macKeychain'
 import { parseRetryAfterMs } from '../oauthUsage'
 import {
   PROVIDER_HTTP_TIMEOUT_MS,
@@ -149,7 +150,22 @@ async function readDpapiToken(deps: ProviderUsageDeps, authPath: string): Promis
   }
 }
 
-/** Reads the login without Keychain, secret-tool or the IDE's state.vscdb (out of scope for this provider). */
+/** macOS Keychain fallback (D136): cursor-agent stores the JWT under cursor-access-token / cursor-user. */
+async function readCursorTokenFromKeychain(deps: ProviderUsageDeps): Promise<LoginRead> {
+  if (deps.platform !== 'darwin' || deps.readKeychainPassword === undefined) return { status: 'missing' }
+  try {
+    const token = await deps.readKeychainPassword(CURSOR_KEYCHAIN_SERVICE, CURSOR_KEYCHAIN_ACCOUNT)
+    if (token === null || token.trim().length === 0) return { status: 'missing' }
+    return { status: 'ok', login: loginFromToken(token) }
+  } catch {
+    return { status: 'unavailable' }
+  }
+}
+
+/**
+ * Reads the login from auth.json, Windows DPAPI, or (on darwin) the macOS Keychain.
+ * Does not open the IDE's state.vscdb.
+ */
 async function readCursorLogin(deps: ProviderUsageDeps): Promise<LoginRead> {
   const authPath = cursorAuthPath(deps)
   let raw: string | null
@@ -158,7 +174,10 @@ async function readCursorLogin(deps: ProviderUsageDeps): Promise<LoginRead> {
   } catch {
     return { status: 'unavailable' }
   }
-  if (raw === null) return { status: 'missing' }
+  if (raw === null) {
+    // No auth.json: on Mac the token often lives only in Keychain (D136).
+    return readCursorTokenFromKeychain(deps)
+  }
 
   let doc: unknown
   try {
@@ -170,12 +189,14 @@ async function readCursorLogin(deps: ProviderUsageDeps): Promise<LoginRead> {
 
   const direct = tokenFromDocument(doc)
   if (direct !== null) return { status: 'ok', login: loginFromToken(direct) }
-  // cursor-agent 2026.11+ leaves only this marker in auth.json; the token lives in auth.dpapi on Windows.
+  // cursor-agent 2026.11+ leaves only this marker in auth.json; the token lives in auth.dpapi on Windows
+  // or in the Keychain on macOS (D136).
   if (doc.storedIn !== 'os-secret-store') return { status: 'missing' }
   const decrypted = await readDpapiToken(deps, authPath)
-  return decrypted.status === 'ok'
-    ? { status: 'ok', login: loginFromToken(decrypted.token) }
-    : { status: decrypted.status }
+  if (decrypted.status === 'ok') return { status: 'ok', login: loginFromToken(decrypted.token) }
+  if (decrypted.status === 'unavailable') return { status: 'unavailable' }
+  const fromKeychain = await readCursorTokenFromKeychain(deps)
+  return fromKeychain.status === 'missing' ? decrypted : fromKeychain
 }
 
 /** Dashboard calls need the Origin/Referer pair: a bare session cookie gets 403. */

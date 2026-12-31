@@ -1,10 +1,27 @@
 import { type ReactElement, type ReactNode } from 'react'
-import { ArrowRightLeft, Bell, BellOff, Coffee, GitCompare, GitFork, Moon, Sun } from 'lucide-react'
+import {
+  ArrowRightLeft,
+  Bell,
+  BellOff,
+  CircleDot,
+  Coffee,
+  FolderInput,
+  GitCompare,
+  GitFork,
+  Moon,
+  Pencil,
+  Plus,
+  Snowflake,
+  Sun,
+  Trash2,
+  X
+} from 'lucide-react'
 import {
   ContextMenu,
   ContextMenuContent,
   ContextMenuItem,
   ContextMenuSeparator,
+  ContextMenuShortcut,
   ContextMenuSub,
   ContextMenuSubContent,
   ContextMenuSubTrigger,
@@ -12,6 +29,7 @@ import {
 } from '../components/ui/context-menu'
 import type { AttentionReason, Group, Id, StatusDef } from '../../shared/types'
 import { readToggleLabel } from '../attention/needsYou'
+import { modChord } from '../shell/modLabel'
 import { moveToCodeLabel } from './SessionCard'
 
 export interface SessionContextMenuProps {
@@ -33,6 +51,9 @@ export interface SessionContextMenuProps {
   /** True = automatic sleep is off for this session. */
   readonly keepAwake?: boolean
   readonly onToggleKeepAwake?: () => void
+  /** D137: True = keep prompt cache warm (and never auto-sleep). */
+  readonly keepCache?: boolean
+  readonly onToggleKeepCache?: () => void
   /** The session's current bell (null = none): drives the Mark as read / Mark as unread item. */
   readonly attention?: AttentionReason | null
   readonly onToggleRead?: () => void
@@ -61,6 +82,7 @@ export function SessionContextMenu(props: SessionContextMenuProps): ReactElement
     onCloseSession, onRemoveSession,
     sleeping = false, canSleep = false, onSleep, onWake,
     keepAwake = false, onToggleKeepAwake,
+    keepCache = false, onToggleKeepCache,
     attention = null, onToggleRead, onFork, onViewChanges,
     moveToCodeId, onMoveToCode, moveToCodeIds, onMoveSessionsToCode
   } = props
@@ -68,7 +90,10 @@ export function SessionContextMenu(props: SessionContextMenuProps): ReactElement
     <ContextMenu>
       <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
       <ContextMenuContent className="min-w-[12rem]">
-        <ContextMenuItem onSelect={onRename}>Rename</ContextMenuItem>
+        <ContextMenuItem onSelect={onRename}>
+          <Pencil aria-hidden="true" />
+          Rename
+        </ContextMenuItem>
         {onToggleRead !== undefined ? (
           <ContextMenuItem onSelect={onToggleRead}>
             {attention === null ? <Bell aria-hidden="true" /> : <BellOff aria-hidden="true" />}
@@ -76,7 +101,10 @@ export function SessionContextMenu(props: SessionContextMenuProps): ReactElement
           </ContextMenuItem>
         ) : null}
         <ContextMenuSub>
-          <ContextMenuSubTrigger>Set status</ContextMenuSubTrigger>
+          <ContextMenuSubTrigger>
+            <CircleDot aria-hidden="true" />
+            Set status
+          </ContextMenuSubTrigger>
           <ContextMenuSubContent>
             {statuses.length === 0 && (
               <ContextMenuItem disabled>No statuses</ContextMenuItem>
@@ -104,7 +132,10 @@ export function SessionContextMenu(props: SessionContextMenuProps): ReactElement
           </ContextMenuSubContent>
         </ContextMenuSub>
         <ContextMenuSub>
-          <ContextMenuSubTrigger>Move to group</ContextMenuSubTrigger>
+          <ContextMenuSubTrigger>
+            <FolderInput aria-hidden="true" />
+            Move to group
+          </ContextMenuSubTrigger>
           <ContextMenuSubContent>
             {groups.length === 0 && (
               <ContextMenuItem disabled>No groups</ContextMenuItem>
@@ -121,7 +152,10 @@ export function SessionContextMenu(props: SessionContextMenuProps): ReactElement
               <span className="flex-1">No group</span>
             </ContextMenuItem>
             <ContextMenuSeparator />
-            <ContextMenuItem onSelect={onNewGroupAndMove}>New group…</ContextMenuItem>
+            <ContextMenuItem onSelect={onNewGroupAndMove}>
+              <Plus aria-hidden="true" />
+              New group…
+            </ContextMenuItem>
           </ContextMenuSubContent>
         </ContextMenuSub>
         <ContextMenuSeparator />
@@ -129,17 +163,25 @@ export function SessionContextMenu(props: SessionContextMenuProps): ReactElement
           <ContextMenuItem onSelect={onWake}>
             <Sun aria-hidden="true" />
             Wake up
+            <ContextMenuShortcut>{modChord('Shift+Y')}</ContextMenuShortcut>
           </ContextMenuItem>
         ) : canSleep && onSleep !== undefined ? (
           <ContextMenuItem onSelect={onSleep}>
             <Moon aria-hidden="true" />
             Sleep
+            <ContextMenuShortcut>{modChord('Shift+S')}</ContextMenuShortcut>
           </ContextMenuItem>
         ) : null}
         {onToggleKeepAwake !== undefined ? (
           <ContextMenuItem onSelect={onToggleKeepAwake}>
             <Coffee aria-hidden="true" />
             {keepAwake ? 'Allow auto-sleep' : 'Keep awake'}
+          </ContextMenuItem>
+        ) : null}
+        {onToggleKeepCache !== undefined ? (
+          <ContextMenuItem onSelect={onToggleKeepCache} data-keep-cache="">
+            <Snowflake aria-hidden="true" />
+            {keepCache ? 'Stop keeping cache' : 'Keep cache'}
           </ContextMenuItem>
         ) : null}
         {onViewChanges !== undefined ? (
@@ -172,8 +214,12 @@ export function SessionContextMenu(props: SessionContextMenuProps): ReactElement
               : 'Move to Code mode…'}
           </ContextMenuItem>
         ) : null}
-        <ContextMenuItem onSelect={onCloseSession}>Close session</ContextMenuItem>
+        <ContextMenuItem onSelect={onCloseSession}>
+          <X aria-hidden="true" />
+          Close session
+        </ContextMenuItem>
         <ContextMenuItem variant="destructive" onSelect={onRemoveSession}>
+          <Trash2 aria-hidden="true" />
           Remove session
         </ContextMenuItem>
       </ContextMenuContent>

@@ -2,7 +2,7 @@
 // No React, no DOM, no IPC. Every function returns new objects and never mutates its input.
 import type { Id, Session } from '../../shared/types'
 import { isRecord } from '../../shared/guards'
-import { bindingsOf, matchesCombo, type ShortcutBindings } from '../shortcuts/shortcutRegistry'
+import { bindingsOf, matchesCombo, matchesOutsideKey, type ShortcutBindings } from '../shortcuts/shortcutRegistry'
 
 export const OPEN_TABS_STORAGE_KEY = 'sessiondeck-open-tabs'
 
@@ -152,7 +152,8 @@ export interface ShortcutContext {
 
 /**
  * Decides which tab action (if any) a key press triggers. Typing and open dialogs always win.
- * Ctrl+W closes the tab only outside the terminal; Ctrl+Shift+W closes it everywhere; Ctrl+Tab cycles everywhere.
+ * Ctrl/Cmd+W closes the tab only outside the terminal; Ctrl/Cmd+Shift+W closes it everywhere.
+ * Ctrl+Tab cycles everywhere. Cmd+Tab is never ours (macOS app switcher).
  */
 export function decideTabShortcut(
   event: ShortcutKeyEvent,
@@ -163,8 +164,8 @@ export function decideTabShortcut(
     return null
   }
   // D151 (#30): from the shortcut registry; the "outside the terminal" key leaves the terminal its own key (Ctrl+W).
-  const outside = context.terminalFocused !== true
-  const fires = (b: ShortcutBindings): boolean => matchesCombo(event, b.anywhere) || (outside && matchesCombo(event, b.outsideTerminal))
+  const inTerminal = context.terminalFocused === true
+  const fires = (b: ShortcutBindings): boolean => matchesCombo(event, b.anywhere) || matchesOutsideKey(event, b.outsideTerminal, inTerminal)
   if (fires(bindings.next)) return 'next-tab'
   if (fires(bindings.previous)) return 'previous-tab'
   if (fires(bindings.close)) return 'close-active'

@@ -336,6 +336,50 @@ describe('UsageService', () => {
     })
   })
 
+  describe('polled OpenCode Go (D140: the app polls it, gated by the Go switch)', () => {
+    it('shows polled Go windows with a monthly bar next to Claude, deduplicating unchanged windows', () => {
+      service.ingest('s1', rateLimits(38, 34))
+      service.ingestProviderAccount('opencode-go', providerWindows(0, 56, 100))
+      const go = service.getState().accounts?.find((a) => a.provider === 'opencode-go')
+      expect(go?.monthly?.usedPercentage).toBe(100)
+      expect(service.getState().account?.provider).toBe('claude')
+      const before = emitted.length
+      service.ingestProviderAccount('opencode-go', providerWindows(0, 56, 100))
+      expect(emitted).toHaveLength(before)
+    })
+
+    it('null clears the Go bar once; it is independent of the four-agent switch', () => {
+      service.setAgentUsageEnabled(false)
+      service.ingestProviderAccount('opencode-go', providerWindows(1, 2, 3))
+      expect(service.getState().accounts?.map((a) => a.provider)).toEqual(['opencode-go'])
+      service.ingestProviderAccount('opencode-go', null)
+      const after = emitted.length
+      service.ingestProviderAccount('opencode-go', null)
+      expect(emitted).toHaveLength(after)
+      expect(service.getState().accounts).toBeUndefined()
+    })
+
+    it('the Go switch off drops the bar and its status and ignores later polls', () => {
+      service.ingestProviderAccount('opencode-go', providerWindows(1, 2, 3))
+      service.setAgentStatus('opencode-go', { kind: 'ok', retryAt: null })
+      service.setOpencodeGoEnabled(false)
+      expect(service.getState().accounts).toBeUndefined()
+      expect(service.getState().agentStatus).toBeUndefined()
+      service.ingestProviderAccount('opencode-go', providerWindows(9, 9, 9))
+      service.setAgentStatus('opencode-go', { kind: 'no-plan', retryAt: null })
+      expect(service.getState().accounts).toBeUndefined()
+      expect(service.getState().agentStatus).toBeUndefined()
+    })
+
+    it('lists the Go status first and keeps it when the four-agent switch goes off', () => {
+      service.setAgentStatus('codex', { kind: 'ok', retryAt: null })
+      service.setAgentStatus('opencode-go', { kind: 'no-plan', retryAt: null })
+      expect(service.getState().agentStatus?.map((s) => s.provider)).toEqual(['opencode-go', 'codex'])
+      service.setAgentUsageEnabled(false)
+      expect(service.getState().agentStatus?.map((s) => [s.provider, s.kind])).toEqual([['opencode-go', 'no-plan']])
+    })
+  })
+
   describe('polled provider accounts (display only; account stays Claude)', () => {
     it('ingests every new provider with its own windows and a monthly bar', () => {
       for (const provider of POLLED) service.ingestProviderAccount(provider, providerWindows(10, 20, 30))

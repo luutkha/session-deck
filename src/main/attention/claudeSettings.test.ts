@@ -135,10 +135,15 @@ describe('claudeSettings', () => {
       expect(cmd.trim().endsWith('exit 0')).toBe(true)
     })
 
-    it('is valid bash', () => {
+    it('is valid bash', (context) => {
+      // A PC whose bash is a broken stub (a WSL relay) cannot run the check at all: probe the shell first and
+      // skip, so a real syntax error in the command still fails the test on a PC with a working bash.
+      const probe = spawnSync('bash', ['-n', '-c', 'exit 0'], { encoding: 'utf8' })
+      if (probe.error !== undefined || probe.status !== 0) {
+        context.skip()
+        return
+      }
       const result = spawnSync('bash', ['-n', '-c', statusLineCommand()], { encoding: 'utf8' })
-      // No bash on this PC: nothing to check here (the e2e covers the real run).
-      if (result.error !== undefined) return
       expect(result.stderr).toBe('')
       expect(result.status).toBe(0)
     })

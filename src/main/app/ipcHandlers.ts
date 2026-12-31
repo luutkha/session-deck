@@ -1,11 +1,17 @@
 import { app, ipcMain, dialog, type BrowserWindow, type OpenDialogOptions } from 'electron'
+import {
+  clipboardHasImageOnly,
+  clipboardImageToTempPng,
+  prepareClipboardImageAsPng
+} from './clipboardImage'
 import { MAX_LINK_TEXTS } from '../links'
 import { createAppLinkService } from '../links/appLinks'
 import { readFileView, readPdfRange, statFileView } from '../preview'
 import { getOpencodeInfo, recheckOpencode } from '../opencode'
-import type { AppSettings, ConversationSearchResult, Id, StoreData, RuntimeState, Session, Group, LoginItemState, UsageRefreshResult, UsageState, WorkerInfo, WindowRole, WindowState, GpuInfo, GpuPref, FileViewResult, FileViewRangeResult, FileViewStat, OpencodeInfo, DiagnosticsReport } from '../../shared/types'
+import type { AppSettings, ConversationSearchResult, Id, StoreData, RuntimeState, Session, Group, LoginItemState, SettingsPatch, UsageRefreshResult, UsageState, WorkerInfo, WindowRole, WindowState, GpuInfo, GpuPref, FileViewResult, FileViewRangeResult, FileViewStat, OpencodeInfo, DiagnosticsReport } from '../../shared/types'
 import type { PtyReplay } from '../../shared/ipc'
 import { IPC } from '../../shared/ipc'
+import type { NoteLinkStatus } from '../../shared/prLink'
 import { FILE_VIEW_PDF_STREAM_MAX_BYTES } from '../../shared/types'
 import type { SessionController } from './sessionController'
 import type { ActiveSessions } from './activeSessions'
@@ -23,6 +29,9 @@ import {
   assertStatusDef,
   asCreateSessionInput,
   asNotes,
+  asNextStep,
+  asNoteLinks,
+  asStatusUrls,
   asChecklist,
   asPreset,
   asQueue,
@@ -67,6 +76,10 @@ export interface IpcHandlersDeps {
   readonly promptQueue: PromptQueue
   /** D52: read-only search in the saved Claude conversations. */
   readonly conversationSearch: ConversationSearch
+  /** D148: checked-out branch of a folder for the Notes panel; absent or failing = null. */
+  readonly folderBranch?: (cwd: string) => Promise<string | null>
+  /** D149: live GitHub / GitLab PR status for the Notes links; absent or failing = no badges. */
+  readonly linkStatus?: (urls: readonly string[], cwd: string) => Promise<NoteLinkStatus[]>
   /** Sends to every open window (main and, when popped out, Code). */
   readonly broadcast: (channel: string, ...args: unknown[]) => void
   /** The window that sent an IPC call, used as the dialog parent. Null when it is gone: the dialog then has no parent. */
@@ -101,6 +114,8 @@ export interface IpcHandlersDeps {
   readonly onUserActivity: () => void
   /** D61: the user typed into a session's terminal (validated id + data); absent = ignored. */
   readonly onUserInput?: (id: Id, data: string) => void
+  /** D147: called after a settings patch is saved (Settings > MCP uses it to rebind the MCP port). */
+  readonly onSettingsUpdated?: (patch: SettingsPatch, next: AppSettings) => void
 }
 
 /**
@@ -123,7 +138,7 @@ function onFireAndForget(channel: string, userDataDir: string, listener: (...arg
 }
 
 export function registerIpcHandlers(deps: IpcHandlersDeps): void {
-  const { store, controller, pty, attention, runtime, usage, usageRefresher, workers, promptQueue, conversationSearch, broadcast, windowForSender, roleOfSender, activeSessions, windowState, popOutCode, dockCode, openFileViewer, openChangesWindow, attachChangesWindow, getDiagnostics, userDataDir, loginItem, onUserActivity } = deps
+  const { store, controller, pty, attention, runtime, usage, usageRefresher, workers, promptQueue, conversationSearch, broadcast, windowForSender, roleOfSender, activeSessions, windowState, popOutCode, dockCode, openFileViewer, openChangesWindow, attachChangesWindow, getDiagnostics, userDataDir, loginItem, onUserActivity, onSettingsUpdated } = deps
 
   // A burst of store changes (notes, status, rename...) must not send the whole store per change:
   // the first change goes out at once, the rest at most once per interval with the latest state.
@@ -268,6 +283,10 @@ export function registerIpcHandlers(deps: IpcHandlersDeps): void {
     if (typeof raw !== 'boolean') throw new Error('keepAwake must be a boolean')
     store.setKeepAwake(assertId(rawId, 'session id'), raw)
   })
+  ipcMain.handle(IPC.sessionSetKeepCache, async (_event, rawId: unknown, raw: unknown): Promise<void> => {
+    if (typeof raw !== 'boolean') throw new Error('keepCache must be a boolean')
+    store.setKeepCache(assertId(rawId, 'session id'), raw)
+  })
 
   ipcMain.handle(IPC.sessionSetMuted, async (_event, rawId: unknown, raw: unknown): Promise<void> => {
     if (typeof raw !== 'boolean') throw new Error('muted must be a boolean')
@@ -280,6 +299,37 @@ export function registerIpcHandlers(deps: IpcHandlersDeps): void {
 
   ipcMain.handle(IPC.sessionSetNotes, async (_event, rawId: unknown, rawNotes: unknown): Promise<void> => {
     store.setSessionNotes(assertId(rawId, 'session id'), asNotes(rawNotes))
+  })
+
+  ipcMain.handle(IPC.sessionSetNextStep, async (_event, rawId: unknown, rawText: unknown): Promise<void> => {
+    store.setSessionNextStep(assertId(rawId, 'session id'), asNextStep(rawText))
+  })
+
+  ipcMain.handle(IPC.sessionSetNoteLinks, async (_event, rawId: unknown, rawLinks: unknown): Promise<void> => {
+    store.setSessionNoteLinks(assertId(rawId, 'session id'), asNoteLinks(rawLinks))
+  })
+
+  ipcMain.handle(IPC.sessionBranch, async (_event, rawId: unknown): Promise<string | null> => {
+    const id = assertId(rawId, 'session id')
+    const session = store.get().sessions.find((s) => s.id === id)
+    if (session === undefined || deps.folderBranch === undefined) return null
+    try {
+      return await deps.folderBranch(session.cwd)
+    } catch {
+      return null
+    }
+  })
+
+  ipcMain.handle(IPC.sessionLinkStatus, async (_event, rawId: unknown, rawUrls: unknown): Promise<NoteLinkStatus[]> => {
+    const id = assertId(rawId, 'session id')
+    const urls = asStatusUrls(rawUrls)
+    const session = store.get().sessions.find((s) => s.id === id)
+    if (session === undefined || urls.length === 0 || deps.linkStatus === undefined) return []
+    try {
+      return await deps.linkStatus(urls, session.cwd)
+    } catch {
+      return []
+    }
   })
 
   ipcMain.handle(IPC.sessionSetChecklist, async (_event, rawId: unknown, rawItems: unknown): Promise<void> => {
@@ -364,6 +414,11 @@ export function registerIpcHandlers(deps: IpcHandlersDeps): void {
     return pty.replay(assertId(rawId, 'session id'))
   })
 
+  // D126/D128: Mac screenshots are often TIFF; Electron sees them; prepare rewrites PNG for Cursor/OpenCode.
+  ipcMain.handle(IPC.clipboardHasImage, (): boolean => clipboardHasImageOnly())
+  ipcMain.handle(IPC.clipboardPrepareImage, (): boolean => prepareClipboardImageAsPng())
+  ipcMain.handle(IPC.clipboardImageTempPath, (): string | null => clipboardImageToTempPng())
+
   onFireAndForget(IPC.attentionClear, userDataDir, (rawId) => {
     attention.clear(assertId(rawId, 'session id'))
   })
@@ -393,7 +448,10 @@ export function registerIpcHandlers(deps: IpcHandlersDeps): void {
   })
 
   ipcMain.handle(IPC.settingsUpdate, async (_event, raw: unknown): Promise<AppSettings> => {
-    return store.updateSettings(asSettingsPatch(raw))
+    const patch = asSettingsPatch(raw)
+    const next = store.updateSettings(patch)
+    onSettingsUpdated?.(patch, next)
+    return next
   })
 
   const links = createAppLinkService((id) => store.get().sessions.find((s) => s.id === id)?.cwd ?? null)
@@ -511,16 +569,33 @@ export function registerIpcHandlers(deps: IpcHandlersDeps): void {
 
   /** Opens a file dialog parented to the sender's window (no parent when that window is gone). */
   const showOpenDialog = async (senderId: number, options: OpenDialogOptions): Promise<string | null> => {
+    const paths = await showOpenDialogPaths(senderId, options)
+    return paths === null ? null : paths[0] ?? null
+  }
+
+  const showOpenDialogPaths = async (senderId: number, options: OpenDialogOptions): Promise<readonly string[] | null> => {
     const parent = windowForSender(senderId)
     const result = parent === null ? await dialog.showOpenDialog(options) : await dialog.showOpenDialog(parent, options)
     if (result.canceled || result.filePaths.length === 0) {
       return null
     }
-    return result.filePaths[0]
+    return result.filePaths
   }
 
   ipcMain.handle(IPC.pickFolder, async (event): Promise<string | null> => {
     return showOpenDialog(event.sender.id, { properties: ['openDirectory'] })
+  })
+
+  // D130: terminal "Import File…" — any file(s); paths are pasted into the session like a drop.
+  ipcMain.handle(IPC.pickAttachFiles, async (event, rawDefaultPath: unknown): Promise<readonly string[] | null> => {
+    const defaultPath =
+      typeof rawDefaultPath === 'string' && rawDefaultPath.trim().length > 0 ? rawDefaultPath.trim() : undefined
+    return showOpenDialogPaths(event.sender.id, {
+      title: 'Import file',
+      properties: ['openFile', 'multiSelections'],
+      ...(defaultPath !== undefined ? { defaultPath } : {}),
+      filters: [{ name: 'All files', extensions: ['*'] }]
+    })
   })
 
   ipcMain.handle(IPC.pickSoundFile, async (event): Promise<string | null> => {

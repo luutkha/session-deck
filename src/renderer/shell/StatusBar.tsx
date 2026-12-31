@@ -34,6 +34,8 @@ export interface StatusBarProps {
     readonly showOpencodeGo?: boolean
     /** Show the Codex / Cursor / Kimi / Grok account groups (Settings > Quota). Absent = shown. */
     readonly showAgentUsage?: boolean
+    /** Opens Settings > Quota from the usage roster footer (D134). */
+    readonly onOpenQuotaSettings?: () => void
   }
   /** Session whose model/context/cost is shown. */
   readonly activeSessionId?: Id | null
@@ -87,6 +89,7 @@ export function StatusBar(props: StatusBarProps): ReactElement {
             pace={usage.pace}
             showOpencodeGo={usage.showOpencodeGo}
             showAgentUsage={usage.showAgentUsage}
+            onOpenQuotaSettings={usage.onOpenQuotaSettings}
           />
         ) : null}
         {needsYou.length > 0 ? (

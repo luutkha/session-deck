@@ -23,6 +23,8 @@ export interface PaletteHandlers {
   readonly showAwaySummary: () => void
   /** D51: opens the cost report. */
   readonly showCosts: () => void
+  /** D142: opens the keyboard shortcuts sheet. */
+  readonly showShortcuts: () => void
   /** D52: forks a Claude session and opens the fork. */
   readonly forkSession: (id: Id) => void | Promise<void>
   /** D88: moves an Ops session into a Code-mode worktree. */
@@ -50,7 +52,10 @@ export interface PaletteHandlers {
   readonly viewChanges: (id: Id) => void
 }
 
-export type PaletteApi = Pick<Api, 'sleepSession' | 'setKeepAwake' | 'clearAttention' | 'markUnread' | 'detachChanges' | 'exportConversation' | 'openLink' | 'setSessionMuted'>
+export type PaletteApi = Pick<
+  Api,
+  'sleepSession' | 'setKeepAwake' | 'setKeepCache' | 'clearAttention' | 'markUnread' | 'detachChanges' | 'exportConversation' | 'openLink' | 'setSessionMuted'
+>
 
 type MaybePromise = void | Promise<void>
 
@@ -104,6 +109,8 @@ function runSessionCommand(
       }))
     case 'show-brief':
       return attempt(command, () => requestMorningBrief())
+    case 'show-shortcuts':
+      return attempt(command, () => handlers.showShortcuts())
     case 'fork-session':
       return attempt(command, () => handlers.forkSession(command.id))
     case 'move-to-new-worktree':
@@ -136,6 +143,8 @@ function runSessionCommand(
       return attempt(command, () => api.sleepSession(command.id))
     case 'set-keep-awake':
       return attempt(command, () => api.setKeepAwake(command.id, command.keepAwake))
+    case 'set-keep-cache':
+      return attempt(command, () => api.setKeepCache(command.id, command.keepCache))
     case 'mark-read':
       return attempt(command, () => api.clearAttention(command.id))
     case 'mark-unread':

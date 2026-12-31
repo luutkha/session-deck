@@ -1,6 +1,7 @@
 // Office mode (D101, D102): the user-editable Office settings file (<userData>/office/config.json). Pure: parsing is
 // forgiving (one bad field falls back to the default, never throws) because a hand-edited file must not stop the app
 // from opening, while validateOfficeSettings is strict because it guards an IPC write.
+import { officeRecoveryProblem, parseOfficeRecovery } from '../../shared/officeRecovery'
 import { errorMessage, isRecord } from '../../shared/guards'
 import type {
   BuiltinOfficeRole,
@@ -84,7 +85,7 @@ const RISK_PATTERN_MAX = 200
 const SMALL_TASK_MODEL_MAX = 100
 
 /** D120: the settings a renderer may leave out (an old caller or an old file): they default instead of failing. */
-const OPTIONAL_SETTINGS_KEYS = ['repoCommands', 'jiraGuide', 'autoContinueAfterRestart', 'flowPlan'] as const
+const OPTIONAL_SETTINGS_KEYS = ['repoCommands', 'jiraGuide', 'autoContinueAfterRestart', 'flowPlan', 'recovery'] as const
 
 /** The fields of the file, in one place so the parser, the validator and the error text cannot drift. */
 const REQUIRED_SETTINGS_KEYS = [
@@ -309,6 +310,9 @@ export function parseWorkflow(value: unknown): OfficeWorkflow {
   const maxParallelDevelopers = isMaxParallelDevelopers(value.maxParallelDevelopers)
     ? value.maxParallelDevelopers
     : 0
+  // D145: absent = on (drain backlog when the board is clear).
+  const autoStartBacklog =
+    typeof value.autoStartBacklog === 'boolean' ? value.autoStartBacklog : DEFAULT_WORKFLOW.autoStartBacklog === true
   // D122: each new field is separate (a bad one is dropped alone) and an absent one stays absent, so the built-in
   // default applies without the file having to repeat it.
   const riskGate = typeof value.riskGate === 'boolean' ? value.riskGate : undefined
@@ -328,6 +332,7 @@ export function parseWorkflow(value: unknown): OfficeWorkflow {
     landMode,
     autoLand,
     maxParallelDevelopers,
+    autoStartBacklog,
     ...(riskGate === undefined ? {} : { riskGate }),
     ...(riskPatterns === undefined ? {} : { riskPatterns }),
     ...(reviewerRunsCode === undefined ? {} : { reviewerRunsCode }),
@@ -515,6 +520,8 @@ export function filterWorkflowRoles(
     landMode: workflow.landMode ?? 'merge',
     autoLand: workflow.autoLand ?? false,
     maxParallelDevelopers: workflow.maxParallelDevelopers ?? 0,
+    // D145: absent = on (same as parse).
+    autoStartBacklog: workflow.autoStartBacklog ?? true,
     // D122: none of these name a role; their presence and value pass through untouched (absent stays absent).
     ...(workflow.riskGate === undefined ? {} : { riskGate: workflow.riskGate }),
     ...(workflow.riskPatterns === undefined ? {} : { riskPatterns: workflow.riskPatterns }),
@@ -537,6 +544,8 @@ export function parseOfficeSettings(
   const developer = parseDeveloperConfig(raw.developer)
   // D122: a plan with a bad route keeps its other routes (what was dropped is in flowLoadWarnings); absent stays absent.
   const flowPlan = parseFlowPlan(raw.flowPlan, customRoles, options.now ?? Date.now())
+  // D143: only the switches the person set are kept; absent = on.
+  const recovery = parseOfficeRecovery(raw.recovery)
   return {
     hubRoot: parsePath(raw.hubRoot),
     questionHubPath: parsePath(raw.questionHubPath),
@@ -558,6 +567,8 @@ export function parseOfficeSettings(
     repoCommands: parseRepoCommands(raw.repoCommands),
     jiraGuide: parseJiraGuide(raw.jiraGuide),
     autoContinueAfterRestart: typeof raw.autoContinueAfterRestart === 'boolean' ? raw.autoContinueAfterRestart : false,
+    // D143: Auto recovery switches; absent (an older file) = every switch on.
+    ...(Object.keys(recovery).length > 0 ? { recovery } : {}),
     ...(flowPlan !== undefined ? { flowPlan } : {})
   }
 }
@@ -778,6 +789,13 @@ export function validateOfficeSettings(raw: unknown): OfficeSettingsFile {
   ) {
     throw new Error('maxParallelDevelopers must be a whole number from 0 to 20.')
   }
+  if (
+    raw.workflow.autoStartBacklog !== undefined &&
+    raw.workflow.autoStartBacklog !== null &&
+    typeof raw.workflow.autoStartBacklog !== 'boolean'
+  ) {
+    throw new Error('autoStartBacklog must be true or false.')
+  }
   // D122: the risk and small-task fields: absent means the built-in default; a present bad value is refused, not dropped.
   if (
     raw.workflow.riskGate !== undefined &&
@@ -844,6 +862,8 @@ export function validateOfficeSettings(raw: unknown): OfficeSettingsFile {
   ) {
     throw new Error('autoContinueAfterRestart must be true or false.')
   }
+  const recoveryProblem = officeRecoveryProblem(raw.recovery)
+  if (recoveryProblem !== null) throw new Error(recoveryProblem)
 
   return parseOfficeSettings(raw, { migrate: false })
 }

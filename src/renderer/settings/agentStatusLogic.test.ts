@@ -23,13 +23,25 @@ describe('agentLabel', () => {
 
   it('falls back to the provider id', () => {
     expect(agentLabel('claude')).toBe('claude')
-    expect(agentLabel('opencode-go')).toBe('opencode-go')
+  })
+
+  it('names OpenCode Go (polled since D140)', () => {
+    expect(agentLabel('opencode-go')).toBe('OpenCode Go')
   })
 })
 
 describe('describeAgentStatus', () => {
   it('describes ok', () => {
     expect(describeAgentStatus(status('codex', 'ok'), NOW)).toBe('usage shown')
+  })
+
+  it('describes no-plan, naming the Go plan for OpenCode Go', () => {
+    expect(describeAgentStatus(status('opencode-go', 'no-plan'), NOW)).toBe(
+      'signed in, but this account has no OpenCode Go plan, so no bar'
+    )
+    expect(describeAgentStatus(status('codex', 'no-plan'), NOW)).toBe(
+      'signed in, but this account has no plan with a quota here, so no bar'
+    )
   })
 
   it('describes not-signed-in', () => {

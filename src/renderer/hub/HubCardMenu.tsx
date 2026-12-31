@@ -1,5 +1,5 @@
 import { isValidElement, memo, type ReactElement, type ReactNode } from 'react'
-import { Coffee, Moon, Sun } from 'lucide-react'
+import { CircleDot, Coffee, ExternalLink, Moon, Snowflake, Sun } from 'lucide-react'
 import type { Id, StatusDef } from '../../shared/types'
 import { HubCard, hubCardPropsEqual, type HubCardProps } from './HubCard'
 import {
@@ -27,6 +27,9 @@ export interface HubCardMenuProps {
   readonly onSleep?: () => void
   readonly keepAwake?: boolean
   readonly onToggleKeepAwake?: () => void
+  /** D137: present only when Keep cache applies to this session kind. */
+  readonly keepCache?: boolean
+  readonly onToggleKeepCache?: () => void
 }
 
 export function HubCardMenuView(props: HubCardMenuProps): ReactElement {
@@ -40,13 +43,18 @@ export function HubCardMenuView(props: HubCardMenuProps): ReactElement {
     canSleep = false,
     onSleep,
     keepAwake = false,
-    onToggleKeepAwake
+    onToggleKeepAwake,
+    keepCache = false,
+    onToggleKeepCache
   } = props
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
       <ContextMenuContent className="min-w-[12rem]">
-        <ContextMenuItem onSelect={onOpen}>Open</ContextMenuItem>
+        <ContextMenuItem onSelect={onOpen}>
+          <ExternalLink aria-hidden="true" />
+          Open
+        </ContextMenuItem>
         {sleeping ? (
           <ContextMenuItem onSelect={onOpen}>
             <Sun aria-hidden="true" />
@@ -64,9 +72,18 @@ export function HubCardMenuView(props: HubCardMenuProps): ReactElement {
             {keepAwake ? 'Allow auto-sleep' : 'Keep awake'}
           </ContextMenuItem>
         ) : null}
+        {onToggleKeepCache !== undefined ? (
+          <ContextMenuItem onSelect={onToggleKeepCache} data-keep-cache="">
+            <Snowflake aria-hidden="true" />
+            {keepCache ? 'Stop keeping cache' : 'Keep cache'}
+          </ContextMenuItem>
+        ) : null}
         <ContextMenuSeparator />
         <ContextMenuSub>
-          <ContextMenuSubTrigger>Move to status</ContextMenuSubTrigger>
+          <ContextMenuSubTrigger>
+            <CircleDot aria-hidden="true" />
+            Move to status
+          </ContextMenuSubTrigger>
           <ContextMenuSubContent>
             {statuses.map((status) => (
               <ContextMenuItem
@@ -136,6 +153,7 @@ export function hubCardMenuPropsEqual(prev: HubCardMenuProps, next: HubCardMenuP
     (prev.sleeping ?? false) === (next.sleeping ?? false) &&
     (prev.canSleep ?? false) === (next.canSleep ?? false) &&
     (prev.keepAwake ?? false) === (next.keepAwake ?? false) &&
+    (prev.keepCache ?? false) === (next.keepCache ?? false) &&
     sameCardChild(prev.children, next.children)
   )
 }

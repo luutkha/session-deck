@@ -15,6 +15,9 @@ describe('isSearchShortcut', () => {
   it('ignores Alt / Meta variants', () => {
     expect(isSearchShortcut({ key: 'F', ctrlKey: true, shiftKey: true, altKey: true })).toBe(false)
     expect(isSearchShortcut({ key: 'F', ctrlKey: true, shiftKey: true, metaKey: true })).toBe(false)
+    expect(isSearchShortcut({ key: 'f', metaKey: true, shiftKey: true })).toBe(true)
+    expect(isSearchShortcut({ key: 'f', metaKey: true })).toBe(true) // Cmd+F (D127)
+    expect(isSearchShortcut({ key: 'f', ctrlKey: true })).toBe(false) // Ctrl+F stays with the program
   })
 })
 

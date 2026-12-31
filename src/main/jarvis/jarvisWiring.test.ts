@@ -1,11 +1,12 @@
 import { describe, expect, it, vi } from 'vitest'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import type { HookEvent, JarvisSettings, Session, StoreData } from '../../shared/types'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import type { HookEvent, JarvisMcpInfo, JarvisSettings, Session, StoreData } from '../../shared/types'
 import { IPC } from '../../shared/ipc'
 import type { SessionController } from '../app/sessionController'
 import type { SessionStore } from '../store'
-import { createJarvisWiring, jarvisSwitchPlan, watchLimitsFromEnv, type JarvisWiringDeps } from './jarvisWiring'
+import { createJarvisWiring, jarvisSwitchPlan, readMcpToken, watchLimitsFromEnv, type JarvisWiringDeps } from './jarvisWiring'
 import { DEFAULT_WATCH_LIMITS } from './watchService'
 
 // jarvisWiring registers IPC handlers only in registerIpc; no test here calls it, but the import must resolve.
@@ -18,7 +19,7 @@ const session = (id: string, name: string, extra: Partial<Session> = {}): Sessio
 function wiring(
   sessions: readonly Session[],
   lastAnswer: (session: Session) => Promise<string | null>
-): { onHookEvent: (event: HookEvent) => void; broadcast: ReturnType<typeof vi.fn>; onError: ReturnType<typeof vi.fn>; lastAnswer: ReturnType<typeof vi.fn> } {
+): { onHookEvent: (event: HookEvent) => void; broadcast: ReturnType<typeof vi.fn>; onError: ReturnType<typeof vi.fn>; lastAnswer: ReturnType<typeof vi.fn>; mcpInfo: () => JarvisMcpInfo } {
   const broadcast = vi.fn()
   const onError = vi.fn()
   const answer = vi.fn(lastAnswer)
@@ -59,7 +60,7 @@ function wiring(
     notify: () => undefined,
     onError
   })
-  return { onHookEvent: (event) => jarvis.onHookEvent(event), broadcast, onError, lastAnswer: answer }
+  return { onHookEvent: (event) => jarvis.onHookEvent(event), broadcast, onError, lastAnswer: answer, mcpInfo: () => jarvis.mcpInfo() }
 }
 
 describe('createJarvisWiring onHookEvent (D54/D79)', () => {
@@ -103,6 +104,37 @@ describe('createJarvisWiring onHookEvent (D54/D79)', () => {
     onHookEvent({ event: 'Stop', sessionId: 'a' })
     expect(lastAnswer).not.toHaveBeenCalled()
     expect(broadcast).not.toHaveBeenCalled()
+  })
+})
+
+describe('MCP endpoint state and token file (D147)', () => {
+  it('mcpInfo before start reports the outside token and the tools, not running', () => {
+    const { mcpInfo } = wiring([], async () => null)
+    const info = mcpInfo()
+    expect(info.running).toBe(false)
+    expect(info.url).toBe('')
+    expect(info.port).toBe(0)
+    expect(info.configuredPort).toBe(47321)
+    expect(info.portBusy).toBe(false)
+    expect(info.token).toMatch(/^[0-9a-f]{64}$/)
+    expect(info.tools.length).toBeGreaterThan(0)
+    expect(info.tools.every((tool) => tool.name.length > 0 && typeof tool.description === 'string')).toBe(true)
+  })
+
+  it('reads a saved 64-hex token and rejects missing or damaged files', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sessiondeck-mcp-token-'))
+    const file = join(dir, 'mcp-token')
+    try {
+      expect(readMcpToken(file)).toBeNull()
+      writeFileSync(file, 'not-a-token', 'utf-8')
+      expect(readMcpToken(file)).toBeNull()
+      writeFileSync(file, `${'ab'.repeat(32)}\n`, 'utf-8')
+      expect(readMcpToken(file)).toBe('ab'.repeat(32))
+      writeFileSync(file, 'AB'.repeat(32), 'utf-8')
+      expect(readMcpToken(file)).toBeNull()
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })
 

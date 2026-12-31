@@ -1,11 +1,12 @@
 // IPC contract. Renderer -> main via invoke (request/response); main -> renderer via events.
 import type {
-  AppSettings, ChecklistItem, JarvisConfirmRequest, JarvisUiCommand, JarvisSchedule, JarvisVoiceResult, QueuedPrompt, SessionPreset, ConversationSearchResult, CreateSessionInput, Group, Id, RuntimeState, Session, StatusDef, StoreData, LoginItemState, OpenLinkResult, QuotaAlert, ResolvedLink, SettingsPatch, SoundEvent, UsageRefreshResult, UsageState, WorkerInfo, TimelineTurn, AwaySummary, QuotaAutopilotState, CrashReport,
+  AppSettings, ChecklistItem, JarvisConfirmRequest, JarvisUiCommand, JarvisSchedule, JarvisVoiceResult, JarvisMcpInfo, QueuedPrompt, SessionPreset, ConversationSearchResult, CreateSessionInput, Group, Id, NoteLink, RuntimeState, Session, StatusDef, StoreData, LoginItemState, OpenLinkResult, QuotaAlert, ResolvedLink, SettingsPatch, SoundEvent, UsageRefreshResult, UsageState, WorkerInfo, TimelineTurn, AwaySummary, QuotaAutopilotState, CrashReport,
   Repo, RepoBranches, CreateWorktreeInput, CreateWorktreeResult, WorktreeChanges, FileDiff, DiscardResult, DiagnosticsReport, FilePreview, FileViewResult, FileViewRangeResult, FileViewStat, OpencodeInfo, WindowState, WindowRole,
   BranchStatus, CommitInput, CommitResult, OpenInEditorResult, PushResult, PullResult, PullRequestInput, PullRequestResult, MergeResult, WorktreeRemovalInfo, WorktreeRemoveOptions, WorktreeRemoveResult,
   GpuInfo, GpuPref, CompareChoices, ConflictFile, ConflictPick, ConflictResult, WorktreePrStatus, TokenReport, MorningBrief
 } from './types'
 import type { StorePatch } from './storePatch'
+import type { NoteLinkStatus } from './prLink'
 import type {
   OfficeAdvisorRole,
   OfficeAnswerInput,
@@ -38,6 +39,9 @@ export const IPC = {
   jarvisVoice: 'jarvis:voice', // () -> JarvisVoiceResult: listen for one sentence and send it to Jarvis (D54)
   jarvisVoiceCancel: 'jarvis:voiceCancel', // () stops listening (D54)
   jarvisUndo: 'jarvis:undo', // () -> string: undoes Jarvis's last reversible action (D54)
+  jarvisMcpInfo: 'jarvis:mcpInfo', // () -> JarvisMcpInfo: the always-on MCP endpoint outside agents use (D147)
+  jarvisMcpApply: 'jarvis:mcpApply', // () -> JarvisMcpInfo: rebinds the MCP server to the port saved in settings (D147)
+  jarvisMcpRotateToken: 'jarvis:mcpRotateToken', // () -> JarvisMcpInfo: gives outside agents a new token (D147)
   jarvisConfirmReply: 'jarvis:confirmReply', // (requestId, yes boolean): the user's answer to an evJarvisConfirm (D53)
   officeState: 'office:state', // () -> OfficeSnapshot: advisers, developers, tasks, questions, settings (D101)
   officeStartAdvisors: 'office:startAdvisors', // () -> OfficeSnapshot: makes sure each adviser role has its ONE main session (D101)
@@ -82,8 +86,13 @@ export const IPC = {
   sessionReopen: 'session:reopen', // clear closed + start with --resume
   sessionSetMuted: 'session:setMuted', // (id, muted boolean) no desktop notice / attention sound for this session (D151 #31)
   sessionSetKeepAwake: 'session:setKeepAwake', // (id, keepAwake boolean) exempt a session from the idle sleep timer
+  sessionSetKeepCache: 'session:setKeepCache', // (id, keepCache boolean) D137: warm prompt cache + never auto-sleep
   sessionSetTags: 'session:setTags', // (id, tags string[]) -> void; normalised and capped by main (D86)
   sessionSetNotes: 'session:setNotes', // (id, notes string <= 20000 chars)
+  sessionSetNextStep: 'session:setNextStep', // (id, text <= 300 chars; empty clears) D148 next step of the session notes
+  sessionSetNoteLinks: 'session:setNoteLinks', // (id, links <= 20; each {id, kind, label, url}) D148 notes link chips
+  sessionBranch: 'session:branch', // (id) -> string | null: checked-out branch of the session folder (D148; null = not a git repo / detached)
+  sessionLinkStatus: 'session:linkStatus', // (id, urls <= 20) -> NoteLinkStatus[]: live GitHub / GitLab PR status for the notes links (D149; gh / glab optional)
   sessionSetChecklist: 'session:setChecklist', // (id, items <= 100; ids unique; text 1..300)
   briefGet: 'brief:get', // ('start' | 'day') -> MorningBrief: local data only (D151 #18)
   briefSeen: 'brief:seen', // () -> void: the person saw the brief; the next start brief begins here (D151 #18)
@@ -108,6 +117,9 @@ export const IPC = {
   ptyResize: 'pty:resize',
   ptyRestart: 'pty:restart',
   ptyReplay: 'pty:replay', // invoke -> PtyReplay (buffered output for reattach)
+  clipboardHasImage: 'clipboard:hasImage', // () -> boolean: OS clipboard has image pixels and no plain text (D126)
+  clipboardPrepareImage: 'clipboard:prepareImage', // () -> boolean: rewrite clipboard image as PNG (D128; Mac TIFF)
+  clipboardImageTempPath: 'clipboard:imageTempPath', // () -> string | null: write clipboard image to a temp PNG (D128; Cursor)
   // attention
   attentionClear: 'attention:clear',
   attentionMarkUnread: 'attention:markUnread', // the user flags a session (silent bell)
@@ -115,6 +127,7 @@ export const IPC = {
   settingsSetSound: 'settings:setSound',
   // dialogs
   pickFolder: 'dialog:pickFolder',
+  pickAttachFiles: 'dialog:pickAttachFiles', // (defaultPath?) -> absolute paths[] | null; terminal "Import File…" (D130)
   settingsUpdate: 'settings:update', // SettingsPatch -> the full resolved AppSettings (also persisted in StoreData.settings)
   loginItemGet: 'app:loginItemGet',
   loginItemSet: 'app:loginItemSet', // start SessionDeck when the user signs in to Windows (packaged app only)
@@ -240,11 +253,21 @@ export interface Api {
   removeStatus(id: Id): Promise<void>
   reorderStatuses(order: readonly Id[]): Promise<void>
   setSessionNotes(id: Id, notes: string): Promise<void>
+  /** D148: replaces the session's Next step line (one line, max 300 chars; empty clears it). */
+  setSessionNextStep(id: Id, text: string): Promise<void>
+  /** D148: replaces the session's notes link chips (max 20; http(s) URLs, or a path for kind 'file'). */
+  setSessionNoteLinks(id: Id, links: readonly NoteLink[]): Promise<void>
+  /** D148: the checked-out branch of the session's folder; null when it is not a git repo or is detached. */
+  sessionBranch(id: Id): Promise<string | null>
+  /** D149: live GitHub PR / GitLab MR status for the notes link URLs (other URLs are skipped); gh / glab are optional. */
+  sessionLinkStatus(id: Id, urls: readonly string[]): Promise<NoteLinkStatus[]>
   /** D86: replaces the session's tags (trimmed, deduped case-insensitively, capped; an empty list clears them). */
   setSessionTags(id: Id, tags: readonly string[]): Promise<void>
   setKeepAwake(id: Id, keepAwake: boolean): Promise<void>
   /** D151 (#31): mutes a session's desktop notices and attention sounds. */
   setSessionMuted(id: Id, muted: boolean): Promise<void>
+  /** D137: keep prompt cache warm (and never auto-sleep). */
+  setKeepCache(id: Id, keepCache: boolean): Promise<void>
   setSessionChecklist(id: Id, items: readonly ChecklistItem[]): Promise<void>
   /** D151 (#18): the morning brief; 'start' = since the last one seen (max 24 h), 'day' = the last 24 hours. */
   getMorningBrief(mode: 'start' | 'day'): Promise<MorningBrief>
@@ -289,6 +312,12 @@ export interface Api {
   /** D55: Jarvis changes what is on screen; the window answers with jarvisUiReply. */
   onJarvisUi(cb: (command: JarvisUiCommand) => void): () => void
   jarvisUiReply(commandId: string, ok: boolean, text: string): Promise<void>
+  /** D147: the always-on MCP endpoint outside agents use (Settings > MCP). */
+  jarvisMcpInfo(): Promise<JarvisMcpInfo>
+  /** D147: rebinds the MCP server to the port saved in settings; returns the live state. */
+  jarvisMcpApply(): Promise<JarvisMcpInfo>
+  /** D147: rotates the outside agents' token (Jarvis's own token is unchanged). */
+  jarvisMcpRotateToken(): Promise<JarvisMcpInfo>
   /** D101: Office mode. */
   officeState(): Promise<OfficeSnapshot>
   officeStartAdvisors(): Promise<OfficeSnapshot>
@@ -382,6 +411,14 @@ export interface Api {
   sleepSession(id: Id): Promise<void>
   quitApp(): Promise<void>
   refreshUsage(): Promise<UsageRefreshResult>
+  /** process.platform from preload (darwin / win32 / linux) — for platform-specific keys (D126). */
+  readonly platform: NodeJS.Platform
+  /** True when the OS clipboard has image pixels and no non-empty plain text (Electron native; sees Mac TIFF). */
+  clipboardHasImage(): Promise<boolean>
+  /** Rewrite the clipboard image as PNG so agents that reject Mac TIFF can read it (D128). */
+  clipboardPrepareImage(): Promise<boolean>
+  /** Write the clipboard image to a temp PNG path for Cursor file paste (D128). */
+  clipboardImageTempPath(): Promise<string | null>
   ptyWrite(id: Id, data: string): void
   ptyResize(id: Id, cols: number, rows: number): void
   ptyRestart(id: Id): Promise<void>
@@ -393,6 +430,11 @@ export interface Api {
   setActiveSession(id: Id | null): void
   setSoundEnabled(enabled: boolean): Promise<void>
   pickFolder(): Promise<string | null>
+  /**
+   * Open-file dialog for the terminal "Import File…" row (D130).
+   * Optional defaultPath is usually the session cwd. Cancel / empty → null.
+   */
+  pickAttachFiles(defaultPath?: string): Promise<readonly string[] | null>
   pickSoundFile(): Promise<string | null>
   onStoreChanged(cb: (data: StoreData) => void): () => void
   /** D151 Wave 5 (M4): a store change as a patch on a revision (see shared/storePatch). */

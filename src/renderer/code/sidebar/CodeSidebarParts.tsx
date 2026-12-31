@@ -2,6 +2,7 @@ import { FolderPlus, Settings, Tag } from 'lucide-react'
 import type { ReactElement } from 'react'
 import { Button } from '../../components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../components/ui/tooltip'
+import { modChord } from '../../shell/modLabel'
 
 export interface AddRepositoryButtonProps {
   readonly onClick: () => void
@@ -80,7 +81,7 @@ export function CodeSidebarFooter({ onEditStatuses, onOpenSettings }: CodeSideba
               <Settings className="size-3.5" aria-hidden="true" />
             </Button>
           </TooltipTrigger>
-          <TooltipContent side="top" sideOffset={4}>Settings</TooltipContent>
+          <TooltipContent side="top" sideOffset={4}>Settings ({modChord(',')})</TooltipContent>
         </Tooltip>
       )}
     </div>

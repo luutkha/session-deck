@@ -1,5 +1,6 @@
 // Connects the provider quota poller to the app (D96): which agents have an open session decides which providers are
 // polled, the results go to UsageService, and the "Show Codex, Cursor, Kimi and Grok usage" setting is the master switch.
+// OpenCode Go (D140) has its own poller instance, gated by an open OpenCode session (D95) and "Show OpenCode Go usage".
 import type { Session } from '../../../shared/types'
 import type { SessionStore } from '../../store'
 import type { UsageService } from '../UsageService'
@@ -7,9 +8,28 @@ import { fetchCodexUsage } from './codexUsage'
 import { fetchCursorUsage } from './cursorUsage'
 import { fetchGrokUsage } from './grokUsage'
 import { fetchKimiUsage } from './kimiUsage'
+import { fetchOpencodeGoUsage } from './opencodeGoUsage'
 import { createProviderUsageDeps } from './providerUsageDeps'
 import { createProviderUsagePoller, type ProviderUsagePoller } from './providerUsagePoller'
 import type { PolledProvider } from './providerUsageTypes'
+
+type GoProvider = 'opencode-go'
+const GO_PROVIDER: GoProvider = 'opencode-go'
+
+/**
+ * OpenCode Go is polled while an OPEN OpenCode session exists and "Show OpenCode Go usage" is on (D95/D140).
+ * SESSIONDECK_E2E_GO_USAGE=off keeps fake-payload e2e runs away from the machine's real login.
+ */
+export function wantedGo(
+  sessions: readonly Session[],
+  enabled: boolean,
+  env: NodeJS.ProcessEnv = process.env
+): ReadonlySet<GoProvider> {
+  if (!enabled || env.SESSIONDECK_E2E_GO_USAGE === 'off') return new Set()
+  return sessions.some((session) => session.closedAt === undefined && session.agent === 'opencode')
+    ? new Set([GO_PROVIDER])
+    : new Set()
+}
 
 /** CLI-agent ids (src/shared/cliAgents.ts) that have a quota provider. */
 const CLI_AGENT_PROVIDERS: Readonly<Record<string, PolledProvider>> = { codex: 'codex', kimi: 'kimi', grok: 'grok' }
@@ -57,11 +77,30 @@ export function wireProviderUsage(
     status: (provider, status) => usage.setAgentStatus(provider, status),
     onError
   })
+  const goEnabled = (): boolean => store.getSettings().quota.showOpencodeGo
+  const goWanted = (): ReadonlySet<GoProvider> => wantedGo(store.get().sessions, goEnabled())
+  const goPoller = createProviderUsagePoller<GoProvider>({
+    providers: [GO_PROVIDER],
+    fetchers: { 'opencode-go': fetchOpencodeGoUsage },
+    makeDeps: createProviderUsageDeps,
+    ingest: (provider, windows) => usage.ingestProviderAccount(provider, windows),
+    wanted: goWanted,
+    now: () => Date.now(),
+    setTimeout: (callback, ms) => setTimeout(callback, ms),
+    clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+    status: (provider, status) => usage.setAgentStatus(provider, status),
+    onError
+  })
   let previous: ReadonlySet<PolledProvider> = new Set()
+  let previousGo = false
   const apply = (): void => {
     try {
       usage.setAgentUsageEnabled(enabled())
       poller.refreshWanted()
+      goPoller.refreshWanted()
+      const goNow = goWanted().has(GO_PROVIDER)
+      if (previousGo && !goNow) usage.ingestProviderAccount(GO_PROVIDER, null)
+      previousGo = goNow
       // A bar belongs to a running agent: when the last open session of one goes away its bar goes too.
       const current = wantedProviders(store.get().sessions, enabled())
       for (const provider of previous) {
@@ -77,11 +116,15 @@ export function wireProviderUsage(
   return {
     poller,
     refreshNow: async () => {
-      await Promise.all([...wantedProviders(store.get().sessions, enabled())].map((provider) => poller.pollNow(provider)))
+      await Promise.all([
+        ...[...wantedProviders(store.get().sessions, enabled())].map((provider) => poller.pollNow(provider)),
+        ...[...goWanted()].map((provider) => goPoller.pollNow(provider))
+      ])
     },
     stop: () => {
       unsubscribe()
       poller.stop()
+      goPoller.stop()
     }
   }
 }

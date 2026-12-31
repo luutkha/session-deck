@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { RuntimeState, Session, StoreData } from '../../shared/types'
 import { clampJarvisWidth, findJarvis, isJarvisShortcut, JARVIS_WIDTH_DEFAULT, JARVIS_WIDTH_MIN, jarvisRowState, parseJarvisWidth, SPEAK_MAX_CHARS, speakableText } from './jarvisLogic'
+import { defaultBindings } from '../shortcuts/shortcutRegistry'
 
 const session = (id: string, extra: Partial<Session> = {}): Session => ({
   id, name: id, cwd: 'C:/p', groupId: null, statusId: null, order: 0, createdAt: 0, claudeArgs: [], ...extra
@@ -36,12 +37,13 @@ describe('jarvisLogic', () => {
     expect(spoken.length).toBeLessThanOrEqual(SPEAK_MAX_CHARS)
     expect(spoken.endsWith('.')).toBe(true)
   })
-  it('opens on Ctrl+Shift+J only, never over a dialog', () => {
+  it('opens on Ctrl/Cmd+Shift+J only, never over a dialog', () => {
     expect(isJarvisShortcut(key('J'), false)).toBe(true)
     expect(isJarvisShortcut(key('j'), false)).toBe(true)
     expect(isJarvisShortcut(key('J'), true)).toBe(false)
     expect(isJarvisShortcut(key('j', { shiftKey: false }), false)).toBe(false) // plain Ctrl+J is a newline in Claude
     expect(isJarvisShortcut(key('J', { altKey: true }), false)).toBe(false)
+    expect(isJarvisShortcut(key('j', { ctrlKey: false, metaKey: true }), false, defaultBindings('darwin').jarvis)).toBe(true) // macOS default
   })
 
   it('describes the row state', () => {

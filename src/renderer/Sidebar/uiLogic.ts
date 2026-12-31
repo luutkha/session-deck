@@ -1,5 +1,5 @@
 import type { AttentionReason, Id, StatusDef } from '../../shared/types'
-import { bindingsOf, matchesCombo, type ShortcutBindings } from '../shortcuts/shortcutRegistry'
+import { bindingsOf, matchesCombo, matchesOutsideKey, type ShortcutBindings } from '../shortcuts/shortcutRegistry'
 
 export type DropPosition = 'before' | 'after'
 
@@ -185,9 +185,9 @@ export interface NewSessionShortcutContext {
 }
 
 /**
- * Ctrl+Shift+N starts a new session from anywhere, including the terminal (xterm would otherwise send ^N to the
- * program). Plain Ctrl+N works everywhere except while the terminal has focus, so Claude keeps its history key.
- * Dialogs and text inputs always win.
+ * Ctrl/Cmd+Shift+N starts a new session from anywhere, including the terminal (xterm would otherwise send ^N).
+ * Plain Ctrl+N works everywhere except while the terminal has focus, so Claude keeps its history key.
+ * Plain Cmd+N always starts a session (Mac "new"), including in the terminal. Dialogs and text inputs always win.
  */
 export function decideNewSessionShortcut(
   event: NewSessionShortcutEvent,
@@ -197,5 +197,5 @@ export function decideNewSessionShortcut(
   if (context.dialogOpen || context.inputFocused) return false
   // D151 (#30): from the shortcut registry (Settings > Shortcuts).
   if (matchesCombo(event, bindings.anywhere)) return true
-  return !context.terminalFocused && matchesCombo(event, bindings.outsideTerminal)
+  return matchesOutsideKey(event, bindings.outsideTerminal, context.terminalFocused)
 }

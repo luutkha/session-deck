@@ -1,8 +1,4 @@
 // Argument helpers shared by every Jarvis tool file (D53/D55): plain checks with messages written for the model.
-import { existsSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { isAbsolute, join } from 'node:path'
-
 export function text(args: Readonly<Record<string, unknown>>, key: string): string {
   const value = args[key]
   if (typeof value !== 'string' || value.trim().length === 0) throw new Error(`"${key}" is required.`)
@@ -39,15 +35,4 @@ export function schema(properties: Record<string, unknown>, required: readonly s
 export function clip(value: string, max: number): string {
   const flat = value.replace(/\s+/g, ' ').trim()
   return flat.length <= max ? flat : `${flat.slice(0, max - 1)}…`
-}
-
-/** The example in the "full folder path" hint, in this system's own form. */
-const FOLDER_EXAMPLE = process.platform === 'win32' ? 'C:\\work\\project' : '~/work/project'
-
-export function resolveFolder(raw: string): string {
-  const trimmed = raw.trim()
-  const expanded = trimmed === '~' ? homedir() : trimmed.startsWith('~/') || trimmed.startsWith('~\\') ? join(homedir(), trimmed.slice(2)) : trimmed
-  if (!isAbsolute(expanded)) throw new Error(`Use a full folder path (like ${FOLDER_EXAMPLE}), not "${raw}".`)
-  if (!existsSync(expanded)) throw new Error(`Folder not found: ${expanded}`)
-  return expanded
 }

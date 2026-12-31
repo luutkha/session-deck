@@ -62,6 +62,10 @@ describe('isIdleCandidate', () => {
     expect(isIdleCandidate(session({ id: 'a', keepAwake: true }), running({ sessionId: 'a' }))).toBe(false)
   })
 
+  it('rejects a keep-cache session', () => {
+    expect(isIdleCandidate(session({ id: 'a', keepCache: true }), running({ sessionId: 'a' }))).toBe(false)
+  })
+
   it('rejects a session whose Remote Control is active', () => {
     expect(isIdleCandidate(session({ id: 'a' }), running({ sessionId: 'a', remoteControl: true }))).toBe(false)
   })

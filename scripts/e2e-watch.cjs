@@ -57,9 +57,10 @@ async function main() {
     const watchedNow = () => ev('window.api.watchedWorktreeCount()')
     const open = await watchedNow()
     t.check('main watches this one worktree while the view is open', open === 1, String(open))
+    // Close the detached window itself (no attach: attaching docks the view in the main window, which then watches it).
+    await page.evaluate('window.close()').catch(() => undefined)
     page.close()
     page = null
-    await ev(`window.api.attachChanges(${js(wt.id)})`).catch(() => undefined)
     const closed = await waitFor(async () => ((await watchedNow()) === 0 ? true : null), 8000, 300)
     t.check('closing the window stops that watch', closed === true, String(await watchedNow()))
   } catch (error) {

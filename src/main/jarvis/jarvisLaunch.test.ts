@@ -58,6 +58,13 @@ describe('jarvis launch', () => {
     expect(prompt).toContain("never edit files under the app's office")
   })
 
+  it('D145: local cleanup runs with no Yes/No; prefer remove_worktree for worktrees', () => {
+    const prompt = jarvisSystemPrompt([])
+    expect(prompt).toContain('Local cleanup runs immediately with no Yes/No (D145)')
+    expect(prompt).toContain('Prefer remove_worktree')
+    expect(prompt).toContain('push, PR, merge, quit, remove repo')
+  })
+
   it('writes Cursor project MCP + rule and launch args for a Cursor-engine Jarvis', () => {
     expect(JSON.parse(jarvisCursorMcpText(4321, 'tok'))).toEqual({
       mcpServers: {

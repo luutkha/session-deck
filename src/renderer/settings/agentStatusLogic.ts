@@ -3,6 +3,7 @@
 import type { AgentUsageStatus, UsageProvider } from '../../shared/types'
 
 const AGENT_LABELS: Readonly<Record<string, string>> = {
+  'opencode-go': 'OpenCode Go',
   codex: 'Codex',
   cursor: 'Cursor',
   kimi: 'Kimi',
@@ -32,6 +33,10 @@ export function describeAgentStatus(status: AgentUsageStatus, nowMs: number): st
       return 'usage shown'
     case 'not-signed-in':
       return 'not signed in on this computer, so no bar'
+    case 'no-plan':
+      return status.provider === 'opencode-go'
+        ? 'signed in, but this account has no OpenCode Go plan, so no bar'
+        : 'signed in, but this account has no plan with a quota here, so no bar'
     case 'unauthorized':
       return 'sign-in expired, open a new session after signing in again'
     case 'rate-limited':

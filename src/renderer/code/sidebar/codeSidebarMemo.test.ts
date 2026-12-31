@@ -73,7 +73,8 @@ const commands: CodeCommands = {
   copyPath: (): Promise<void> => Promise.resolve(),
   openFolder: (): Promise<void> => Promise.resolve(),
   sleepSession: (): Promise<void> => Promise.resolve(),
-  setKeepAwake: (): Promise<void> => Promise.resolve()
+  setKeepAwake: (): Promise<void> => Promise.resolve(),
+  setKeepCache: (): Promise<void> => Promise.resolve()
 }
 const handlers: CodeTreeHandlers = {
   onSelect: handler,

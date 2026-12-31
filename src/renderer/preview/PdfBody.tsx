@@ -102,7 +102,7 @@ export function PdfBody({ view, sessionId }: PdfBodyProps): ReactElement {
     const node = rootRef.current
     if (node === null) return (): void => undefined
     function onWheel(event: WheelEvent): void {
-      if (!event.ctrlKey || event.deltaY === 0) return
+      if ((!event.ctrlKey && !event.metaKey) || event.deltaY === 0) return
       event.preventDefault()
       zoomBy(event.deltaY < 0 ? 1 : -1)
     }

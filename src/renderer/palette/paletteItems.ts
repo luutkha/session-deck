@@ -1,10 +1,12 @@
 // Pure model of the command palette: which items exist, their labels, and what each one does.
 // No React, no DOM, no IPC. Commands are data only; App maps them to real calls (runCommand.ts).
 import type { Id, Repo, RuntimeState, Session, SessionPreset, StatusDef, UiMode, Worktree, WindowRole } from '../../shared/types'
+import { canKeepCache } from '../../shared/keepCache'
 import { presetDetail } from '../presets/presetLogic'
 import { needsYouItems } from '../attention/needsYou'
 import { allTags } from '../tags/tagLogic'
 import { switchTarget } from '../mode/modeLogic'
+import { modChord } from '../shell/modLabel'
 
 export type PaletteGroup = 'Sessions' | 'Actions' | 'This session'
 export type PaletteView = 'terminal' | 'grid' | 'hub'
@@ -27,6 +29,7 @@ export type PaletteCommand =
   | { readonly kind: 'show-brief' }
   /** D151 (#31): mute or unmute a session's desktop notices and sounds. */
   | { readonly kind: 'set-muted'; readonly id: Id; readonly muted: boolean }
+  | { readonly kind: 'show-shortcuts' }
   | { readonly kind: 'fork-session'; readonly id: Id }
   /** D151 (#17): saves the conversation as Markdown or HTML. */
   | { readonly kind: 'export-conversation'; readonly id: Id; readonly format: 'markdown' | 'html' }
@@ -41,6 +44,7 @@ export type PaletteCommand =
   | { readonly kind: 'preview-file' }
   | { readonly kind: 'sleep'; readonly id: Id }
   | { readonly kind: 'set-keep-awake'; readonly id: Id; readonly keepAwake: boolean }
+  | { readonly kind: 'set-keep-cache'; readonly id: Id; readonly keepCache: boolean }
   | { readonly kind: 'set-status'; readonly id: Id; readonly statusId: Id }
   | { readonly kind: 'mark-read'; readonly id: Id }
   | { readonly kind: 'mark-unread'; readonly id: Id }
@@ -216,6 +220,19 @@ function keepAwakeItem(session: Session, name: string, detail: string): PaletteI
   }
 }
 
+function keepCacheItem(session: Session, name: string, detail: string): PaletteItem | null {
+  if (!canKeepCache(session)) return null
+  const keepCache = session.keepCache !== true
+  return {
+    id: `this:keep-cache:${session.id}`,
+    group: 'This session',
+    label: keepCache ? `Keep ${name} cache` : `Stop keeping ${name} cache`,
+    detail,
+    keywords: 'keep cache warm prompt idle ping snowflake',
+    run: { kind: 'set-keep-cache', id: session.id, keepCache }
+  }
+}
+
 function readItem(
   session: Session,
   name: string,
@@ -293,7 +310,10 @@ function thisSessionItems(
   if (state?.run === 'running' && state.sleeping !== true) {
     items.push(sleepItem(session, name, detail))
   }
-  items.push(keepAwakeItem(session, name, detail), readItem(session, name, detail, state))
+  items.push(keepAwakeItem(session, name, detail))
+  const cacheItem = keepCacheItem(session, name, detail)
+  if (cacheItem !== null) items.push(cacheItem)
+  items.push(readItem(session, name, detail, state))
   // G10: the changes panel belongs to a worktree session; reuse the tab menu's target when there is one.
   if (session.worktreeId !== undefined) {
     items.push({
@@ -370,7 +390,7 @@ function switchModeItem(mode: UiMode): PaletteItem {
     id: 'action:switch-mode',
     group: 'Actions',
     label: `Switch to ${MODE_NAMES[target]} mode`,
-    detail: MODE_DETAILS[target],
+    detail: `${MODE_DETAILS[target]} · cycle with ${modChord('Shift+M')}`,
     keywords: 'mode ops code office switch',
     run: { kind: 'switch-mode', mode: target }
   }
@@ -407,7 +427,7 @@ function modeItems(input: PaletteInput): readonly PaletteItem[] {
       id: 'action:new-worktree',
       group: 'Actions',
       label: 'New worktree',
-      detail: 'A branch and folder from a repository',
+      detail: `A branch and folder from a repository (${modChord('Shift+T')})`,
       keywords: 'worktree branch repo create add git',
       run: { kind: 'new-worktree' }
     })
@@ -446,7 +466,7 @@ function actionItems(input: PaletteInput): readonly PaletteItem[] {
       id: 'action:next-attention',
       group: 'Actions',
       label: 'Next session that needs you',
-      detail: 'Jump to the next bell (Ctrl+Shift+Down)',
+      detail: `Jump to the next bell (${modChord('Shift+Down')})`,
       keywords: 'attention bell waiting needs you next triage',
       run: { kind: 'step-attention', delta: 1 }
     })
@@ -454,7 +474,7 @@ function actionItems(input: PaletteInput): readonly PaletteItem[] {
       id: 'action:previous-attention',
       group: 'Actions',
       label: 'Previous session that needs you',
-      detail: 'Jump to the previous bell (Ctrl+Shift+Up)',
+      detail: `Jump to the previous bell (${modChord('Shift+Up')})`,
       keywords: 'attention bell waiting needs you previous triage',
       run: { kind: 'step-attention', delta: -1 }
     })
@@ -464,7 +484,7 @@ function actionItems(input: PaletteInput): readonly PaletteItem[] {
       id: 'action:open-hub',
       group: 'Actions',
       label: 'Open Hub',
-      detail: 'Board of sessions by status',
+      detail: `Board of sessions by status (${modChord('Shift+U')})`,
       keywords: 'board kanban status columns',
       run: { kind: 'open-hub' }
     })
@@ -474,7 +494,7 @@ function actionItems(input: PaletteInput): readonly PaletteItem[] {
       id: 'action:open-grid',
       group: 'Actions',
       label: 'Open grid view',
-      detail: 'See several sessions at once (1x1 to 3x2)',
+      detail: `See several sessions at once (${modChord('Shift+G')})`,
       keywords: 'grid layout panes multiple',
       run: { kind: 'open-grid' }
     })
@@ -483,7 +503,7 @@ function actionItems(input: PaletteInput): readonly PaletteItem[] {
       id: 'action:exit-grid',
       group: 'Actions',
       label: 'Exit grid view',
-      detail: 'Back to one terminal (the grid is kept for next time)',
+      detail: `Back to one terminal (${modChord('Shift+G')})`,
       keywords: 'grid close leave single terminal',
       run: { kind: 'exit-grid' }
     })
@@ -493,7 +513,7 @@ function actionItems(input: PaletteInput): readonly PaletteItem[] {
     id: 'action:open-jarvis',
     group: 'Actions',
     label: 'Open Jarvis',
-    detail: 'The assistant that controls SessionDeck (Ctrl+Shift+J)',
+    detail: `The assistant that controls SessionDeck (${modChord('Shift+J')})`,
     keywords: 'jarvis assistant ai agent control hub chat',
     run: { kind: 'open-jarvis' }
   })
@@ -509,7 +529,7 @@ function actionItems(input: PaletteInput): readonly PaletteItem[] {
     id: 'action:search-conversations',
     group: 'Actions',
     label: 'Search conversations',
-    detail: 'Find text in past Claude conversations of your sessions',
+    detail: `Find text in past Claude conversations (${modChord('Shift+H')})`,
     keywords: 'search find history transcript conversation grep',
     run: { kind: 'search-conversations' }
   })
@@ -519,7 +539,7 @@ function actionItems(input: PaletteInput): readonly PaletteItem[] {
       id: 'action:preview-file',
       group: 'Actions',
       label: 'Preview file...',
-      detail: 'Open a file in the side panel viewer (Markdown, text, images, CSV, XLSX, DOCX)',
+      detail: `Open a file in the side panel viewer (${modChord('Shift+O')})`,
       keywords: 'preview view open file markdown image csv xlsx docx side panel reader',
       run: { kind: 'preview-file' }
     })
@@ -528,7 +548,7 @@ function actionItems(input: PaletteInput): readonly PaletteItem[] {
     id: 'action:show-costs',
     group: 'Actions',
     label: 'Show cost report',
-    detail: 'Cost per day and per session (last 30 days)',
+    detail: `Cost per day and per session (${modChord('Shift+R')})`,
     keywords: 'cost usage spend money dollars report chart',
     run: { kind: 'show-costs' }
   })
@@ -541,10 +561,18 @@ function actionItems(input: PaletteInput): readonly PaletteItem[] {
     run: { kind: 'show-brief' }
   })
   items.push({
+    id: 'action:show-shortcuts',
+    group: 'Actions',
+    label: 'Keyboard shortcuts',
+    detail: `Every app hotkey in one list (${modChord('/')})`,
+    keywords: 'hotkeys keys keyboard cheat sheet help bindings',
+    run: { kind: 'show-shortcuts' }
+  })
+  items.push({
     id: 'action:open-settings',
     group: 'Actions',
     label: 'Open Settings',
-    detail: 'Sound, statuses, agents and more',
+    detail: `Sound, statuses, agents and more (${modChord(',')})`,
     keywords: 'preferences options config',
     run: { kind: 'open-settings' }
   })

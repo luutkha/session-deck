@@ -111,23 +111,7 @@ function confirmRequest(action: OfficeTaskAction, task: string): ConfirmRequest 
       }
 }
 
-/** D109: deleting a custom adviser, removing a repo, closing a developer and applying a config are not undoable from the UI. */
-function resetConfirm(role: string): ConfirmRequest {
-  return {
-    title: 'Jarvis: delete a custom adviser',
-    message: `Jarvis wants to delete the custom office adviser “${role}”.`,
-    confirmLabel: 'Delete'
-  }
-}
-
-function cleanupConfirm(developer: string): ConfirmRequest {
-  return {
-    title: 'Jarvis: clean up a developer',
-    message: `Jarvis wants to close the finished developer “${developer}”. Its folder and branch stay.`,
-    confirmLabel: 'Clean up'
-  }
-}
-
+/** D109: removing a repo and applying a config still ask Yes/No (D145 keeps those confirms). */
 function removeRepoConfirm(repo: string): ConfirmRequest {
   return {
     title: 'Jarvis: remove a repo from Office',
@@ -357,22 +341,17 @@ export function createOfficeJarvisTools(
     {
       name: 'office_reset_role',
       description:
-        'Puts a built-in adviser back to the shipped template, or DELETES a custom adviser (custom-...). Use it when the user wants a role undone. Deleting a custom role is confirmed with the person first.',
+        'Puts a built-in adviser back to the shipped template, or DELETES a custom adviser (custom-...). Use it when the user wants a role undone. Runs immediately for custom deletes (D145: no confirm for local cleanup).',
       inputSchema: schema({ role: { type: 'string', description: 'The role id to reset or delete.' } }, ['role']),
       run: async (args) => {
         const role = text(args, 'role').trim()
-        const officeApi = api()
-        if (role.startsWith('custom-')) {
-          const yes = await confirm(resetConfirm(role))
-          if (!yes) return 'The user declined.'
-        }
-        return officeApi.resetRole(role)
+        return api().resetRole(role)
       }
     },
     {
       name: 'office_team',
       description:
-        "Runs the Office team sessions. start: start (or revive) every adviser. reset_advisers: destroy adviser sessions only (developers stay). fresh_adviser (role): a new conversation for one adviser, its hub stays. create_developer (name, repo?, agent?): a new developer; repo = an office repo id or name, agent defaults to the Developer settings. developer_settings (developer, model?, extra_instructions?, reset?): one developer's model and extra instructions; reset true puts it back to the Developer settings, and an omitted field keeps its current value. cleanup_developer (developer): closes a finished developer; the person confirms first.",
+        "Runs the Office team sessions. start: start (or revive) every adviser. reset_advisers: destroy adviser sessions only (developers stay). fresh_adviser (role): a new conversation for one adviser, its hub stays. create_developer (name, repo?, agent?): a new developer; repo = an office repo id or name, agent defaults to the Developer settings. developer_settings (developer, model?, extra_instructions?, reset?): one developer's model and extra instructions; reset true puts it back to the Developer settings, and an omitted field keeps its current value. cleanup_developer (developer): closes a finished developer immediately (D145: no confirm for local cleanup).",
       inputSchema: schema(
         {
           action: { type: 'string', enum: [...TEAM_ACTIONS], description: 'What to do with the team.' },
@@ -411,8 +390,6 @@ export function createOfficeJarvisTools(
         }
         const developer = text(args, 'developer').trim()
         if (action === 'cleanup_developer') {
-          const yes = await confirm(cleanupConfirm(developer))
-          if (!yes) return 'The user declined.'
           return officeApi.cleanupDeveloper(developer)
         }
         if (optionalBool(args, 'reset') === true) return officeApi.setDeveloperConfig(developer, null)

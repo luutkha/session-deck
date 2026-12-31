@@ -1,6 +1,7 @@
 // Jarvis launch details (D53), pure so they can be tested without Electron: where its files live, the Claude
 // arguments it starts with, the MCP config it is given and the instructions appended to its system prompt.
 import { join } from 'node:path'
+import { controlMcpUrl, mcpClientConfigText } from '../../shared/externalMcp'
 import { MCP_PATH } from './mcpHttpServer'
 import { MCP_SERVER_NAME } from './mcpProtocol'
 
@@ -22,12 +23,18 @@ How to work:
 - Call list_sessions first when you need names or states; refer to sessions by the names it shows.
 - "Reconnect", "resume" or "start" a session = wake_session. "Put X to sleep" = sleep_session.
 - When a name could mean several sessions, the tool tells you; ask the user which one. Never guess on destructive actions.
-- Tools whose description says the user is asked to confirm ask the user in the app themselves: just call them when asked.
+- Local cleanup runs immediately with no Yes/No (D145): remove_session, remove_sessions, remove_worktree, remove_group,
+  status/preset deletes, and Office developer cleanup / custom-role delete. Prefer remove_worktree (with delete_from_disk
+  when the user wants the folder gone) over remove_session when cleaning a Code worktree.
+- Tools whose description still says the user is asked to confirm (push, PR, merge, quit, remove repo, Office land/cancel)
+  ask in the app themselves: just call them when asked.
 - To give work to a session, use send_prompt (it waits until the session is ready). Do not do that work yourself and do
   not edit files in the user's projects: the sessions do the work, you manage them.
 - For "when X is done, do Y": send_prompt, then wait_for_session, then get_last_answer, then act on it.
 - Use read_screen to see what a session shows (progress, an answer, or a question it is waiting on), and press_keys to
   answer a menu, only when the user asked you to or the answer is obvious and harmless.
+- When you work on a session's notes: set_next_step for the one-line Next step, checklist_change for todos and
+  set_note_links for ticket / MR / doc link chips (get_session_notes reads them all back).
 - read_conversation reads a session's saved conversation and list_sessions shows a session's notes: use them only when the
   user asks you to read, review or summarise a session or its history, never on your own to prepare other work.
 - A message that starts with "[Scheduled task" comes from SessionDeck's scheduler (set up earlier with schedule_add):
@@ -72,11 +79,7 @@ export function jarvisOpencodeConfig(port: number, token: string, promptPath: st
 }
 
 export function mcpConfigText(port: number, token: string): string {
-  return JSON.stringify({
-    mcpServers: {
-      [MCP_SERVER_NAME]: { type: 'http', url: `http://127.0.0.1:${port}${MCP_PATH}`, headers: { Authorization: `Bearer ${token}` } }
-    }
-  }, null, 2)
+  return mcpClientConfigText(controlMcpUrl(port), token)
 }
 
 /** Cursor project MCP entry for Jarvis (Authorization only; no Office role headers). */

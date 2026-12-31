@@ -3,6 +3,7 @@ import { Bell } from 'lucide-react'
 import type { Id } from '../../shared/types'
 import { Button } from '../components/ui/button'
 import { cn } from '@/lib/utils'
+import { modChord } from '../shell/modLabel'
 import { NeedsYouPopover } from './NeedsYouPopover'
 import type { NeedsYouItem } from './needsYou'
 
@@ -16,6 +17,7 @@ export interface NeedsYouButtonProps {
 export function NeedsYouButton({ items, onOpenSession, className }: NeedsYouButtonProps): ReactElement {
   const count = items.length
   const label = count === 0 ? 'Needs you: nothing' : `Needs you: ${String(count)}`
+  const tip = `${label} · ${modChord('Shift+Down')} / ${modChord('Shift+Up')}`
   return (
     <NeedsYouPopover items={items} onOpenSession={onOpenSession}>
       <Button
@@ -23,7 +25,7 @@ export function NeedsYouButton({ items, onOpenSession, className }: NeedsYouButt
         size="icon-xs"
         className={cn('relative text-muted-foreground', count > 0 && 'text-amber-500', className)}
         aria-label={label}
-        title={label}
+        title={tip}
         data-needs-you-button=""
         data-count={count}
       >

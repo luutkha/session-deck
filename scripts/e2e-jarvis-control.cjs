@@ -5,7 +5,7 @@
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const { sleep, waitFor, makeChecker, launchApp } = require('./e2e-lib.cjs')
+const { sleep, waitFor, makeChecker, launchApp, JARVIS_TOOL_COUNT } = require('./e2e-lib.cjs')
 
 const PORT = 9473
 
@@ -33,7 +33,7 @@ async function main() {
     const visiblePanes = () => ev('Array.from(document.querySelectorAll(".terminal-pane__viewport")).filter((v) => { const r = v.getBoundingClientRect(); return r.width > 0 && r.height > 0 }).length')
 
     const names = (await rpc('tools/list', {})).result.tools.map((x) => x.name)
-    t.check('tools/list offers the D55 tools (116 in all with D58 + D60 + D74 + D86 + D91 + D103 + D105 + D109 + D151)', names.length === 116 && ['get_screen_state', 'set_grid', 'update_settings', 'bulk_action', 'queue_change', 'office_submit_task', 'office_task_action', 'office_answer_question', 'office_update_settings', 'office_set_role'].every((n) => names.includes(n)), String(names.length))
+    t.check(`tools/list offers the D55 tools (${JARVIS_TOOL_COUNT} in all with D58 + D60 + D74 + D86 + D91 + D103 + D105 + D109 + D131 + D139 + D148 + D151)`, names.length === JARVIS_TOOL_COUNT && ['get_screen_state', 'set_grid', 'update_settings', 'bulk_action', 'queue_change', 'office_submit_task', 'office_task_action', 'office_answer_question', 'office_update_settings', 'office_set_role', 'set_keep_cache'].every((n) => names.includes(n)), String(names.length))
 
     // Three shell sessions in one folder.
     for (const name of ['ctl one', 'ctl two', 'ctl three']) await tool('create_session', { folder, name, agent: 'shell' })
@@ -139,12 +139,22 @@ async function main() {
     t.check('cost_report answers with three days', !cost.error && (cost.text.match(/\d{4}-\d\d-\d\d: \$/g) ?? []).length === 3, cost.text)
     const workers = await tool('list_workers')
     t.check('list_workers answers', !workers.error && /No workers/.test(workers.text), workers.text)
-    // A removal asks the user in the app; Cancel keeps everything.
-    const removal = tool('status_change', { action: 'remove', status: 'Ctl status' })
-    const asked = await waitFor(() => ev('!!document.querySelector("[role=alertdialog]") || null'), 8000, 200)
-    await ev('[...document.querySelectorAll("[role=alertdialog] button")].find((b) => b.innerText.trim() === "Cancel")?.click()')
-    const answered = await removal
-    t.check('status_change remove asks Yes/No; Cancel keeps the status', !!asked && /did not allow/.test(answered.text) && (await store()).data.statuses.some((s) => s.name === 'Ctl status'), answered.text)
+    // D145: local deletes (status remove, session remove) run immediately with no Yes/No.
+    const statusGone = await tool('status_change', { action: 'remove', status: 'Ctl status' })
+    t.check(
+      'D145: status_change remove runs immediately with no confirm',
+      !statusGone.error && /deleted|removed/i.test(statusGone.text) && !(await store()).data.statuses.some((s) => s.name === 'Ctl status'),
+      statusGone.text
+    )
+    await tool('create_session', { folder, name: 'ctl remove-me', agent: 'shell' })
+    await waitFor(async () => (await byName('ctl remove-me')) || null, 10000, 300)
+    const sessionGone = await tool('remove_session', { session: 'ctl remove-me' })
+    const confirmOpen = await ev('!!document.querySelector("[role=alertdialog]")')
+    t.check(
+      'D145: remove_session runs immediately with no confirm',
+      !sessionGone.error && /removed/i.test(sessionGone.text) && !(await byName('ctl remove-me')) && confirmOpen === false,
+      sessionGone.text
+    )
 
     // ======================================================================== D109 (Jarvis controls Office mode)
     // The user's complaint: "jarvis can not changes the template of adviser, i asked it and see nothing changes on the UI".
@@ -177,19 +187,17 @@ async function main() {
     t.check('D109: office_update_settings refuses a negative budget and leaves the settings unchanged',
       r.error && afterBadPatch.settings.budget.perTaskUsd === 3, r.text)
 
-    // ---- a custom role, then its delete through the person's Yes/No dialog
+    // ---- a custom role, then its delete (D145: a custom delete is local cleanup and runs with no Yes/No)
     r = await tool('office_set_role', { role: 'custom-security', title: 'Security Reviewer', agent: 'opencode' })
     const customRole = (await officeState()).settings.customRoles.find((x) => x.id === 'custom-security')
     t.check('D109: office_set_role creates a custom role on opencode',
       !r.error && customRole?.title === 'Security Reviewer' && customRole?.agent === 'opencode', `${r.text} | ${JSON.stringify(customRole)}`)
-    const deletion = tool('office_reset_role', { role: 'custom-security' })
-    const deleteDialog = await waitFor(() => ev(`(() => { const d = document.querySelector('[role=alertdialog]'); return d && /custom-security/.test(d.innerText) ? d.innerText : null })()`), 8000, 200)
-    await ev(`[...document.querySelectorAll('[role=alertdialog] button')].find((b) => b.innerText.trim() === 'Delete')?.click()`)
-    const deleted = await deletion
+    const deleted = await tool('office_reset_role', { role: 'custom-security' })
+    const deleteDialogOpen = await ev('!!document.querySelector("[role=alertdialog]")')
     const customGone = await waitFor(async () => (!(await officeState()).settings.customRoles.some((x) => x.id === 'custom-security') ? true : null), 8000, 200)
-    t.check('D109: office_reset_role asks Yes/No first; Delete deletes the custom role',
-      !!deleteDialog && !deleted.error && customGone === true,
-      `${String(deleteDialog ?? '').replace(/\s+/g, ' ').slice(0, 160)} | ${deleted.text}`)
+    t.check('D145: office_reset_role deletes a custom role immediately with no confirm',
+      deleteDialogOpen === false && !deleted.error && customGone === true,
+      `dialog=${String(deleteDialogOpen)} | ${deleted.text}`)
 
     // ---- export to a temp path, then preview the same file: nothing left to change
     const configPath = path.join(folder, 'office-config.json')

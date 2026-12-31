@@ -1,6 +1,7 @@
 import type { ReactElement } from 'react'
 import { SquareTerminal } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { modChord } from './modLabel'
 
 export interface EmptyStateProps {
   readonly onNewSession: () => void
@@ -8,17 +9,23 @@ export interface EmptyStateProps {
   readonly title?: string
   readonly description?: string
   readonly buttonLabel?: string
+  /** D142: an error line under the button (e.g. adding a repository failed). */
+  readonly note?: string | null
 }
 
 const OPS_TITLE = 'No open sessions'
-const OPS_DESCRIPTION = 'Pick a session in the sidebar, or press Ctrl+Shift+N to start a new one.'
 const OPS_BUTTON = 'New session'
+
+function defaultOpsDescription(): string {
+  return `Pick a session in the sidebar, or press ${modChord('Shift+N')} to start a new one.`
+}
 
 export function EmptyState({
   onNewSession,
   title = OPS_TITLE,
-  description = OPS_DESCRIPTION,
-  buttonLabel = OPS_BUTTON
+  description = defaultOpsDescription(),
+  buttonLabel = OPS_BUTTON,
+  note = null
 }: EmptyStateProps): ReactElement {
   return (
     <div className="flex h-full w-full flex-col items-center justify-center gap-4 p-6 text-center">
@@ -30,6 +37,10 @@ export function EmptyState({
         <p className="text-xs text-muted-foreground">{description}</p>
       </div>
       <Button onClick={onNewSession}>{buttonLabel}</Button>
+      {note !== null ? <p role="alert" className="max-w-md text-xs text-destructive">{note}</p> : null}
+      <p className="text-[11px] text-muted-foreground" data-empty-shortcuts-hint="">
+        Press {modChord('/')} for all keyboard shortcuts.
+      </p>
     </div>
   )
 }

@@ -132,7 +132,9 @@ describe('officeConfigFile', () => {
       autoFlow: true,
       landMode: 'merge',
       autoLand: false,
-      maxParallelDevelopers: 0
+      maxParallelDevelopers: 0,
+      // D145: auto-start backlog defaults on.
+      autoStartBacklog: true
     })
   })
 
@@ -468,11 +470,13 @@ describe('officeConfigFile', () => {
       autoFlow: true,
       landMode: 'merge',
       autoLand: false,
-      maxParallelDevelopers: 0
+      maxParallelDevelopers: 0,
+      autoStartBacklog: true
     })
     for (const value of ['yes', 3, null]) {
       expect(parseOfficeSettings({ workflow: { autoFlow: value } }).workflow.autoFlow).toBe(true)
       expect(parseOfficeSettings({ workflow: { autoLand: value } }).workflow.autoLand).toBe(false)
+      expect(parseOfficeSettings({ workflow: { autoStartBacklog: value } }).workflow.autoStartBacklog).toBe(true)
     }
     expect(parseOfficeSettings({ workflow: { landMode: 'squash' } }).workflow.landMode).toBe('merge')
     for (const value of [-1, 21, 2.5, '3', Number.NaN, null]) {
@@ -605,6 +609,14 @@ describe('officeConfigFile', () => {
     expect(() => validateOfficeSettings(full({ jiraGuide: 'x'.repeat(4001) }))).toThrow(/Jira guide/)
     expect(() => validateOfficeSettings(full({ jiraGuide: 42 }))).toThrow(/Jira guide/)
     expect(() => validateOfficeSettings(full({ autoContinueAfterRestart: 'yes' }))).toThrow(/autoContinueAfterRestart/)
+  })
+
+  it('D143: keeps the Auto recovery switches that were set (absent = on) and refuses a bad one', () => {
+    expect(parseOfficeSettings({}).recovery).toBeUndefined()
+    expect(parseOfficeSettings({ recovery: { hangCheck: false, bogus: true } }).recovery).toEqual({ hangCheck: false })
+    expect(validateOfficeSettings(full({ recovery: { quietPmRound: false } })).recovery).toEqual({ quietPmRound: false })
+    expect(() => validateOfficeSettings(full({ recovery: { quietPmRound: 'no' } }))).toThrow(/quietPmRound/)
+    expect(() => validateOfficeSettings(full({ recovery: { nope: true } }))).toThrow(/Unknown Auto recovery switch/)
   })
 
   it('D121: reads the person’s flow, dropping a plan this build cannot run', () => {

@@ -1,243 +1,13 @@
+// The Jarvis toolkit as a whole (D53): the core session tools and the sibling groups the factory appends (app,
+// screen, rest-of-app and the Changes-panel tools). The suites of the single tool files live next to them, under
+// tools/.
 import { describe, expect, it, vi } from 'vitest'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { AppSettings, AwaySummary, JarvisUiAction, QueuedPrompt, RuntimeState, Session, StoreData, TimelineTurn, UiMode, UsageState, WorktreeChanges } from '../../shared/types'
-import { DEFAULT_APP_SETTINGS } from '../../shared/types'
-import { createJarvisTools, READY_TIMEOUT_MS, type JarvisToolDeps } from './jarvisTools'
-import { createScheduleService } from './scheduleService'
-
-const session = (id: string, name: string, extra: Partial<Session> = {}): Session => ({
-  id, name, cwd: 'C:/p', groupId: null, statusId: null, order: 0, createdAt: 0, claudeArgs: [], ...extra
-})
-const running = (id: string, extra: Partial<RuntimeState> = {}): RuntimeState => ({ sessionId: id, run: 'running', exitCode: null, attention: null, ...extra })
-
-const TRUST_MENU = 'Do you trust the files in this folder?\r\n  Yes, I trust this folder\r\n  No, exit\r\n'
-
-function setup(sessions: Session[], runtime: RuntimeState[] = [], options: { confirm?: boolean } = {}) {
-  let data: StoreData = {
-    sessions,
-    groups: [{ id: 'g1', name: 'Backend', collapsed: false }],
-    groupOrder: ['g1'],
-    statuses: [{ id: 'st1', name: 'Review', color: '#fff' }],
-    repos: [{ id: 'r1', name: 'shop', path: 'C:/src/shop', createdAt: 0, collapsed: false }],
-    worktrees: [{ id: 'w1', repoId: 'r1', name: 'checkout', branch: 'checkout', path: 'C:/wt/checkout', baseBranch: 'main', baseCommit: '0'.repeat(40), createdAt: 0, collapsed: false }],
-    presets: [{ id: 'p1', name: 'api', cwd: tmpdir(), agent: 'claude', claudeArgs: ['--remote-control'], groupId: 'g1', statusId: null }]
-  } as unknown as StoreData
-  const states = new Map(runtime.map((r) => [r.sessionId, r]))
-  let clock = 100_000
-  const writes: Array<[string, string]> = []
-  const raw = new Map<string, string>()
-  const turns = new Map<string, TimelineTurn[]>()
-  const startTimes = new Map<string, number>()
-  const answers = new Map<string, string>()
-  const conversations = new Map<string, readonly { readonly role: 'user' | 'assistant'; readonly text: string; readonly at: number | null }[]>()
-  let usageState: UsageState = { account: null, sessions: [] }
-  let away: AwaySummary | null = null
-  let settings: AppSettings = DEFAULT_APP_SETTINGS
-  let codePoppedOut = false
-  const uiCalls: Array<{ mode: UiMode | undefined; action: JarvisUiAction }> = []
-  const scheduleService = createScheduleService({
-    readFile: async () => '',
-    writeFile: async () => undefined,
-    now: () => clock,
-    newId: () => 'sch1',
-    deliver: async () => undefined,
-    onChange: () => undefined,
-    setInterval: () => 0 as unknown as ReturnType<typeof setInterval>,
-    clearInterval: () => undefined,
-    onError: () => undefined
-  })
-  const setSession = (id: string, patch: Partial<Session>): void => {
-    data = { ...data, sessions: data.sessions.map((s) => (s.id === id ? { ...s, ...patch } : s)) }
-  }
-  const controller = {
-    createSession: vi.fn((input) => {
-      const created = session('new', input.name ?? 'folder', { cwd: input.cwd, agent: input.agent, groupId: input.groupId ?? null, claudeArgs: input.claudeArgs ?? [] })
-      data = { ...data, sessions: [...data.sessions, created] }
-      states.set('new', running('new'))
-      startTimes.set('new', clock)
-      return created
-    }),
-    forkSession: vi.fn((id: string): Session | Promise<Session> => session('fork', `${id} (fork)`)),
-    moveToOps: vi.fn((id: string, cwd: string, groupId: string | null): Session => {
-      setSession(id, { worktreeId: undefined, cwd, groupId })
-      return data.sessions.find((x) => x.id === id) as Session
-    }),
-    moveToWorktree: vi.fn((id: string, worktreeId: string): Session => {
-      setSession(id, { worktreeId })
-      return data.sessions.find((x) => x.id === id) as Session
-    }),
-    removeSession: vi.fn(),
-    removeWorktree: vi.fn(),
-    closeSession: vi.fn(),
-    reopenSession: vi.fn((id: string) => {
-      setSession(id, { closedAt: undefined })
-      states.set(id, running(id))
-      startTimes.set(id, clock)
-    }),
-    restartSession: vi.fn(async () => undefined),
-    sleepSession: vi.fn(),
-    setOpencodeModel: vi.fn((_id: string, _model: string | undefined): 'restarted' | 'next-start' | 'restart-failed' => 'restarted'),
-    wakeSession: vi.fn((id: string) => {
-      states.set(id, running(id))
-      startTimes.set(id, clock)
-      return true
-    }),
-    resumeInBackground: vi.fn(() => true),
-    writeToPty: vi.fn((id: string, text: string) => {
-      writes.push([id, text])
-      if (text === '\r') states.set(id, { ...(states.get(id) ?? running(id)), activity: 'working' })
-    })
-  }
-  const store = {
-    renameSession: vi.fn(),
-    setSessionStatus: vi.fn(),
-    moveSession: vi.fn(),
-    setSessionNotes: vi.fn(),
-    setSessionTags: vi.fn((id: string, tags: readonly string[]) => setSession(id, { tags: tags.length > 0 ? [...tags] : undefined })),
-    setKeepAwake: vi.fn(),
-    createGroup: vi.fn((name: string) => ({ id: 'g2', name })),
-    removeGroup: vi.fn(),
-    setSessionQueue: vi.fn((id: string, items: readonly QueuedPrompt[]) => setSession(id, { queue: items }))
-  }
-  const deps: JarvisToolDeps = {
-    getData: () => data,
-    getRuntime: (id) => states.get(id),
-    controller,
-    store,
-    queueChanged: vi.fn(),
-    screenText: async (id) => `screen of ${id}`,
-    rawOutput: (id) => raw.get(id) ?? '',
-    timeline: (id) => turns.get(id) ?? [],
-    search: async () => ({ hits: [], truncated: false, searchedSessions: 0 }),
-    lastAnswer: async (s) => answers.get(s.id) ?? null,
-    conversation: async (s) => conversations.get(s.id) ?? null,
-    usage: () => usageState,
-    allTurns: () => [...turns.values()].flat(),
-    lastAway: () => away,
-    schedules: scheduleService,
-    code: {
-      addRepo: vi.fn(async (folder: string) => {
-        const repo = { id: 'r2', name: 'added', path: folder, createdAt: 0, collapsed: false }
-        data = { ...data, repos: [...(data.repos ?? []), repo] }
-        return repo
-      }),
-      createWorktree: vi.fn(async (input: { repoId: string; name: string; baseBranch: string; agent: string }) => {
-        const worktree = { id: 'w2', repoId: input.repoId, name: input.name, branch: 'login-fix', path: 'C:/wt/login-fix', baseBranch: input.baseBranch, baseCommit: '0'.repeat(40), createdAt: 0, collapsed: false }
-        const created = session('ws', input.name, { cwd: worktree.path, worktreeId: 'w2', agent: input.agent as Session['agent'] })
-        data = { ...data, worktrees: [...(data.worktrees ?? []), worktree], sessions: [...data.sessions, created] }
-        states.set('ws', running('ws'))
-        startTimes.set('ws', clock)
-        return { worktree, session: created }
-      }),
-      branches: vi.fn(async () => ({ current: 'main', branches: ['dev', 'main'] })),
-      changes: vi.fn(async (worktreeId: string): Promise<WorktreeChanges> => ({
-        worktreeId,
-        files: [
-          { path: 'src/a.ts', kind: 'modified', additions: 10, deletions: 2, uncommitted: true },
-          { path: 'src/new.ts', oldPath: 'src/old.ts', kind: 'renamed', additions: 0, deletions: 0 },
-          { path: 'logo.png', kind: 'added', additions: null, deletions: null }
-        ],
-        truncated: false, additions: 10, deletions: 2, computedAt: 0
-      })),
-      removeWorktree: vi.fn(),
-      git: {
-        branchStatus: vi.fn(async (worktreeId: string) => ({ worktreeId, branch: 'checkout', baseBranch: 'main', remote: 'origin', upstream: null, ahead: 2, behind: 0, uncommitted: 1, repoFolder: false, compareUrl: 'https://github.com/acme/shop/compare/main...checkout?expand=1', ghReady: false })),
-        commit: vi.fn(async (input: { paths: readonly string[]; message: string }) => ({ sha: 'abcdef1234567890abcdef1234567890abcdef12', subject: input.message.split(/\r?\n/)[0], files: input.paths.length })),
-        push: vi.fn(async () => ({ remote: 'origin', branch: 'checkout' })),
-        pull: vi.fn(async () => ({ remote: 'origin', branch: 'checkout', updated: true })),
-        createPr: vi.fn(async () => ({ url: 'https://github.com/acme/shop/compare/main...checkout?expand=1', created: false })),
-        merge: vi.fn(async () => ({ merged: true, message: 'Merged checkout into main.' })),
-        removalInfo: vi.fn(async (worktreeId: string) => ({ worktreeId, repoFolder: false, branch: 'checkout', baseBranch: 'main', path: 'C:/wt/checkout', uncommitted: 0, branchMerged: false, folderExists: true })),
-        remove: vi.fn(async () => ({ folderDeleted: true, branchDeleted: false, note: 'The branch checkout has commits main does not have, so it was kept.' }))
-      }
-    },
-    openSession: vi.fn(),
-    confirm: vi.fn(async () => options.confirm ?? false),
-    startedAt: (id) => startTimes.get(id) ?? 0,
-    lastOutputAt: () => 0,
-    now: () => clock,
-    sleep: async (ms) => {
-      clock += ms
-    },
-    newId: () => 'q1',
-    log: vi.fn(),
-    app: {
-      getSettings: vi.fn(() => settings),
-      updateSettings: vi.fn((patch: unknown) => {
-        const p = patch as Record<string, Record<string, unknown>>
-        const next = { ...settings } as unknown as Record<string, Record<string, unknown>>
-        for (const [section, fields] of Object.entries(p)) {
-          if (next[section] === undefined) throw new Error(`Invalid settings: unknown section "${section}"`)
-          next[section] = { ...next[section], ...fields }
-        }
-        settings = next as unknown as AppSettings
-        return settings
-      }),
-      setChecklist: vi.fn((id: string, items: unknown) => setSession(id, { checklist: items as Session['checklist'] })),
-      sendQueuedNow: vi.fn(),
-      renameGroup: vi.fn(),
-      setGroupCollapsed: vi.fn(),
-      reorderGroups: vi.fn(),
-      upsertStatus: vi.fn(),
-      removeStatus: vi.fn(),
-      reorderStatuses: vi.fn(),
-      savePreset: vi.fn(),
-      removePreset: vi.fn(),
-      clearAttention: vi.fn(),
-      markUnread: vi.fn(),
-      refreshUsage: vi.fn(async () => ({ ok: true as const })),
-      autopilot: {
-        state: vi.fn(async () => ({ sleptForQuota: ['a'], stoppedAtLimit: [], resetsAt: null })),
-        sleepIdle: vi.fn(async () => ['a']),
-        wake: vi.fn(async () => ['a'])
-      },
-      removeRepo: vi.fn(),
-      fileDiff: vi.fn(async (worktreeId: string, path: string) => ({ worktreeId, path, diff: '@@ -1 +1 @@\n-old\n+new\n', binary: false, truncated: false })),
-      workers: vi.fn(() => [{ id: 'wk1', name: 'tests runner', model: 'm', status: 'running' as const, statusDetail: '', startedAt: 0, finishedAt: null, costUsd: 0.5, tokens: 1, dir: 'C:/p', ownerSessionIds: ['a'], lines: [] }]),
-      windowState: vi.fn(() => ({ codePoppedOut })),
-      popOutCode: vi.fn(),
-      dockCode: vi.fn()
-    },
-    control: {
-      setRepoCollapsed: vi.fn(),
-      setWorktreeCollapsed: vi.fn(),
-      openLink: vi.fn(async (_id: string, link: string) => (link.includes('missing') ? { ok: false, error: 'Not found' } : link.endsWith('.bat') ? { ok: true, kind: 'file' as const, revealed: true } : { ok: true, kind: 'url' as const })),
-      pathKind: vi.fn(async (p: string) => (p.includes('missing') ? null : p.endsWith('dir') ? 'folder' as const : 'file' as const)),
-      copyImage: vi.fn(() => true),
-      loginItem: { get: vi.fn(() => ({ supported: true, openAtLogin: false })), set: vi.fn((on: boolean) => ({ supported: true, openAtLogin: on })) },
-      showWindow: vi.fn(),
-      hideWindow: vi.fn(),
-      quit: vi.fn()
-    },
-    system: {
-      systemInfo: vi.fn(() => ({ platform: 'win32', osRelease: '10.0', arch: 'x64', cpuModel: 'Test CPU', cpuCores: 8, totalMemoryMB: 16384, freeMemoryMB: 8192, displays: [{ widthPx: 1920, heightPx: 1080, scaleFactor: 1 }] })),
-      getGpu: vi.fn(async () => ({ mode: 'hardware' as const, renderer: 'Test GPU', accelerationDisabled: false, webgl: 'enabled', pref: 'auto' as const })),
-      setGpuPref: vi.fn()
-    },
-    ui: vi.fn(async (mode: UiMode | undefined, action: JarvisUiAction) => {
-      uiCalls.push({ mode, action })
-      return `ui ${action.kind}`
-    })
-  }
-  const tools = createJarvisTools(deps)
-  const call = (name: string, args: Record<string, unknown> = {}): Promise<string> => {
-    const tool = tools.find((t) => t.name === name)
-    if (tool === undefined) throw new Error(`no tool ${name}`)
-    return tool.run(args)
-  }
-  return {
-    call, controller, store, deps, code: deps.code as unknown as Record<string, ReturnType<typeof vi.fn>> & { git: Record<string, ReturnType<typeof vi.fn>> }, writes, raw, states, turns, startTimes, answers, conversations, data: () => data,
-    setUsage: (u: UsageState) => { usageState = u },
-    setAway: (a: AwaySummary | null) => { away = a },
-    app: deps.app as unknown as Record<string, ReturnType<typeof vi.fn>> & { autopilot: Record<string, ReturnType<typeof vi.fn>> },
-    control: deps.control as unknown as Record<string, ReturnType<typeof vi.fn>> & { loginItem: Record<string, ReturnType<typeof vi.fn>> },
-    uiCalls,
-    settings: () => settings,
-    setCodePoppedOut: (v: boolean) => { codePoppedOut = v }
-  }
-}
+import type { TimelineTurn } from '../../shared/types'
+import { createJarvisTools, READY_TIMEOUT_MS } from './jarvisTools'
+import { running, session, setup, TRUST_MENU } from './tools/testHelpers'
 
 describe('jarvis tools', () => {
   it('lists sessions without Jarvis, with state, group and status', async () => {
@@ -343,21 +113,27 @@ describe('jarvis tools', () => {
     expect(await call('close_session', { session: 'A' })).toBe('"A" is closed.')
   })
 
-  it('asks the user before removing; No changes nothing', async () => {
-    const refused = setup([session('a', 'API')])
-    expect(await refused.call('remove_session', { session: 'API' })).toContain('did not allow')
-    expect(refused.controller.removeSession).not.toHaveBeenCalled()
-    expect(refused.deps.confirm).toHaveBeenCalledWith(expect.objectContaining({ title: 'Jarvis: remove session', confirmLabel: 'Remove' }))
+  it('D145: removes a session immediately with no confirm', async () => {
+    const { call, controller, deps } = setup([session('a', 'API')])
+    expect(await call('remove_session', { session: 'API' })).toBe('"API" was removed.')
+    expect(controller.removeSession).toHaveBeenCalledWith('a')
+    expect(deps.confirm).not.toHaveBeenCalled()
+  })
 
-    const allowed = setup([session('a', 'API')], [], { confirm: true })
-    expect(await allowed.call('remove_session', { session: 'API' })).toBe('"API" was removed.')
-    expect(allowed.controller.removeSession).toHaveBeenCalledWith('a')
+  it('D145: removes several sessions immediately with no confirm', async () => {
+    const { call, controller, deps } = setup([session('a', 'API'), session('b', 'Web'), session('c', 'Docs')])
+    expect(await call('remove_sessions', { sessions: ['API', 'a', 'Web'] })).toContain('Removed 2 session')
+    expect(controller.removeSession).toHaveBeenCalledTimes(2)
+    expect(controller.removeSession).toHaveBeenCalledWith('a')
+    expect(controller.removeSession).toHaveBeenCalledWith('b')
+    expect(deps.confirm).not.toHaveBeenCalled()
   })
 
   it('refuses an ambiguous name instead of guessing', async () => {
     const { call, controller } = setup([session('a', 'api one'), session('b', 'api two')], [], { confirm: true })
     await expect(call('remove_session', { session: 'api' })).rejects.toThrow('Ask the user which one')
     expect(controller.removeSession).not.toHaveBeenCalled()
+    await expect(call('remove_sessions', { sessions: ['api'] })).rejects.toThrow('Ask the user which one')
   })
 
   it('creates a session from a preset, with group, Remote Control and a first prompt', async () => {
@@ -391,9 +167,11 @@ describe('jarvis tools', () => {
     await call('move_to_group', { session: 'API', group: 'backend' })
     expect(store.moveSession).toHaveBeenCalledWith('a', 'g1', 0)
     await call('set_notes', { session: 'API', notes: 'new', append: true })
-    expect(store.setSessionNotes).toHaveBeenCalledWith('a', 'old\nnew')
+    expect(store.setSessionNotes).toHaveBeenCalledWith('a', 'old\nnew', 'agent')
     await call('set_keep_awake', { session: 'API', keep_awake: true })
     expect(store.setKeepAwake).toHaveBeenCalledWith('a', true)
+    await call('set_keep_cache', { session: 'API', keep_cache: true })
+    expect(store.setKeepCache).toHaveBeenCalledWith('a', true)
     await call('rename_session', { session: 'API', name: 'Backend API' })
     expect(store.renameSession).toHaveBeenCalledWith('a', 'Backend API')
   })
@@ -564,10 +342,11 @@ describe('jarvis tools', () => {
     expect(text).toContain('- added logo.png (+? -?)')
   })
 
-  it('removes a worktree through the Code mode path after a Yes', async () => {
-    const { call, code } = setup([], [], { confirm: true })
+  it('D145: removes a worktree through the Code mode path with no confirm', async () => {
+    const { call, code, deps } = setup([])
     expect(await call('remove_worktree', { worktree: 'checkout' })).toBe('Worktree "checkout" was removed.')
     expect(code.removeWorktree).toHaveBeenCalledWith('w1')
+    expect(deps.confirm).not.toHaveBeenCalled()
   })
 
   it('D60: branch status, commit (all uncommitted by default), push / PR / merge after a Yes', async () => {
@@ -593,12 +372,13 @@ describe('jarvis tools', () => {
     expect(code.git.merge).not.toHaveBeenCalled()
   })
 
-  it('D60: remove_worktree delete_from_disk goes through the git path and reports what stayed', async () => {
-    const { call, code } = setup([], [], { confirm: true })
+  it('D60/D145: remove_worktree delete_from_disk goes through the git path with no confirm', async () => {
+    const { call, code, deps } = setup([])
     const result = await call('remove_worktree', { worktree: 'checkout', delete_from_disk: true })
     expect(result).toBe('Worktree "checkout" was removed. Folder deleted, branch kept. The branch checkout has commits main does not have, so it was kept.')
     expect(code.git.remove).toHaveBeenCalledWith('w1', { deleteFromDisk: true, discardChanges: false, deleteUnmergedBranch: false })
     expect(code.removeWorktree).not.toHaveBeenCalled()
+    expect(deps.confirm).not.toHaveBeenCalled()
     code.git.removalInfo.mockResolvedValueOnce({ worktreeId: 'w1', repoFolder: false, branch: 'checkout', baseBranch: 'main', path: 'C:/wt/checkout', uncommitted: 2, branchMerged: true, folderExists: true })
     await expect(call('remove_worktree', { worktree: 'checkout', delete_from_disk: true })).rejects.toThrow('2 uncommitted file(s)')
   })
@@ -637,21 +417,29 @@ describe('jarvis tools', () => {
     expect(await call('undo_last_action')).toBe('Nothing to undo.')
   })
 
-  it('undoes close (reopen), notes, keep awake and a new group; removals are not on the stack', async () => {
+  it('undoes close (reopen), notes, keep awake, keep cache and a new group; removals are not on the stack', async () => {
     const { call, controller, store } = setup([session('a', 'API', { notes: 'keep me' }), session('b', 'Web')], [running('a'), running('b')], { confirm: true })
     await call('close_session', { session: 'Web' })
     await call('set_notes', { session: 'API', notes: 'new' })
     await call('set_keep_awake', { session: 'API', keep_awake: true })
+    await call('set_keep_cache', { session: 'API', keep_cache: true })
     await call('create_group', { name: 'Tmp' })
     await call('remove_session', { session: 'Web' })
     await call('undo_last_action')
     expect(store.removeGroup).toHaveBeenCalledWith('g2')
     await call('undo_last_action')
+    expect(store.setKeepCache).toHaveBeenLastCalledWith('a', false)
+    await call('undo_last_action')
     expect(store.setKeepAwake).toHaveBeenLastCalledWith('a', false)
     await call('undo_last_action')
-    expect(store.setSessionNotes).toHaveBeenLastCalledWith('a', 'keep me')
+    expect(store.setSessionNotes).toHaveBeenLastCalledWith('a', 'keep me', 'agent')
     await call('undo_last_action')
     expect(controller.reopenSession).toHaveBeenCalledWith('b')
+  })
+
+  it('refuses Keep cache on a plain shell session', async () => {
+    const { call } = setup([session('a', 'Shell', { agent: 'shell' })])
+    await expect(call('set_keep_cache', { session: 'Shell', keep_cache: true })).rejects.toThrow(/CLI agent/)
   })
 
   it('undoes a new schedule and a removed one', async () => {
@@ -740,7 +528,7 @@ describe('Jarvis app tools (D55)', () => {
     expect(t.app.reorderGroups).toHaveBeenCalledWith(['g1'])
   })
 
-  it('creates, updates and reorders statuses; removing one asks first', async () => {
+  it('D145: creates, updates and reorders statuses; removing one runs immediately', async () => {
     const t = setup([session('a', 'API', { statusId: 'st1' })])
     await t.call('status_change', { action: 'create', name: 'Blocked', color: '#ff0000' })
     expect(t.app.upsertStatus).toHaveBeenCalledWith({ id: 'q1', name: 'Blocked', color: '#ff0000' })
@@ -748,11 +536,9 @@ describe('Jarvis app tools (D55)', () => {
     expect(t.app.removeStatus).toHaveBeenCalledWith('q1')
     await t.call('status_change', { action: 'update', status: 'Review', color: '#00ff00' })
     expect(t.app.upsertStatus).toHaveBeenLastCalledWith({ id: 'st1', name: 'Review', color: '#00ff00' })
-    expect(await t.call('status_change', { action: 'remove', status: 'Review' })).toContain('did not allow')
-    expect(t.app.removeStatus).toHaveBeenCalledTimes(1)
-    const yes = setup([session('a', 'API')], [], { confirm: true })
-    expect(await yes.call('status_change', { action: 'remove', status: 'Review' })).toContain('was deleted')
-    expect(yes.app.removeStatus).toHaveBeenCalledWith('st1')
+    expect(await t.call('status_change', { action: 'remove', status: 'Review' })).toContain('was deleted')
+    expect(t.app.removeStatus).toHaveBeenCalledWith('st1')
+    expect(t.deps.confirm).not.toHaveBeenCalled()
   })
 
   it('lists, saves and removes presets', async () => {
@@ -1013,13 +799,29 @@ describe('jarvis tools: the rest of the app (D58)', () => {
   })
 
   it('attaches files as a bracketed paste when the agent asked for it, or an image through the clipboard', async () => {
-    const t = setup([session('a', 'API'), session('o', 'Open', { agent: 'opencode' })], [running('a'), running('o')])
+    const t = setup(
+      [
+        session('a', 'API'),
+        session('o', 'Open', { agent: 'opencode' }),
+        session('c', 'Cur', { agent: 'cursor' }),
+        session('s', 'Sh', { agent: 'shell' })
+      ],
+      [running('a'), running('o'), running('c'), running('s')]
+    )
     t.raw.set('a', '\x1b[?2004l...\x1b[?2004h>')
+    t.raw.set('c', '\x1b[?2004l...\x1b[?2004h>')
     expect(await t.call('attach_files', { session: 'api', paths: ['C:/shots/a b.png', 'C:/src/dir'] })).toContain('Attached 2 file(s)')
     expect(t.writes.at(-1)).toEqual(['a', '\x1b[200~"C:/shots/a b.png" C:/src/dir \x1b[201~'])
     await t.call('attach_files', { session: 'open', paths: ['C:/shots/x.png'], image_via_clipboard: true })
     expect(t.control.copyImage).toHaveBeenCalledWith('C:/shots/x.png')
     expect(t.writes.at(-1)).toEqual(['o', '\x16'])
+    await t.call('attach_files', { session: 'api', paths: ['C:/shots/x.png'], image_via_clipboard: true })
+    expect(t.writes.at(-1)).toEqual(['a', process.platform === 'win32' ? '\x1bv' : '\x16'])
+    // D128/D129: Cursor + Shell paste the image path (no clipboard keys).
+    await t.call('attach_files', { session: 'cur', paths: ['C:/shots/x.png'], image_via_clipboard: true })
+    expect(t.writes.at(-1)).toEqual(['c', '\x1b[200~C:/shots/x.png \x1b[201~'])
+    await t.call('attach_files', { session: 'sh', paths: ['C:/shots/x.png'], image_via_clipboard: true })
+    expect(t.writes.at(-1)).toEqual(['s', 'C:/shots/x.png '])
     await expect(t.call('attach_files', { session: 'api', paths: ['C:/missing.txt'] })).rejects.toThrow('Nothing at')
     await expect(t.call('attach_files', { session: 'api', paths: ['relative.txt'] })).rejects.toThrow('not a full path')
     t.raw.set('a', '')
@@ -1038,119 +840,6 @@ describe('jarvis tools: the rest of the app (D58)', () => {
     expect(t.control.loginItem.set).toHaveBeenCalledWith(true)
     expect(await t.call('app_window', { action: 'quit' })).toContain('said no')
     expect(t.control.quit).not.toHaveBeenCalled()
-  })
-})
-
-describe('Jarvis set_session_model (D79)', () => {
-  const MODEL = 'opencode/deepseek-v4.1-flash-free'
-
-  it('changes the model of a running OpenCode session and undoes it with the old model', async () => {
-    const { call, controller } = setup(
-      [session('o', 'Open', { agent: 'opencode', model: 'p/old' })],
-      [running('o')]
-    )
-    expect(await call('set_session_model', { session: 'open', model: MODEL })).toBe(
-      `"Open" now runs ${MODEL}; its conversation was restarted on it.`
-    )
-    expect(controller.setOpencodeModel).toHaveBeenCalledWith('o', MODEL)
-    expect(await call('undo_last_action')).toContain('Undone: change the model of "Open"')
-    expect(controller.setOpencodeModel).toHaveBeenLastCalledWith('o', 'p/old')
-  })
-
-  it('says when the new model only applies at the next start (sleeping, stopped, closed or no conversation)', async () => {
-    const t = setup([session('o', 'Open', { agent: 'opencode', closedAt: 3 })])
-    t.controller.setOpencodeModel.mockReturnValueOnce('next-start')
-    expect(await t.call('set_session_model', { session: 'open', model: MODEL })).toContain('it starts on it the next time')
-  })
-
-  it('reports a session that was not restarted (model stored, asleep)', async () => {
-    const t = setup([session('o', 'Open', { agent: 'opencode' })], [running('o')])
-    t.controller.setOpencodeModel.mockReturnValueOnce('restart-failed')
-    const text = await t.call('set_session_model', { session: 'open', model: MODEL })
-    expect(text).toContain(`now uses ${MODEL}`)
-    expect(text).toContain('could not be started again')
-    expect(text).toContain('wake_session')
-  })
-
-  it('refuses Claude and shell sessions with a clear message and changes nothing', async () => {
-    const { call, controller } = setup([session('a', 'API'), session('s', 'Shell', { agent: 'shell' })])
-    await expect(call('set_session_model', { session: 'api', model: MODEL })).rejects.toThrow('"API" is a Claude session')
-    await expect(call('set_session_model', { session: 'api', model: MODEL })).rejects.toThrow('Only OpenCode and Cursor sessions can change model here.')
-    await expect(call('set_session_model', { session: 'shell', model: MODEL })).rejects.toThrow('"Shell" is a shell session')
-    expect(controller.setOpencodeModel).not.toHaveBeenCalled()
-  })
-
-  it('changes a Cursor session\'s model with a plain name and undoes it with the old one (D81)', async () => {
-    const { call, controller } = setup(
-      [session('c', 'Cursor', { agent: 'cursor', model: 'gpt-5', cursorChatId: 'chat_12345678' })],
-      [running('c')]
-    )
-    expect(await call('set_session_model', { session: 'cursor', model: 'sonnet-4-thinking' })).toBe(
-      '"Cursor" now runs sonnet-4-thinking; its conversation was restarted on it.'
-    )
-    expect(controller.setOpencodeModel).toHaveBeenCalledWith('c', 'sonnet-4-thinking')
-    expect(await call('undo_last_action')).toContain('Undone: change the model of "Cursor"')
-    expect(controller.setOpencodeModel).toHaveBeenLastCalledWith('c', 'gpt-5')
-  })
-
-  it('an empty model puts a Cursor or OpenCode session back on the agent default (D81)', async () => {
-    const { call, controller } = setup(
-      [session('c', 'Cursor', { agent: 'cursor', model: 'gpt-5', cursorChatId: 'chat_12345678' }), session('o', 'Open', { agent: 'opencode', model: 'p/old' })],
-      [running('c'), running('o')]
-    )
-    expect(await call('set_session_model', { session: 'cursor', model: '' })).toBe("\"Cursor\" now runs the agent's default model; its conversation was restarted on it.")
-    expect(controller.setOpencodeModel).toHaveBeenLastCalledWith('c', undefined)
-    await call('set_session_model', { session: 'open', model: '   ' })
-    expect(controller.setOpencodeModel).toHaveBeenLastCalledWith('o', undefined)
-    expect(await call('undo_last_action')).toContain('Undone: change the model of "Open"')
-    expect(controller.setOpencodeModel).toHaveBeenLastCalledWith('o', 'p/old')
-  })
-
-  it('reopening a session closed a moment ago waits for its old process to exit (D81)', async () => {
-    const { call, controller } = setup([session('c', 'C', { agent: 'cursor', closedAt: 5 })])
-    const real = controller.reopenSession.getMockImplementation()
-    let attempts = 0
-    controller.reopenSession.mockImplementation((id: string) => {
-      attempts += 1
-      if (attempts < 3) throw new Error(`Session is still stopping: ${id}`)
-      real?.(id)
-    })
-    expect(await call('wake_session', { session: 'C' })).toBe('"C" was reopened.')
-    expect(attempts).toBe(3)
-  })
-
-  it('refuses a bad Cursor model name before touching the session', async () => {
-    const { call, controller } = setup([session('c', 'Cursor', { agent: 'cursor' })])
-    await expect(call('set_session_model', { session: 'cursor', model: 'not a model!' })).rejects.toThrow(
-      '"not a model!" is not a Cursor model name: use letters, digits and . _ : / @ - only, like gpt-5 or sonnet-4-thinking.'
-    )
-    expect(controller.setOpencodeModel).not.toHaveBeenCalled()
-  })
-
-  it('refuses a flag-looking, malformed or over-long model before touching the session', async () => {
-    const { call, controller } = setup([session('o', 'Open', { agent: 'opencode' })])
-    await expect(call('set_session_model', { session: 'open', model: '-rf' })).rejects.toThrow('looks like a command flag')
-    await expect(call('set_session_model', { session: 'open', model: 'provider model' })).rejects.toThrow('is not a model id')
-    await expect(call('set_session_model', { session: 'open', model: `p/${'x'.repeat(120)}` })).rejects.toThrow('too long')
-    await expect(call('set_session_model', { session: 'open' })).rejects.toThrow('"model" is required')
-    expect(controller.setOpencodeModel).not.toHaveBeenCalled()
-  })
-})
-
-describe('Jarvis fork_session (D79)', () => {
-  it('calls an OpenCode result a copy, not a true fork', async () => {
-    const t = setup([session('o', 'Open', { agent: 'opencode', opencodeSessionId: 'ses_abc12345678' })])
-    t.controller.forkSession.mockReturnValueOnce(Promise.resolve(session('c', 'Open (fork)', { agent: 'opencode' })))
-    expect(await t.call('fork_session', { session: 'open' })).toBe(
-      'Copied "Open" into "Open (fork)" (id c). OpenCode has no true fork: this is a copy of its conversation, so the two now move apart.'
-    )
-  })
-
-  it('still forks a Claude session and reports what the controller refused', async () => {
-    const t = setup([session('a', 'API'), session('w', 'Web')])
-    expect(await t.call('fork_session', { session: 'api' })).toBe('Forked "API" into "a (fork)" (id fork).')
-    t.controller.forkSession.mockRejectedValueOnce(new Error('Nothing to fork yet: this session has no saved conversation.'))
-    await expect(t.call('fork_session', { session: 'web' })).rejects.toThrow('Nothing to fork yet')
   })
 })
 
@@ -1220,33 +909,5 @@ describe('G9: tags and Changes panel tools', () => {
     await expect(t.call('changes_set_layout', { session: 'nope', tree: true })).rejects.toThrow('No session matches "nope"')
     await expect(t.call('changes_set_layout', { session: 'api', tree: true })).rejects.toThrow('not in a worktree')
     expect(t.uiCalls).toHaveLength(0)
-  })
-})
-
-describe('Jarvis move_session_to_code (D88)', () => {
-  it('asks first, then moves the Ops session into the named worktree', async () => {
-    const t = setup([session('a', 'Docs')], [], { confirm: true })
-    expect(await t.call('move_session_to_code', { session: 'docs', worktree: 'checkout' })).toContain('Moved "Docs" into worktree "checkout"')
-    expect(t.deps.confirm).toHaveBeenCalledWith(expect.objectContaining({ title: 'Jarvis: move session to Code mode', confirmLabel: 'Move' }))
-    expect(t.controller.moveToWorktree).toHaveBeenCalledWith('a', 'w1')
-  })
-
-  it('registers an undo that puts the session back in its old folder and group', async () => {
-    const t = setup([session('a', 'Docs', { cwd: 'C:/notes', groupId: 'g1' })], [], { confirm: true })
-    await t.call('move_session_to_code', { session: 'docs', worktree: 'checkout' })
-    expect(await t.call('undo_last_action', {})).toContain('move "Docs" back to Ops')
-    expect(t.controller.moveToOps).toHaveBeenCalledWith('a', 'C:/notes', 'g1')
-  })
-
-  it('does nothing when the user declines', async () => {
-    const t = setup([session('a', 'Docs')], [], { confirm: false })
-    expect(await t.call('move_session_to_code', { session: 'docs', worktree: 'checkout' })).toContain('declined')
-    expect(t.controller.moveToWorktree).not.toHaveBeenCalled()
-  })
-
-  it('refuses a session that is already in a worktree, without asking', async () => {
-    const t = setup([session('a', 'Docs', { worktreeId: 'w1' })], [], { confirm: true })
-    await expect(t.call('move_session_to_code', { session: 'docs', worktree: 'checkout' })).rejects.toThrow('already a Code session')
-    expect(t.deps.confirm).not.toHaveBeenCalled()
   })
 })

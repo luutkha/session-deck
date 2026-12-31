@@ -252,7 +252,7 @@ describe('buildOfficeSnapshot', () => {
       input({
         tasks: [
           task({ id: 'old', updatedAt: 10 }),
-          task({ id: 'new', updatedAt: 30, status: 'review', developerSession: 'dev', notes: ['n'] }),
+          task({ id: 'new', updatedAt: 30, status: 'review', developerSession: 'dev', notes: ['n'], heldFrom: 'in-progress' }),
           task({ id: 'mid', updatedAt: 20 })
         ]
       })
@@ -265,10 +265,11 @@ describe('buildOfficeSnapshot', () => {
       status: 'review',
       developerSession: 'dev',
       notes: ['n'],
+      createdAt: NOW,
       updatedAt: 30,
       origin: 'user'
     })
-    expect('createdAt' in snapshot.tasks[0]).toBe(false)
+    expect('heldFrom' in snapshot.tasks[0]).toBe(false)
   })
 
   it('copies the consulted advisers (only when there are some) and the Tester verdict', () => {
@@ -662,5 +663,24 @@ describe('buildOfficeSnapshot', () => {
     // 0 = no cap: absent, like a missing input.
     expect('todayCapUsd' in buildOfficeSnapshot(input({ dayCapUsd: 0 }))).toBe(false)
     expect('developerSlots' in buildOfficeSnapshot(input())).toBe(false)
+  })
+})
+
+describe('buildOfficeSnapshot auto recovery (D143)', () => {
+  it('gives a stuck task the time of its next automatic step, and none while paused or on hold', () => {
+    const stuck = { role: 'ba' as const, message: 'No progress for 6m; nudged the owner', at: NOW - 60_000, count: 1 }
+    const snapshot = buildOfficeSnapshot(
+      input({
+        tasks: [
+          task({ id: 't-1', updatedAt: NOW - 600_000, status: 'in-progress', stuck }),
+          task({ id: 't-2', updatedAt: NOW, status: 'in-progress', stuck, paused: { reason: 'budget', at: NOW } }),
+          task({ id: 't-3', updatedAt: NOW, status: 'in-progress' })
+        ]
+      })
+    )
+    const byId = new Map(snapshot.tasks.map((view) => [view.id, view]))
+    expect(byId.get('t-1')?.autoCheckAt).toBe(NOW - 60_000 + 5 * 60_000)
+    expect(byId.get('t-2')?.autoCheckAt).toBeUndefined()
+    expect(byId.get('t-3')?.autoCheckAt).toBeUndefined()
   })
 })

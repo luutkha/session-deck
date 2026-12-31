@@ -33,6 +33,7 @@ function makeTask(overrides: Partial<OfficeTaskView> = {}): OfficeTaskView {
     description: '',
     status: 'pending-question',
     notes: [],
+    createdAt: 0,
     updatedAt: 0,
     origin: 'user',
     ...overrides
@@ -157,9 +158,10 @@ describe('toggleOption', () => {
 })
 
 describe('draftProblem', () => {
-  it('asks for one option, or other text when allowed', () => {
+  // D145: single/multi always accept free text as a full answer, with or without allowOther.
+  it('asks for one option, or accepts free text', () => {
     const question = makeQuestion({ kind: 'single' })
-    expect(draftProblem(question, draft())).toBe('Pick one option.')
+    expect(draftProblem(question, draft())).toBe('Pick one option, or write an answer.')
     expect(draftProblem(question, draft({ selected: ['a'] }))).toBeNull()
     expect(draftProblem({ ...question, allowOther: true }, draft({ text: '  something  ' }))).toBeNull()
     expect(draftProblem({ ...question, allowOther: true }, draft())).toBe(
@@ -167,9 +169,9 @@ describe('draftProblem', () => {
     )
   })
 
-  it('asks for at least one option, or other text when allowed', () => {
+  it('asks for at least one option, or accepts free text', () => {
     const question = makeQuestion({ kind: 'multi' })
-    expect(draftProblem(question, draft())).toBe('Pick at least one option.')
+    expect(draftProblem(question, draft())).toBe('Pick at least one option, or write one.')
     expect(draftProblem(question, draft({ selected: ['a'] }))).toBeNull()
     expect(draftProblem({ ...question, allowOther: true }, draft({ text: 'other' }))).toBeNull()
     expect(draftProblem({ ...question, allowOther: true }, draft())).toBe(

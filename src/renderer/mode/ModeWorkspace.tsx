@@ -18,6 +18,7 @@ import { HubView } from '../hub/HubView'
 import { OfficeView } from '../office/OfficeView'
 import { NotesPanel } from '../notes'
 import { progress } from '../notes/checklistLogic'
+import { repoLabelFor } from '../notes/noteDetailsLogic'
 import { CommandPalette } from '../palette/CommandPalette'
 import { CostDialog } from '../costs/CostDialog'
 import { ConversationSearchDialog } from '../search/ConversationSearchDialog'
@@ -33,6 +34,9 @@ import { useSidebarWidth } from '../shell/useSidebarWidth'
 import { SIDE_PANEL_WIDTH_DEFAULT, SIDE_PANEL_WIDTH_PREVIEW, maxSidePanelWidth } from '../shell/sidePanelWidth'
 import { useSidePanelWidth } from '../shell/useSidePanelWidth'
 import { EmptyState } from '../shell/EmptyState'
+import { ShortcutsDialog } from '../shell/ShortcutsDialog'
+import { codeEmptyCopy } from '../code/codeEmptyState'
+import { cleanErrorMessage } from '../code/sidebar/errorText'
 import { StatusBar } from '../shell/StatusBar'
 import { TabBar } from '../shell/TabBar'
 import { projectTabIds } from '../shell/projectTabs'
@@ -46,11 +50,14 @@ import type { ChangesTarget } from '../code/changes'
 import type { UseSessionStoreResult } from '../state/useSessionStore'
 import type { UseUsageResult } from '../usage/useUsage'
 import { resolveSettings, type Id, type RuntimeState, type Session, type SessionUsage, type StoreData, type UiMode } from '../../shared/types'
-import { dataForMode, modeStorageKeys } from './modeLogic'
+import { cycleMode, dataForMode, modeStorageKeys } from './modeLogic'
 import { useSessionSort } from '../state/useSessionSort'
 import { ModeTitleBar, type ModeChrome } from './ModeTitleBar'
 import { useWorkspaceCommands } from './useWorkspaceCommands'
 import { useWorkspaceNav, type FocusRequest } from './useWorkspaceNav'
+import { useAppShortcuts } from '../shell/useAppShortcuts'
+import { formatDroppedPaths } from '../Terminal/dropPaths'
+import { pasteOnce } from '../Terminal/paneFactory'
 import { planViewChangesPanel } from './viewChangesLogic'
 import { WorkspaceDialogs } from './WorkspaceDialogs'
 import { registerWorkspaceUi } from '../jarvis/jarvisUiBridge'
@@ -66,11 +73,6 @@ import {
 import type { PreviewRequest } from '../viewer/fileViewState'
 
 const EMPTY_STORE: StoreData = { version: 1, sessions: [], groups: [], statuses: [], groupOrder: [] }
-const CODE_EMPTY = {
-  title: 'No open sessions',
-  description: 'Add a repository, then create a worktree.',
-  buttonLabel: 'New worktree'
-} as const
 
 /** Where diff comments get sent: the open session's pty, when its agent can receive typing right now. */
 function changesTarget(session: Session, state: RuntimeState | undefined): ChangesTarget {
@@ -113,6 +115,7 @@ export function ModeWorkspace(props: ModeWorkspaceProps): ReactElement {
     onViewChanges: (id: Id): void => viewChanges(id)
   })
   const [sidebarOpen, setSidebarOpen] = usePersistedBoolean(SIDEBAR_STORAGE_KEY, true)
+  const [focusSearchEpoch, setFocusSearchEpoch] = useState(0)
   // D70: the sidebar's edge is draggable; no width transition while the pointer is moving it.
   const sidebarWidth = useSidebarWidth()
   const [sidebarResizing, setSidebarResizing] = useState(false)
@@ -134,7 +137,7 @@ export function ModeWorkspace(props: ModeWorkspaceProps): ReactElement {
   const barIds = useMemo(() => projectTabIds(ids, sessions ?? [], activeId, runtime), [ids, sessions, activeId, runtime])
   const tabModels = useMemo(() => buildTabModels(barIds, sessions ?? [], runtime), [barIds, sessions, runtime])
   const needsYou = useMemo(() => needsYouItems(sessions ?? [], runtime), [sessions, runtime])
-  // D101: a developer may be started in a Code-mode worktree; OfficeView gets "repo / worktree" labels (rule 4).
+  // D101 / D145: OfficeView gets "repo / worktree" labels for developer cards (Office-owned trees stay out of Code).
   const officeWorktrees = useMemo(
     (): readonly { readonly id: string; readonly label: string }[] => {
       const repos = data?.repos ?? []
@@ -215,6 +218,81 @@ export function ModeWorkspace(props: ModeWorkspaceProps): ReactElement {
       }
     }
   }, [termViewApi.termView.zoomPercent, panes.panesRef])
+
+  // D132: layout / search / mode / session hotkeys (capture phase; works with the terminal focused).
+  useAppShortcuts({
+    'toggle-sidebar': (): void => setSidebarOpen(!sidebarOpen),
+    'toggle-notes': (): void => {
+      if (activeId === null) return
+      if (view !== 'terminal') {
+        nav.setView('terminal')
+        if (!nav.notesOpen) nav.toggleNotes()
+        return
+      }
+      nav.toggleNotes()
+    },
+    'cycle-mode': (): void => {
+      if (chrome.role !== 'main') return
+      // When Code is in its own window, Ops → Code is a no-op on screen; jump Ops → Office.
+      const next = cycleMode(mode)
+      chrome.onSwitch(chrome.codePoppedOut && next === 'code' ? cycleMode(next) : next)
+    },
+    'focus-sidebar-search': (): void => {
+      setSidebarOpen(true)
+      setFocusSearchEpoch((n: number): number => n + 1)
+    },
+    'search-conversations': (): void => commands.setSearchOpen(true),
+    'toggle-hub': (): void => {
+      if (view === 'hub') nav.setView('terminal')
+      else nav.setView('hub')
+    },
+    'toggle-grid': (): void => {
+      if (view === 'grid') nav.exitGrid()
+      else nav.setView('grid')
+    },
+    'open-settings': (): void => commands.setSettingsSection('general'),
+    'sleep-session': (): void => {
+      if (activeId === null) return
+      const state = runtime.get(activeId)
+      if (state?.run !== 'running' || state.sleeping === true) return
+      void window.api.sleepSession(activeId).catch((): void => undefined)
+    },
+    'wake-session': (): void => {
+      if (activeId === null || activeSession === null) return
+      if (activeSession.closedAt !== undefined) {
+        nav.reopenSession(activeId)
+        return
+      }
+      // Wake = open/activate the session (same as the sidebar "Wake up" row).
+      if (runtime.get(activeId)?.sleeping === true) nav.selectSession(activeId)
+    },
+    'preview-file': (): void => {
+      commands.runPalette({ kind: 'preview-file' })
+    },
+    'show-costs': (): void => commands.setCostsOpen(true),
+    'show-shortcuts': (): void => commands.setShortcutsOpen(true),
+    'new-worktree': (): void => {
+      if (mode === 'code') commands.openNewWorktree()
+    },
+    'import-file': (): void => {
+      if (activeId === null || activeSession === null) return
+      const pane = panes.panesRef.current.get(activeId)
+      if (pane === undefined) return
+      const term = pane.view.term
+      void window.api.pickAttachFiles(activeSession.cwd).then((paths) => {
+        if (paths === null || paths.length === 0) {
+          term.focus()
+          return
+        }
+        pasteOnce(term, formatDroppedPaths(paths))
+        term.focus()
+      }).catch((error: unknown) => {
+        console.error('SessionDeck: Import File shortcut failed', error)
+        term.focus()
+      })
+    }
+  })
+
   // D55: Jarvis changes the screen through the same hooks as the buttons. A new side-panel tab remounts the panel.
   const [sidePanelEpoch, setSidePanelEpoch] = useState(0)
   // D73: a terminal file link asks this workspace to show its file in the side panel's Preview tab. The request stays
@@ -227,6 +305,19 @@ export function ModeWorkspace(props: ModeWorkspaceProps): ReactElement {
   const [sidePanelResizing, setSidePanelResizing] = useState(false)
   // D89: a preview belongs to the session it was opened for (each keeps its own file and a back/forward list).
   const [previews, setPreviews] = useState<Readonly<Record<string, PreviewRequest>>>({})
+  // D142: with no repository the Code empty screen adds one (a worktree cannot be made yet).
+  const codeEmpty = codeEmptyCopy(data?.repos?.length ?? 0)
+  const [codeEmptyError, setCodeEmptyError] = useState<string | null>(null)
+  const addRepositoryFromEmpty = async (): Promise<void> => {
+    setCodeEmptyError(null)
+    try {
+      const folder = await window.api.pickFolder()
+      if (folder !== null) await window.api.addRepo(folder)
+    } catch (error) {
+      console.error('[code] add repository failed:', error)
+      setCodeEmptyError(cleanErrorMessage(error))
+    }
+  }
   const [previewHistory, dispatchPreviewHistory] = useReducer(previewHistoryReducer, EMPTY_PREVIEW_HISTORY)
   const previewRequest: PreviewRequest | null = activeSession === null ? null : (previews[activeSession.id] ?? null)
   const previewNonce = useRef(0)
@@ -411,6 +502,7 @@ export function ModeWorkspace(props: ModeWorkspaceProps): ReactElement {
                   onOpenHub={(): void => nav.setView('hub')}
                   hubActive={view === 'hub'}
                   onOpenSettings={openSettings}
+                  focusSearchEpoch={focusSearchEpoch}
                   lastError={store.lastError}
                   clearError={store.clearError}
                 />
@@ -437,6 +529,7 @@ export function ModeWorkspace(props: ModeWorkspaceProps): ReactElement {
                   onOpenHub={(): void => nav.setView('hub')}
                   hubActive={view === 'hub'}
                   onOpenSettings={openSettings}
+                  focusSearchEpoch={focusSearchEpoch}
                   runtimeLastChange={lastChange}
                   lastError={store.lastError}
                   clearError={store.clearError}
@@ -573,9 +666,16 @@ export function ModeWorkspace(props: ModeWorkspaceProps): ReactElement {
               ) : null}
               {loaded && ids.length === 0 && view !== 'hub' && view !== 'office' ? (
                 <div className="absolute inset-0 bg-[var(--terminal-surface)]">
-                  {mode === 'code'
-                    ? <EmptyState onNewSession={(): void => commands.openNewWorktree()} {...CODE_EMPTY} />
-                    : <EmptyState onNewSession={(): void => commands.openNew()} />}
+                  {mode === 'code' ? (
+                    <EmptyState
+                      onNewSession={(): void =>
+                        codeEmpty.action === 'add-repository' ? void addRepositoryFromEmpty() : commands.openNewWorktree()}
+                      title={codeEmpty.title}
+                      description={codeEmpty.description}
+                      buttonLabel={codeEmpty.buttonLabel}
+                      note={codeEmptyError}
+                    />
+                  ) : <EmptyState onNewSession={(): void => commands.openNew()} />}
                 </div>
               ) : null}
               <TerminalContextMenu {...terminalMenu.menu} />
@@ -597,6 +697,7 @@ export function ModeWorkspace(props: ModeWorkspaceProps): ReactElement {
                 actions={actions}
                 onClose={nav.closeNotes}
                 storageKey={keys.sidePanel}
+                repoLabel={repoLabelFor(activeSession, store.data)}
                 changesTarget={changesTarget(activeSession, activeState)}
                 runtimeState={activeState}
                 previewRequest={previewRequest}
@@ -633,7 +734,8 @@ export function ModeWorkspace(props: ModeWorkspaceProps): ReactElement {
               grantConsent: usage.grantConsent,
               pace: usage.pace,
               showOpencodeGo: settings.quota.showOpencodeGo,
-              showAgentUsage: settings.quota.showAgentUsage ?? true
+              showAgentUsage: settings.quota.showAgentUsage ?? true,
+              onOpenQuotaSettings: (): void => commands.setSettingsSection('quota')
             }}
             activeSessionId={view === 'hub' || view === 'office' ? null : activeId}
           />
@@ -665,6 +767,7 @@ export function ModeWorkspace(props: ModeWorkspaceProps): ReactElement {
           onOpenSession={nav.selectSession}
         />
       ) : null}
+      {commands.shortcutsOpen ? <ShortcutsDialog onOpenChange={commands.setShortcutsOpen} /> : null}
       <CommandPalette open={commands.paletteOpen} onOpenChange={commands.setPaletteOpen} items={commands.paletteItems} onRun={commands.runPalette} />
     </>
   )

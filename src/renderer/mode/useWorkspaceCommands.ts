@@ -53,6 +53,9 @@ export interface WorkspaceCommands {
   readonly setPaletteOpen: (open: boolean) => void
   readonly costsOpen: boolean
   readonly setCostsOpen: (open: boolean) => void
+  /** D142: the keyboard shortcuts sheet (Ctrl+/, palette). */
+  readonly shortcutsOpen: boolean
+  readonly setShortcutsOpen: (open: boolean) => void
   readonly searchOpen: boolean
   readonly forkSession: (id: Id) => void
   readonly setSearchOpen: (open: boolean) => void
@@ -69,6 +72,7 @@ export function useWorkspaceCommands(input: WorkspaceCommandsInput): WorkspaceCo
   const [paletteOpen, setPaletteOpen] = useState(false)
   // D51: the cost report dialog (palette "Show cost report", Hub header total).
   const [costsOpen, setCostsOpen] = useState(false)
+  const [shortcutsOpen, setShortcutsOpen] = useState(false)
   // D52: conversation search dialog (palette "Search conversations").
   const [searchOpen, setSearchOpen] = useState(false)
   const worktrees = data?.worktrees ?? []
@@ -181,6 +185,7 @@ export function useWorkspaceCommands(input: WorkspaceCommandsInput): WorkspaceCo
       openSettingsDiagnostics: (): void => setSettingsSection('diagnostics'),
       showAwaySummary: input.onShowAwaySummary,
       showCosts: (): void => setCostsOpen(true),
+      showShortcuts: (): void => setShortcutsOpen(true),
       searchConversations: (): void => setSearchOpen(true),
       // D74: "Preview file..." picks a file and shows it in the side panel's viewer.
       previewFile,
@@ -213,6 +218,6 @@ export function useWorkspaceCommands(input: WorkspaceCommandsInput): WorkspaceCo
 
   return {
     newDialog, closeNew, openNew, openNewInStatus, openNewWorktree, openMoveSessionsToCode, openNewInWorktree, handleCreated,
-    settingsSection, setSettingsSection, paletteOpen, setPaletteOpen, paletteItems, runPalette, costsOpen, setCostsOpen, searchOpen, setSearchOpen, forkSession, stepAttention
+    settingsSection, setSettingsSection, paletteOpen, setPaletteOpen, paletteItems, runPalette, costsOpen, setCostsOpen, shortcutsOpen, setShortcutsOpen, searchOpen, setSearchOpen, forkSession, stepAttention
   }
 }

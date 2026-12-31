@@ -65,6 +65,7 @@ function props(overrides: Partial<HubCardMenuProps> = {}): HubCardMenuProps {
     sleeping: false,
     canSleep: true,
     keepAwake: false,
+    keepCache: false,
     ...stableHandlers,
     ...overrides
   }
@@ -111,6 +112,7 @@ describe('hubCardMenuPropsEqual', () => {
     expect(hubCardMenuPropsEqual(base, props({ sleeping: true }))).toBe(false)
     expect(hubCardMenuPropsEqual(base, props({ canSleep: false }))).toBe(false)
     expect(hubCardMenuPropsEqual(base, props({ keepAwake: true }))).toBe(false)
+    expect(hubCardMenuPropsEqual(base, props({ keepCache: true }))).toBe(false)
   })
 
   it('re-renders when the child card would show something different', () => {
@@ -122,7 +124,9 @@ describe('hubCardMenuPropsEqual', () => {
   })
 
   it('treats absent flags as false', () => {
-    const base = props({ sleeping: undefined, canSleep: undefined, keepAwake: undefined })
-    expect(hubCardMenuPropsEqual(base, props({ sleeping: false, canSleep: false, keepAwake: false }))).toBe(true)
+    const base = props({ sleeping: undefined, canSleep: undefined, keepAwake: undefined, keepCache: undefined })
+    expect(
+      hubCardMenuPropsEqual(base, props({ sleeping: false, canSleep: false, keepAwake: false, keepCache: false }))
+    ).toBe(true)
   })
 })

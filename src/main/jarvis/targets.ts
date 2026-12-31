@@ -36,6 +36,31 @@ export function resolveSession(data: StoreData, ref: unknown): Session {
   return pick(targetSessions(data), ref, 'session')
 }
 
+/** Max sessions one remove_sessions confirm may cover (D131). */
+export const REMOVE_SESSIONS_MAX = 50
+
+/**
+ * Resolves many session refs to unique sessions (D131). Each ref must uniquely match;
+ * duplicates are dropped. Empty / over the cap / a bad entry throws before any confirm.
+ */
+export function resolveSessions(data: StoreData, refs: unknown): Session[] {
+  if (!Array.isArray(refs) || refs.length === 0 || !refs.every((r) => typeof r === 'string' && r.trim().length > 0)) {
+    throw new Error('Pass a non-empty list of session names or ids.')
+  }
+  if (refs.length > REMOVE_SESSIONS_MAX) {
+    throw new Error(`At most ${String(REMOVE_SESSIONS_MAX)} sessions at once.`)
+  }
+  const seen = new Set<string>()
+  const out: Session[] = []
+  for (const ref of refs as string[]) {
+    const session = resolveSession(data, ref)
+    if (seen.has(session.id)) continue
+    seen.add(session.id)
+    out.push(session)
+  }
+  return out
+}
+
 export function resolveGroup(data: StoreData, ref: string): Group {
   return pick(data.groups, ref, 'group')
 }

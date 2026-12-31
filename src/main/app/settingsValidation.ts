@@ -6,6 +6,7 @@ import type {
   HubSettings,
   JarvisSettings,
   LaunchSettings,
+  McpSettings,
   QuotaSettings,
   ReminderSettings,
   SettingsPatch,
@@ -39,7 +40,7 @@ function sectionOf(obj: Record<string, unknown>, name: SettingsSection): Record<
 }
 
 /**
- * IPC payload check for settings:update. Accepts an object with the keys autoStatus / tray / quota / sleep / agents / hub / launch / away / reminder / code / jarvis;
+ * IPC payload check for settings:update. Accepts an object with the keys autoStatus / tray / quota / sleep / agents / hub / launch / away / reminder / code / jarvis / mcp;
  * each section is an object with known keys only and primitive values (booleans, integers, status id or null).
  * Range rules and status existence are checked by the store reducer. Throws `Invalid settings: <reason>`.
  */
@@ -65,6 +66,7 @@ export function asSettingsPatch(raw: unknown): SettingsPatch {
   const reminder = sectionOf(obj, 'reminder')
   const code = sectionOf(obj, 'code')
   const jarvis = sectionOf(obj, 'jarvis')
+  const mcp = sectionOf(obj, 'mcp')
 
   return {
     ...(autoStatus !== undefined ? { autoStatus: autoStatus as Partial<AutoStatusSettings> } : {}),
@@ -77,6 +79,7 @@ export function asSettingsPatch(raw: unknown): SettingsPatch {
     ...(away !== undefined ? { away: away as Partial<AwaySettings> } : {}),
     ...(reminder !== undefined ? { reminder: reminder as Partial<ReminderSettings> } : {}),
     ...(code !== undefined ? { code: code as Partial<CodeSettings> } : {}),
-    ...(jarvis !== undefined ? { jarvis: jarvis as Partial<JarvisSettings> } : {})
+    ...(jarvis !== undefined ? { jarvis: jarvis as Partial<JarvisSettings> } : {}),
+    ...(mcp !== undefined ? { mcp: mcp as Partial<McpSettings> } : {})
   }
 }

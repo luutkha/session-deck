@@ -190,7 +190,7 @@ const SH = process.platform === 'win32'
     }
 
 /** How many tools Jarvis's MCP server lists; one number for every suite that checks it (update when a tool is added). */
-const JARVIS_TOOL_COUNT = 116
+const JARVIS_TOOL_COUNT = 121
 
 /**
  * D151: fake agent CLIs that only start and wait (answering --version/--help), first on PATH, for suites that need a
