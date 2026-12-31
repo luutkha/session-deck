@@ -1,4 +1,4 @@
-// D123 (#30): the macOS menu bar. Electron's default menu owns Cmd+W (close window), Cmd+R (reload), Cmd+= / Cmd+-
+// D151 (#30): the macOS menu bar. Electron's default menu owns Cmd+W (close window), Cmd+R (reload), Cmd+= / Cmd+-
 // (page zoom, out of step with Settings > Interface size) and more, which took keys before SessionDeck's own shortcuts.
 // This menu keeps only what macOS needs: the app menu (About, Hide, Quit), Edit (so Cmd+C / Cmd+V work in text boxes)
 // and Window (Minimize, Zoom). Windows and Linux keep no menu bar.

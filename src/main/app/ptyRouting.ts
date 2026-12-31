@@ -1,4 +1,4 @@
-// D123 Wave 5 (M6): terminal output only goes to the windows that show that session. Each window says which sessions
+// D151 Wave 5 (M6): terminal output only goes to the windows that show that session. Each window says which sessions
 // its terminal panes hold (pty:subscribe, the full list each time); a window that never said keeps getting everything
 // (older code paths, tests). A closed window is forgotten.
 import type { Id } from '../../shared/types'

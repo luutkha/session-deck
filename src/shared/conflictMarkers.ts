@@ -1,4 +1,4 @@
-// D123 (#9): git conflict markers, parsed and resolved. Shared: the renderer draws the blocks, main writes the result
+// D151 (#9): git conflict markers, parsed and resolved. Shared: the renderer draws the blocks, main writes the result
 // (main re-parses the file it reads, so a stale view can never write the wrong lines).
 import type { ConflictPick } from './types'
 

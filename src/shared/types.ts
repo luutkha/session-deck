@@ -73,7 +73,7 @@ export interface Session {
   readonly closedAt?: number
   /** True = never auto-sleep this session (the idle timer skips it; a manual Sleep still works). Absent = false. */
   readonly keepAwake?: boolean
-  /** D123 (#31): no desktop notice and no attention sound for this session (its bell and badges stay). */
+  /** D151 (#31): no desktop notice and no attention sound for this session (its bell and badges stay). */
   readonly muted?: boolean
   /** Free-text notes for this session (max 20000 chars). Absent = none. */
   readonly notes?: string
@@ -215,13 +215,13 @@ export interface Worktree {
   /** D57: the repo's own folder (its main checkout), opened as a workspace; no branch was created for it. */
   readonly main?: boolean
   /**
-   * D123 (#8): a branch, tag or commit the Changes panel compares with instead of merge-base(baseBranch, HEAD).
+   * D151 (#8): a branch, tag or commit the Changes panel compares with instead of merge-base(baseBranch, HEAD).
    * Absent = the base as before. Validated by `isCompareRef`.
    */
   readonly compareRef?: string
 }
 
-/** D123 (#8): longest compare ref accepted (a branch, tag, sha or `main~3`). */
+/** D151 (#8): longest compare ref accepted (a branch, tag, sha or `main~3`). */
 export const COMPARE_REF_MAX = 200
 const COMPARE_REF_PATTERN = /^[A-Za-z0-9._/@~^{}+-]+$/
 
@@ -231,7 +231,7 @@ export function isCompareRef(value: unknown): value is string {
     !value.includes('..') && !value.includes('@{') && COMPARE_REF_PATTERN.test(value)
 }
 
-/** D123 (#8): what the Compare picker offers for one worktree. */
+/** D151 (#8): what the Compare picker offers for one worktree. */
 export interface CompareChoices {
   readonly baseBranch: string
   readonly compareRef: string | null
@@ -408,14 +408,14 @@ export interface ChangedFile {
   readonly deletions: number | null
   /** D60: true = the file also differs from HEAD (staged, unstaged or untracked), so it can still be committed. Absent = committed already. */
   readonly uncommitted?: boolean
-  /** D123 (#9): git lists the path as unmerged (a merge, rebase, cherry-pick or revert stopped on it). */
+  /** D151 (#9): git lists the path as unmerged (a merge, rebase, cherry-pick or revert stopped on it). */
   readonly conflict?: boolean
 }
 
-/** D123 (#9): a git operation stopped half way in a worktree (conflicts to resolve, then Continue or Abort). */
+/** D151 (#9): a git operation stopped half way in a worktree (conflicts to resolve, then Continue or Abort). */
 export type ConflictOperation = 'merge' | 'rebase' | 'cherry-pick' | 'revert'
 
-/** D123 (#9): the text of one conflicted file, read for the conflict view (capped at CONFLICT_FILE_MAX_BYTES). */
+/** D151 (#9): the text of one conflicted file, read for the conflict view (capped at CONFLICT_FILE_MAX_BYTES). */
 export interface ConflictFile {
   readonly worktreeId: Id
   readonly path: string
@@ -427,10 +427,10 @@ export interface ConflictFile {
 
 export const CONFLICT_FILE_MAX_BYTES = 1024 * 1024
 
-/** D123 (#9): what one conflict block becomes. */
+/** D151 (#9): what one conflict block becomes. */
 export type ConflictPick = 'ours' | 'theirs' | 'both' | 'base'
 
-/** D123 (#9): a conflict action's answer; error = a readable sentence, nothing changed. */
+/** D151 (#9): a conflict action's answer; error = a readable sentence, nothing changed. */
 export interface ConflictResult {
   readonly ok: boolean
   readonly error?: string
@@ -462,7 +462,7 @@ export interface BranchStatus {
   readonly error?: string
 }
 
-/** D123 (Wave 3): the GitHub pull request of a worktree's branch and its rolled-up CI checks (read with gh). */
+/** D151 (Wave 3): the GitHub pull request of a worktree's branch and its rolled-up CI checks (read with gh). */
 export interface WorktreePr {
   readonly url: string
   readonly number: number
@@ -476,7 +476,7 @@ export interface WorktreePr {
 }
 
 /**
- * D123: what the PR pill shows. pr null + reason = why there is no status: 'no-gh' (GitHub CLI missing or signed out),
+ * D151: what the PR pill shows. pr null + reason = why there is no status: 'no-gh' (GitHub CLI missing or signed out),
  * 'not-github' (no GitHub remote), 'no-branch' (detached HEAD), 'none' (no PR for the branch), 'error' (see error).
  */
 export interface WorktreePrStatus {
@@ -582,11 +582,11 @@ export interface WorktreeChanges {
   readonly computedAt: number // epoch ms
   /** User-readable reason when the changes could not be read (folder missing, git missing...). files is [] then. */
   readonly error?: string
-  /** D123 (#8): set when this result was compared with the worktree's compare ref instead of its base. */
+  /** D151 (#8): set when this result was compared with the worktree's compare ref instead of its base. */
   readonly compareRef?: string
-  /** D123 (#8): the base branch the default comparison uses (shown in the Compare picker). */
+  /** D151 (#8): the base branch the default comparison uses (shown in the Compare picker). */
   readonly baseBranch?: string
-  /** D123 (#9): a merge/rebase/cherry-pick/revert is in progress in this worktree. */
+  /** D151 (#9): a merge/rebase/cherry-pick/revert is in progress in this worktree. */
   readonly operation?: ConflictOperation
 }
 
@@ -777,7 +777,7 @@ export interface JarvisSettings {
   /** D80: opt-in (default off). Jarvis may run a multi-session task plan (plan_create and friends). */
   readonly plansEnabled: boolean
   /**
-   * D123 (#21): Jarvis asks Yes/No before one action (bulk_action, broadcast_prompt) touches MORE than this many
+   * D151 (#21): Jarvis asks Yes/No before one action (bulk_action, broadcast_prompt) touches MORE than this many
    * sessions. Default 1 ("more than 1 session"); 0 = never ask. 0..BULK_CONFIRM_MAX.
    */
   readonly bulkConfirmOver: number
@@ -818,19 +818,19 @@ export interface TraySettings {
   readonly desktopNotifications: boolean
   /** Skip desktop notifications while the SessionDeck window is focused. */
   readonly notifyOnlyWhenUnfocused: boolean
-  /** D123 (#31): a desktop notice when a session asks for permission or a question (default on). */
+  /** D151 (#31): a desktop notice when a session asks for permission or a question (default on). */
   readonly notifyPermission: boolean
-  /** D123 (#31): ... when a turn finished (default on). */
+  /** D151 (#31): ... when a turn finished (default on). */
   readonly notifyDone: boolean
-  /** D123 (#31): ... when a session sits idle waiting for input (default off). */
+  /** D151 (#31): ... when a session sits idle waiting for input (default off). */
   readonly notifyIdle: boolean
-  /** D123 (#31): ... when a session rings the terminal bell (default off). */
+  /** D151 (#31): ... when a session rings the terminal bell (default off). */
   readonly notifyBell: boolean
-  /** D123 (#31): quiet hours, off by default ("Off, I set them"); "HH:MM" local, may cross midnight. */
+  /** D151 (#31): quiet hours, off by default ("Off, I set them"); "HH:MM" local, may cross midnight. */
   readonly quietHoursEnabled: boolean
   readonly quietStart: string
   readonly quietEnd: string
-  /** D123 (#31): quiet hours also silence the attention sounds (default on). */
+  /** D151 (#31): quiet hours also silence the attention sounds (default on). */
   readonly quietSilencesSounds: boolean
 }
 
@@ -890,7 +890,7 @@ export interface CodeSettings {
   readonly autoTrustWorktrees: boolean
 }
 
-/** D123: 'system' = this computer's usual shell (PowerShell on Windows, the login shell on macOS/Linux). */
+/** D151: 'system' = this computer's usual shell (PowerShell on Windows, the login shell on macOS/Linux). */
 export type ShellKind = 'system' | 'powershell' | 'pwsh' | 'cmd' | 'zsh' | 'bash' | 'fish'
 
 export interface AppSettings {
@@ -991,7 +991,7 @@ export interface QuotaAlert {
 
 /** Sessions the quota autopilot holds for the next 5-hour reset (persisted in <userData>/quota-autopilot.json). */
 /**
- * D123 (#22): the previous run ended without a clean quit (a crash, a kill, a power loss) while these sessions ran.
+ * D151 (#22): the previous run ended without a clean quit (a crash, a kill, a power loss) while these sessions ran.
  * `restarted` is true when Resume on launch (D50) already started them again; otherwise the notice offers Restore.
  */
 export interface CrashReport {
@@ -1034,7 +1034,7 @@ export interface TimelineTurn {
   readonly neededYou: boolean
 }
 
-/** D123 (#13): token counts (Claude transcripts). */
+/** D151 (#13): token counts (Claude transcripts). */
 export interface TokenCounts {
   readonly input: number
   readonly output: number
@@ -1042,7 +1042,7 @@ export interface TokenCounts {
   readonly cacheWrite: number
 }
 
-/** D123 (#13): tokens of the last N days: per day (oldest first, the last is today), per session and per model. */
+/** D151 (#13): tokens of the last N days: per day (oldest first, the last is today), per session and per model. */
 export interface TokenReport {
   readonly days: readonly (TokenCounts & { readonly dayStart: number })[]
   readonly sessions: readonly (TokenCounts & { readonly sessionId: Id })[]
@@ -1052,7 +1052,7 @@ export interface TokenReport {
   readonly computedAt: number
 }
 
-/** D123 (#18): the morning brief (local data, no tokens). */
+/** D151 (#18): the morning brief (local data, no tokens). */
 export interface MorningBrief {
   readonly since: number
   readonly until: number

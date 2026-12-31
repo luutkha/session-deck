@@ -1,4 +1,4 @@
-// D123 (#30): the shortcut editor in the built app, by real key presses and clicks. Defaults follow the system (Cmd on
+// D151 (#30): the shortcut editor in the built app, by real key presses and clicks. Defaults follow the system (Cmd on
 // macOS, Ctrl elsewhere); Settings > Shortcuts records a new key; a key another command or the system uses is
 // refused; Backspace removes a key; Reset all brings the defaults back; the sidebar's key chips follow; the choice
 // survives a reload. On macOS the app menu no longer takes Cmd+W, so it closes the tab, not the window.

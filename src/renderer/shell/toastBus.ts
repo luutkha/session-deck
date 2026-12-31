@@ -1,4 +1,4 @@
-// D123: short messages at the bottom of the window ("Saved to …", a failure). Any part of the renderer can show one.
+// D151: short messages at the bottom of the window ("Saved to …", a failure). Any part of the renderer can show one.
 export interface ToastAction {
   readonly label: string
   readonly run: () => void

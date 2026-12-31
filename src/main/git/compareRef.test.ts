@@ -17,7 +17,7 @@ beforeAll(() => {
 })
 afterAll(() => cleanupTempDirs())
 
-describe('compare refs (D123 #8)', () => {
+describe('compare refs (D151 #8)', () => {
   it('accepts branches, tags, shas and ~ / ^ forms; refuses options, ranges, reflog and spaces', () => {
     for (const ok of ['main', 'origin/main', 'v1.2.0', 'main~3', 'HEAD^', 'a'.repeat(40), 'feature/x-y_z']) expect(isCompareRef(ok)).toBe(true)
     for (const bad of ['', '-p', '--output=x', 'main..dev', 'main...dev', 'main@{1}', 'a b', 'x;rm', 'a'.repeat(201), 42]) expect(isCompareRef(bad)).toBe(false)

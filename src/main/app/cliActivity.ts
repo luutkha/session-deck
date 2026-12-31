@@ -1,4 +1,4 @@
-// D123 (Wave 4, D92 phase 2): a status for the extra coding-agent CLIs (Codex, Grok, Qwen, ...), which report no hooks.
+// D151 (Wave 4, D92 phase 2): a status for the extra coding-agent CLIs (Codex, Grok, Qwen, ...), which report no hooks.
 // Read from the terminal: a prompt typed and sent (Enter) followed by output = a turn started; the output then going
 // quiet for QUIET_MS = the turn finished. The tracker emits the same hook events Claude sends (UserPromptSubmit, Stop),
 // so the status dot, the bell, the timeline, sounds, auto status and the morning brief all work for them unchanged.

@@ -16,9 +16,9 @@ export interface ClosedSectionProps {
   readonly onToggle: () => void
   readonly onResume: (id: Id) => void
   readonly onRequestDelete: (id: Id) => void
-  /** D123 (#16): reopen every shown session (after a confirm). */
+  /** D151 (#16): reopen every shown session (after a confirm). */
   readonly onResumeMany: (ids: readonly Id[]) => void
-  /** D123 (#16): delete every shown session forever (after a confirm). */
+  /** D151 (#16): delete every shown session forever (after a confirm). */
   readonly onDeleteMany: (ids: readonly Id[]) => void
 }
 

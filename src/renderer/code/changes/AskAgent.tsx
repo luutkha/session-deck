@@ -1,4 +1,4 @@
-// D123 (#3): "Ask to review" (the whole worktree or the open file) and "Ask to fix" (one hunk) send a prompt to the
+// D151 (#3): "Ask to review" (the whole worktree or the open file) and "Ask to fix" (one hunk) send a prompt to the
 // worktree's agent session through main (wake/start it, type it when idle, else queue it behind the running turn).
 import { useCallback, useState, type ReactElement } from 'react'
 import { X } from 'lucide-react'

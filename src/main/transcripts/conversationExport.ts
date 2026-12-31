@@ -1,4 +1,4 @@
-// D123 (#17): a session's saved conversation as a Markdown or a self-contained HTML file. The text of every user and
+// D151 (#17): a session's saved conversation as a Markdown or a self-contained HTML file. The text of every user and
 // assistant message (tool calls and tool output are not in the saved text). Pure: main asks where to save it.
 import { marked, type Tokens } from 'marked'
 import type { TranscriptMessage } from './conversationSearch'

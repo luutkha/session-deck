@@ -1,4 +1,4 @@
-// D123 (#22): after a crash, say what was running and offer to restore it. A run marker is written at start and
+// D151 (#22): after a crash, say what was running and offer to restore it. A run marker is written at start and
 // removed at the very end of a clean quit; a marker found at the next start means that run ended some other way (a
 // crash, a kill, a power loss or an OS logout). The sessions it was running come from the resume-on-launch list (D50,
 // kept current on every run change, so a crash keeps it). With Resume on launch on, they were already started again

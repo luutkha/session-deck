@@ -4,7 +4,7 @@ import { prLine, prPill } from './prStatusLogic'
 
 const status = (pr: Partial<WorktreePr> | null): WorktreePrStatus => ({ worktreeId: 'w', checkedAt: 1, pr: pr === null ? null : { url: 'u', number: 12, state: 'open', checks: 'pass', checkedAt: 1, ...pr } })
 
-describe('PR pill (D123)', () => {
+describe('PR pill (D151)', () => {
   it('shows nothing without a PR', () => {
     expect(prPill(null)).toBeNull()
     expect(prPill(status(null))).toBeNull()

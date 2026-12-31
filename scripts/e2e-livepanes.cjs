@@ -6,7 +6,7 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const { sleep, waitFor, makeChecker, launchApp } = require('./e2e-lib.cjs')
-// D123: print a line in the session's shell (PowerShell on Windows, the login shell elsewhere).
+// D151: print a line in the session's shell (PowerShell on Windows, the login shell elsewhere).
 const SAY = process.platform === 'win32' ? 'Write-Host' : 'echo'
 
 const PORT = 9497

@@ -116,7 +116,7 @@ describe('SessionStore', () => {
     expect(store.get().sessions[0]).not.toHaveProperty('keepAwake')
   })
 
-  it('D123 (#31): setMuted sets and clears the flag, and a repeat changes nothing', () => {
+  it('D151 (#31): setMuted sets and clears the flag, and a repeat changes nothing', () => {
     const { store } = makeStore()
     const session = store.createSession({ cwd: '/x' })
     store.setMuted(session.id, true)

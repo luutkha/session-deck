@@ -1,6 +1,6 @@
 // D74: the absolute path of a file in the Changes list, for the side-panel viewer. Changed paths are relative to the
 // worktree root with forward slashes; the viewer gets a path in the root's own style (a Windows path with
-// backslashes, or a macOS/Linux path with slashes, D123), and main re-checks it for the session anyway.
+// backslashes, or a macOS/Linux path with slashes, D151), and main re-checks it for the session anyway.
 import { fileViewKindFor } from '../../../shared/fileViewKind'
 
 /** Joins a worktree root and a changed file's relative path: backslashes on Windows, slashes for a POSIX root. */

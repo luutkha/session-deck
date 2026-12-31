@@ -1,4 +1,4 @@
-// D123 (#18): the morning brief, built from local data only (the timeline, the store and the run state; no model call,
+// D151 (#18): the morning brief, built from local data only (the timeline, the store and the run state; no model call,
 // no tokens): what finished, what stopped (usage limit or the program exited), what needs the person now, queued
 // prompts, and the known cost, over a window (since the last brief seen, at most 24 hours; or the last 24 hours).
 import type { Id, MorningBrief, RuntimeState, Session, TimelineTurn } from '../../shared/types'

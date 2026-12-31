@@ -184,7 +184,7 @@ describe('the repo-folder workspace flag (D57)', () => {
   })
 })
 
-describe('the compare ref (D123 #8)', () => {
+describe('the compare ref (D151 #8)', () => {
   it('keeps a valid compare ref and drops an unsafe one', () => {
     const data = parseStoreData(file({
       repos: [repo('r1')],

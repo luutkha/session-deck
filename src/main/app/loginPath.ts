@@ -1,4 +1,4 @@
-// D123: an app opened from the macOS Dock/Finder (or a Linux desktop launcher) does not inherit the terminal's PATH:
+// D151: an app opened from the macOS Dock/Finder (or a Linux desktop launcher) does not inherit the terminal's PATH:
 // it gets /usr/bin:/bin:/usr/sbin:/sbin, so `claude`, `opencode`, `gh`, nvm's node or Homebrew tools are "not found".
 // At startup (macOS/Linux only) the login shell is asked for its PATH once, and that PATH is put in front of the
 // current one. Windows apps inherit the user's PATH from the registry, so nothing is done there.

@@ -29,7 +29,7 @@ import { guardBulk } from './bulkConfirm'
 const DIFF_DEFAULT_CHARS = 20_000
 const DIFF_MAX_CHARS = 100_000
 const BULK_MAX = 100
-/** D123 (#21): bulk_action actions in the Yes/No text. */
+/** D151 (#21): bulk_action actions in the Yes/No text. */
 const BULK_VERBS: Readonly<Record<string, string>> = {
   sleep: 'put to sleep', wake: 'wake', close: 'close', set_status: 'set the status of', move_to_group: 'move',
   keep_awake: 'change keep-awake of', mark_read: 'mark read', mark_unread: 'mark unread'

@@ -44,7 +44,7 @@ export interface FeatureWiring {
   readonly presence: UserPresence
   /** D54: the last "While you were away" summary of this run (null before the first one). */
   lastAway(): AwaySummary | null
-  /** D123 (#18): the morning brief; 'start' = since the last one seen (at most 24 h), 'day' = the last 24 hours. */
+  /** D151 (#18): the morning brief; 'start' = since the last one seen (at most 24 h), 'day' = the last 24 hours. */
   morningBrief(mode: 'start' | 'day'): Promise<MorningBrief>
   onHookEvent(event: HookEvent): void
   /** A Claude turn submitted in this process was cut off by the usage limit. */
@@ -165,7 +165,7 @@ export function createFeatureWiring(deps: FeatureWiringDeps): FeatureWiring {
     autopilot.onUsageChanged()
   })
 
-  // D123 (#18): when the person last saw a brief (a small file, so a restart does not show the same news again).
+  // D151 (#18): when the person last saw a brief (a small file, so a restart does not show the same news again).
   const briefFile = path.join(deps.userDataDir, 'morning-brief.json')
   async function lastBriefSeen(): Promise<number | null> {
     try {

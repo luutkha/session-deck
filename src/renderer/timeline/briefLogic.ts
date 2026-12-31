@@ -1,4 +1,4 @@
-// D123 (#18): pure rules of the morning brief dialog, the "show at start" choice and the palette request bus.
+// D151 (#18): pure rules of the morning brief dialog, the "show at start" choice and the palette request bus.
 import type { MorningBrief } from '../../shared/types'
 
 export const BRIEF_AT_START_KEY = 'sessiondeck.brief.atStart'

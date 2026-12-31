@@ -1,5 +1,5 @@
 // Jarvis's Code mode tools (D54, D57, D60): repositories, worktrees and their changes, moved out of jarvisTools.ts
-// (D123 Wave 5). Same paths as the Code sidebar and the Changes panel (deps.code).
+// (D151 Wave 5). Same paths as the Code sidebar and the Changes panel (deps.code).
 import type { AgentKind } from '../../shared/types'
 import { WORKTREE_NAME_MAX } from '../../shared/types'
 import type { McpTool } from './mcpProtocol'

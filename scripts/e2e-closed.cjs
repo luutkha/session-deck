@@ -1,4 +1,4 @@
-// D123 (#16): the Closed section's search, Restore all and Delete all in the real built app. Six Shell sessions are
+// D151 (#16): the Closed section's search, Restore all and Delete all in the real built app. Six Shell sessions are
 // closed; the search box appears (more than five), filters by name and folder (accents ignored), "Restore all"
 // reopens only the matching ones after a confirm, Cancel on "Delete all" changes nothing, and "Delete all" removes
 // the rest from the store forever. Run: npx electron-vite build && node scripts/e2e-closed.cjs

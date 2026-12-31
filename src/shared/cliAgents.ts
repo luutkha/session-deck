@@ -49,7 +49,7 @@ export const CLI_AGENTS: readonly CliAgentDef[] = [
     args: [],
     yoloArgs: ['--permission-mode', 'bypassPermissions'],
     yoloEnv: {},
-    // D123: checked against the real grok CLI's --help ("-c, --continue: Continue the most recent session for the current working directory").
+    // D151: checked against the real grok CLI's --help ("-c, --continue: Continue the most recent session for the current working directory").
     continueArgs: ['--continue'],
     installHint: 'Install the grok CLI and make sure it is on PATH.'
   },

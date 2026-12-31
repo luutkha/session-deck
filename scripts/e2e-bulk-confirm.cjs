@@ -1,4 +1,4 @@
-// D123 (#21): Jarvis asks before acting on more than N sessions. Over the real MCP endpoint with Shell sessions:
+// D151 (#21): Jarvis asks before acting on more than N sessions. Over the real MCP endpoint with Shell sessions:
 // bulk_action on 3 sessions shows the in-app Yes/No naming them; No changes nothing; Yes marks them; one session never
 // asks; broadcast_prompt asks too; Settings > Agents "More than 3" lets 3 pass without asking and "Never ask" turns it
 // off (real clicks on the select).

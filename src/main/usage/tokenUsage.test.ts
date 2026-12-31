@@ -5,7 +5,7 @@ const at = (d: number, h = 10): number => new Date(2026, 11, d, h).getTime()
 const line = (id: string, ts: number, usage: Record<string, number>, model = 'claude-opus-5-5'): string =>
   JSON.stringify({ type: 'assistant', timestamp: new Date(ts).toISOString(), message: { id, model, usage } })
 
-describe('token usage (D123 #13)', () => {
+describe('token usage (D151 #13)', () => {
   it('counts a reply once even when Claude wrote it on several lines', () => {
     const text = [
       line('m1', at(27), { input_tokens: 2, output_tokens: 10, cache_read_input_tokens: 100, cache_creation_input_tokens: 5 }),

@@ -32,7 +32,7 @@ async function main() {
     await ev(`document.querySelector('[data-session-card="${s.id}"]').click()`)
     await waitFor(() => ev(`!!document.querySelector('[data-session-id=${js(s.id)}] .xterm-screen')`), 15000, 300)
     await sleep(1500)
-    // D123: PowerShell on Windows, the login shell (zsh/bash) elsewhere.
+    // D151: PowerShell on Windows, the login shell (zsh/bash) elsewhere.
     const win = process.platform === 'win32'
     const lines = win ? "1..300 | ForEach-Object { 'LINE-' + $_ }" : 'for i in $(seq 1 300); do echo LINE-$i; done'
     await ev(`window.api.ptyWrite(${js(s.id)}, ${js(lines + '\r')})`)

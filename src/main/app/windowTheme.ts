@@ -1,4 +1,4 @@
-// D123 (light theme leftover): the native window background before the page paints. The theme is a renderer-local
+// D151 (light theme leftover): the native window background before the page paints. The theme is a renderer-local
 // preference (D89, localStorage), which main cannot read, so the renderer reports it and main remembers the last one
 // in a small file. A new window, and the next start, then open on the right colour instead of a dark flash.
 export type WindowTheme = 'dark' | 'light'

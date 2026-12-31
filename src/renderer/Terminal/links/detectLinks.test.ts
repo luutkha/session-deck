@@ -182,7 +182,7 @@ describe('detectLinkCandidates: caps', () => {
   })
 })
 
-describe('POSIX absolute paths (D123)', () => {
+describe('POSIX absolute paths (D151)', () => {
   it('finds an absolute folder or file path of two or more parts', () => {
     expect(detectLinkCandidates('dir /private/tmp/sd-mn/docs ok').map((c) => c.text)).toEqual(['/private/tmp/sd-mn/docs'])
     expect(detectLinkCandidates('see /Users/me/app/src/main.ts:12 now').map((c) => c.text)).toEqual(['/Users/me/app/src/main.ts:12'])

@@ -1,4 +1,4 @@
-// D123: the tray icons are 32x32 PNGs. Windows scales them to its tray size, but macOS draws an image at its size in
+// D151: the tray icons are 32x32 PNGs. Windows scales them to its tray size, but macOS draws an image at its size in
 // POINTS, so a plain 32 px file filled the whole menu bar height. On macOS the same file is loaded as a @2x image
 // (32 px = 16 pt, sharp on Retina). Other systems get the path unchanged.
 import { readFileSync } from 'node:fs'

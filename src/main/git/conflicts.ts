@@ -1,4 +1,4 @@
-// D123 (#9): a merge, rebase, cherry-pick or revert that stopped on conflicts in a worktree. Read a conflicted file,
+// D151 (#9): a merge, rebase, cherry-pick or revert that stopped on conflicts in a worktree. Read a conflicted file,
 // write the chosen side of each block, mark it resolved (git add / git rm), and Continue or Abort the operation.
 // Only paths the Changes list marks as conflicted are ever touched.
 import { existsSync } from 'node:fs'

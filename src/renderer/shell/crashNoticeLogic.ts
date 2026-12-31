@@ -1,4 +1,4 @@
-// D123 (#22): the wording of the "did not close properly" notice. Pure, no React.
+// D151 (#22): the wording of the "did not close properly" notice. Pure, no React.
 import type { CrashReport } from '../../shared/types'
 
 /** At most this many session names are listed; the rest is "and N more". */

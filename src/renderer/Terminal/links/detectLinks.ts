@@ -101,7 +101,7 @@ function looksLikePath(value: string, allowSpaces: boolean): boolean {
   if (value.length === 0) return false
   if (/^\p{L}:[\\/]/u.test(value)) return true // C:\... or C:/...
   if (/^\\\\[^\\/]+[\\/]/.test(value)) return true // \\server\share\...
-  if (/^\/[^\\/\s]+\/[^\\/\s]/.test(value)) return true // D123: /Users/me/x, /tmp/a/docs (two or more folders)
+  if (/^\/[^\\/\s]+\/[^\\/\s]/.test(value)) return true // D151: /Users/me/x, /tmp/a/docs (two or more folders)
   if (/^(?:~|\.{1,2})[\\/]/.test(value)) return true // ~/ ./ ../
   if (/[\\/]/.test(value)) {
     if (/\.[\p{L}][\p{L}\p{N}]*$/u.test(value)) return true // src/main/index.ts

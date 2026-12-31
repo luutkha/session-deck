@@ -39,7 +39,7 @@ body,
 }
 
 /*
- * D123 (#27): the system's "reduce motion" setting stops every animation and transition (spinners, pulsing dots, dialog
+ * D151 (#27): the system's "reduce motion" setting stops every animation and transition (spinners, pulsing dots, dialog
  * zooms); state still shows through colour and text. Shadows stay (they are not motion).
  */
 @media (prefers-reduced-motion: reduce) {

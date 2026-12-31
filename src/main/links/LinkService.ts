@@ -19,7 +19,7 @@ export interface LinkServiceDeps {
   readonly openExternal: (url: string) => Promise<void>
   readonly showItemInFolder: (path: string) => void
   readonly homedir: () => string
-  /** D123: the path rules of this system (Windows drive paths, or POSIX on macOS/Linux). Tests pin one. */
+  /** D151: the path rules of this system (Windows drive paths, or POSIX on macOS/Linux). Tests pin one. */
   readonly pathApi?: PlatformPath
 }
 

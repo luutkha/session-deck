@@ -31,7 +31,7 @@ export const WATCH_LABEL = 'Watch the fleet'
 export const WATCH_MINUTES_LABEL = 'Check every N minutes'
 export const WATCH_HELP =
   "Jarvis checks your sessions on a timer and is told when one waits for you for 3+ minutes or looks stuck for 20+ minutes. Off by default. It uses Jarvis's model only when something needs attention."
-/** D123 (#21): the bulk confirm choices; 0 = never ask. */
+/** D151 (#21): the bulk confirm choices; 0 = never ask. */
 export const BULK_CONFIRM_LABEL = 'Ask before Jarvis acts on many sessions'
 export const BULK_CONFIRM_CHOICES: readonly (readonly [number, string])[] = [[1, 'More than 1'], [2, 'More than 2'], [3, 'More than 3'], [5, 'More than 5'], [10, 'More than 10'], [0, 'Never ask']]
 export function bulkConfirmPatch(over: number): SettingsPatch {

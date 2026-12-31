@@ -24,7 +24,7 @@ import { publishChanges } from './changeSummaryStore'
 
 const SECOND_MS = 1000
 export const DEFAULT_POLL_MS = 10 * SECOND_MS
-/** D123 (#28): while main watches the worktree's files, the poll is only a safety net. */
+/** D151 (#28): while main watches the worktree's files, the poll is only a safety net. */
 export const WATCHED_POLL_MS = 60 * SECOND_MS
 
 /**
@@ -74,7 +74,7 @@ export function useWorktreeChanges(
   worktreeId: Id | null,
   options?: UseWorktreeChangesOptions
 ): WorktreeChangesResult {
-  // D123 (#28): main watches the files while this view is open; the poll slows down once the watch is on.
+  // D151 (#28): main watches the files while this view is open; the poll slows down once the watch is on.
   const [watched, setWatched] = useState(false)
   useEffect((): (() => void) | undefined => {
     if (worktreeId === null || window.api?.watchWorktree === undefined) return undefined

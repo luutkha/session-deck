@@ -195,7 +195,7 @@ export function decideNewSessionShortcut(
   bindings: ShortcutBindings = bindingsOf('newSession')
 ): boolean {
   if (context.dialogOpen || context.inputFocused) return false
-  // D123 (#30): from the shortcut registry (Settings > Shortcuts).
+  // D151 (#30): from the shortcut registry (Settings > Shortcuts).
   if (matchesCombo(event, bindings.anywhere)) return true
   return !context.terminalFocused && matchesCombo(event, bindings.outsideTerminal)
 }

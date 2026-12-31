@@ -1,4 +1,4 @@
-// D123: the PR status of each worktree, shared by every pill in the window. A mounted pill keeps its worktree polled
+// D151: the PR status of each worktree, shared by every pill in the window. A mounted pill keeps its worktree polled
 // (every 2 minutes, cached in main for 90 s); main pushes a changed result to every window.
 import { useEffect, useSyncExternalStore } from 'react'
 import type { Id, WorktreePrStatus } from '../../../shared/types'

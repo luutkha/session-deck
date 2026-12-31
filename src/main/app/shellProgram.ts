@@ -1,4 +1,4 @@
-// D123: which program a Code-mode Shell session runs, on every system. The setting stores a ShellKind; 'system'
+// D151: which program a Code-mode Shell session runs, on every system. The setting stores a ShellKind; 'system'
 // (the default) means "this computer's usual shell": PowerShell on Windows, the login shell ($SHELL) on macOS and
 // Linux. A Windows-only choice (PowerShell 5, Command Prompt) saved on another system falls back to that default,
 // so a settings file never leaves Shell sessions unable to start.

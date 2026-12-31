@@ -5,7 +5,7 @@ import { pickTarget, targetSessions, toTarget } from './windowTarget'
 const s = (id: string, extra: Partial<Session> = {}): Session => ({ id, name: id.toUpperCase(), cwd: '/w', createdAt: 1, groupId: null, statusId: null, notes: '', worktreeId: 'w1', agent: 'claude', ...extra } as Session)
 const data = (sessions: Session[]): StoreData => ({ sessions } as unknown as StoreData)
 
-describe('detached Changes window target (D123 #3)', () => {
+describe('detached Changes window target (D151 #3)', () => {
   it('offers the agent sessions of the worktree, most recent first', () => {
     const list = targetSessions(data([
       s('a', { lastActiveAt: 5 }), s('b', { lastActiveAt: 9 }), s('sh', { agent: 'shell' }), s('j', { role: 'jarvis' }),

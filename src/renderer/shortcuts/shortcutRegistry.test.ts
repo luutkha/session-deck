@@ -13,7 +13,7 @@ const free = { dialogOpen: false, inputFocused: false, terminalFocused: false }
 
 afterEach(() => writeOverrides({}))
 
-describe('shortcut registry (D123 #30)', () => {
+describe('shortcut registry (D151 #30)', () => {
   it('turns a key press into a combo string in a fixed order', () => {
     expect(comboFromEvent(ev('K', { ctrl: true, shift: true }))).toBe('Ctrl+Shift+K')
     expect(comboFromEvent(ev('k', { meta: true }))).toBe('Cmd+K')

@@ -1,4 +1,4 @@
-// D123 (#9): a merge / rebase / cherry-pick / revert stopped in this worktree: how many files still conflict, and
+// D151 (#9): a merge / rebase / cherry-pick / revert stopped in this worktree: how many files still conflict, and
 // Continue (once none do) or Abort (asks first).
 import { useState, type ReactElement } from 'react'
 import { GitMerge, LoaderCircle } from 'lucide-react'

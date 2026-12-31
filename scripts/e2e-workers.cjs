@@ -79,7 +79,7 @@ async function main() {
     const live = await waitFor(async () => { const v = await viewText(); return v && v.includes('npm test') && v.includes('4.2k') ? v : null }, 5000, 300)
     t.check('new output streams into the open view live', !!live, String(live).slice(0, 140))
 
-    // D123: the view follows the Light theme (it was always dark before).
+    // D151: the view follows the Light theme (it was always dark before).
     await app.evaluate(`document.documentElement.classList.remove('dark'); true`)
     await sleep(300)
     const light = await app.evaluate(`(() => { const v = document.querySelector('[data-worker-view]'); const st = getComputedStyle(v); return { bg: st.backgroundColor, color: st.color } })()`)

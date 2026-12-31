@@ -80,16 +80,16 @@ export const IPC = {
   sessionRemove: 'session:remove',
   sessionClose: 'session:close', // kill process + mark closed (moves to the Closed section)
   sessionReopen: 'session:reopen', // clear closed + start with --resume
-  sessionSetMuted: 'session:setMuted', // (id, muted boolean) no desktop notice / attention sound for this session (D123 #31)
+  sessionSetMuted: 'session:setMuted', // (id, muted boolean) no desktop notice / attention sound for this session (D151 #31)
   sessionSetKeepAwake: 'session:setKeepAwake', // (id, keepAwake boolean) exempt a session from the idle sleep timer
   sessionSetTags: 'session:setTags', // (id, tags string[]) -> void; normalised and capped by main (D86)
   sessionSetNotes: 'session:setNotes', // (id, notes string <= 20000 chars)
   sessionSetChecklist: 'session:setChecklist', // (id, items <= 100; ids unique; text 1..300)
-  briefGet: 'brief:get', // ('start' | 'day') -> MorningBrief: local data only (D123 #18)
-  briefSeen: 'brief:seen', // () -> void: the person saw the brief; the next start brief begins here (D123 #18)
-  usageTokens: 'usage:tokens', // (days 1..30) -> TokenReport from the Claude transcripts (D123 #13)
-  sessionExportConversation: 'session:exportConversation', // (id, 'markdown' | 'html') -> saved path | null (cancelled) (D123 #17)
-  sessionSendPrompt: 'session:sendPrompt', // (id, text <= 4000) -> string: wakes/starts the session if needed, types it when idle, queues it behind a running turn (D123 #3)
+  briefGet: 'brief:get', // ('start' | 'day') -> MorningBrief: local data only (D151 #18)
+  briefSeen: 'brief:seen', // () -> void: the person saw the brief; the next start brief begins here (D151 #18)
+  usageTokens: 'usage:tokens', // (days 1..30) -> TokenReport from the Claude transcripts (D151 #13)
+  sessionExportConversation: 'session:exportConversation', // (id, 'markdown' | 'html') -> saved path | null (cancelled) (D151 #17)
+  sessionSendPrompt: 'session:sendPrompt', // (id, text <= 4000) -> string: wakes/starts the session if needed, types it when idle, queues it behind a running turn (D151 #3)
   sessionSetQueue: 'session:setQueue', // (id, prompts <= 20; ids unique; text 1..4000) D47 prompt queue
   presetSave: 'preset:save', // (preset) D49: add or replace a saved New Session form (max 30)
   presetRemove: 'preset:remove', // (id) D49
@@ -141,9 +141,9 @@ export const IPC = {
   timelineGet: 'timeline:get', // (sessionId) -> TimelineTurn[] newest first (D29)
   awayGetLast: 'away:getLast', // -> AwaySummary | null: the last non-empty summary of this app run
   quotaAutopilotGet: 'quota:autopilotGet', // -> QuotaAutopilotState (D30)
-  crashReportGet: 'crash:reportGet', // -> CrashReport | null: the last run did not quit cleanly (D123 #22)
+  crashReportGet: 'crash:reportGet', // -> CrashReport | null: the last run did not quit cleanly (D151 #22)
   crashReportDismiss: 'crash:reportDismiss', // () -> void: hide the crash notice
-  uiThemeReport: 'ui:themeReport', // renderer -> main (send): 'dark' | 'light', for the native window background (D123)
+  uiThemeReport: 'ui:themeReport', // renderer -> main (send): 'dark' | 'light', for the native window background (D151)
   crashRestore: 'crash:restore', // () -> number: start the sessions of the crash report in the background
   quotaSleepIdle: 'quota:sleepIdle', // -> Id[] slept: open, running, not-working sessions except Keep awake / Remote Control
   quotaWake: 'quota:wake', // ({ sendContinue: boolean }) -> Id[] woken: the sessions held by the autopilot, in the background
@@ -164,17 +164,17 @@ export const IPC = {
   worktreeMerge: 'worktree:merge', // (worktreeId) -> MergeResult: merges the branch into its base in the repository folder (D60)
   worktreeSetCollapsed: 'worktree:setCollapsed', // (worktreeId, collapsed)
   worktreeChanges: 'worktree:changes', // (worktreeId, { allowCached? }) -> WorktreeChanges (recomputed now; pollers may take a result up to 4 s old)
-  worktreeSetCompareRef: 'worktree:setCompareRef', // (worktreeId, ref | null) -> WorktreeChanges: compare with a branch/tag/commit, null = the base (D123 #8)
-  worktreeCompareChoices: 'worktree:compareChoices', // (worktreeId) -> CompareChoices: branches, tags, recent commits for the Compare picker (D123 #8)
-  worktreeConflictRead: 'worktree:conflictRead', // (worktreeId, path) -> ConflictFile: text of a conflicted file (D123 #9)
-  worktreeConflictPick: 'worktree:conflictPick', // (worktreeId, path, picks) -> ConflictResult: writes each block's chosen side (D123 #9)
-  worktreeConflictMark: 'worktree:conflictMark', // (worktreeId, path, 'keep' | 'delete') -> ConflictResult: git add / git rm (D123 #9)
-  worktreeOperationContinue: 'worktree:operationContinue', // (worktreeId) -> ConflictResult: finishes the stopped merge/rebase/cherry-pick/revert (D123 #9)
-  worktreeOperationAbort: 'worktree:operationAbort', // (worktreeId) -> ConflictResult: abandons it (D123 #9)
-  worktreeWatchCount: 'worktree:watchCount', // () -> number of worktrees whose files are watched now (diagnostics, tests) (D123 #28)
-  worktreeWatch: 'worktree:watch', // (worktreeId, on) -> boolean: watch its files while a Changes view is open (false = cannot, keep polling) (D123 #28)
-  worktreePrStatus: 'worktree:prStatus', // (worktreeId, { allowCached? }) -> WorktreePrStatus: the branch's GitHub PR and CI checks via gh (D123)
-  worktreeOpenPr: 'worktree:openPr', // (worktreeId) -> void: opens the branch's PR page in the browser (D123)
+  worktreeSetCompareRef: 'worktree:setCompareRef', // (worktreeId, ref | null) -> WorktreeChanges: compare with a branch/tag/commit, null = the base (D151 #8)
+  worktreeCompareChoices: 'worktree:compareChoices', // (worktreeId) -> CompareChoices: branches, tags, recent commits for the Compare picker (D151 #8)
+  worktreeConflictRead: 'worktree:conflictRead', // (worktreeId, path) -> ConflictFile: text of a conflicted file (D151 #9)
+  worktreeConflictPick: 'worktree:conflictPick', // (worktreeId, path, picks) -> ConflictResult: writes each block's chosen side (D151 #9)
+  worktreeConflictMark: 'worktree:conflictMark', // (worktreeId, path, 'keep' | 'delete') -> ConflictResult: git add / git rm (D151 #9)
+  worktreeOperationContinue: 'worktree:operationContinue', // (worktreeId) -> ConflictResult: finishes the stopped merge/rebase/cherry-pick/revert (D151 #9)
+  worktreeOperationAbort: 'worktree:operationAbort', // (worktreeId) -> ConflictResult: abandons it (D151 #9)
+  worktreeWatchCount: 'worktree:watchCount', // () -> number of worktrees whose files are watched now (diagnostics, tests) (D151 #28)
+  worktreeWatch: 'worktree:watch', // (worktreeId, on) -> boolean: watch its files while a Changes view is open (false = cannot, keep polling) (D151 #28)
+  worktreePrStatus: 'worktree:prStatus', // (worktreeId, { allowCached? }) -> WorktreePrStatus: the branch's GitHub PR and CI checks via gh (D151)
+  worktreeOpenPr: 'worktree:openPr', // (worktreeId) -> void: opens the branch's PR page in the browser (D151)
   worktreeFileDiff: 'worktree:fileDiff', // (worktreeId, path) -> FileDiff; path must be one of the current changed files
   worktreeDiscardFile: 'worktree:discardFile', // (worktreeId, path) -> DiscardResult: reverts the uncommitted changes of one listed file (untracked file = deleted) (D86)
   worktreeDiscardHunk: 'worktree:discardHunk', // (worktreeId, path, hunkIndex, hunkHeader) -> DiscardResult: reverse-applies one hunk of the listed file's diff (D86)
@@ -184,10 +184,10 @@ export const IPC = {
   windowPopOutCode: 'window:popOutCode', // opens (or focuses) the separate Code window
   windowDockCode: 'window:dockCode', // closes the Code window; Code mode returns to the main window's switch
   // events main -> renderer
-  evStorePatch: 'ev:storePatch', // main -> renderer: StorePatch (changed sessions + top-level parts) on a revision (D123 Wave 5)
+  evStorePatch: 'ev:storePatch', // main -> renderer: StorePatch (changed sessions + top-level parts) on a revision (D151 Wave 5)
   evStoreChanged: 'ev:store',
   evRuntime: 'ev:runtime',
-  ptySubscribe: 'pty:subscribe', // send (sessionIds): the sessions this window's terminal panes show; output then only goes to them (D123 Wave 5)
+  ptySubscribe: 'pty:subscribe', // send (sessionIds): the sessions this window's terminal panes show; output then only goes to them (D151 Wave 5)
   evPtyData: 'ev:ptyData',
   evUsage: 'ev:usage', // main -> renderer: UsageState changed
   evSound: 'ev:sound', // main -> renderer: play the user's sound for (sessionId, event); sessionId is '' for 'quota'
@@ -197,7 +197,7 @@ export const IPC = {
   evTimeline: 'ev:timeline', // main -> renderer: (sessionId) that session's timeline changed; refetch with timelineGet
   evAwaySummary: 'ev:awaySummary', // main -> renderer: AwaySummary (non-empty) when the user comes back
   evQuotaAutopilot: 'ev:quotaAutopilot', // main -> renderer: QuotaAutopilotState changed
-  evWorktreePr: 'ev:worktreePr', // main -> renderer: WorktreePrStatus that differs from the last one (D123)
+  evWorktreePr: 'ev:worktreePr', // main -> renderer: WorktreePrStatus that differs from the last one (D151)
   evWorktreeChanges: 'ev:worktreeChanges', // main -> renderer: WorktreeChanges recomputed (after a turn ended in that worktree)
   evWindowState: 'ev:windowState', // main -> renderer: WindowState changed
   evJarvisReply: 'ev:jarvisReply', // main -> renderer: Jarvis's reply text after a turn (Claude engine), for reading aloud (D54)
@@ -222,7 +222,7 @@ export interface Api {
   readonly viewerRequest: { readonly sessionId: Id; readonly text: string } | null
   /** D83: set only in a detached Changes window: the worktree it shows and the title main gave the window. */
   readonly changesWindowRequest: { readonly worktreeId: Id; readonly title: string } | null
-  /** D123 Wave 5: `rev` = the store revision the next `onStorePatch` builds on. */
+  /** D151 Wave 5: `rev` = the store revision the next `onStorePatch` builds on. */
   getStore(): Promise<{ data: StoreData; runtime: readonly RuntimeState[]; rev?: number }>
   createSession(input: CreateSessionInput): Promise<Session>
   renameSession(id: Id, name: string): Promise<void>
@@ -243,25 +243,25 @@ export interface Api {
   /** D86: replaces the session's tags (trimmed, deduped case-insensitively, capped; an empty list clears them). */
   setSessionTags(id: Id, tags: readonly string[]): Promise<void>
   setKeepAwake(id: Id, keepAwake: boolean): Promise<void>
-  /** D123 (#31): mutes a session's desktop notices and attention sounds. */
+  /** D151 (#31): mutes a session's desktop notices and attention sounds. */
   setSessionMuted(id: Id, muted: boolean): Promise<void>
   setSessionChecklist(id: Id, items: readonly ChecklistItem[]): Promise<void>
-  /** D123 (#18): the morning brief; 'start' = since the last one seen (max 24 h), 'day' = the last 24 hours. */
+  /** D151 (#18): the morning brief; 'start' = since the last one seen (max 24 h), 'day' = the last 24 hours. */
   getMorningBrief(mode: 'start' | 'day'): Promise<MorningBrief>
   markMorningBriefSeen(): Promise<void>
-  /** D123 (#13): tokens per day, session and model over the last `days` days (Claude sessions only). */
+  /** D151 (#13): tokens per day, session and model over the last `days` days (Claude sessions only). */
   getTokenReport(days: number): Promise<TokenReport>
-  /** D123 (#17): saves the session's conversation as Markdown or HTML (a save dialog); null = cancelled. */
+  /** D151 (#17): saves the session's conversation as Markdown or HTML (a save dialog); null = cancelled. */
   exportConversation(id: Id, format: 'markdown' | 'html'): Promise<string | null>
-  /** D123: the GitHub PR of the worktree's branch and its CI checks (allowCached: a result up to 90 s old). */
+  /** D151: the GitHub PR of the worktree's branch and its CI checks (allowCached: a result up to 90 s old). */
   worktreePrStatus(worktreeId: Id, options?: { readonly allowCached?: boolean }): Promise<WorktreePrStatus>
   openWorktreePr(worktreeId: Id): Promise<void>
-  /** D123 Wave 5 (M6): the sessions this window shows in terminal panes (the full list; output goes only to those). */
+  /** D151 Wave 5 (M6): the sessions this window shows in terminal panes (the full list; output goes only to those). */
   subscribePty(sessionIds: readonly Id[]): void
-  /** D123 (#28): watch (true) or stop watching (false) a worktree's files for this window; resolves false when it cannot. */
+  /** D151 (#28): watch (true) or stop watching (false) a worktree's files for this window; resolves false when it cannot. */
   watchWorktree(worktreeId: Id, on: boolean): Promise<boolean>
   watchedWorktreeCount(): Promise<number>
-  /** D123 (#3): sends a prompt the way Jarvis's send_prompt does (wake, type when idle, else queue); resolves to what happened. */
+  /** D151 (#3): sends a prompt the way Jarvis's send_prompt does (wake, type when idle, else queue); resolves to what happened. */
   sendPromptToSession(id: Id, text: string): Promise<string>
   /** D47: replaces the session's prompt queue (the first item is typed in when the current turn finishes). */
   setSessionQueue(id: Id, items: readonly QueuedPrompt[]): Promise<void>
@@ -350,7 +350,7 @@ export interface Api {
   getTimeline(sessionId: Id): Promise<readonly TimelineTurn[]>
   getLastAwaySummary(): Promise<AwaySummary | null>
   getQuotaAutopilot(): Promise<QuotaAutopilotState>
-  /** D123 (#22): what was running when the last run ended without a clean quit; null after a clean quit. */
+  /** D151 (#22): what was running when the last run ended without a clean quit; null after a clean quit. */
   getCrashReport(): Promise<CrashReport | null>
   dismissCrashReport(): Promise<void>
   /** Starts the crash report's sessions again in the background; resolves with how many start. */
@@ -374,9 +374,9 @@ export interface Api {
   openLink(sessionId: Id, text: string, reveal: boolean): Promise<OpenLinkResult>
   /** Absolute path of a File from a drag-and-drop (Electron webUtils); empty string when the file has no path on disk. */
   pathForFile(file: File): string
-  /** D123 (#33): the interface size of this window (Electron page zoom; 0.5..2, 1 = 100 %). */
+  /** D151 (#33): the interface size of this window (Electron page zoom; 0.5..2, 1 = 100 %). */
   setInterfaceZoom(factor: number): void
-  /** D123: tells main the theme, so windows open on its background colour (no dark flash in Light). */
+  /** D151: tells main the theme, so windows open on its background colour (no dark flash in Light). */
   reportTheme(theme: 'dark' | 'light'): void
   /** Puts a session to sleep now (same as the idle timer would). */
   sleepSession(id: Id): Promise<void>
@@ -395,7 +395,7 @@ export interface Api {
   pickFolder(): Promise<string | null>
   pickSoundFile(): Promise<string | null>
   onStoreChanged(cb: (data: StoreData) => void): () => void
-  /** D123 Wave 5 (M4): a store change as a patch on a revision (see shared/storePatch). */
+  /** D151 Wave 5 (M4): a store change as a patch on a revision (see shared/storePatch). */
   onStorePatch(cb: (patch: StorePatch) => void): () => void
   onRuntime(cb: (state: RuntimeState) => void): () => void
   onPtyData(cb: (id: Id, data: string, seq: number) => void): () => void
@@ -426,10 +426,10 @@ export interface Api {
   setWorktreeCollapsed(worktreeId: Id, collapsed: boolean): Promise<void>
   getWorktreeChanges(worktreeId: Id, options?: { readonly allowCached?: boolean }): Promise<WorktreeChanges>
   getWorktreeFileDiff(worktreeId: Id, path: string): Promise<FileDiff>
-  /** D123 (#8): compare the Changes panel with a branch, tag or commit; null = the base again. */
+  /** D151 (#8): compare the Changes panel with a branch, tag or commit; null = the base again. */
   setWorktreeCompareRef(worktreeId: Id, ref: string | null): Promise<WorktreeChanges>
   worktreeCompareChoices(worktreeId: Id): Promise<CompareChoices>
-  /** D123 (#9): the conflict view and the stopped operation's Continue / Abort. */
+  /** D151 (#9): the conflict view and the stopped operation's Continue / Abort. */
   readConflictFile(worktreeId: Id, path: string): Promise<ConflictFile>
   pickConflictSides(worktreeId: Id, path: string, picks: readonly (ConflictPick | null)[]): Promise<ConflictResult>
   markConflictResolved(worktreeId: Id, path: string, how: 'keep' | 'delete'): Promise<ConflictResult>
@@ -465,7 +465,7 @@ export interface Api {
   popOutCode(): Promise<void>
   dockCode(): Promise<void>
   onWorktreeChanges(cb: (changes: WorktreeChanges) => void): () => void
-  /** D123: a worktree's PR status changed (any window asked for it). */
+  /** D151: a worktree's PR status changed (any window asked for it). */
   onWorktreePr(cb: (status: WorktreePrStatus) => void): () => void
   onWindowState(cb: (state: WindowState) => void): () => void
   /** D79: a one-line advisory notice from main (shown in the existing banner, never an error by itself). */

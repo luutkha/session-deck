@@ -1,4 +1,4 @@
-// D123 (#30): the app's keyboard shortcuts in one place. Each command has two slots: "anywhere" (also inside the
+// D151 (#30): the app's keyboard shortcuts in one place. Each command has two slots: "anywhere" (also inside the
 // terminal) and "outside the terminal" (a key the terminal program needs, like Ctrl+K or Ctrl+W, only works outside
 // it). Defaults depend on the system (Cmd on macOS, Ctrl elsewhere); the person's changes are kept per viewer
 // (localStorage) and every window follows them. Terminal keys (copy, paste, zoom, find) are fixed and listed only.
@@ -228,7 +228,7 @@ export function subscribeShortcuts(listener: () => void): () => void {
   }
 }
 
-/** D123 (#30): the key is some command's "anywhere" shortcut (the terminal must not send it to the program). */
+/** D151 (#30): the key is some command's "anywhere" shortcut (the terminal must not send it to the program). */
 export function isAnywhereShortcut(event: ShortcutKeyLike): boolean {
   const combo = comboFromEvent(event)
   if (combo === null) return false
@@ -247,7 +247,7 @@ export function shortcutFires(
   return !context.inputFocused && context.terminalFocused !== true && matchesCombo(event, bindings.outsideTerminal)
 }
 
-/** D123 (#30): the key a hint shows for a command (its "anywhere" key, else the other); null = none set. */
+/** D151 (#30): the key a hint shows for a command (its "anywhere" key, else the other); null = none set. */
 export function hintCombo(id: ShortcutId): string | null {
   const b = bindingsOf(id)
   return b.anywhere ?? b.outsideTerminal

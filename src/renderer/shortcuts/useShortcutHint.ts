@@ -1,4 +1,4 @@
-// D123 (#30): a component that shows a command's key re-renders when the person changes it.
+// D151 (#30): a component that shows a command's key re-renders when the person changes it.
 import { useSyncExternalStore } from 'react'
 import { formatCombo, hintCombo, subscribeShortcuts, type ShortcutId } from './shortcutRegistry'
 

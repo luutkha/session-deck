@@ -11,7 +11,7 @@ import { applyInterfaceZoom, readInterfaceZoom, subscribeInterfaceZoom } from '.
 // applied before React paints and stays in sync when another window changes the shared preference.
 // index.html keeps class="dark" so the default never flashes; only a stored Light removes it here.
 applyTheme(document, readThemePref())
-// D123: main remembers it for the native window background (no dark frame before a Light page paints).
+// D151: main remembers it for the native window background (no dark frame before a Light page paints).
 const reportTheme = (theme: 'dark' | 'light'): void => {
   try {
     window.api?.reportTheme?.(theme)
@@ -24,7 +24,7 @@ subscribeTheme((theme): void => {
   applyTheme(document, theme)
   reportTheme(theme)
 })
-// D123 (#33): the interface size, the same way (every window, live).
+// D151 (#33): the interface size, the same way (every window, live).
 applyInterfaceZoom(readInterfaceZoom())
 subscribeInterfaceZoom((percent): void => {
   applyInterfaceZoom(percent)

@@ -323,7 +323,7 @@ describe('runPaletteCommand: mode and window commands', () => {
   })
 })
 
-describe('export conversation (D123 #17)', () => {
+describe('export conversation (D151 #17)', () => {
   it('exports through the api and shows a toast with the saved path', async () => {
     const { currentToasts, dismissToast } = await import('../shell/toastBus')
     const api = fakeApi()

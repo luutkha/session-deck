@@ -35,7 +35,7 @@ describe('createTreeKiller (win32)', () => {
   })
 })
 
-describe('createTreeKiller (posix, D123)', () => {
+describe('createTreeKiller (posix, D151)', () => {
   // 77 = the pty shell; 78 its foreground job (same group); 90 a background job in its OWN group with a child 91;
   // 5 is unrelated.
   const table = [[77, 1], [78, 77], [90, 77], [91, 90], [5, 1]] as const

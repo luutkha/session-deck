@@ -3,7 +3,7 @@ import { applyLoginPath, mergePath, parseLoginPath, readLoginPath, type RunShell
 
 const MARK = '__SESSIONDECK_PATH__'
 
-describe('parseLoginPath (D123)', () => {
+describe('parseLoginPath (D151)', () => {
   it('reads the PATH between the markers, ignoring profile banners around it', () => {
     expect(parseLoginPath(`Welcome!\n${MARK}/opt/homebrew/bin:/usr/bin${MARK}\nbye`)).toBe('/opt/homebrew/bin:/usr/bin')
   })
@@ -21,7 +21,7 @@ describe('mergePath', () => {
       .toBe('/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin')
   })
 
-  it('keeps a folder the launcher added (a tool shim) in front, so it still wins over the login shell (D123)', () => {
+  it('keeps a folder the launcher added (a tool shim) in front, so it still wins over the login shell (D151)', () => {
     expect(mergePath('/opt/homebrew/bin:/usr/bin:/bin', '/tmp/shims:/opt/homebrew/bin:/usr/bin:/bin'))
       .toBe('/tmp/shims:/opt/homebrew/bin:/usr/bin:/bin')
   })

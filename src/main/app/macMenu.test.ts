@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { macMenuTemplate, MAC_MENU_ROLES } from './macMenu'
 
-describe('macOS menu (D123 #30)', () => {
+describe('macOS menu (D151 #30)', () => {
   it('keeps the app, Edit and Window menus and nothing that takes app keys', () => {
     const template = macMenuTemplate('SessionDeck')
     expect(template.map((m) => m.label)).toEqual(['SessionDeck', 'Edit', 'Window'])

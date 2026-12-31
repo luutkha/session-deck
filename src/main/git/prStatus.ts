@@ -1,4 +1,4 @@
-// D123 (Wave 3): the pull request of a worktree's branch and its CI checks, read with `gh pr view <branch>`. Only for
+// D151 (Wave 3): the pull request of a worktree's branch and its CI checks, read with `gh pr view <branch>`. Only for
 // a GitHub remote with the GitHub CLI signed in; anything else is a reason, never an error dialog.
 import { prStatusFromJson } from '../office/officePr'
 import { errorMessage, isRecord } from '../../shared/guards'

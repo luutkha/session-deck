@@ -54,7 +54,7 @@ export interface TerminalPaneHandle {
  * The generation guard discards a stale replay when a restart began a new
  * hydration while an older request was still in flight.
  */
-// D123 Wave 5 (M6): every live pane of this window, across every hook instance (workspace, Jarvis panel). Main sends a
+// D151 Wave 5 (M6): every live pane of this window, across every hook instance (workspace, Jarvis panel). Main sends a
 // session's output only to the windows that hold a pane of it, so the list goes to main whenever it changes; it is sent
 // before a new pane asks for its replay, and the seq gate keeps the order either way.
 const livePanes = new Set<TerminalPaneHandle>()

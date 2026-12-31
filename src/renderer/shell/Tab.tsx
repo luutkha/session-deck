@@ -315,7 +315,7 @@ function TabView({
           ) : null}
 
           <span
-            // D123 (#27): a tab (role=tab) holds no second control: this is a mouse target; the keyboard closes a tab with
+            // D151 (#27): a tab (role=tab) holds no second control: this is a mouse target; the keyboard closes a tab with
             // Cmd/Ctrl+W or its menu, and screen readers get "Close session" from the tab menu.
             aria-hidden="true"
             data-tab-close=""

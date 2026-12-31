@@ -1,4 +1,4 @@
-// D123 (#3): the prompts "Ask to review" and "Ask to fix" send to the worktree's agent session. Pure; every prompt
+// D151 (#3): the prompts "Ask to review" and "Ask to fix" send to the worktree's agent session. Pure; every prompt
 // stays under QUEUE_TEXT_MAX (the queue and the typed prompt share that cap).
 import { QUEUE_TEXT_MAX, type ChangedFile, type WorktreeChanges } from '../../../shared/types'
 

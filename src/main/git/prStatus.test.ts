@@ -21,7 +21,7 @@ const ghJson = (json: unknown): GhRun => async () => ({ code: 0, stdout: JSON.st
 const ready = async (): Promise<boolean> => true
 const GH = { head: 'feat', remotes: ['origin'], url: 'git@github.com:me/app.git' }
 
-describe('worktree PR status (D123)', () => {
+describe('worktree PR status (D151)', () => {
   it('reads the PR of the branch with its checks, title and draft flag', async () => {
     const calls: string[][] = []
     const gh: GhRun = async (args) => { calls.push([...args]); return ghJson({ url: 'https://github.com/me/app/pull/7', number: 7, state: 'OPEN', title: 'Add login', isDraft: true, statusCheckRollup: [{ name: 'lint', status: 'COMPLETED', conclusion: 'FAILURE' }, { name: 'test', status: 'IN_PROGRESS' }] })(args, '') }

@@ -14,7 +14,7 @@ export function decideAttentionShortcut(
   bindings: { readonly next: ShortcutBindings; readonly previous: ShortcutBindings } = { next: bindingsOf('nextAttention'), previous: bindingsOf('previousAttention') }
 ): AttentionShortcut | null {
   if (context.dialogOpen || context.inputFocused) return null
-  // D123 (#30): from the shortcut registry (Settings > Shortcuts).
+  // D151 (#30): from the shortcut registry (Settings > Shortcuts).
   const outside = context.terminalFocused !== true
   const fires = (b: ShortcutBindings): boolean => matchesCombo(event, b.anywhere) || (outside && matchesCombo(event, b.outsideTerminal))
   if (fires(bindings.next)) return 'next'

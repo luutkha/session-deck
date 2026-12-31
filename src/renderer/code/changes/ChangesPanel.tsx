@@ -96,7 +96,7 @@ export interface ChangesTarget {
   readonly agent: AgentKind
   /** True when the session's process is running and not sleeping: the comments can be typed right away. */
   readonly active: boolean
-  /** D123 (#3): shown in the Ask to fix dialog; absent = "The session". */
+  /** D151 (#3): shown in the Ask to fix dialog; absent = "The session". */
   readonly name?: string
 }
 
@@ -220,7 +220,7 @@ interface PanelHeaderProps {
   readonly onTreeView: (on: boolean) => void
   /** Side-by-side diff toggle; only the wide (split) layout offers it. */
   readonly sideBySide?: { readonly on: boolean; readonly set: (on: boolean) => void } | undefined
-  /** D123 (#3): asks the agent to review every change, or (file = true) the open file; absent = no buttons. */
+  /** D151 (#3): asks the agent to review every change, or (file = true) the open file; absent = no buttons. */
   readonly onAskReview?: ((file: boolean) => void) | undefined
 }
 
@@ -562,7 +562,7 @@ export function ChangesPanel({
 }: ChangesPanelProps): ReactElement {
   const list = useWorktreeChanges(worktreeId)
   const git = useGitActions(worktreeId, list.changes, list.refresh)
-  // D123 (#3): review / fix prompts go to the target session (Claude, OpenCode, Cursor; never a Shell).
+  // D151 (#3): review / fix prompts go to the target session (Claude, OpenCode, Cursor; never a Shell).
   const askTarget = target !== undefined && target.agent !== 'shell' ? target : undefined
   const ask = useAskAgent(askTarget?.sessionId ?? null)
   const [fixing, setFixing] = useState<{ readonly path: string; readonly index: number } | null>(null)
@@ -583,7 +583,7 @@ export function ChangesPanel({
   const treeNodes = useMemo(() => (treeView && files !== undefined ? buildTree(files) : null), [files, treeView])
   const filesView = useMemo<FileRowsView>(() => ({
     rows: treeNodes !== null ? flattenVisible(treeNodes, collapsed) : flatFileRows(files ?? []),
-    // D123 (#9): no commit ticks while a merge/rebase is stopped (the operation bar finishes it).
+    // D151 (#9): no commit ticks while a merge/rebase is stopped (the operation bar finishes it).
     anyUncommitted: list.changes?.operation === undefined && (files ?? []).some((file): boolean => file.uncommitted === true)
   }), [files, treeNodes, collapsed, list.changes?.operation])
   // D86: "viewed" marks (per worktree, kept in localStorage; a mark vanishes when the file changes again).

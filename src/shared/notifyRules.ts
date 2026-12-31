@@ -1,4 +1,4 @@
-// D123 (#31): which attention events reach the person as a desktop notice and as a sound. Rules per reason (Settings >
+// D151 (#31): which attention events reach the person as a desktop notice and as a sound. Rules per reason (Settings >
 // General), quiet hours (off by default; the person sets them) and a per-session mute. Shared by main (the gate) and
 // the Settings screen (the "quiet now" hint). Pure.
 import type { AttentionReason, SoundEvent, TraySettings } from './types'

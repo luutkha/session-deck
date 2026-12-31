@@ -28,7 +28,7 @@ function openRenderedLink(event: MouseEvent<HTMLDivElement>): void {
   }
 }
 
-// D123 Wave 5 (R7): marked is loaded the first time a Markdown file is shown, not with the window (its own chunk).
+// D151 Wave 5 (R7): marked is loaded the first time a Markdown file is shown, not with the window (its own chunk).
 type Marked = typeof import('marked')['marked']
 let markedLoad: Promise<Marked> | null = null
 export function loadMarked(): Promise<Marked> {

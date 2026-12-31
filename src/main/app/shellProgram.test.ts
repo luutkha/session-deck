@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { SHELL_ARGS, resolveShellProgram, systemShell } from './shellProgram'
 
-describe('systemShell (D123)', () => {
+describe('systemShell (D151)', () => {
   it('is PowerShell on Windows, whatever $SHELL says', () => {
     expect(systemShell('win32', '/usr/bin/bash')).toBe('powershell')
   })

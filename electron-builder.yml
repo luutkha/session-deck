@@ -60,7 +60,7 @@ mac:
       arch:
         - arm64
   icon: build/icon.icns
-  # D123: the speech helper for Jarvis voice input (npm run build:mac-voice builds it; dist:mac runs that first).
+  # D151: the speech helper for Jarvis voice input (npm run build:mac-voice builds it; dist:mac runs that first).
   extraResources:
     - from: build/mac-voice
       to: build/mac-voice

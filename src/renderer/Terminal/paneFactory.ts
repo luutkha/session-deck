@@ -136,7 +136,7 @@ export function pasteOnce(term: Terminal, text: string, now: number = Date.now()
 
 function attachKeyHandling(view: TerminalView): void {
   view.term.attachCustomKeyEventHandler((event: KeyboardEvent): boolean => {
-    // D123 (#30): a key the person bound as an app shortcut "anywhere" never reaches the program (the window handles it).
+    // D151 (#30): a key the person bound as an app shortcut "anywhere" never reaches the program (the window handles it).
     if (event.type === 'keydown' && isAnywhereShortcut(event)) return false
     const decision = decideKeyAction(toKeyInfo(event), view.term.hasSelection())
     switch (decision) {

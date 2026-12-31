@@ -1,4 +1,4 @@
-// D123 (#8): "Compared with base (main) ▾" under the Changes header; the picker compares the worktree with another
+// D151 (#8): "Compared with base (main) ▾" under the Changes header; the picker compares the worktree with another
 // branch, tag or commit (main resolves and saves it on the worktree, so every window follows).
 import { useEffect, useState, type ReactElement } from 'react'
 import { ChevronDown, GitCompare } from 'lucide-react'

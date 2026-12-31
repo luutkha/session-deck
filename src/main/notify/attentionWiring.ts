@@ -11,7 +11,7 @@ export interface AttentionWiringDeps {
   readonly notifySession: (id: string, title: string, body: string) => boolean
   /** True when the session is on screen in the focused window: no desktop notice for it. */
   readonly isFocused?: (id: string) => boolean
-  /** D123 (#31): the notice rules and quiet hours (Settings > General); absent = the old permission + done only. */
+  /** D151 (#31): the notice rules and quiet hours (Settings > General); absent = the old permission + done only. */
   readonly rules?: () => TraySettings
   readonly now?: () => Date
 }

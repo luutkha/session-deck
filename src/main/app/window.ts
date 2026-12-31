@@ -138,7 +138,7 @@ export function createMainWindow(deps: MainWindowDeps): MainWindow {
 
   const mainWindow = new BrowserWindow({
     ...size,
-    // D123: the last theme the renderer reported, so a Light user never sees a dark frame first.
+    // D151: the last theme the renderer reported, so a Light user never sees a dark frame first.
     backgroundColor: windowBackground(),
     icon: loadIcon(iconPath),
     ...titleBarOptions(),

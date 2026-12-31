@@ -1,5 +1,5 @@
 // The folder-trust and "Adding a new directory" auto-answers of a session's terminal (W6, D101, D122), moved out of
-// sessionController (D123 Wave 5). Armed per process start; reads the output, types Down then Enter once per question.
+// sessionController (D151 Wave 5). Armed per process start; reads the output, types Down then Enter once per question.
 import type { AppSettings, Id, Session } from '../../shared/types'
 import {
   appendTrustBuffer,

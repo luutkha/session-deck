@@ -1,4 +1,4 @@
-// D123: an app opened from the macOS Dock/Finder starts with PATH=/usr/bin:/bin:/usr/sbin:/sbin and used to find
+// D151: an app opened from the macOS Dock/Finder starts with PATH=/usr/bin:/bin:/usr/sbin:/sbin and used to find
 // none of the tools a user installed with Homebrew/nvm (claude, gh, node). The app now asks the login shell for its
 // PATH at startup. This launches the built app with exactly that minimal PATH and checks Settings > Diagnostics
 // finds the tools the login shell can see, and that SESSIONDECK_SKIP_LOGIN_PATH really turns it off.

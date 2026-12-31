@@ -6,7 +6,7 @@ import { rendererPlatform, type DesktopPlatform } from '../platform'
 /** Claude Code on Windows reads an image from the system clipboard when it receives Alt+V (ESC v). */
 export const CLAUDE_PASTE_IMAGE_KEYS = '\x1bv'
 
-/** D123: Claude Code on macOS/Linux reads the clipboard image on Ctrl+V instead. */
+/** D151: Claude Code on macOS/Linux reads the clipboard image on Ctrl+V instead. */
 export const CLAUDE_PASTE_IMAGE_KEYS_POSIX = '\x16'
 
 /** OpenCode reads an image from the system clipboard on Ctrl+V (it ignores Alt+V). */

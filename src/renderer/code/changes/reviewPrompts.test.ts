@@ -6,7 +6,7 @@ const file = (path: string, extra: Partial<ChangedFile> = {}): ChangedFile => ({
 const changes = (files: ChangedFile[], extra: Partial<WorktreeChanges> = {}): WorktreeChanges => ({ worktreeId: 'w', files, truncated: false, additions: 0, deletions: 0, computedAt: 1, baseBranch: 'main', ...extra })
 const DIFF = ['diff --git a/x b/x', '--- a/x', '+++ b/x', '@@ -1,2 +1,2 @@', ' a', '-b', '+B', '@@ -9 +9 @@', '-y', '+Y', ''].join('\n')
 
-describe('review and fix prompts (D123 #3)', () => {
+describe('review and fix prompts (D151 #3)', () => {
   it('says what the changes are compared with', () => {
     expect(comparedWith(changes([]))).toBe('compared with main (git diff $(git merge-base main HEAD))')
     expect(comparedWith(changes([], { compareRef: 'v1' }))).toBe('compared with v1 (git diff v1)')

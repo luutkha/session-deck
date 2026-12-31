@@ -39,7 +39,7 @@ export function JarvisPanel({ data, runtime }: JarvisPanelProps): ReactElement |
   const width = useJarvisPanelWidth()
   // D54: the last Undo result, shown under the header for a few seconds.
   const [notice, setNotice] = useState<string | null>(null)
-  // D54: voice input (listening now) and reading replies aloud. D123: no mic button where there is no recognizer (Linux).
+  // D54: voice input (listening now) and reading replies aloud. D151: no mic button where there is no recognizer (Linux).
   const talkLabel = voiceInputLabel(rendererPlatform())
   const [listening, setListening] = useState(false)
   const [speak, setSpeak] = useState<boolean>(readSpeakSetting)

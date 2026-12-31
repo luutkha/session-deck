@@ -364,7 +364,7 @@ describe('fetchOAuthUsage', () => {
   })
 })
 
-describe('readClaudeAccessToken on macOS (D123)', () => {
+describe('readClaudeAccessToken on macOS (D151)', () => {
   const keychainJson = JSON.stringify({ claudeAiOauth: { accessToken: 'tok-from-keychain' } })
   const noFile = async (): Promise<string> => { throw new Error('ENOENT') }
 

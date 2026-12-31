@@ -1,4 +1,4 @@
-// D123 (#8): pure rules of the Compare picker in the Changes panel.
+// D151 (#8): pure rules of the Compare picker in the Changes panel.
 import { isCompareRef, type CompareChoices, type WorktreeChanges } from '../../../shared/types'
 
 export interface CompareOption {

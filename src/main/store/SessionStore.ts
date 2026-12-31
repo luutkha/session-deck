@@ -236,7 +236,7 @@ export class SessionStore {
     this.commitIfChanged(setSessionModelReducer(this.data, id, model))
   }
 
-  /** D123 (#31): no desktop notice or attention sound for this session (persisted). */
+  /** D151 (#31): no desktop notice or attention sound for this session (persisted). */
   setMuted(id: Id, muted: boolean): void {
     const next = setMutedReducer(this.data, id, muted)
     if (next === this.data) return
@@ -353,7 +353,7 @@ export class SessionStore {
     this.commitIfChanged(setWorktreeCollapsedReducer(this.data, id, collapsed))
   }
 
-  /** D123 (#8): what the Changes panel compares this worktree with (null = its base). */
+  /** D151 (#8): what the Changes panel compares this worktree with (null = its base). */
   setWorktreeCompareRef(id: Id, ref: string | null): void {
     this.commitIfChanged(setWorktreeCompareRefReducer(this.data, id, ref))
   }

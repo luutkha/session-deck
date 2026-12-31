@@ -7,7 +7,7 @@ const messages = [
   { role: 'assistant' as const, text: 'Because:\n\n```js\nif (a < b) x()\n```\n<script>alert(1)</script>\n\n[docs](https://x.dev) [bad](javascript:alert(1)) ![p](file:///etc/passwd)', at: null }
 ]
 
-describe('conversation export (D123 #17)', () => {
+describe('conversation export (D151 #17)', () => {
   it('names the file from the session and the day', () => {
     expect(exportFileName(meta, 'markdown')).toBe('API fix login 2026-12-28.md')
     expect(exportFileName({ ...meta, sessionName: '///' }, 'html')).toBe('conversation 2026-12-28.html')

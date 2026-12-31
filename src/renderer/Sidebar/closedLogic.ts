@@ -1,4 +1,4 @@
-// D123 (#16): pure rules of the Closed section's search and bulk actions. No React.
+// D151 (#16): pure rules of the Closed section's search and bulk actions. No React.
 import type { Session } from '../../shared/types'
 
 /** The search box shows once the Closed list is longer than this. */

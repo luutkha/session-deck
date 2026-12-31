@@ -1,4 +1,4 @@
-// D123: builds the macOS speech helper (native/mac-voice/sd-listen.swift) into build/mac-voice/sd-listen, with its
+// D151: builds the macOS speech helper (native/mac-voice/sd-listen.swift) into build/mac-voice/sd-listen, with its
 // Info.plist embedded (usage strings for the microphone and speech permission). Does nothing on Windows/Linux, and
 // only warns when swiftc is missing (voice input then says how to get it). Run: npm run build:mac-voice
 // `--soft` (used by postinstall): a failed compile only warns, so `npm install` never fails because of voice input.

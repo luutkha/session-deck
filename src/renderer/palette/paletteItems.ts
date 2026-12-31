@@ -23,12 +23,12 @@ export type PaletteCommand =
   | { readonly kind: 'open-settings-diagnostics' }
   | { readonly kind: 'show-away-summary' }
   | { readonly kind: 'show-costs' }
-  /** D123 (#18): the morning brief of the last 24 hours. */
+  /** D151 (#18): the morning brief of the last 24 hours. */
   | { readonly kind: 'show-brief' }
-  /** D123 (#31): mute or unmute a session's desktop notices and sounds. */
+  /** D151 (#31): mute or unmute a session's desktop notices and sounds. */
   | { readonly kind: 'set-muted'; readonly id: Id; readonly muted: boolean }
   | { readonly kind: 'fork-session'; readonly id: Id }
-  /** D123 (#17): saves the conversation as Markdown or HTML. */
+  /** D151 (#17): saves the conversation as Markdown or HTML. */
   | { readonly kind: 'export-conversation'; readonly id: Id; readonly format: 'markdown' | 'html' }
   /** D88: moves an Ops session into a Code-mode worktree (fresh conversation there). */
   | { readonly kind: 'move-to-code'; readonly id: Id; readonly worktreeId: Id }
@@ -323,7 +323,7 @@ function thisSessionItems(
       run: { kind: 'fork-session', id: session.id }
     })
   }
-  // D123 (#31): no desktop notice or attention sound from this session.
+  // D151 (#31): no desktop notice or attention sound from this session.
   items.push({
     id: `this:mute:${session.id}`,
     group: 'This session',
@@ -332,7 +332,7 @@ function thisSessionItems(
     keywords: 'mute unmute silence quiet notifications sound notify',
     run: { kind: 'set-muted', id: session.id, muted: session.muted !== true }
   })
-  // D123 (#17): Claude and OpenCode keep a saved conversation that can be exported.
+  // D151 (#17): Claude and OpenCode keep a saved conversation that can be exported.
   if ((session.agent ?? 'claude') === 'claude' || session.agent === 'opencode') {
     for (const [format, label] of [['markdown', 'Markdown'], ['html', 'HTML']] as const) {
       items.push({

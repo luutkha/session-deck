@@ -37,7 +37,7 @@ export function parseJarvisWidth(raw: string | null): number {
 
 /** Ctrl+Shift+J toggles the panel (any focus, also the terminal: plain Ctrl+J stays a newline for Claude), never over a dialog. */
 export function isJarvisShortcut(event: ShortcutKeyEvent, dialogOpen: boolean, bindings: ShortcutBindings = bindingsOf('jarvis')): boolean {
-  // D123 (#30): from the shortcut registry (Settings > Shortcuts).
+  // D151 (#30): from the shortcut registry (Settings > Shortcuts).
   return !dialogOpen && (matchesCombo(event, bindings.anywhere) || matchesCombo(event, bindings.outsideTerminal))
 }
 

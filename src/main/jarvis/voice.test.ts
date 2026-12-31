@@ -27,7 +27,7 @@ describe('voice input', () => {
   })
 })
 
-describe('listenCommand (D123)', () => {
+describe('listenCommand (D151)', () => {
   it('runs PowerShell with the System.Speech script on Windows', () => {
     const cmd = listenCommand({ wavFile: () => null, platform: 'win32' })
     expect(cmd.file).toBe('powershell.exe')

@@ -1,4 +1,4 @@
-// D123 (#17): Export conversation as Markdown / HTML from the palette, in the built app. A fake Claude CLI (first on
+// D151 (#17): Export conversation as Markdown / HTML from the palette, in the built app. A fake Claude CLI (first on
 // PATH) and CLAUDE_CONFIG_DIR in a temp folder holding the session's transcript (never the real ~/.claude); the save
 // dialog is replaced by SESSIONDECK_E2E_EXPORT_DIR. Real key presses open the palette and pick the items; the files
 // hold the messages (HTML escaped, no script); a toast says where it was saved; a session with no saved conversation

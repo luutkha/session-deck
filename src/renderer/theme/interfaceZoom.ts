@@ -1,4 +1,4 @@
-// D123 (#33): the interface size (the whole window: sidebar, dialogs, text and terminals together), next to the
+// D151 (#33): the interface size (the whole window: sidebar, dialogs, text and terminals together), next to the
 // terminal's own zoom (Settings > Terminal). Like the theme (D89) it is a renderer-local, per-viewer preference in
 // localStorage, applied in every window before React paints and kept in sync across windows by the storage event.
 // The page zoom itself is Electron's webFrame zoom (through the preload), which xterm measures correctly.

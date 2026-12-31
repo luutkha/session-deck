@@ -147,7 +147,7 @@ describe('removeWorktree', () => {
   })
 })
 
-describe('compare ref (D123 #8)', () => {
+describe('compare ref (D151 #8)', () => {
   it('sets and clears the compare ref of one worktree; same value or unknown id = same data', () => {
     const set = setWorktreeCompareRef(sample(), 'w2', 'dev')
     expect(set.worktrees?.[1].compareRef).toBe('dev')

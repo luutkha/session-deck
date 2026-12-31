@@ -1,4 +1,4 @@
-// D123 (macOS): Jarvis voice input with the bundled helper (build/mac-voice/sd-listen, Apple's on-device recognizer).
+// D151 (macOS): Jarvis voice input with the bundled helper (build/mac-voice/sd-listen, Apple's on-device recognizer).
 // macOS `say` writes a WAV of a sentence; the app reads it instead of the microphone (SESSIONDECK_VOICE_WAV seam);
 // the mic button must show what was heard and log it as a voice command. A silent WAV must give "Nothing was
 // understood", a missing file a readable error. Jarvis runs on the user's signed-in Claude (OpenCode is not needed);

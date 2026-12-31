@@ -1,4 +1,4 @@
-// D123 (#18): the morning brief. At start (main window; per-viewer "Show at start", default on) when something
+// D151 (#18): the morning brief. At start (main window; per-viewer "Show at start", default on) when something
 // happened since the last brief seen; on demand from the palette for the last 24 hours. Local data only, no tokens.
 import { useEffect, useState, type ReactElement } from 'react'
 import type { Id, MorningBrief } from '../../shared/types'

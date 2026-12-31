@@ -61,7 +61,7 @@ export function createTreeKiller(platform: NodeJS.Platform, deps: TreeKillerDeps
     }
   }
 
-  // POSIX (D123). node-pty starts every pty as its own session, so the negative pid reaches the shell's group; but an
+  // POSIX (D151). node-pty starts every pty as its own session, so the negative pid reaches the shell's group; but an
   // interactive shell puts each job in its OWN group (`npm run dev &`, a `setsid` child), and those survived a close.
   // So the whole tree is found first through the parent links (`ps`), while the parents are still alive. Async: the
   // tree and the groups get SIGTERM (a dev server may clean up), then whatever is left SIGKILL after a short grace.

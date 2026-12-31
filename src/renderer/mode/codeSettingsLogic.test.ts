@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { errorDetail, isShellKind, normalizeWorktreesRoot, rendererPlatform, shellOptionsFor, shownShell } from './codeSettingsLogic'
 
-describe('shellOptionsFor (D123)', () => {
+describe('shellOptionsFor (D151)', () => {
   it('lists the Windows shells with the system default first', () => {
     expect(shellOptionsFor('win32').map((o) => o.value)).toEqual(['system', 'powershell', 'pwsh', 'cmd'])
     expect(shellOptionsFor('win32')[0]?.label).toBe('System default (PowerShell)')

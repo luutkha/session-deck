@@ -1,4 +1,4 @@
-// D123 (#21): one Jarvis action that touches more sessions than the person allows at once (Settings > Agents,
+// D151 (#21): one Jarvis action that touches more sessions than the person allows at once (Settings > Agents,
 // "Ask before Jarvis acts on more than N sessions", default 1) asks Yes/No first. 0 = never ask.
 import type { ConfirmRequest } from './jarvisTools'
 

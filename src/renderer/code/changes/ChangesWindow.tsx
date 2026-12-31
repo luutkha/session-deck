@@ -29,7 +29,7 @@ export function ChangesWindow(): ReactElement {
   const title = launch !== null && launch.title.trim() !== '' ? launch.title : CHANGES_WINDOW_FALLBACK_TITLE
   const [attaching, setAttaching] = useState(false)
   const [attachError, setAttachError] = useState<string | null>(null)
-  // D123 (#3): which session of the worktree gets comments, reviews and fixes from this window.
+  // D151 (#3): which session of the worktree gets comments, reviews and fixes from this window.
   const [store, setStore] = useState<{ data: StoreData; runtime: readonly RuntimeState[] } | null>(null)
   const [chosen, setChosen] = useState<string | null>(() => (launch === null ? null : readRememberedTarget(launch.worktreeId)))
   useEffect((): (() => void) | undefined => {
@@ -115,7 +115,7 @@ export function ChangesWindow(): ReactElement {
           {NO_REQUEST}
         </p>
       ) : (
-        // D123 (#3): the picked session is the target (comments, Ask to review / fix); none = those stay off. No onDetach: already detached.
+        // D151 (#3): the picked session is the target (comments, Ask to review / fix); none = those stay off. No onDetach: already detached.
         <ChangesPanel worktreeId={launch.worktreeId} layout="split" className="min-h-0 flex-1" {...(target !== undefined ? { target } : {})} />
       )}
     </div>

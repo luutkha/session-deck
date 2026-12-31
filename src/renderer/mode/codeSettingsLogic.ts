@@ -28,7 +28,7 @@ const POSIX_SHELLS: readonly ShellOption[] = [
   { value: 'pwsh', label: 'PowerShell 7' }
 ]
 
-/** D123: the shells this system can run. */
+/** D151: the shells this system can run. */
 export function shellOptionsFor(platform: DesktopPlatform): readonly ShellOption[] {
   return platform === 'win32' ? WINDOWS_SHELLS : POSIX_SHELLS
 }

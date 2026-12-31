@@ -1,4 +1,4 @@
-// D123: "#12" with the CI state as its colour (sidebar worktree row), and the Changes panel's PR line with Open.
+// D151: "#12" with the CI state as its colour (sidebar worktree row), and the Changes panel's PR line with Open.
 import type { ReactElement } from 'react'
 import { ExternalLink, GitPullRequest } from 'lucide-react'
 import type { Id } from '../../../shared/types'

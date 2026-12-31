@@ -1,4 +1,4 @@
-// D123 (#9): one conflicted file. Each block shows our side and their side (and the base for diff3) with a button
+// D151 (#9): one conflicted file. Each block shows our side and their side (and the base for diff3) with a button
 // per choice; a choice is written by main into the file on disk at once. With no block left, Mark resolved stages the
 // file (git add). A file deleted on one side offers Keep file / Delete file.
 import { useCallback, useEffect, useState, type ReactElement } from 'react'

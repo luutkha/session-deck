@@ -1,4 +1,4 @@
-// D123 (#18): the morning brief in the built app, from local data only. A seeded store and timeline (finished turns,
+// D151 (#18): the morning brief in the built app, from local data only. A seeded store and timeline (finished turns,
 // a turn stopped by the usage limit, a queued prompt): the brief opens by itself at start, lists them, a row opens
 // its session and closing marks it seen; the next start shows nothing new; the palette shows the last 24 hours;
 // "Show at start" off keeps it closed; Jarvis's morning_brief tool answers the same news in words.

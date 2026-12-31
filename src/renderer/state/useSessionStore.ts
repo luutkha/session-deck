@@ -115,7 +115,7 @@ export function useSessionStore(): UseSessionStoreResult {
   }), [applyRuntime])
   const updateRuntime = useCallback((state: RuntimeState) => { runtimeBatch.push(state) }, [runtimeBatch])
 
-  /** D123 Wave 5 (M4): the store revision this window's data is at (null = unknown: the next patch resyncs). */
+  /** D151 Wave 5 (M4): the store revision this window's data is at (null = unknown: the next patch resyncs). */
   const revRef = useRef<number | null>(null)
 
   const getSnapshot = useCallback(() => snapshotRef.current, [])
@@ -147,7 +147,7 @@ export function useSessionStore(): UseSessionStoreResult {
           revRef.current = null
           updateData(data)
         })
-        // D123 Wave 5 (M4): patches on a revision; one that does not build on ours means a missed change: read it all.
+        // D151 Wave 5 (M4): patches on a revision; one that does not build on ours means a missed change: read it all.
         const offPatch = typeof api.onStorePatch === 'function'
           ? api.onStorePatch((patch: StorePatch): void => {
               const current = snapshotRef.current.data

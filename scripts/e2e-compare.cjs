@@ -1,4 +1,4 @@
-// D123 (#8): the Changes panel compares a worktree with another branch, tag or commit. Real clicks in the built app's
+// D151 (#8): the Changes panel compares a worktree with another branch, tag or commit. Real clicks in the built app's
 // detached Changes window: the bar says "Compared with base (main)", the picker lists branches, tags and commits,
 // picking a tag narrows the list to what changed since it, a typed unknown ref is refused with a readable line, the
 // choice is saved on the worktree (store + restart), hunk discard is hidden while comparing, and Base puts it back.

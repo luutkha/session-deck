@@ -3,7 +3,7 @@ import { currentToasts, dismissToast, errorText, showToast, subscribeToasts, TOA
 
 afterEach(() => { for (const t of currentToasts()) dismissToast(t.id); vi.useRealTimers() })
 
-describe('toasts (D123)', () => {
+describe('toasts (D151)', () => {
   it('shows, keeps the last 3, and dismisses by id or after a while', () => {
     vi.useFakeTimers()
     const seen: number[] = []

@@ -1,4 +1,4 @@
-// D123 (macOS): a window closed to the tray comes back when the Dock icon is clicked. A Dock click cannot be sent
+// D151 (macOS): a window closed to the tray comes back when the Dock icon is clicked. A Dock click cannot be sent
 // through the renderer's CDP, so the main process is reached with Node's inspector: the window is closed (the real
 // close path, close-to-tray on), then app 'activate' (what a Dock click emits) must show it again. Also checks the
 // tray icon file loads as a 16 pt @2x image. SKIP on Windows/Linux. Run: npx electron-vite build && node scripts/e2e-dock-activate.cjs

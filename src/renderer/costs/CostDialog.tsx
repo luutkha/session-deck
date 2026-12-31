@@ -1,4 +1,4 @@
-// The cost report (D51), a dashboard since D123 (#13): totals, a 7/14/30-day cost chart, tokens per day from the Claude
+// The cost report (D51), a dashboard since D151 (#13): totals, a 7/14/30-day cost chart, tokens per day from the Claude
 // transcripts, and the cost by session, agent or folder (tokens by model).
 import { useEffect, useMemo, useState, type ReactElement } from 'react'
 import type { Id, Session, TokenReport } from '../../shared/types'

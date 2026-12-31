@@ -1,4 +1,4 @@
-// D123: Code-mode Shell sessions run this system's own shell. On macOS/Linux the default ('system') is the login
+// D151: Code-mode Shell sessions run this system's own shell. On macOS/Linux the default ('system') is the login
 // shell, an explicit zsh/bash choice runs that shell, a Windows-only choice falls back to the default, and
 // Settings > Code lists only the shells this system has. On Windows the default is PowerShell. Run:
 // npx electron-vite build && node scripts/e2e-shells.cjs

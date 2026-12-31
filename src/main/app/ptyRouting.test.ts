@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { asSessionIdList, createPtyRouting } from './ptyRouting'
 
-describe('pty output routing (D123 Wave 5 M6)', () => {
+describe('pty output routing (D151 Wave 5 M6)', () => {
   it('a window that never subscribed gets everything; a subscribed one only its sessions', () => {
     const r = createPtyRouting()
     expect(r.wants(1, 'a')).toBe(true)

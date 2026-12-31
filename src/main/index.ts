@@ -199,16 +199,16 @@ if (!gotTheLock) {
   }
 
   app.whenReady().then(async () => {
-    // D123 (#30): a lean macOS menu so Cmd+W / Cmd+R / Cmd+= reach SessionDeck's own shortcuts.
+    // D151 (#30): a lean macOS menu so Cmd+W / Cmd+R / Cmd+= reach SessionDeck's own shortcuts.
     if (process.platform === 'darwin') Menu.setApplicationMenu(Menu.buildFromTemplate(macMenuTemplate(app.getName())))
     const userData = userDataDir()
-    // D123: before anything is spawned, give an app opened from the Dock/Finder the login shell's PATH (macOS/Linux).
+    // D151: before anything is spawned, give an app opened from the Dock/Finder the login shell's PATH (macOS/Linux).
     try {
       applyLoginPath(process.platform, process.env)
     } catch (error) {
       logMainError(userData, 'login PATH', error)
     }
-    // D123: windows open on the last theme's background (the renderer reports changes over IPC.uiThemeReport).
+    // D151: windows open on the last theme's background (the renderer reports changes over IPC.uiThemeReport).
     const windowThemeFile = path.join(userData, WINDOW_THEME_FILE)
     try {
       setWindowTheme(parseWindowTheme(readFileSync(windowThemeFile, 'utf-8')))
@@ -380,7 +380,7 @@ if (!gotTheLock) {
       })
     }
 
-    // e2e seam (D123 #31): SESSIONDECK_E2E_NOTIFY_FILE records each desktop notice as a JSON line instead of showing it.
+    // e2e seam (D151 #31): SESSIONDECK_E2E_NOTIFY_FILE records each desktop notice as a JSON line instead of showing it.
     const e2eNotifyFile = process.env.SESSIONDECK_E2E_NOTIFY_FILE
     const RecordedNotification = class {
       constructor(private readonly options: { title: string; body: string }) {}
@@ -446,7 +446,7 @@ if (!gotTheLock) {
         env: process.env,
         homedir,
         platform: process.platform,
-        // D123: macOS Keychain; the secret goes from `security`'s stdout straight back here, never to a log or IPC.
+        // D151: macOS Keychain; the secret goes from `security`'s stdout straight back here, never to a log or IPC.
         readKeychain: () => readKeychainPassword(CLAUDE_KEYCHAIN_SERVICE)
       }),
       fetchUsage: (token) => fetchOAuthUsage(token, {
@@ -507,7 +507,7 @@ if (!gotTheLock) {
       beep: (id, reason) => {
         const owner = store.get().sessions.find((s) => s.id === id)
         if (owner?.officeRole !== undefined) return
-        // D123 (#31): a muted session, or quiet hours that silence sounds, play nothing.
+        // D151 (#31): a muted session, or quiet hours that silence sounds, play nothing.
         if (!attentionDelivery(store.getSettings().tray, reason, owner?.muted === true, new Date()).sound) return
         relaySound(id, reason)
       },
@@ -579,7 +579,7 @@ if (!gotTheLock) {
       activeSessions,
       sendPtyData: (id, data, seq) => {
         sleepScheduler.touch(id)
-        // D123 Wave 5 (M6): only to the windows that show this session (see ptyRouting).
+        // D151 Wave 5 (M6): only to the windows that show this session (see ptyRouting).
         windows.broadcastWhere(IPC.evPtyData, (webContentsId) => ptyRouting.wants(webContentsId, id), id, data, seq)
       },
       userDataDir: userData,
@@ -902,7 +902,7 @@ if (!gotTheLock) {
     ])
     launchResume.startTracking()
 
-    // D123 (#22): a run marker left by the last run means it did not quit cleanly; the notice says what was running.
+    // D151 (#22): a run marker left by the last run means it did not quit cleanly; the notice says what was running.
     const runMarkerFile = path.join(userData, RUN_MARKER_FILE)
     const crashRestore = createCrashRestore({
       readMarker: () => readFile(runMarkerFile, 'utf-8'),
@@ -1121,7 +1121,7 @@ if (!gotTheLock) {
       await runShutdownStep('dispose pty', () => pty.dispose())
       await runShutdownStep('stop attention', () => attention.stop())
       await runShutdownStep('dispose tray', () => trayWiring.stop())
-      // D123 (#22): last of all, so a quit cut short anywhere above still counts as not clean at the next start.
+      // D151 (#22): last of all, so a quit cut short anywhere above still counts as not clean at the next start.
       await runShutdownStep('run marker', () => crashRestore.end())
     }
 
@@ -1141,7 +1141,7 @@ if (!gotTheLock) {
       })
     })
 
-    // D123: macOS keeps the app in the Dock after its window is closed to the tray; clicking the Dock icon brings it back.
+    // D151: macOS keeps the app in the Dock after its window is closed to the tray; clicking the Dock icon brings it back.
     app.on('activate', () => {
       showMainWindow(mainWindow)
     })

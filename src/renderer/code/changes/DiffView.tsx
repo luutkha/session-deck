@@ -30,7 +30,7 @@ export interface DiffViewProps {
   readonly onDiscardHunk?: (index: number, header: string) => void
   /** D89: provided = the new-side line number of a context/added line opens the file at that line. */
   readonly onOpenLine?: (line: number) => void
-  /** D123 (#3): provided = every hunk header offers "Ask to fix" (index among the file's hunks + the @@ header text). */
+  /** D151 (#3): provided = every hunk header offers "Ask to fix" (index among the file's hunks + the @@ header text). */
   readonly onFixHunk?: (index: number, header: string) => void
 }
 
@@ -120,7 +120,7 @@ function DiffRow({
   readonly onOpenEditor: () => void
   /** D86: set on a hunk header row only. */
   readonly onDiscard?: () => void
-  /** D123 (#3): set on a hunk header row only. */
+  /** D151 (#3): set on a hunk header row only. */
   readonly onFix?: () => void
   readonly onOpenLine?: (line: number) => void
 }): ReactElement {

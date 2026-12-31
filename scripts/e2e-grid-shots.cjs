@@ -16,7 +16,7 @@ const { sleep, waitFor, makeChecker, launchApp } = require('./e2e-lib.cjs')
 
 const ROOT = path.resolve(__dirname, '..')
 const BASE_DIR = path.join(__dirname, 'baselines')
-// D123: fonts render differently per system, so macOS/Linux keep their own baselines (grid-default.darwin.png).
+// D151: fonts render differently per system, so macOS/Linux keep their own baselines (grid-default.darwin.png).
 const BASE_SUFFIX = process.platform === 'win32' ? '' : '.' + process.platform
 const baselineFile = (name) => path.join(BASE_DIR, name + BASE_SUFFIX + '.png')
 const ACTUAL_DIR = path.join(BASE_DIR, 'actual')

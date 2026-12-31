@@ -1,4 +1,4 @@
-// D123 (#9): pure rules of the conflict view and the operation bar.
+// D151 (#9): pure rules of the conflict view and the operation bar.
 import type { ConflictOperation, WorktreeChanges } from '../../../shared/types'
 
 const OPERATION_NAME: Record<ConflictOperation, string> = {

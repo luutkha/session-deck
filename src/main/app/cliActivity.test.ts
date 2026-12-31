@@ -22,7 +22,7 @@ function harness(cli = true) {
   return { activity, events, advance }
 }
 
-describe('extra CLI agent turns from the terminal (D123, D92 phase 2)', () => {
+describe('extra CLI agent turns from the terminal (D151, D92 phase 2)', () => {
   it('a prompt, then output, then quiet = UserPromptSubmit then Stop', () => {
     const h = harness()
     h.activity.noteInput('s', 'fix the bug')

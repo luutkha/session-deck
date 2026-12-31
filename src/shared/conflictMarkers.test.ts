@@ -3,7 +3,7 @@ import { hasConflictMarkers, parseConflicts, resolveConflicts } from './conflict
 
 const TWO = ['a', '<<<<<<< HEAD', 'mine', '=======', 'theirs', '>>>>>>> other', 'b', '<<<<<<< HEAD', 'x', '||||||| base', 'o', '=======', 'y', '>>>>>>> other', 'c', ''].join('\n')
 
-describe('conflict markers (D123 #9)', () => {
+describe('conflict markers (D151 #9)', () => {
   it('parses plain text and blocks, with labels and a diff3 base', () => {
     const p = parseConflicts(TWO)
     expect(p.blocks).toHaveLength(2)

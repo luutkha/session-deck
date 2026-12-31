@@ -1,4 +1,4 @@
-// D123 (#3): the detached Changes window has no session of its own; it lets the person pick which session of the
+// D151 (#3): the detached Changes window has no session of its own; it lets the person pick which session of the
 // worktree its comments, reviews and fixes go to. Pure rules, plus the per-worktree remembered choice.
 import type { Id, RuntimeState, Session, StoreData } from '../../../shared/types'
 import type { ChangesTarget } from './ChangesPanel'

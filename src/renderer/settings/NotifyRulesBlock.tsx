@@ -1,4 +1,4 @@
-// D123 (#31): Settings > General: which events give a desktop notice, and quiet hours (off by default; the person
+// D151 (#31): Settings > General: which events give a desktop notice, and quiet hours (off by default; the person
 // sets them). A session's own mute is in the palette ("Mute notifications for this session").
 import { useState, type ReactElement } from 'react'
 import type { AppSettings, SettingsPatch, TraySettings } from '../../shared/types'

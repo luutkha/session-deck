@@ -1,4 +1,4 @@
-// D123: reads one generic password from the macOS login Keychain with Apple's own `security` tool. Used only for
+// D151: reads one generic password from the macOS login Keychain with Apple's own `security` tool. Used only for
 // Claude Code's login on macOS (the quota bars, on a manual refresh). The secret is returned to the caller and never
 // logged; a failure says nothing about the item (no stderr is kept). macOS may ask once to allow access.
 import { execFile } from 'node:child_process'

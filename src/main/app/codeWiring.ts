@@ -20,7 +20,7 @@ const MAX_PATH_LENGTH = 4096
 /** Pollers read this IPC repeatedly (10 s per Changes panel, 30 s per sidebar badge); reuse a recent scan. */
 export const CHANGES_CACHE_TTL_MS = 4000
 
-/** D123: the PR pills poll every 2 minutes per worktree; a result this young is shared (gh calls cost a network trip). */
+/** D151: the PR pills poll every 2 minutes per worktree; a result this young is shared (gh calls cost a network trip). */
 export const PR_CACHE_TTL_MS = 90_000
 
 /** What makes two results different for the windows (the time they were computed does not). */
@@ -63,12 +63,12 @@ export interface CodeWiring {
   /** D55 (Jarvis): removes a repo with its worktrees and sessions; one file's diff (same paths as the IPC). */
   removeRepo(repoId: Id): void
   fileDiff(rawWorktreeId: unknown, rawPath: unknown): Promise<FileDiff>
-  /** D123 (#8): compare with a branch/tag/commit (resolved first), or null = the base again; returns the new changes. */
+  /** D151 (#8): compare with a branch/tag/commit (resolved first), or null = the base again; returns the new changes. */
   setCompareRef(worktreeId: Id, ref: string | null): Promise<WorktreeChanges>
   compareChoices(worktreeId: Id): Promise<CompareChoices>
-  /** D123: the GitHub PR of the worktree's branch and its CI checks (cached PR_CACHE_TTL_MS unless fresh). */
+  /** D151: the GitHub PR of the worktree's branch and its CI checks (cached PR_CACHE_TTL_MS unless fresh). */
   prStatus(worktreeId: Id, allowCached?: boolean): Promise<WorktreePrStatus>
-  /** D123 (#9): the conflict view (read, pick sides, mark resolved) and Continue / Abort of the stopped operation. */
+  /** D151 (#9): the conflict view (read, pick sides, mark resolved) and Continue / Abort of the stopped operation. */
   readonly conflicts: {
     read(worktreeId: Id, path: string): Promise<ConflictFile>
     pick(worktreeId: Id, path: string, picks: readonly (ConflictPick | null)[]): Promise<ConflictResult>
@@ -338,7 +338,7 @@ export function createCodeWiring(deps: CodeWiringDeps): CodeWiring {
     return next
   }
 
-  // D123 Wave 5 (#28): a worktree whose Changes view is open is watched (files + its git dir) instead of polled.
+  // D151 Wave 5 (#28): a worktree whose Changes view is open is watched (files + its git dir) instead of polled.
   const watchedBy = new Map<number, { readonly sender: WebContents; readonly ids: Map<Id, number> }>()
   const watcher = createWorktreeWatcher({
     onChange: (worktreeId) => {
@@ -443,7 +443,7 @@ export function createCodeWiring(deps: CodeWiringDeps): CodeWiring {
     ipcMain.handle(IPC.worktreeRemovalInfo, (_event, rawId: unknown) => git.removalInfo(assertId(rawId, 'worktree id')))
     ipcMain.handle(IPC.worktreeBranchStatus, (_event, rawId: unknown) => git.branchStatus(assertId(rawId, 'worktree id')))
     ipcMain.handle(IPC.worktreeCommit, (_event, raw: unknown) => git.commit(asCommitInput(raw)))
-    // D123: a push or a new PR changes what the PR pill shows; read it again right after.
+    // D151: a push or a new PR changes what the PR pill shows; read it again right after.
     const refreshPr = (id: Id): void => { prStatus(id).catch((error: unknown) => onError('worktree pr status', error)) }
     ipcMain.handle(IPC.worktreePush, async (_event, rawId: unknown) => {
       const id = assertId(rawId, 'worktree id')
@@ -493,7 +493,7 @@ export function createCodeWiring(deps: CodeWiringDeps): CodeWiring {
       setWatch(event.sender, assertId(rawId, 'worktree id'), assertBoolean(rawOn, 'on')))
     ipcMain.handle(IPC.worktreePrStatus, (_event, rawId: unknown, rawOptions?: unknown) =>
       prStatus(assertId(rawId, 'worktree id'), isRecord(rawOptions) && rawOptions.allowCached === true))
-    // D123: opens the PR page main read from gh (never a URL from the renderer).
+    // D151: opens the PR page main read from gh (never a URL from the renderer).
     ipcMain.handle(IPC.worktreeOpenPr, async (_event, rawId: unknown): Promise<void> => {
       const status = await prStatus(assertId(rawId, 'worktree id'), true)
       if (status.pr === null) throw new Error('This worktree has no pull request.')

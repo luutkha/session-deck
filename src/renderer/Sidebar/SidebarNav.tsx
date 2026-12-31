@@ -19,7 +19,7 @@ export interface SidebarNavProps {
 }
 
 export function SidebarNav(props: SidebarNavProps): ReactElement {
-  // D123 (#30): the key chips follow Settings > Shortcuts (Cmd on macOS by default).
+  // D151 (#30): the key chips follow Settings > Shortcuts (Cmd on macOS by default).
   const newSessionKeys = comboParts(useShortcutHint('newSession'))
   const inputRef = useRef<HTMLInputElement | null>(null)
 

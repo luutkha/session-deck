@@ -68,7 +68,7 @@ async function launchApp({ port, userData, exePath, extraArgs = [], startBrief =
   const args = exePath
     ? [`--remote-debugging-port=${debugPort}`, `--user-data-dir=${dataDir}`, ...extraArgs]
     : [ROOT, `--remote-debugging-port=${debugPort}`, `--user-data-dir=${dataDir}`, ...extraArgs]
-  // D123 (#18): the morning brief would open by itself over a suite's seeded history; only e2e-morning-brief wants it.
+  // D151 (#18): the morning brief would open by itself over a suite's seeded history; only e2e-morning-brief wants it.
   const env = { ...process.env, SESSIONDECK_E2E_NO_START_BRIEF: startBrief ? '' : '1' }
   const app = spawn(electron, args, { stdio: ['ignore', log, log], cwd: exePath ? path.dirname(exePath) : ROOT, env })
   const target = await waitFor(async () => (await (await fetch(`http://127.0.0.1:${debugPort}/json`, { signal: AbortSignal.timeout(3000) })).json()).find((t) => t.type === 'page' && !t.url.startsWith('devtools')) ?? null, 30000)
@@ -136,7 +136,7 @@ function stopOpencodeService() {
 }
 
 /**
- * D123: a fake CLI first on PATH. Windows gets `<name>.cmd`, macOS/Linux an executable `<name>` shell script; both
+ * D151: a fake CLI first on PATH. Windows gets `<name>.cmd`, macOS/Linux an executable `<name>` shell script; both
  * run `<script>` (next to the shim) with this process's Node and pass every argument through.
  */
 function writeShim(dir, name, script) {
@@ -151,7 +151,7 @@ function writeShim(dir, name, script) {
 
 /** CDP modifier for "add to the selection" clicks: Ctrl on Windows/Linux, Cmd on macOS (Ctrl+click is a right click there). */
 const SELECT_MOD = process.platform === 'darwin' ? 4 : 2
-/** D123 (#30): the modifier of the app's own shortcuts (palette, new session, close tab, Jarvis, needs-you): Cmd on macOS, Ctrl elsewhere. Terminal keys (Ctrl+C, Ctrl+Shift+F) and Ctrl+Tab stay Ctrl. */
+/** D151 (#30): the modifier of the app's own shortcuts (palette, new session, close tab, Jarvis, needs-you): Cmd on macOS, Ctrl elsewhere. Terminal keys (Ctrl+C, Ctrl+Shift+F) and Ctrl+Tab stay Ctrl. */
 const APP_MOD = process.platform === 'darwin' ? 4 : 2
 
 /** Select all in the focused field like a person: Ctrl+A, or Cmd+A on macOS (CDP needs the editing command there). */
@@ -162,11 +162,11 @@ async function selectAll(app) {
   await app.send('Input.dispatchKeyEvent', { type: 'keyUp', ...base })
 }
 
-/** D123: the end of a ready shell prompt in a Shell session: PowerShell's `PS C:\x>` on Windows, zsh/bash `%`/`$` elsewhere. */
+/** D151: the end of a ready shell prompt in a Shell session: PowerShell's `PS C:\x>` on Windows, zsh/bash `%`/`$` elsewhere. */
 const SHELL_PROMPT = process.platform === 'win32' ? /PS [^\n]*>\s*$/ : /[%$#>]\s*$/
 
 /**
- * D123: shell lines a suite types into a Shell session, per system (PowerShell on Windows, zsh/bash elsewhere), so a
+ * D151: shell lines a suite types into a Shell session, per system (PowerShell on Windows, zsh/bash elsewhere), so a
  * suite drives the same screen layout everywhere.
  */
 const SH = process.platform === 'win32'
@@ -193,7 +193,7 @@ const SH = process.platform === 'win32'
 const JARVIS_TOOL_COUNT = 116
 
 /**
- * D123: fake agent CLIs that only start and wait (answering --version/--help), first on PATH, for suites that need a
+ * D151: fake agent CLIs that only start and wait (answering --version/--help), first on PATH, for suites that need a
  * running session of that kind but never its real behaviour (no OpenCode/Cursor install needed, no real model run).
  * Returns the folder.
  */
@@ -213,7 +213,7 @@ function installIdleAgents(names = ['opencode']) {
 }
 
 /**
- * D123: makes the page act as focused. macOS does not hand focus to a window started in the background, and the
+ * D151: makes the page act as focused. macOS does not hand focus to a window started in the background, and the
  * clipboard API refuses an unfocused document ("Document is not focused"); Windows focuses the new window anyway.
  */
 async function emulateFocus(app) {

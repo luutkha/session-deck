@@ -228,7 +228,7 @@ describe('LinkService.open', () => {
   })
 })
 
-describe('LinkService on macOS/Linux (D123)', () => {
+describe('LinkService on macOS/Linux (D151)', () => {
   const posixDeps = (files: ReadonlyMap<string, LinkStat>): LinkServiceDeps => ({
     pathApi: posix,
     getSessionCwd: (id) => (id === 's1' ? '/Users/me/proj' : null),

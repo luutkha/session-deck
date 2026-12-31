@@ -23,5 +23,5 @@ export function resolveBuildFile(relativePath: string, deps: IconPathDeps): stri
   return deps.exists(candidate) ? candidate : null
 }
 
-/** D123: the macOS speech helper, built by scripts/build-mac-voice.cjs and bundled by electron-builder. */
+/** D151: the macOS speech helper, built by scripts/build-mac-voice.cjs and bundled by electron-builder. */
 export const MAC_VOICE_HELPER = 'mac-voice/sd-listen'

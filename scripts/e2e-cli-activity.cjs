@@ -1,4 +1,4 @@
-// D123 (D92 phase 2): a status for the extra agent CLIs, read from the terminal. Fake `codex` and `grok` CLIs first on
+// D151 (D92 phase 2): a status for the extra agent CLIs, read from the terminal. Fake `codex` and `grok` CLIs first on
 // PATH (never the real ones): a prompt typed into the Codex session makes it "working", its output going quiet makes it
 // "finished" with a bell (it is not on screen) and a timeline turn holding the prompt; output with no prompt is not a
 // turn; Grok reopens with --continue (checked against the real grok --help).

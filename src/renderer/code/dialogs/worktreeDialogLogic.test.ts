@@ -78,7 +78,7 @@ describe('pickBaseBranch', () => {
 })
 
 describe('worktreePathHint', () => {
-  it('uses slashes for a macOS/Linux root and for the default root there (D123)', () => {
+  it('uses slashes for a macOS/Linux root and for the default root there (D151)', () => {
     expect(worktreePathHint('/Users/me/wt/', 'billing', 'fix', 'darwin')).toBe('/Users/me/wt/billing/fix')
     expect(worktreePathHint('', 'billing', 'fix', 'darwin')).toBe('~/SessionDeck/worktrees/billing/fix')
     expect(worktreePathHint('D:\\wt', 'billing', 'fix', 'darwin')).toBe('D:\\wt\\billing\\fix')

@@ -3,7 +3,7 @@ import { crashNoticeText } from './crashNoticeLogic'
 
 const sessions = (n: number) => Array.from({ length: n }, (_, i) => ({ id: String(i), name: `s${i}` }))
 
-describe('crashNoticeText (D123 #22)', () => {
+describe('crashNoticeText (D151 #22)', () => {
   it('offers Restore when the sessions were not started again', () => {
     const text = crashNoticeText({ startedAt: 1, sessions: sessions(1), restarted: false })
     expect(text.offerRestore).toBe(true)

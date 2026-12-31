@@ -22,7 +22,7 @@ function conflictedMerge(label: string): WorktreeRef {
   return { id: label, path: dir, baseBranch: 'main', baseCommit }
 }
 
-describe('conflicts (D123 #9)', () => {
+describe('conflicts (D151 #9)', () => {
   it('lists conflicted files with the merge in progress', async () => {
     const wt = conflictedMerge('cf-list')
     expect(await readConflictOperation(wt.path)).toBe('merge')

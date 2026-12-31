@@ -21,7 +21,7 @@ function clip(text: string, maxChars: number): string {
 
 /**
  * The desktop notification for an attention raise, or null when the reason is not worth one.
- * "permission" and "done" by default; D123 (#31): "idle" and "bell" too when the person turned them on (the rules
+ * "permission" and "done" by default; D151 (#31): "idle" and "bell" too when the person turned them on (the rules
  * are applied by the caller).
  */
 export function attentionNotice(input: AttentionNoticeInput): AttentionNotice | null {

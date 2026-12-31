@@ -1,6 +1,6 @@
-// D123: on macOS/Linux, closing a session (and quitting the app) stops EVERY process the session started, not only
+// D151: on macOS/Linux, closing a session (and quitting the app) stops EVERY process the session started, not only
 // the shell's process group: a background job (`sleep &`, its own group in an interactive shell), a `setsid` child
-// (its own session) and the foreground job. Before D123 the first two survived a close. Windows is covered by
+// (its own session) and the foreground job. Before D151 the first two survived a close. Windows is covered by
 // taskkill /T (e2e-busy-close.cjs); this suite prints SKIP there. Run: npx electron-vite build && node scripts/e2e-tree-kill.cjs
 const fs = require('node:fs')
 const os = require('node:os')

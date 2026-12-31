@@ -10,7 +10,7 @@ const turn = (sessionId: string, endedAgoH: number, end: TimelineTurn['end'], co
 })
 const rt = (sessionId: string, extra: Partial<RuntimeState>): RuntimeState => ({ sessionId, run: 'running', exitCode: null, attention: null, ...extra } as RuntimeState)
 
-describe('morning brief (D123 #18)', () => {
+describe('morning brief (D151 #18)', () => {
   it('lists finished, stopped, needs-you and queued sessions inside the window', () => {
     const brief = buildMorningBrief({
       since: NOW - 12 * H,

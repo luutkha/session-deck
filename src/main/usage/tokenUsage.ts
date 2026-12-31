@@ -1,4 +1,4 @@
-// D123 (#13): tokens per day, per session and per model from the saved Claude Code transcripts (read only). Claude
+// D151 (#13): tokens per day, per session and per model from the saved Claude Code transcripts (read only). Claude
 // writes one line per content block of a reply, each with the same message id and usage: a reply counts once.
 // OpenCode reports no tokens in a file SessionDeck reads, so only Claude sessions have token numbers.
 import { join } from 'node:path'

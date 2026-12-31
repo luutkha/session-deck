@@ -1,4 +1,4 @@
-// D123 (#13): the cost dashboard in the built app. A seeded store (a Claude session in /api with a saved transcript in
+// D151 (#13): the cost dashboard in the built app. A seeded store (a Claude session in /api with a saved transcript in
 // a temp CLAUDE_CONFIG_DIR, an OpenCode session in /web) and timeline; real key presses and clicks. Checks: the 7/14/30
 // day range changes the chart and is remembered; the tokens tile, chart and per-session column add up the transcript
 // (one count per reply even when Claude wrote it on several lines); the Agent, Folder and Model views group right.

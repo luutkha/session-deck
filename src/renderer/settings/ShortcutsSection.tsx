@@ -1,4 +1,4 @@
-// D123 (#30): Settings > Shortcuts. Each app shortcut has an "Anywhere" key and an "Outside the terminal" key. Change
+// D151 (#30): Settings > Shortcuts. Each app shortcut has an "Anywhere" key and an "Outside the terminal" key. Change
 // records the next key press (Esc cancels, Backspace or Delete clears the slot); a key another command or the system
 // uses is refused with the reason. Kept per viewer; every window follows. Terminal keys are listed, fixed.
 import { useEffect, useState, useSyncExternalStore, type ReactElement } from 'react'

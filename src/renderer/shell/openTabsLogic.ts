@@ -139,7 +139,7 @@ export interface ShortcutKeyEvent {
   readonly shiftKey: boolean
   readonly altKey: boolean
   readonly metaKey: boolean
-  /** D123 (#30): the physical key, so Option on macOS does not change the letter. */
+  /** D151 (#30): the physical key, so Option on macOS does not change the letter. */
   readonly code?: string
 }
 
@@ -162,7 +162,7 @@ export function decideTabShortcut(
   if (context.dialogOpen || context.inputFocused) {
     return null
   }
-  // D123 (#30): from the shortcut registry; the "outside the terminal" key leaves the terminal its own key (Ctrl+W).
+  // D151 (#30): from the shortcut registry; the "outside the terminal" key leaves the terminal its own key (Ctrl+W).
   const outside = context.terminalFocused !== true
   const fires = (b: ShortcutBindings): boolean => matchesCombo(event, b.anywhere) || (outside && matchesCombo(event, b.outsideTerminal))
   if (fires(bindings.next)) return 'next-tab'

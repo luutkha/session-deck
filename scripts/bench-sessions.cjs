@@ -76,7 +76,7 @@ async function mainProfiler(port) {
   }
 }
 
-/** D123: the same numbers on macOS / Linux from `ps` (cputime = user + system). */
+/** D151: the same numbers on macOS / Linux from `ps` (cputime = user + system). */
 function treeCpuSecondsPosix(rootPid) {
   const out = execFileSync('ps', ['-A', '-o', 'pid=,ppid=,time=,command='], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
   const all = out.split('\n').map((line) => /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/.exec(line)).filter(Boolean).map((m) => {

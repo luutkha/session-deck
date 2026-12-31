@@ -152,7 +152,7 @@ describe('createSession in a worktree', () => {
   })
 })
 
-// D123: the default shell is this system's own (PowerShell on Windows, the login shell elsewhere).
+// D151: the default shell is this system's own (PowerShell on Windows, the login shell elsewhere).
 const DEFAULT_SHELL = resolveShellProgram('system', process.platform, process.env.SHELL)
 const DEFAULT_ARGS = [...SHELL_ARGS[DEFAULT_SHELL]]
 

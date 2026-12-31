@@ -128,7 +128,7 @@ describe('resolveRelativeAsset: references that are not plain local paths', () =
   })
 })
 
-describe('resolveRelativeAsset on macOS/Linux (D123)', () => {
+describe('resolveRelativeAsset on macOS/Linux (D151)', () => {
   it('resolves against the document folder with slashes', () => {
     expect(resolveRelativeAsset('/Users/me/docs/readme.md', './pic.png')).toBe('/Users/me/docs/pic.png')
     expect(resolveRelativeAsset('/Users/me/docs/readme.md', '../img/my%20pic.png?x=1#top')).toBe('/Users/me/img/my pic.png')

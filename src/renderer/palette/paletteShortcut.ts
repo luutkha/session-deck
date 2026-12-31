@@ -12,7 +12,7 @@ export function decidePaletteShortcut(
   context: ShortcutContext,
   bindings: ShortcutBindings = bindingsOf('palette')
 ): 'open' | null {
-  // D123 (#30): the keys come from the shortcut registry (Settings > Shortcuts); defaults as above, Cmd on macOS.
+  // D151 (#30): the keys come from the shortcut registry (Settings > Shortcuts); defaults as above, Cmd on macOS.
   if (context.dialogOpen) return null
   if (matchesCombo(event, bindings.anywhere)) return 'open'
   const typing = context.inputFocused || context.terminalFocused === true

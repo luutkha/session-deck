@@ -1,4 +1,4 @@
-// D123 (#27): an accessibility pass in the built app. axe-core (dev dependency, never shipped) scans the main screens
+// D151 (#27): an accessibility pass in the built app. axe-core (dev dependency, never shipped) scans the main screens
 // in Dark and Light: the Ops sidebar with sessions and an open terminal tab, the Hub, every Settings page, the command
 // palette, the cost dashboard, the morning brief, Code mode with a worktree and its detached Changes window. Serious
 // and critical violations fail the run (listed with the element). Plus: every visible button and link has a name,

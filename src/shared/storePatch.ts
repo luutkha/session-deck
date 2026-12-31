@@ -1,4 +1,4 @@
-// D123 Wave 5 (M4): a store change goes to the windows as a patch (the sessions that changed, the ones removed, the
+// D151 Wave 5 (M4): a store change goes to the windows as a patch (the sessions that changed, the ones removed, the
 // new order when it moved, and the other top-level parts that changed) instead of the whole store. The reducers keep
 // the object of every untouched session, so "changed" is a reference check. Each patch names the revision it builds
 // on; a window that has another revision (it missed one, or just opened) reads the whole store again instead.

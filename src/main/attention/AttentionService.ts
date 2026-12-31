@@ -79,7 +79,7 @@ export interface AttentionService {
   suspend(id: string): void
   forget(id: string): void
   raise(id: string, reason: AttentionReason): void
-  /** D123 (D92 phase 2): a hook event SessionDeck made itself (an extra CLI agent's turn, read from its terminal). */
+  /** D151 (D92 phase 2): a hook event SessionDeck made itself (an extra CLI agent's turn, read from its terminal). */
   injectHook(event: HookEvent): void
 }
 

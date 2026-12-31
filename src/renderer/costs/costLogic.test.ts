@@ -52,7 +52,7 @@ describe('niceMax', () => {
   })
 })
 
-describe('cost dashboard (D123 #13)', () => {
+describe('cost dashboard (D151 #13)', () => {
   const now = new Date(2026, 11, 28, 12).getTime()
   const turn = (sessionId: string, daysAgo: number, costUsd: number | null) => ({ id: `${sessionId}${String(daysAgo)}${String(costUsd)}`, sessionId, prompt: '', startedAt: now - daysAgo * 86_400_000, endedAt: null, end: null, costUsd, neededYou: false })
   const sessions = [

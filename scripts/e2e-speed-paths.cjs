@@ -1,4 +1,4 @@
-// D123 Wave 5: the two speed paths, checked in the built app with Shell sessions that keep printing.
+// D151 Wave 5: the two speed paths, checked in the built app with Shell sessions that keep printing.
 //  - M6: terminal output only reaches a window that shows the session (its pane exists); opening a session starts its
 //    output and the pane still has everything (replay + order), closing its tab stops it.
 //  - M4: a store change arrives as a patch with only the changed session (rename), the window's store follows it, and

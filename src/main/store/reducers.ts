@@ -397,7 +397,7 @@ export function setKeepAwake(data: StoreData, id: Id, keepAwake: boolean): Store
   return { ...data, sessions }
 }
 
-/** D123 (#31): mutes or unmutes a session's desktop notices and sounds (unmuted = field removed). */
+/** D151 (#31): mutes or unmutes a session's desktop notices and sounds (unmuted = field removed). */
 export function setMuted(data: StoreData, id: Id, muted: boolean): StoreData {
   const index = findSessionIndex(data, id)
   if ((data.sessions[index].muted === true) === muted) return data

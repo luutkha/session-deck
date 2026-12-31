@@ -7,7 +7,7 @@ import { createWorktreeWatcher, isRelevantChange, recursiveWatch } from './workt
 const dirs: string[] = []
 afterAll(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }) })
 
-describe('worktree watcher (D123 Wave 5 #28)', () => {
+describe('worktree watcher (D151 Wave 5 #28)', () => {
   it('ignores git objects, logs, dependency folders and locks', () => {
     expect(isRelevantChange('src/app.ts')).toBe(true)
     expect(isRelevantChange('index')).toBe(true)

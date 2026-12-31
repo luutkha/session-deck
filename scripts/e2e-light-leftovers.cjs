@@ -1,4 +1,4 @@
-// D123 (light theme leftovers): the terminal search popup is light in the Light theme, and windows open on the
+// D151 (light theme leftovers): the terminal search popup is light in the Light theme, and windows open on the
 // theme's background instead of a dark frame. Real clicks in the built app; the native window background is read in
 // the main process through Node's inspector. Checks: Settings > Light reaches main (window-theme.json, every window's
 // background turns white), the search popup is light, the next start opens on white, and Dark puts it all back.

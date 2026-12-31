@@ -1,4 +1,4 @@
-// D123 (#22): shown once after a start that follows a run without a clean quit. Lists what was running; offers
+// D151 (#22): shown once after a start that follows a run without a clean quit. Lists what was running; offers
 // Restore when Resume on launch did not already start those sessions again. Main window only.
 import { useEffect, useState, type ReactElement } from 'react'
 import { AlertTriangle, X } from 'lucide-react'

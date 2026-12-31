@@ -1,4 +1,4 @@
-// D123 (#22): after a crash the app says what was running and offers to restore it. The built app is killed (SIGKILL /
+// D151 (#22): after a crash the app says what was running and offers to restore it. The built app is killed (SIGKILL /
 // taskkill /F: no clean quit) while two Shell sessions run, then started again on the same data:
 // 1) Resume on launch OFF: the notice lists both, nothing runs yet, Restore starts both; a clean quit after that
 //    leaves no notice at the next start.

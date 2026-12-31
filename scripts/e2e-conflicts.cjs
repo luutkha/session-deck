@@ -1,4 +1,4 @@
-// D123 (#9): the conflict view in the built app's detached Changes window, by real clicks. A worktree merges main and
+// D151 (#9): the conflict view in the built app's detached Changes window, by real clicks. A worktree merges main and
 // stops on two conflicts (a.txt both sides, b.txt deleted here and edited on main, c.txt in diff3 style): the
 // operation bar says so, rows carry a Conflict badge, the commit box is hidden, a block's "Use theirs" writes the file,
 // Mark resolved stages it, b.txt is deleted, "Commit merge" makes a two-parent commit; a second conflict is aborted

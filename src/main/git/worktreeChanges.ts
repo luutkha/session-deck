@@ -20,7 +20,7 @@ export interface WorktreeRef {
   readonly path: string
   readonly baseBranch: string
   readonly baseCommit: string
-  /** D123 (#8): compare with this branch/tag/commit instead of the base. */
+  /** D151 (#8): compare with this branch/tag/commit instead of the base. */
   readonly compareRef?: string
 }
 
@@ -32,7 +32,7 @@ const NO_COUNTS: LineCounts = { additions: null, deletions: null }
  * Falls back to the commit stored at creation when the base branch is gone or there is no merge-base.
  */
 export async function diffBase(wt: WorktreeRef, run: GitRun = runGit): Promise<string> {
-  // D123 (#8): a chosen compare ref is used as is (the working tree against that commit); a gone ref is an error.
+  // D151 (#8): a chosen compare ref is used as is (the working tree against that commit); a gone ref is an error.
   if (wt.compareRef !== undefined) return resolveCompareRef(wt.path, wt.compareRef, run)
   const result = await run(['merge-base', wt.baseBranch, 'HEAD'], {
     cwd: wt.path,
@@ -100,7 +100,7 @@ function compareByPath(a: ChangedFile, b: ChangedFile): number {
   return a.path < b.path ? -1 : 1
 }
 
-/** D123 (#8): what the result was compared with, for the Compare picker. */
+/** D151 (#8): what the result was compared with, for the Compare picker. */
 function compareFields(wt: WorktreeRef): { baseBranch: string; compareRef?: string } {
   return wt.compareRef === undefined ? { baseBranch: wt.baseBranch } : { baseBranch: wt.baseBranch, compareRef: wt.compareRef }
 }
@@ -138,7 +138,7 @@ async function collectChanges(wt: WorktreeRef, now: () => number, run: GitRun): 
     ...trackedFiles(numstat.stdout, nameStatus.stdout),
     ...(await untrackedFiles(wt.path, untracked))
   ]
-  // D123 (#9): an unmerged path is always listed (even when it happens to equal the base) and carries `conflict`.
+  // D151 (#9): an unmerged path is always listed (even when it happens to equal the base) and carries `conflict`.
   for (const filePath of conflicted) {
     if (!listed.some((file) => file.path === filePath)) listed.push({ path: filePath, kind: 'modified', additions: null, deletions: null })
   }

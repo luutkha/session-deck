@@ -1,4 +1,4 @@
-// SessionDeck voice input on macOS (D123): one spoken sentence -> text, on this Mac. macOS 26+: SpeechAnalyzer +
+// SessionDeck voice input on macOS (D151): one spoken sentence -> text, on this Mac. macOS 26+: SpeechAnalyzer +
 // SpeechTranscriber (on-device, works with Siri/Dictation off; the language model downloads once). Older macOS:
 // SFSpeechRecognizer (needs Dictation on in System Settings > Keyboard). Same contract as the Windows PowerShell script: stdout is a JSON string (the words) or
 // `null` (nothing understood); errors go to stderr as one line starting with a code the app maps to advice:

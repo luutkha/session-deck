@@ -32,7 +32,7 @@ describe('canOpenInViewer', () => {
   })
 })
 
-describe('absoluteChangedPath on macOS/Linux (D123)', () => {
+describe('absoluteChangedPath on macOS/Linux (D151)', () => {
   it('joins a POSIX worktree root with slashes', () => {
     expect(absoluteChangedPath('/Users/me/wt/shop/fix/', 'src/prices.csv')).toBe('/Users/me/wt/shop/fix/src/prices.csv')
     expect(absoluteChangedPath('/Users/me/wt', '/already/absolute.txt')).toBe('/already/absolute.txt')

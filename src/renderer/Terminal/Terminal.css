@@ -223,7 +223,7 @@
   color: #ffffff;
 }
 
-/* D123: the search widget in the light theme (D89 kept it dark): the same layout in light colours. */
+/* D151: the search widget in the light theme (D89 kept it dark): the same layout in light colours. */
 :root:not(.dark) .terminal-search {
   border-color: #d0d0d0;
   background: #ffffff;

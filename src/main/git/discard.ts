@@ -142,7 +142,7 @@ export async function discardHunk(
   if (file === undefined) return failed(NOT_LISTED)
   if (!isSafeRelative(filePath) || insideWorktree(wt, filePath) === null) return failed(INVALID_PATH)
   if (file.kind === 'untracked') return failed(UNTRACKED_HUNK)
-  // D123 (#8): against another ref a hunk can hold that ref's lines; reversing it would not mean "undo my edit".
+  // D151 (#8): against another ref a hunk can hold that ref's lines; reversing it would not mean "undo my edit".
   if (wt.compareRef !== undefined) return failed(COMPARE_HUNK)
 
   let diff: string

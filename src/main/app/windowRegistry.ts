@@ -30,7 +30,7 @@ export interface WindowRegistry<W extends WindowLike> {
   state(): WindowState
   /** Sends to every live window. A send that throws is reported and the other windows still get it. */
   broadcast(channel: string, ...args: unknown[]): void
-  /** D123 Wave 5 (M6): like broadcast, to the main/Code windows whose webContents id passes the filter. */
+  /** D151 Wave 5 (M6): like broadcast, to the main/Code windows whose webContents id passes the filter. */
   broadcastWhere(channel: string, accept: (webContentsId: number) => boolean, ...args: unknown[]): void
   roleOf(webContentsId: number): WindowRole | null
   /** Opens the Code window once; otherwise restores, shows and focuses the existing one. */

@@ -5,7 +5,7 @@ import { briefHasNews, briefHeadline, briefWorthShowingAtStart, requestMorningBr
 const H = 3_600_000
 const empty: MorningBrief = { since: 0, until: 12 * H, finished: [], stopped: [], needsYou: [], queued: [], sleeping: 0, costUsd: 0, costTodayUsd: 0 }
 
-describe('morning brief dialog (D123 #18)', () => {
+describe('morning brief dialog (D151 #18)', () => {
   it('says nothing happened, or counts each kind', () => {
     expect(briefHasNews(empty)).toBe(false)
     expect(briefHeadline(empty)).toBe('Nothing happened in the last 12 hours.')

@@ -5,7 +5,7 @@ import { attentionDelivery, inQuietHours, isTimeOfDay, quietNow, reasonWanted } 
 const at = (h: number, m = 0): Date => new Date(2026, 11, 29, h, m)
 const tray = DEFAULT_APP_SETTINGS.tray
 
-describe('notification rules and quiet hours (D123 #31)', () => {
+describe('notification rules and quiet hours (D151 #31)', () => {
   it('reads HH:MM times', () => {
     expect(['00:00', '07:30', '23:59'].every(isTimeOfDay)).toBe(true)
     expect(['24:00', '7:30', '12:60', '', 'noon', 730].some(isTimeOfDay)).toBe(false)

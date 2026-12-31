@@ -8,7 +8,7 @@ const session = (id: string, name: string, closed = false): Session =>
 
 const MARKER = { version: 1 as const, startedAt: 1000, pid: 42 }
 
-describe('parseRunMarker (D123 #22)', () => {
+describe('parseRunMarker (D151 #22)', () => {
   it('reads a valid marker and refuses anything else', () => {
     expect(parseRunMarker(JSON.stringify(MARKER))).toEqual(MARKER)
     expect(parseRunMarker('{"version":2,"startedAt":1,"pid":1}')).toBeNull()

@@ -11,7 +11,7 @@ const list = [
   session('3', 'Login page', 'C:\\work\\web')
 ]
 
-describe('foldText (D123 #16)', () => {
+describe('foldText (D151 #16)', () => {
   it('drops accents and case and collapses spaces', () => {
     expect(foldText('  Bản   Vẽ ')).toBe('ban ve')
   })

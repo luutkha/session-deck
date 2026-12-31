@@ -19,7 +19,7 @@ function memory(initial: string | null = null): ZoomStorage & { value: string | 
   return box
 }
 
-describe('interface size (D123 #33)', () => {
+describe('interface size (D151 #33)', () => {
   it('accepts only the offered sizes; anything else is 100 %', () => {
     expect(DEFAULT_INTERFACE_ZOOM).toBe(100)
     expect(parseInterfaceZoom('125')).toBe(125)

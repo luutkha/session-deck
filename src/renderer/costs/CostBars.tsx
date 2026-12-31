@@ -10,9 +10,9 @@ export interface CostBarsProps {
   /** Compact: no axis labels (the side panel strip). */
   readonly compact?: boolean
   readonly label: string
-  /** D123 (#13): how a value is written (axis + tooltip); default dollars. */
+  /** D151 (#13): how a value is written (axis + tooltip); default dollars. */
   readonly format?: (value: number) => string
-  /** D123 (#13): what a day with nothing is called in the tooltip; default "no cost". */
+  /** D151 (#13): what a day with nothing is called in the tooltip; default "no cost". */
   readonly emptyText?: string
   /** Bar colour token; default --chart-1. */
   readonly color?: string

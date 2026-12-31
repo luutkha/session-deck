@@ -8,7 +8,7 @@ const path = require('node:path')
 const { execFileSync } = require('node:child_process')
 const { sleep, waitFor, makeChecker, launchApp, installIdleAgents } = require('./e2e-lib.cjs')
 
-// The OpenCode sessions only need to run and echo what is typed: a fake on PATH, never the real CLI (D123).
+// The OpenCode sessions only need to run and echo what is typed: a fake on PATH, never the real CLI (D151).
 installIdleAgents(['opencode'])
 
 const PORT = 9451

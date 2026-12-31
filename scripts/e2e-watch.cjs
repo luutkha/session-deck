@@ -1,4 +1,4 @@
-// D123 Wave 5 (#28): an open Changes view follows the worktree's files by watching them, not by the 10 s poll. In the
+// D151 Wave 5 (#28): an open Changes view follows the worktree's files by watching them, not by the 10 s poll. In the
 // detached Changes window (which gets no broadcasts, so only the watch can tell it): a new file appears within 3 s, a
 // commit made in a terminal clears the "uncommitted" mark within 3 s, and closing the window stops the watch.
 // Run: npx electron-vite build && node scripts/e2e-watch.cjs

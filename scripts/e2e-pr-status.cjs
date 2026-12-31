@@ -1,4 +1,4 @@
-// D123 (Wave 3): PR + CI status per worktree in the built app. A fake `gh` first on PATH (signed in; `pr view` answers
+// D151 (Wave 3): PR + CI status per worktree in the built app. A fake `gh` first on PATH (signed in; `pr view` answers
 // from a JSON file the test rewrites; no file = "no pull requests found") and a GitHub remote: no pill without a PR;
 // failing checks show a red "#7" pill in the Code sidebar with the failing check names and a "Checks failing (lint)"
 // line in the Changes window; passing turns it green, merged violet; Open opens the PR page main read from gh.

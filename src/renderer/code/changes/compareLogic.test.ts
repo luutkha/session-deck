@@ -6,7 +6,7 @@ const SHA = 'abcdef0123456789abcdef0123456789abcdef01'
 const changes = (extra: Partial<WorktreeChanges>): WorktreeChanges => ({ worktreeId: 'w', files: [], truncated: false, additions: 0, deletions: 0, computedAt: 1, ...extra })
 const choices: CompareChoices = { baseBranch: 'main', compareRef: null, branches: ['main', 'dev', 'origin/main'], tags: ['v1'], commits: [{ sha: SHA, subject: 'Fix login' }] }
 
-describe('Compare picker (D123 #8)', () => {
+describe('Compare picker (D151 #8)', () => {
   it('labels what the list is compared with', () => {
     expect(compareLabel(null)).toBe('Compared with the base')
     expect(compareLabel(changes({ baseBranch: 'main' }))).toBe('Compared with base (main)')

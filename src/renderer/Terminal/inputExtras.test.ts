@@ -13,7 +13,7 @@ describe('pasteImageKeysFor (D81)', () => {
     }
   })
 
-  it('uses Claude\'s Ctrl+V keys on macOS and Linux (D123)', () => {
+  it('uses Claude\'s Ctrl+V keys on macOS and Linux (D151)', () => {
     for (const platform of ['darwin', 'linux'] as const) {
       expect(pasteImageKeysFor('claude', platform)).toBe(CLAUDE_PASTE_IMAGE_KEYS_POSIX)
       expect(pasteImageKeysFor(undefined, platform)).toBe('\x16')

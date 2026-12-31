@@ -11,7 +11,7 @@ export interface SectionHeaderProps {
   readonly leadingDot?: { color: string | null; ariaLabel: string }
   readonly onToggle: () => void
   /**
-   * D123 (#27): the header sits in the sidebar's ARIA tree, so it is wrapped in a treeitem (a tree may only hold treeitems
+   * D151 (#27): the header sits in the sidebar's ARIA tree, so it is wrapped in a treeitem (a tree may only hold treeitems
    * and groups). `bare` = the caller puts the treeitem role on its own wrapper (one that holds more buttons).
    */
   readonly bare?: boolean

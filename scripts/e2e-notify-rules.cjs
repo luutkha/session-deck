@@ -1,4 +1,4 @@
-// D123 (#31): notification rules, quiet hours and a per-session mute in the built app. Desktop notices are recorded
+// D151 (#31): notification rules, quiet hours and a per-session mute in the built app. Desktop notices are recorded
 // to a file (SESSIONDECK_E2E_NOTIFY_FILE) and attention sounds through the renderer's own event; attention is raised
 // through the real hook server (Stop = finished, Notification = permission). Real clicks in Settings > General and a
 // real palette item. Run: npx electron-vite build && node scripts/e2e-notify-rules.cjs

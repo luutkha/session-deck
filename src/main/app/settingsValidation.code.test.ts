@@ -12,7 +12,7 @@ describe('asSettingsPatch code section', () => {
     expect(asSettingsPatch({ code: { worktreesRoot: '' } })).toEqual({ code: { worktreesRoot: '' } })
   })
 
-  it('accepts the POSIX shells and the system default (D123)', () => {
+  it('accepts the POSIX shells and the system default (D151)', () => {
     expect(asSettingsPatch({ code: { shell: 'zsh' } })).toEqual({ code: { shell: 'zsh' } })
     expect(asSettingsPatch({ code: { shell: 'system' } })).toEqual({ code: { shell: 'system' } })
   })

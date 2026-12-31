@@ -5,7 +5,7 @@ import { applyStorePatch, diffStore, isEmptyPatch } from './storePatch'
 const s = (id: string, extra: Partial<Session> = {}): Session => ({ id, name: id, cwd: '/w', groupId: null, statusId: null, order: 0, createdAt: 1, claudeArgs: [], ...extra } as Session)
 const data = (sessions: Session[], extra: Partial<StoreData> = {}): StoreData => ({ version: 1, sessions, groups: [], statuses: [], groupOrder: [], ...extra } as StoreData)
 
-describe('store patches (D123 Wave 5 M4)', () => {
+describe('store patches (D151 Wave 5 M4)', () => {
   it('sends only the changed session and nothing else', () => {
     const a = s('a'); const b = s('b')
     const prev = data([a, b])

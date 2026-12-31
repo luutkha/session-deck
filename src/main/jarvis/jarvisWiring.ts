@@ -203,7 +203,7 @@ export function createJarvisWiring(deps: JarvisWiringDeps): JarvisWiring {
     log('schedule_run', `${scheduleWhen(schedule)}: ${result}`)
   }
 
-  // D54: voice input -> the same sender as send_prompt, into Jarvis. Windows speech recognition; D123: the macOS helper.
+  // D54: voice input -> the same sender as send_prompt, into Jarvis. Windows speech recognition; D151: the macOS helper.
   const macHelper = (): string | null => process.platform === 'darwin'
     ? resolveBuildFile(MAC_VOICE_HELPER, { isPackaged: app.isPackaged, resourcesPath: process.resourcesPath, appPath: app.getAppPath(), exists: existsSync })
     : null
@@ -467,7 +467,7 @@ export function createJarvisWiring(deps: JarvisWiringDeps): JarvisWiring {
       ipcMain.handle(IPC.jarvisVoice, (): Promise<JarvisVoiceResult> => voiceCommand())
       ipcMain.handle(IPC.jarvisVoiceCancel, (): void => voice.cancel())
       ipcMain.handle(IPC.jarvisUndo, (): Promise<string> => tools.undoLast())
-      // D123 (#3): the Changes panel's "Ask to review" / "Ask to fix" (the same sender as send_prompt: wake, queue).
+      // D151 (#3): the Changes panel's "Ask to review" / "Ask to fix" (the same sender as send_prompt: wake, queue).
       ipcMain.handle(IPC.sessionSendPrompt, async (_event, rawId: unknown, rawText: unknown): Promise<string> => {
         const id = assertId(rawId, 'session id')
         const text = assertNonEmptyString(rawText, 'prompt', QUEUE_TEXT_MAX)

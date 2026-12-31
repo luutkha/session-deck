@@ -1,4 +1,4 @@
-// D123: the PR pill's words and colour. Pure.
+// D151: the PR pill's words and colour. Pure.
 import type { WorktreePrStatus } from '../../../shared/types'
 
 export type PrTone = 'pass' | 'fail' | 'pending' | 'merged' | 'closed' | 'neutral'

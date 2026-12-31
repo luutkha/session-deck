@@ -143,7 +143,7 @@ function runSessionCommand(
     case 'detach-changes':
       return attempt(command, () => api.detachChanges(command.worktreeId))
     case 'export-conversation':
-      // D123 (#17): the result is a toast (saved path + reveal, or main's reason); cancelling the dialog says nothing.
+      // D151 (#17): the result is a toast (saved path + reveal, or main's reason); cancelling the dialog says nothing.
       return attempt(command, () => api.exportConversation(command.id, command.format).then((saved) => {
         if (saved !== null) showToast('ok', `Saved to ${saved}`, { label: revealLabel(), run: (): void => { void api.openLink(command.id, saved, true) } })
       }, (error: unknown) => { showToast('error', errorText(error)) }))

@@ -98,7 +98,7 @@ describe('wireAttentionNotices', () => {
   })
 })
 
-describe('D123 (#31): notice rules, quiet hours and mute', () => {
+describe('D151 (#31): notice rules, quiet hours and mute', () => {
   function wired(rules: Partial<typeof DEFAULT_APP_SETTINGS.tray>, muted = false, hour = 12) {
     const h = harness()
     const data: StoreData = { version: 1, sessions: [{ ...SESSION, ...(muted ? { muted: true } : {}) }], groups: [], statuses: [], groupOrder: [] }

@@ -127,7 +127,7 @@ export function registerIpcHandlers(deps: IpcHandlersDeps): void {
 
   // A burst of store changes (notes, status, rename...) must not send the whole store per change:
   // the first change goes out at once, the rest at most once per interval with the latest state.
-  // D123 Wave 5 (M4): after the first full send, a change goes out as a patch on the last sent revision.
+  // D151 Wave 5 (M4): after the first full send, a change goes out as a patch on the last sent revision.
   let lastSent: StoreData | null = null
   let storeRev = 0
   const sendStore = (data: StoreData): void => {
@@ -172,7 +172,7 @@ export function registerIpcHandlers(deps: IpcHandlersDeps): void {
     return conversationSearch.search(store.get().sessions, raw)
   })
 
-  // D123 (#13): tokens per day / session / model from the Claude transcripts of SessionDeck's sessions.
+  // D151 (#13): tokens per day / session / model from the Claude transcripts of SessionDeck's sessions.
   const tokenUsage = createTokenUsage({
     configDir: claudeConfigDir,
     readdir: (dir) => fsReaddir(dir),
@@ -188,7 +188,7 @@ export function registerIpcHandlers(deps: IpcHandlersDeps): void {
     return tokenUsage.report(sessions, days)
   })
 
-  // D123 (#17): the saved conversation as Markdown or HTML, written where the person picks (a save dialog).
+  // D151 (#17): the saved conversation as Markdown or HTML, written where the person picks (a save dialog).
   // e2e seam: SESSIONDECK_E2E_EXPORT_DIR saves there without a dialog.
   ipcMain.handle(IPC.sessionExportConversation, async (event, rawId: unknown, rawFormat: unknown): Promise<string | null> => {
     const id = assertId(rawId, 'session id')

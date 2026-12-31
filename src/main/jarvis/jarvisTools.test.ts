@@ -782,7 +782,7 @@ describe('Jarvis app tools (D55)', () => {
     await expect(t.call('bulk_action', { action: 'sleep' })).rejects.toThrow('Say which sessions')
   })
 
-  it('D123 (#21): asks before acting on more sessions than allowed; No changes nothing; one session never asks', async () => {
+  it('D151 (#21): asks before acting on more sessions than allowed; No changes nothing; one session never asks', async () => {
     const t = setup([session('a', 'API'), session('b', 'Web')], [running('a'), running('b')])
     const refused = await t.call('bulk_action', { action: 'sleep', which: 'running' })
     expect(refused).toBe('The user did not allow put to sleep on 2 sessions. Nothing was done.')

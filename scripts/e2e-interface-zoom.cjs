@@ -1,4 +1,4 @@
-// D123 (#33): Settings > General > Interface size scales the whole window (Electron page zoom) and is kept per
+// D151 (#33): Settings > General > Interface size scales the whole window (Electron page zoom) and is kept per
 // viewer; Settings > Terminal shows the terminal font size next to its zoom. Real clicks in the built app: 125 %
 // makes the CSS viewport 1/1.25 as wide, a Shell terminal still prints and refits, the size survives a restart,
 // and 100 % puts it back. Run: npx electron-vite build && node scripts/e2e-interface-zoom.cjs

@@ -109,7 +109,7 @@ export function niceMax(value: number): number {
   return 10 * base
 }
 
-/** D123 (#13): chart ranges the dashboard offers. */
+/** D151 (#13): chart ranges the dashboard offers. */
 export const COST_RANGES = [7, 14, 30] as const
 export type CostRange = (typeof COST_RANGES)[number]
 
@@ -130,7 +130,7 @@ function folderName(cwd: string): string {
 
 const AGENT_LABEL: Record<string, string> = { claude: 'Claude Code', opencode: 'OpenCode', cursor: 'Cursor', shell: 'Shell' }
 
-/** D123 (#13): known cost of the last `days` calendar days grouped by agent or folder, the largest first. */
+/** D151 (#13): known cost of the last `days` calendar days grouped by agent or folder, the largest first. */
 export function groupedCosts(
   sessions: readonly Pick<Session, 'id' | 'name' | 'cwd' | 'agent'>[],
   turnsBySession: ReadonlyMap<Id, readonly TimelineTurn[]>,
@@ -157,7 +157,7 @@ export function groupedCosts(
     .sort((a, b) => b.cost - a.cost || a.label.localeCompare(b.label))
 }
 
-/** D123 (#13): "980", "12.3k", "4.56M", "1.2B" tokens. */
+/** D151 (#13): "980", "12.3k", "4.56M", "1.2B" tokens. */
 export function formatTokens(value: number): string {
   if (!(value > 0)) return '0'
   if (value < 1000) return String(Math.round(value))

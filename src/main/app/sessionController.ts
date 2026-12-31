@@ -215,7 +215,7 @@ export function createSessionController(deps: SessionControllerDeps): SessionCon
   const { store, pty, attention, runtime, sendPtyData, userDataDir } = deps
 
   let activeId: Id | null = null
-  // D123 (D92 phase 2): turns of the extra agent CLIs, read from their terminal and reported as hook events.
+  // D151 (D92 phase 2): turns of the extra agent CLIs, read from their terminal and reported as hook events.
   const cliActivity = createCliActivity({
     isCliSession: (id) => { const s = store.get().sessions.find((x) => x.id === id); return s !== undefined && s.agent === 'shell' && s.cliAgent !== undefined },
     emit: (event) => attention.injectHook(event),
@@ -581,7 +581,7 @@ export function createSessionController(deps: SessionControllerDeps): SessionCon
     runtime.setAttention(id, reason as AttentionReason | null)
   })
 
-  /** The program a Shell session runs (Settings > Code), resolved for this system (D123). */
+  /** The program a Shell session runs (Settings > Code), resolved for this system (D151). */
   function shellProgram(): ShellProgram {
     return resolveShellProgram(store.getSettings().code.shell, process.platform, process.env.SHELL)
   }

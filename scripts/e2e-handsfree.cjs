@@ -9,7 +9,7 @@ const os = require('node:os')
 const path = require('node:path')
 const { sleep, waitFor, makeChecker, launchApp, installIdleAgents } = require('./e2e-lib.cjs')
 
-// The OpenCode sessions here only need to run idle: a fake on PATH, never the real CLI (D123).
+// The OpenCode sessions here only need to run idle: a fake on PATH, never the real CLI (D151).
 installIdleAgents(['opencode'])
 
 const RESET_IN_SEC = 45

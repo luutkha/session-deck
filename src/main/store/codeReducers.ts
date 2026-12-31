@@ -130,7 +130,7 @@ export function setWorktreeCollapsed(data: StoreData, id: Id, collapsed: boolean
   }
 }
 
-/** D123 (#8): the ref the Changes panel compares with; null = back to the base. Unknown id or same value = same data. */
+/** D151 (#8): the ref the Changes panel compares with; null = back to the base. Unknown id or same value = same data. */
 export function setWorktreeCompareRef(data: StoreData, id: Id, ref: string | null): StoreData {
   const current = findWorktree(data, id)
   if (!current || (current.compareRef ?? null) === ref) return data

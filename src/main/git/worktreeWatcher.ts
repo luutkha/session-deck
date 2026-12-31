@@ -1,4 +1,4 @@
-// D123 Wave 5 (#28): watch a worktree's files (and its own git dir: commits, staging, merges) while a Changes view of
+// D151 Wave 5 (#28): watch a worktree's files (and its own git dir: commits, staging, merges) while a Changes view of
 // it is open, instead of re-running git every 10 seconds. A burst of file events becomes one refresh after a short
 // quiet time. Reference counted per worktree; a watch that cannot start (no recursive watching on this system, too
 // many folders) reports false and the view keeps polling.

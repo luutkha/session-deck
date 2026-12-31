@@ -672,14 +672,14 @@ describe('settings: cursor agent (D81)', () => {
   })
 })
 
-describe('D123 (#31): quiet hours', () => {
+describe('D151 (#31): quiet hours', () => {
   it('a bad stored time drops the stored settings (like every invalid field); a good one is kept', () => {
     expect(parseStoreData(storeWith({ tray: { quietStart: '25:00' } })).settings).toBeUndefined()
     expect(parseStoreData(storeWith({ tray: { quietStart: '21:45' } })).settings?.tray.quietStart).toBe('21:45')
   })
 })
 
-describe('D123 (#21): jarvis.bulkConfirmOver', () => {
+describe('D151 (#21): jarvis.bulkConfirmOver', () => {
   it('defaults to 1 and keeps 0..100', () => {
     expect(parseStoreData(storeWith({ jarvis: { bulkConfirmOver: 0 } })).settings?.jarvis.bulkConfirmOver).toBe(0)
     expect(parseStoreData(storeWith({ hub: { scrollToBusiest: true } })).settings?.jarvis.bulkConfirmOver).toBe(1)

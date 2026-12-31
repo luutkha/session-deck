@@ -6,7 +6,7 @@ vi.mock('node:fs', () => ({ readFileSync: (p: string) => { if (p.includes('missi
 
 const { trayImageFor, trayScaleFactor } = await import('./trayImage')
 
-describe('trayImageFor (D123)', () => {
+describe('trayImageFor (D151)', () => {
   it('loads the 32 px file as a @2x image on macOS, so it is 16 pt in the menu bar', () => {
     expect(trayScaleFactor('darwin')).toBe(2)
     const image = trayImageFor('/app/build/tray.png', 'darwin') as unknown as { scaleFactor: number }

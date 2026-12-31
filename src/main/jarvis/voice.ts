@@ -1,6 +1,6 @@
 // Jarvis voice input (D54): one spoken sentence -> text, offline, no cloud service, no key.
 // - Windows: the built-in recognizer (System.Speech, through PowerShell).
-// - macOS (D123): the bundled helper `sd-listen` (native/mac-voice), Apple's on-device SpeechAnalyzer on macOS 26+.
+// - macOS (D151): the bundled helper `sd-listen` (native/mac-voice), Apple's on-device SpeechAnalyzer on macOS 26+.
 // - Linux: not available (the mic button is hidden there).
 // Both print a JSON string (the words) or null. Test seam: SESSIONDECK_VOICE_WAV makes them read a WAV file instead of
 // the microphone (the e2e creates one with the system's own text-to-speech).
@@ -71,7 +71,7 @@ export interface VoiceListener {
 export interface VoiceListenerOptions {
   readonly wavFile: () => string | null
   readonly platform: NodeJS.Platform
-  /** D123: absolute path of the macOS helper (sd-listen), null when it was not built/bundled. Asked at each listen. */
+  /** D151: absolute path of the macOS helper (sd-listen), null when it was not built/bundled. Asked at each listen. */
   readonly macHelper?: () => string | null
 }
 

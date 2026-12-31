@@ -63,7 +63,7 @@ export function pickBaseBranch(current: string | null, branches: readonly string
   return branches[0] ?? null
 }
 
-/** D123: a Windows root (drive letter or backslash) joins with \, a POSIX root with /, the default root per system. */
+/** D151: a Windows root (drive letter or backslash) joins with \, a POSIX root with /, the default root per system. */
 function separatorFor(root: string, platform: DesktopPlatform): string {
   if (/^[a-zA-Z]:|\\/.test(root)) return '\\'
   if (root.startsWith('/')) return '/'

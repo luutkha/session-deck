@@ -1,4 +1,4 @@
-// D123 (#8): compare a worktree with another branch, tag or commit instead of its base. Every value is checked with
+// D151 (#8): compare a worktree with another branch, tag or commit instead of its base. Every value is checked with
 // `isCompareRef` (no option, no range) and resolved by git before it is used or saved.
 import { isCompareRef, type CompareChoices } from '../../shared/types'
 import { GIT_FATAL_EXIT_CODE, type GitRun, runGit } from './gitRunner'

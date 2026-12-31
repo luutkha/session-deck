@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { readKeychainPassword, type KeychainRunner } from './keychain'
 
-describe('readKeychainPassword (D123)', () => {
+describe('readKeychainPassword (D151)', () => {
   it('runs Apple security find-generic-password -w for the service and drops the trailing newline', async () => {
     const run = vi.fn<KeychainRunner>(async () => '{"claudeAiOauth":{}}\n')
     expect(await readKeychainPassword('Claude Code-credentials', run)).toBe('{"claudeAiOauth":{}}')

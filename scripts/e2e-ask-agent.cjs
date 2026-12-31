@@ -1,4 +1,4 @@
-// D123 (#3): "Ask to review" and "Ask to fix" in the built app's detached Changes window, by real clicks. A worktree
+// D151 (#3): "Ask to review" and "Ask to fix" in the built app's detached Changes window, by real clicks. A worktree
 // holds a fake Claude CLI (first on PATH; it records what is typed into it, never the real CLI or ~/.claude) and a
 // Shell session. The window's "Send to" picker offers only the agent session; Ask to review types a review prompt that
 // lists the changed files; Ask to fix on a hunk opens a dialog and types the hunk with the note; a picked session
