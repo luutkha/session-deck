@@ -1,4 +1,8 @@
-import { memo, type KeyboardEvent, type MouseEvent, type ReactElement } from 'react'
+import { memo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactElement } from 'react'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { InlineEdit } from '../Sidebar/InlineEdit'
+import { SessionMenuItems } from '../Sidebar/SessionContextMenu'
+import type { TabSessionMenu } from './tabSessionMenu'
 
 import { useChangeSummary } from '../code/changes/changeSummaryStore'
 import { ChangeCountPill } from '../code/changes/ChangeCountPill'
@@ -11,6 +15,8 @@ import {
   ContextMenuContent,
 
   ContextMenuItem,
+
+  ContextMenuSeparator,
 
   ContextMenuTrigger
 
@@ -61,6 +67,11 @@ export interface TabProps {
   readonly onViewChanges?: (id: Id) => void
   /** Present only when split view is available. */
   readonly split?: TabSplitInfo
+  /**
+   * D154: the sidebar card's session rows for the tab menu (read when the menu opens) and the rename commit. Absent =
+   * the tab rows only.
+   */
+  readonly sessionMenu?: TabSessionMenu & { readonly rename: (id: Id, name: string) => void }
 }
 
 
@@ -118,8 +129,12 @@ function TabView({
   onCloseOthers,
   onCloseAll,
   onViewChanges,
-  split
+  split,
+  sessionMenu
 }: TabProps): ReactElement {
+  const [renaming, setRenaming] = useState(false)
+  // The menu gives the focus back to the tab when it closes; that must not blur (and end) a rename it just started.
+  const keepFocusAway = useRef(false)
 
   const visual = tabVisualFor(tab)
 
@@ -153,6 +168,8 @@ function TabView({
 
     <ContextMenu>
 
+      <Tooltip>
+      <TooltipTrigger asChild>
       <ContextMenuTrigger asChild>
 
         <div
@@ -291,7 +308,21 @@ function TabView({
 
           )}
 
-          <span className="min-w-0 flex-1 truncate">{tab.title}</span>
+          {renaming && sessionMenu !== undefined ? (
+            <div className="min-w-0 flex-1" onClick={(event): void => event.stopPropagation()} onKeyDown={(event): void => event.stopPropagation()}>
+              <InlineEdit
+                value={tab.title}
+                ariaLabel="Rename session"
+                onCommit={(name): void => {
+                  setRenaming(false)
+                  sessionMenu.rename(tab.id, name)
+                }}
+                onCancel={(): void => setRenaming(false)}
+              />
+            </div>
+          ) : (
+            <span className="min-w-0 flex-1 truncate" data-tab-title="">{tab.title}</span>
+          )}
 
           <TabChangeBadge worktreeId={tab.worktreeId} />
           <AgentBadge agent={tab.agent} remote={tab.remote === true} />
@@ -346,10 +377,37 @@ function TabView({
         </div>
 
       </ContextMenuTrigger>
+      </TooltipTrigger>
+      {/* D154: the full session name (the tab truncates it). */}
+      {renaming ? null : (
+        <TooltipContent side="bottom" sideOffset={4} data-tab-tooltip="" className="max-w-[28rem] break-words">
+          {tab.title}
+        </TooltipContent>
+      )}
+      </Tooltip>
 
-      <ContextMenuContent>
-
-        {tab.sleeping === true ? (
+      <ContextMenuContent
+        className="min-w-[12rem]"
+        data-tab-menu=""
+        onCloseAutoFocus={(event): void => {
+          if (keepFocusAway.current) {
+            keepFocusAway.current = false
+            event.preventDefault()
+          }
+        }}
+      >
+        {sessionMenu !== undefined ? (
+          <TabSessionRows
+            id={tab.id}
+            menu={sessionMenu}
+            onStartRename={(): void => {
+              keepFocusAway.current = true
+              setRenaming(true)
+            }}
+            onClose={close}
+          />
+        ) : null}
+        {sessionMenu === undefined && tab.sleeping === true ? (
 
           <ContextMenuItem onSelect={activate}>
 
@@ -359,7 +417,7 @@ function TabView({
 
           </ContextMenuItem>
 
-        ) : tab.run === 'running' ? (
+        ) : sessionMenu === undefined && tab.run === 'running' ? (
 
           <ContextMenuItem
 
@@ -378,13 +436,14 @@ function TabView({
           </ContextMenuItem>
 
         ) : null}
-        {showViewChanges(tab, onViewChanges) ? (
+        {sessionMenu === undefined && showViewChanges(tab, onViewChanges) ? (
           <ContextMenuItem data-view-changes="" onSelect={(): void => onViewChanges?.(tab.id)}>
             <GitCompare aria-hidden="true" />
             View changes
           </ContextMenuItem>
         ) : null}
-        <ContextMenuItem onSelect={close}>Close session</ContextMenuItem>
+        {sessionMenu === undefined ? <ContextMenuItem onSelect={close}>Close session</ContextMenuItem> : null}
+        {sessionMenu !== undefined ? <ContextMenuSeparator /> : null}
 
         {split !== undefined ? (
 
@@ -419,6 +478,17 @@ function TabView({
 }
 
 
+/** D154: the sidebar card's rows for this tab's session, read from the latest store when the menu opens. */
+function TabSessionRows(props: {
+  readonly id: Id
+  readonly menu: TabSessionMenu
+  readonly onStartRename: () => void
+  readonly onClose: () => void
+}): ReactElement | null {
+  const items = props.menu.items(props.id, { startRename: props.onStartRename, close: props.onClose })
+  return items === null ? null : <SessionMenuItems {...items} />
+}
+
 /** D86: changed-files pill of a worktree session's tab (amber while files are not reviewed yet). */
 function TabChangeBadge({ worktreeId }: { readonly worktreeId: string | undefined }): ReactElement | null {
   const summary = useChangeSummary(worktreeId)
@@ -442,7 +512,7 @@ function sameSplit(a: TabSplitInfo | undefined, b: TabSplitInfo | undefined): bo
 export function tabPropsEqual(prev: TabProps, next: TabProps): boolean {
   return sameTabModel(prev.tab, next.tab) && prev.active === next.active && prev.onActivate === next.onActivate &&
     prev.onClose === next.onClose && prev.onCloseOthers === next.onCloseOthers && prev.onCloseAll === next.onCloseAll &&
-    prev.onViewChanges === next.onViewChanges && sameSplit(prev.split, next.split)
+    prev.onViewChanges === next.onViewChanges && sameSplit(prev.split, next.split) && prev.sessionMenu === next.sessionMenu
 }
 
 export const Tab = memo(TabView, tabPropsEqual)

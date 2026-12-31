@@ -3,7 +3,7 @@
 Current state of the product and the code, in one page. Updated 2026-12-31.
 
 Where the details live:
-- **What the user decided:** `docs/DECISIONS.md` (D01–D153, working rules W01–W14).
+- **What the user decided:** `docs/DECISIONS.md` (D01–D154, working rules W01–W14).
 - **Every feature (rules, code path, tests):** `docs/FEATURES.md`.
 - **How to build a change:** `docs/IMPLEMENTATION.md`.
 - **Which file does what:** `docs/CODEMAP.md`.
@@ -14,6 +14,7 @@ Where the details live:
 
 ## 1. State
 
+- **Last active filter + tab menu (D154, 2026-12-31):** the sidebar Filter menu has Last active (Any time, Last day, Last 3 days, Last week, Last month) beside the status filter; a horizontal tab's right-click menu has every row of the sidebar card menu, then its own rows (Rename edits in the tab; Remove uses the sidebar's confirm); hovering a tab shows the full session name. Verified: `e2e-tab-menu.cjs` 23/23.
 - **main merged into new-features (D153, 2026-12-31):** main's D123–D150 (Office PM round, Mac paste and Cmd hotkeys, Keychain, keep cache, MCP endpoint, structured notes, live PR/MR badges, the D150 god-file split) and this branch's D151/D152 now live together. This branch's changes sit on main's split modules (`shared/types/*`, `main/app/session/*`, `main/app/startup/*` + `startup/platform.ts`, `main/jarvis/tools/*`, `appTools/*`). Kept from main: Keychain login (D136), image paste (D124–D129). Kept from here: the editable shortcut registry (with D125's rule that Cmd+N / Cmd+W also work in the terminal). Feature IDs renumbered where both sides used one: crash notice SES-23, export SES-24, conflict view COD-25, shortcut editor SET-8; suites `e2e-pr-status.cjs` (notes links) and `e2e-worktree-pr.cjs` (worktree pill). Jarvis: 121 tools. Known: 10 Office wiring unit tests fail on macOS on main too (Windows `C:\` fixture paths in the D150 split tests).
 - **D151 Wave 5, speed (2026-12-29):** Changes views follow file events instead of a 10 s poll (PERF-1); terminal output goes only to windows that show the session (PERF-2, 224 -> 150 msgs/s with 20 chatty sessions); store changes go out as patches (PERF-3); `marked` loads lazily (PERF-4; the file splits of that wave gave way to main's D150 split at the D153 merge). Render slicing measured (React about 4% of a core under load) and not built.
 - **D151 Wave 4 (2026-12-29):** export a conversation as Markdown or HTML from the palette (SES-24; result in a toast); a cost and tokens dashboard (TML-8: 7/14/30 days, tokens per day from Claude transcripts, by agent / folder / model); a morning brief (TML-9: at start when there is news, palette, Jarvis `morning_brief`; local data only); Jarvis asks before acting on more than N sessions (JRV-13, Settings > Agents, default more than 1); notification rules per reason, quiet hours (off by default) and a per-session mute; a shortcut editor (SET-7: Settings > Shortcuts, Cmd defaults on macOS, a lean macOS menu); the extra agent CLIs get a working / finished status read from their terminal, and Grok resumes with --continue (AGT-cli phase 2); an accessibility pass (UI-a11y: axe-clean main screens, stronger muted text, tree roles, reduce motion).

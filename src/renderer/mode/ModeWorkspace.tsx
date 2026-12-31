@@ -39,6 +39,7 @@ import { codeEmptyCopy } from '../code/codeEmptyState'
 import { cleanErrorMessage } from '../code/sidebar/errorText'
 import { StatusBar } from '../shell/StatusBar'
 import { TabBar } from '../shell/TabBar'
+import { buildTabSessionItems, type TabSessionMenu, type TabSessionMenuContext } from '../shell/tabSessionMenu'
 import { projectTabIds } from '../shell/projectTabs'
 import { SIDEBAR_STORAGE_KEY } from '../shell/shellPrefs'
 import { usePersistedBoolean } from '../shell/usePersistedBoolean'
@@ -468,6 +469,24 @@ export function ModeWorkspace(props: ModeWorkspaceProps): ReactElement {
   const openSettings = (): void => commands.setSettingsSection('general')
   const editStatuses = (): void => commands.setSettingsSection('statuses')
 
+  // D154: the tab menu reads the latest store and runtime when it opens; the object itself never changes, so the
+  // memoized tabs do not re-render for it.
+  const tabMenuCtx = useRef<TabSessionMenuContext | null>(null)
+  tabMenuCtx.current = {
+    data: data ?? EMPTY_STORE,
+    runtime,
+    mode,
+    actions,
+    wake: nav.selectSession,
+    forkSession: commands.forkSession,
+    viewChanges,
+    ...(mode === 'ops' ? { moveToCode: (id: Id): void => commands.openNewWorktree(undefined, id) } : {})
+  }
+  const tabSessionMenu = useMemo((): TabSessionMenu & { readonly rename: (id: Id, name: string) => void } => ({
+    items: (id, handlers) => (tabMenuCtx.current === null ? null : buildTabSessionItems(tabMenuCtx.current, id, handlers)),
+    rename: (id, name): void => { actions.renameSession(id, name).catch((): void => undefined) }
+  }), [actions])
+
   return (
     <>
       <div className="app-shell flex h-full min-h-0 w-full overflow-hidden bg-background font-sans text-foreground" data-ui-mode={mode}>
@@ -581,6 +600,7 @@ export function ModeWorkspace(props: ModeWorkspaceProps): ReactElement {
                 onCloseOthers={closeOtherTabs}
                 onCloseAll={closeAllTabs}
                 onViewChanges={viewChanges}
+                sessionMenu={tabSessionMenu}
                 onNewSession={(): void => commands.openNew()}
                 hubActive={view === 'hub'}
                 onOpenHub={(): void => nav.setView('hub')}

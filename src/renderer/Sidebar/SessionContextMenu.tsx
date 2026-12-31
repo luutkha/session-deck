@@ -76,8 +76,26 @@ export interface SessionContextMenuProps {
 }
 
 export function SessionContextMenu(props: SessionContextMenuProps): ReactElement {
+  const { children, ...items } = props
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
+      <ContextMenuContent className="min-w-[12rem]">
+        <SessionMenuItems {...items} />
+      </ContextMenuContent>
+    </ContextMenu>
+  )
+}
+
+export type SessionMenuItemsProps = Omit<SessionContextMenuProps, 'children'>
+
+/**
+ * The rows of a session's right-click menu. D154: shared by the sidebar card and the horizontal tab, so the two menus
+ * stay the same; the tab adds its own rows after these.
+ */
+export function SessionMenuItems(props: SessionMenuItemsProps): ReactElement {
   const {
-    children, statuses, groups,
+    statuses, groups,
     onRename, onSetStatus, onMoveToGroup, onNewGroupAndMove,
     onCloseSession, onRemoveSession,
     sleeping = false, canSleep = false, onSleep, onWake,
@@ -87,9 +105,7 @@ export function SessionContextMenu(props: SessionContextMenuProps): ReactElement
     moveToCodeId, onMoveToCode, moveToCodeIds, onMoveSessionsToCode
   } = props
   return (
-    <ContextMenu>
-      <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
-      <ContextMenuContent className="min-w-[12rem]">
+    <>
         <ContextMenuItem onSelect={onRename}>
           <Pencil aria-hidden="true" />
           Rename
@@ -222,7 +238,6 @@ export function SessionContextMenu(props: SessionContextMenuProps): ReactElement
           <Trash2 aria-hidden="true" />
           Remove session
         </ContextMenuItem>
-      </ContextMenuContent>
-    </ContextMenu>
+    </>
   )
 }
