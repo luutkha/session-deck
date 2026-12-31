@@ -34,7 +34,8 @@ export const DEFAULT_QUICK_PROMPTS: readonly QuickPrompt[] = [
   { id: 'qp-error', label: 'Explain the error', text: 'Explain the last error and how to fix it.', mode: null },
   { id: 'qp-review', label: 'Review changes', text: 'Review your changes for bugs, risky edits and missing tests.', mode: null },
   { id: 'qp-commit', label: 'Commit', text: 'Commit your changes with a clear message.', mode: 'insert' },
-  { id: 'qp-summary', label: 'Summarize', text: 'Summarize what you did and what is left.', mode: null }
+  { id: 'qp-summary', label: 'Summarize', text: 'Summarize what you did and what is left.', mode: null },
+  { id: 'qp-selection', label: 'Explain selection', text: 'Explain this, and how to fix it if it is an error:\n\n{selection}', mode: null }
 ]
 
 export const DEFAULT_QUICK_PROMPT_PREFS: QuickPromptPrefs = { holdG: true, defaultMode: 'run', prompts: DEFAULT_QUICK_PROMPTS }

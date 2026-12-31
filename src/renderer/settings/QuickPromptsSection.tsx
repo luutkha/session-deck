@@ -22,6 +22,7 @@ import {
   type QuickPromptMode,
   type QuickPromptPrefs
 } from '../quickPrompts/quickPromptPrefs'
+import { PLACEHOLDER_HELP, PLACEHOLDERS } from '../quickPrompts/quickPromptTemplate'
 
 const MODE_LABEL: Readonly<Record<QuickPromptMode, string>> = {
   run: 'Send and run',
@@ -175,6 +176,11 @@ export function QuickPromptsSection(): ReactElement {
             Reset to starters
           </Button>
         </div>
+        <p className="text-xs text-muted-foreground" data-quick-prompts-placeholders="">
+          A prompt can hold {PLACEHOLDERS.map((name, i) => (
+            <span key={name}>{i > 0 ? (i === PLACEHOLDERS.length - 1 ? ' or ' : ', ') : ''}<code className="font-mono text-foreground">{`{${name}}`}</code> ({PLACEHOLDER_HELP[name]})</span>
+          ))}, filled in when you pick it. To send to several sessions at once, Ctrl+click them in the sidebar or the Hub, then hold G in a terminal.
+        </p>
         <ol className="flex flex-col gap-1.5">
           {prefs.prompts.map((prompt, index) => (
             <PromptRow key={`${prompt.id}:${prompt.label}:${prompt.text}`} prompt={prompt} index={index} total={prefs.prompts.length} />

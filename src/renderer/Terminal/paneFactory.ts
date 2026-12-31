@@ -305,7 +305,8 @@ export function buildTerminalView(
   wheelUnregister.set(view, registerWheelTerminal(id, {
     paste: (text): void => view.term.paste(text),
     input: (data, wasUserInput): void => view.term.input(data, wasUserInput),
-    focus: (): void => view.term.focus()
+    focus: (): void => view.term.focus(),
+    getSelection: (): string => view.term.getSelection()
   }))
 
   return view

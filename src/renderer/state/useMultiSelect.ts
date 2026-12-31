@@ -1,8 +1,9 @@
 // Shared React state for multi-select in the sidebar and the Hub (W4). The pure rules live in
 // multiSelect.ts; this hook wires them to clicks, prunes ids that leave the visible order, and
 // lets Esc clear the selection without stealing Esc from a terminal, a text field or a dialog.
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useState } from 'react'
 import type { Id } from '../../shared/types'
+import { publishSelection } from './selectionBus'
 import {
   clearSelection,
   EMPTY_SELECTION,
@@ -53,6 +54,13 @@ export function useMultiSelect(order: readonly Id[], onPlainClick: (id: Id) => v
   useEffect((): void => {
     setSelection((previous): SelectionState => pruneSelection(previous, available))
   }, [available])
+
+  // D156: the quick-prompt wheel reads the picked sessions from outside React.
+  const owner = useId()
+  useEffect((): (() => void) => {
+    publishSelection(owner, selectedIds)
+    return (): void => publishSelection(owner, [])
+  }, [owner, selectedIds])
 
   const handleClick = useCallback(
     (id: Id, modifiers: SelectClickModifiers = {}): void => {

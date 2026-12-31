@@ -7,7 +7,7 @@ import type { Id, RuntimeState, StoreData } from '../../shared/types'
 import { cn } from '../lib/utils'
 import { showToast } from '../shell/toastBus'
 import { effectiveMode, readQuickPromptPrefs, subscribeQuickPromptPrefs } from './quickPromptPrefs'
-import { deliverQuickPrompt } from './quickPromptSend'
+import { sendQuickPick } from './quickPromptSend'
 import { closeWheel, currentWheel, hoveredSlot, pickWheel, setWheelDeliver, startPointerTracking, subscribeWheel, wheelTerminal } from './wheelBus'
 import { slotOffset, wedgePath, WHEEL_INNER_RADIUS, WHEEL_OUTER_RADIUS } from './wheelGeometry'
 
@@ -31,16 +31,18 @@ export function QuickPromptWheel({ data, runtime }: QuickPromptWheelProps): Reac
 
   useEffect((): (() => void) => {
     startPointerTracking()
-    setWheelDeliver((index, targetId): void => {
+    setWheelDeliver((index, opened): void => {
       const current = readQuickPromptPrefs()
       const prompt = current.prompts[index]
       if (prompt === undefined) return
       const { data: store, runtime: states } = latest.current
-      void deliverQuickPrompt(targetId, prompt.text, effectiveMode(prompt, current), {
-        session: store?.sessions.find((s) => s.id === targetId),
-        run: states.get(targetId)?.run,
-        terminal: wheelTerminal(targetId),
+      void sendQuickPick(prompt, effectiveMode(prompt, current), opened, {
+        sessions: store?.sessions ?? [],
+        runtime: states,
+        terminal: wheelTerminal,
         sendPrompt: (id, text): Promise<string> => window.api.sendPromptToSession(id, text),
+        ptyWrite: (id, data): void => window.api.ptyWrite(id, data),
+        readClipboard: (): Promise<string> => navigator.clipboard.readText(),
         later: (fn, ms): void => { setTimeout(fn, ms) }
       }).then((result): void => {
         showToast(result.ok ? 'ok' : 'error', result.ok ? `${prompt.label}: ${result.message}` : result.message)
@@ -51,7 +53,8 @@ export function QuickPromptWheel({ data, runtime }: QuickPromptWheelProps): Reac
 
   if (wheel === null) return null
   const slots = Array.from({ length: wheel.count }, (_, index) => prefs.prompts[index] ?? null)
-  const target = data?.sessions.find((s) => s.id === wheel.targetId)
+  const target = wheel.multi ? undefined : data?.sessions.find((s) => s.id === wheel.targets[0])
+  const targetName = wheel.multi ? `${wheel.targets.length} sessions` : (target?.name ?? '')
   const hasPrompts = slots.some((slot) => slot !== null)
   const left = wheel.center.x - MID
   const top = wheel.center.y - MID
@@ -60,7 +63,8 @@ export function QuickPromptWheel({ data, runtime }: QuickPromptWheelProps): Reac
     <div
       className="fixed inset-0 z-[70]"
       data-quick-wheel=""
-      data-quick-wheel-target={wheel.targetId}
+      data-quick-wheel-target={wheel.targets.join(',')}
+      data-quick-wheel-multi={wheel.multi ? 'true' : undefined}
       data-quick-wheel-x={Math.round(wheel.center.x)}
       data-quick-wheel-y={Math.round(wheel.center.y)}
       onPointerDown={(event): void => {
@@ -76,7 +80,7 @@ export function QuickPromptWheel({ data, runtime }: QuickPromptWheelProps): Reac
         className="absolute drop-shadow-xl"
         style={{ left, top }}
         role={hasPrompts ? 'menu' : undefined}
-        aria-label={hasPrompts ? `Quick prompts for ${target?.name ?? 'this session'}` : undefined}
+        aria-label={hasPrompts ? `Quick prompts for ${targetName.length > 0 ? targetName : 'this session'}` : undefined}
       >
         {slots.map((prompt, index) => {
           const active = hovered === index
@@ -136,7 +140,7 @@ export function QuickPromptWheel({ data, runtime }: QuickPromptWheelProps): Reac
         style={{ left: wheel.center.x, top: wheel.center.y, width: (WHEEL_INNER_RADIUS - 8) * 2 }}
       >
         <span className="font-mono text-[13px] font-semibold text-foreground">G</span>
-        <span className="w-full truncate" data-quick-wheel-target-name="">{target?.name ?? ''}</span>
+        <span className="w-full truncate" data-quick-wheel-target-name="">{targetName}</span>
       </div>
 
       {!hasPrompts ? (

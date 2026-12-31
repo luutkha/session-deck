@@ -4,14 +4,22 @@
 import type { Id } from '../../shared/types'
 import { createHoldKey, type HoldCallbacks, type HoldKey } from './holdKey'
 import { clampCenter, sliceAt, WHEEL_SLOTS, type Point } from './wheelGeometry'
+import { currentSelection } from '../state/selectionBus'
 
 export interface WheelState {
   /** The wheel's centre: the pointer when it opened, moved in from the window edges. */
   readonly center: Point
   /** How many wedges it shows (always WHEEL_SLOTS; a wedge with no prompt picks nothing). */
   readonly count: number
-  /** The session the prompt goes to: the pane under the pointer, else the pane that had the key. */
-  readonly targetId: Id
+  /**
+   * The sessions the prompt goes to: the ones picked in the sidebar or the Hub when there are 2 or more (Ctrl/Shift+click),
+   * else the pane under the pointer, else the pane that had the key.
+   */
+  readonly targets: readonly Id[]
+  /** True when the targets came from a multi-selection. */
+  readonly multi: boolean
+  /** The terminal text selected when the wheel opened ({selection}): the pane under the pointer, else the one that had the key. */
+  readonly selectionText: string
 }
 
 /** What a terminal pane offers the wheel. */
@@ -19,9 +27,10 @@ export interface WheelTerminal {
   readonly paste: (text: string) => void
   readonly input: (data: string, wasUserInput?: boolean) => void
   readonly focus: () => void
+  readonly getSelection: () => string
 }
 
-type Deliver = (index: number, targetId: Id) => void
+type Deliver = (index: number, wheel: WheelState) => void
 
 let wheel: WheelState | null = null
 let pointer: Point = { x: 0, y: 0 }
@@ -79,10 +88,15 @@ function sessionAt(point: Point): Id | null {
 }
 
 export function openWheel(originId: Id): void {
-  const targetId = sessionAt(pointer) ?? originId
+  const under = sessionAt(pointer)
+  const picked = currentSelection()
+  const multi = picked.length >= 2
+  const targets = multi ? picked : [under ?? originId]
+  const fromUnder = under !== null ? (terminals.get(under)?.getSelection() ?? '') : ''
+  const selectionText = fromUnder.length > 0 ? fromUnder : (terminals.get(originId)?.getSelection() ?? '')
   const width = typeof window === 'undefined' ? 0 : window.innerWidth
   const height = typeof window === 'undefined' ? 0 : window.innerHeight
-  wheel = { center: clampCenter(pointer, width, height), count: WHEEL_SLOTS, targetId }
+  wheel = { center: clampCenter(pointer, width, height), count: WHEEL_SLOTS, targets, multi, selectionText }
   emit()
 }
 
@@ -98,7 +112,7 @@ export function pickWheel(index: number | null): void {
   if (open === null) return
   closeWheel()
   if (index === null || index < 0 || index >= open.count) return
-  deliver?.(index, open.targetId)
+  deliver?.(index, open)
 }
 
 // ---- pointer tracking (one passive listener per window, installed with the first terminal)
