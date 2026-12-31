@@ -17,6 +17,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '../components/ui/toolti
 import type { GroupBy } from './sidebarPrefs'
 import type { SessionSort } from '../state/sessionSort'
 import { SortMenu } from './SortMenu'
+import { isLastActiveWindow, LAST_ACTIVE_WINDOWS, lastActiveWindowLabel, type LastActiveWindow } from '../state/lastActiveFilter'
 
 export type { GroupBy }
 
@@ -32,12 +33,17 @@ export interface SessionsHeaderProps {
   readonly sort?: SessionSort
   readonly onSortChange?: (sort: SessionSort) => void
   readonly onToggleStatus: (statusId: Id | null) => void
+  /** D154: the Last active filter (absent = not offered). */
+  readonly lastActive?: LastActiveWindow
+  readonly onLastActiveChange?: (window: LastActiveWindow) => void
   readonly onNewGroup: () => void
   readonly onNewSession: () => void
 }
 
 export function SessionsHeader(props: SessionsHeaderProps): ReactElement {
   const [open, setOpen] = useState(false)
+  // D154: the button shows when a filter hides sessions (status or last active).
+  const filtering = props.selectedStatuses.size > 0 || (props.lastActive !== undefined && props.lastActive !== 'any')
   return (
     <div className="mt-2 flex h-8 min-w-0 items-center justify-between gap-1.5 px-2">
       <div className="flex min-w-0 items-center gap-1">
@@ -57,10 +63,14 @@ export function SessionsHeader(props: SessionsHeaderProps): ReactElement {
                   type="button"
                   variant="ghost"
                   size="icon-xs"
-                  aria-label="Filter and group by"
-                  className="text-muted-foreground"
+                  aria-label={filtering ? 'Filter and group by (a filter is on)' : 'Filter and group by'}
+                  data-filter-on={filtering ? 'true' : 'false'}
+                  className={filtering ? 'relative text-foreground' : 'text-muted-foreground'}
                 >
                   <Filter className="size-3.5" aria-hidden="true" />
+                  {filtering ? (
+                    <span aria-hidden="true" className="absolute top-0.5 right-0.5 size-1.5 rounded-full bg-primary" />
+                  ) : null}
                 </Button>
               </DropdownMenuTrigger>
             </TooltipTrigger>
@@ -89,6 +99,36 @@ export function SessionsHeader(props: SessionsHeaderProps): ReactElement {
               >
                 Show workspaces
               </DropdownMenuCheckboxItem>
+            )}
+            {props.onLastActiveChange !== undefined && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuLabel className="flex items-center justify-between">
+                  <span>Last active</span>
+                  {props.lastActive !== undefined && props.lastActive !== 'any' && (
+                    <Badge variant="secondary" className="h-4 px-1.5 text-[10px]">
+                      {props.lastActive}
+                    </Badge>
+                  )}
+                </DropdownMenuLabel>
+                <DropdownMenuRadioGroup
+                  value={props.lastActive ?? 'any'}
+                  onValueChange={(value): void => {
+                    if (isLastActiveWindow(value)) props.onLastActiveChange?.(value)
+                  }}
+                >
+                  {LAST_ACTIVE_WINDOWS.map((window) => (
+                    <DropdownMenuRadioItem
+                      key={window}
+                      value={window}
+                      data-last-active={window}
+                      onSelect={(event): void => event.preventDefault()}
+                    >
+                      {lastActiveWindowLabel(window)}
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+              </>
             )}
             <DropdownMenuSeparator />
             <DropdownMenuLabel className="flex items-center justify-between">

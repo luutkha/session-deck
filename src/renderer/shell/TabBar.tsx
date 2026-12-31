@@ -19,6 +19,7 @@ import { WorkerTabs, type WorkerTabsProps } from '../workers/WorkerTabs'
 import type { TabModel } from './tabStatus'
 import { toggleJarvisPanel, useJarvisPanelOpen } from '../jarvis/jarvisPanelStore'
 import { modChord } from './modLabel'
+import type { TabSessionMenu } from './tabSessionMenu'
 
 export interface TabBarSplit {
   /** A split layout (2+ panes) is currently shown. */
@@ -66,6 +67,8 @@ export interface TabBarProps {
   readonly workers?: WorkerTabsProps
   /** Code mode: opens a worktree session's Changes tab in the side panel (hidden when undefined). */
   readonly onViewChanges?: (id: Id) => void
+  /** D154: the sidebar card's session rows in each tab's menu, and the tab's in-place rename (stable object). */
+  readonly sessionMenu?: TabSessionMenu & { readonly rename: (id: Id, name: string) => void }
 }
 
 function findTabElement(strip: HTMLElement | null, id: Id): HTMLElement | null {
@@ -148,6 +151,7 @@ export function TabBar(props: TabBarProps): ReactElement {
             onCloseOthers={props.onCloseOthers}
             onCloseAll={props.onCloseAll}
             onViewChanges={props.onViewChanges}
+            sessionMenu={props.sessionMenu}
             split={
               props.split === undefined
                 ? undefined

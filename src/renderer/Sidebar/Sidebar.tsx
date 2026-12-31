@@ -22,6 +22,8 @@ import {
   type StatusSection as StatusSectionData
 } from '../state/selectors'
 import { useSharedNow } from '../state/useClock'
+import { filterSectionsByLastActive, type LastActiveWindow } from '../state/lastActiveFilter'
+import { registerSidebarHost } from './sidebarHost'
 import { folderKey } from '../shell/projectTabs'
 import { registerSidebarView, type SidebarViewControl } from '../jarvis/sidebarView'
 import { useMultiSelect } from '../state/useMultiSelect'
@@ -131,6 +133,8 @@ export function Sidebar(props: SidebarProps): ReactElement {
   const [selectedStatuses, setSelectedStatuses] = useState<ReadonlySet<Id | null>>(
     (): ReadonlySet<Id | null> => new Set()
   )
+  // D154: only sessions active within this window ('any' = no limit).
+  const [lastActive, setLastActive] = useState<LastActiveWindow>('any')
   const [searchOpen, setSearchOpen] = useState(false)
   const [searchValue, setSearchValue] = useState('')
   // Typing stays instant in the input; only the grouping/filtering work waits for a pause.
@@ -172,7 +176,9 @@ export function Sidebar(props: SidebarProps): ReactElement {
     (): ReadonlySet<Id | null> => pruneStatusFilter(selectedStatuses, data.statuses),
     [selectedStatuses, data.statuses]
   )
-  const filterActive = filterSearchValue.trim().length > 0 || effectiveStatuses.size > 0
+  const filterActive = filterSearchValue.trim().length > 0 || effectiveStatuses.size > 0 || lastActive !== 'any'
+  // The clock only matters while the Last active filter is on, so the sections are not rebuilt on every tick otherwise.
+  const lastActiveNow = lastActive === 'any' ? 0 : now
   // A new runtime Map 10x/s must not invalidate the grouping memo unless the sort actually reads runtime
   // (only "Needs attention" does; the hover freeze still uses the exact same frozen map as before).
   const sortRuntime = sortRuntimeFor(sort, runtime)
@@ -187,29 +193,37 @@ export function Sidebar(props: SidebarProps): ReactElement {
       if (groupBy !== 'groups') return NO_GROUP_SECTIONS
       return orderSectionSessions(
         dropEmptySections(
-          filterBySearch(filterByStatus(groupedSessions(data), effectiveStatuses), filterSearchValue),
-          filterActive
-        ),
-        sortOrder
-      )
-    },
-    [groupBy, data, effectiveStatuses, filterSearchValue, filterActive, sortOrder]
-  )
-  const statusSections = useMemo(
-    (): readonly StatusSectionData[] => {
-      if (groupBy !== 'status') return NO_STATUS_SECTIONS
-      return orderSectionSessions(
-        dropEmptySections(
-          filterStatusSectionsBySearch(
-            filterStatusSectionsByStatus(groupByStatus(data), effectiveStatuses),
-            filterSearchValue
+          filterSectionsByLastActive(
+            filterBySearch(filterByStatus(groupedSessions(data), effectiveStatuses), filterSearchValue),
+            lastActive,
+            lastActiveNow
           ),
           filterActive
         ),
         sortOrder
       )
     },
-    [groupBy, data, effectiveStatuses, filterSearchValue, filterActive, sortOrder]
+    [groupBy, data, effectiveStatuses, filterSearchValue, filterActive, sortOrder, lastActive, lastActiveNow]
+  )
+  const statusSections = useMemo(
+    (): readonly StatusSectionData[] => {
+      if (groupBy !== 'status') return NO_STATUS_SECTIONS
+      return orderSectionSessions(
+        dropEmptySections(
+          filterSectionsByLastActive(
+            filterStatusSectionsBySearch(
+              filterStatusSectionsByStatus(groupByStatus(data), effectiveStatuses),
+              filterSearchValue
+            ),
+            lastActive,
+            lastActiveNow
+          ),
+          filterActive
+        ),
+        sortOrder
+      )
+    },
+    [groupBy, data, effectiveStatuses, filterSearchValue, filterActive, sortOrder, lastActive, lastActiveNow]
   )
   const counts = useMemo(() => countByStatus(data), [data])
   const { open: openSessions, closed: closedSessions } = useMemo(() => splitClosed(data), [data])
@@ -384,6 +398,14 @@ export function Sidebar(props: SidebarProps): ReactElement {
     })
   }, [])
 
+  // D154: the horizontal tab menu removes a session and makes a new group through this sidebar (its dialog, its rename).
+  const hostRef = useRef({ requestRemoveSession, createGroupAndMove })
+  hostRef.current = { requestRemoveSession, createGroupAndMove }
+  useEffect(() => registerSidebarHost({
+    requestRemoveSession: (id) => hostRef.current.requestRemoveSession(id),
+    createGroupAndMove: (id) => hostRef.current.createGroupAndMove(id)
+  }), [])
+
   // D58: Jarvis changes the list view through the same state as the header buttons.
   const viewControl = useRef<SidebarViewControl | null>(null)
   viewControl.current = {
@@ -455,6 +477,8 @@ export function Sidebar(props: SidebarProps): ReactElement {
         sort={sort}
         onSortChange={props.onSortChange}
         onToggleStatus={toggleStatus}
+        lastActive={lastActive}
+        onLastActiveChange={setLastActive}
         onNewGroup={createGroupAndRename}
         onNewSession={(): void => onNewSession()}
       />
