@@ -7,6 +7,7 @@ import { useUsage } from './usage/useUsage'
 import { QuotaToast } from './usage/QuotaToast'
 import { CrashNotice } from './shell/CrashNotice'
 import { Toaster } from './shell/Toaster'
+import { QuickPromptWheel } from './quickPrompts/QuickPromptWheel'
 import { MorningBriefDialog } from './timeline/MorningBriefDialog'
 import { TooltipProvider } from './components/ui/tooltip'
 import { useSessionStore } from './state/useSessionStore'
@@ -127,6 +128,7 @@ export function App(): ReactElement {
       <QuotaToast />
       {isMain ? <CrashNotice /> : null}
       {isMain ? <MorningBriefDialog onOpenSession={requestFocus} /> : null}
+      <QuickPromptWheel data={store.data} runtime={store.runtime} />
       <Toaster />
     </TooltipProvider>
   )

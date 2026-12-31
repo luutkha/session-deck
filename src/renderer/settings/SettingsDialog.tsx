@@ -1,5 +1,5 @@
 import { useState, type ReactElement } from 'react'
-import { Bot, Plug, Search, X, Gauge, GitBranch, Keyboard, Settings2, Stethoscope, Tags, TerminalSquare, Volume2, Wand2 } from 'lucide-react'
+import { Bot, Plug, Search, X, Gauge, GitBranch, Keyboard, Settings2, Stethoscope, Tags, TerminalSquare, Volume2, Wand2, Zap } from 'lucide-react'
 import type { AppSettings, StatusDef } from '../../shared/types'
 import type { SessionActions } from '../state/useSessionStore'
 import { cn } from '@/lib/utils'
@@ -26,8 +26,9 @@ import { DiagnosticsSection } from './DiagnosticsSection'
 import { CodeSection } from './CodeSection'
 import { TerminalSection } from './TerminalSection'
 import { ShortcutsSection } from './ShortcutsSection'
+import { QuickPromptsSection } from './QuickPromptsSection'
 
-export type SettingsSection = 'general' | 'agents' | 'mcp' | 'code' | 'terminal' | 'shortcuts' | 'sound' | 'automation' | 'quota' | 'statuses' | 'diagnostics'
+export type SettingsSection = 'general' | 'agents' | 'mcp' | 'code' | 'terminal' | 'shortcuts' | 'quickPrompts' | 'sound' | 'automation' | 'quota' | 'statuses' | 'diagnostics'
 
 export type SettingsActions = Pick<
   SessionActions,
@@ -84,6 +85,7 @@ const NAV_ITEMS: readonly {
   { id: 'code', label: 'Code', icon: <GitBranch className="size-4 shrink-0" aria-hidden="true" /> },
   { id: 'terminal', label: 'Terminal', icon: <TerminalSquare className="size-4 shrink-0" aria-hidden="true" /> },
   { id: 'shortcuts', label: 'Shortcuts', icon: <Keyboard className="size-4 shrink-0" aria-hidden="true" /> },
+  { id: 'quickPrompts', label: 'Quick prompts', icon: <Zap className="size-4 shrink-0" aria-hidden="true" /> },
   { id: 'sound', label: 'Sound', icon: <Volume2 className="size-4 shrink-0" aria-hidden="true" /> },
   { id: 'automation', label: 'Automation', icon: <Wand2 className="size-4 shrink-0" aria-hidden="true" /> },
   { id: 'quota', label: 'Quota', icon: <Gauge className="size-4 shrink-0" aria-hidden="true" /> },
@@ -115,6 +117,8 @@ function SettingsPane({
       return <TerminalSection />
     case 'shortcuts':
       return <ShortcutsSection />
+    case 'quickPrompts':
+      return <QuickPromptsSection />
     case 'sound':
       return (
         <>

@@ -45,6 +45,7 @@ export const FIXED_KEYS: readonly (readonly [string, string])[] = [
   ['Copy', 'Ctrl+Shift+C'],
   ['Paste', 'Ctrl+V'],
   ['Find in the terminal', 'Ctrl+Shift+F'],
+  ['Quick-prompt wheel (Settings, Quick prompts)', 'Hold G'],
   ['Terminal font bigger / smaller / reset', 'Ctrl+= / Ctrl+- / Ctrl+0'],
   ['Previous / next file in Changes', 'Alt+Up / Alt+Down']
 ]

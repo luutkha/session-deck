@@ -20,6 +20,8 @@ import {
 } from './inputExtras'
 import { readRightClickMode } from './rightClickPref'
 import { isAnywhereShortcut } from '../shortcuts/shortcutRegistry'
+import { holdCallbacksFor, holdKey, registerWheelTerminal } from '../quickPrompts/wheelBus'
+import { readQuickPromptPrefs } from '../quickPrompts/quickPromptPrefs'
 import {
   altWordJumpSequence,
   decideRightClick,
@@ -169,8 +171,18 @@ export function pasteOnce(term: Terminal, text: string, now: number = Date.now()
   return true
 }
 
-function attachKeyHandling(view: TerminalView): void {
+/** D156: each view's entry in the quick-prompt wheel's terminal list, removed when the view is disposed. */
+const wheelUnregister = new WeakMap<TerminalView, () => void>()
+
+function attachKeyHandling(id: Id, view: TerminalView): void {
   view.term.attachCustomKeyEventHandler((event: KeyboardEvent): boolean => {
+    // D156: hold G opens the quick-prompt wheel; a tap types the g when the key goes up (or before the next key).
+    // The switch is read only for a g (a hold only starts on g), so other keys never touch storage.
+    const hold = holdKey.handle(event, event.key === 'g' && readQuickPromptPrefs().holdG, holdCallbacksFor(id, (): void => view.term.input('g', true)))
+    if (hold === 'swallow') {
+      event.preventDefault()
+      return false
+    }
     // D151 (#30): a key the person bound as an app shortcut "anywhere" never reaches the program (the window handles it).
     if (event.type === 'keydown' && isAnywhereShortcut(event)) return false
     const info = toKeyInfo(event)
@@ -289,7 +301,12 @@ export function buildTerminalView(
     onContextMenu: options.onContextMenu ?? null,
     openedElement: null
   }
-  attachKeyHandling(view)
+  attachKeyHandling(id, view)
+  wheelUnregister.set(view, registerWheelTerminal(id, {
+    paste: (text): void => view.term.paste(text),
+    input: (data, wasUserInput): void => view.term.input(data, wasUserInput),
+    focus: (): void => view.term.focus()
+  }))
 
   return view
 }
@@ -540,6 +557,8 @@ export function disposeTerminalView(view: TerminalView): void {
   }
   viewListeners.get(view)?.abort()
   viewListeners.delete(view)
+  wheelUnregister.get(view)?.()
+  wheelUnregister.delete(view)
   // term.dispose() disposes the addons too; clearing the fields keeps detachRenderer a no-op.
   view.gpuAddon = null
   view.gpuKind = null

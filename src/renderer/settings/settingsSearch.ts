@@ -11,6 +11,7 @@ export const SECTION_KEYWORDS: Readonly<Record<string, string>> = {
   code: 'git worktree repository branch',
   terminal: 'font graphics renderer zoom scrollback',
   shortcuts: 'hotkeys keyboard keys bindings combo',
+  quickPrompts: 'wheel ping hold g prompt snippet template',
   sound: 'audio volume reminder bell',
   automation: 'auto status sleep idle',
   quota: 'usage limit plan reset autopilot',
