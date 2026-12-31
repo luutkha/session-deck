@@ -4,6 +4,7 @@ import { app, session } from 'electron'
 import { attachTrayWiring } from '../trayWiring'
 import { isQuitting, markQuitting } from '../quitState'
 import { logMainError } from '../errorLog'
+import { killAllBoundedChildren } from '../boundedChild'
 import { showMainWindow } from '../window'
 import { currentMainWindow, type StartupContext } from './context'
 
@@ -48,6 +49,8 @@ export function attachStartupTray(ctx: StartupContext): void {
     // Chromium commits localStorage in batches (~3 s); a slow quit that is cut short would lose the last UI prefs.
     await runShutdownStep('flush renderer storage', () => session.defaultSession.flushStorageData())
     await runShutdownStep('kill sessions', () => ctx.pty.killAll())
+    // A CLI call still running (an `opencode db` usage poll, a session list) would outlive the app on Windows.
+    await runShutdownStep('kill CLI calls', () => killAllBoundedChildren())
     await runShutdownStep('dispose pty', () => ctx.pty.dispose())
     await runShutdownStep('stop attention', () => ctx.attention.stop())
     await runShutdownStep('dispose tray', () => trayWiring.stop())

@@ -1,7 +1,7 @@
 // The `opencode` CLI runner (D79): the read-only session list and the fork's export/import. On Windows the command
 // line is built from shell-safe tokens, so a temp path with a space survives.
 
-import { execFile } from 'node:child_process'
+import { runBounded } from '../boundedChild'
 
 /**
  * D79: the `opencode` runner serves the read-only session list and the fork's export/import. A hung CLI must never
@@ -23,31 +23,16 @@ function shellToken(token: string): string {
  * `cwd` matters: `opencode session list` lists the project of the folder it runs in.
  */
 export function defaultOpencodeRun(args: string[], cwd?: string): Promise<string> {
-  return new Promise((resolve, reject): void => {
-    try {
-      const shell = process.platform === 'win32'
-      const file = shell ? ['opencode', ...args.map(shellToken)].join(' ') : 'opencode'
-      execFile(
-        file,
-        shell ? [] : args,
-        {
-          ...(cwd !== undefined ? { cwd } : {}),
-          shell,
-          timeout: OPENCODE_RUN_TIMEOUT_MS,
-          windowsHide: true,
-          encoding: 'utf8',
-          maxBuffer: OPENCODE_RUN_MAX_BUFFER
-        },
-        (error, stdout): void => {
-          if (error !== null) {
-            reject(error)
-            return
-          }
-          resolve(typeof stdout === 'string' ? stdout : '')
-        }
-      )
-    } catch (error) {
-      reject(error)
-    }
+  const shell = process.platform === 'win32'
+  const file = shell ? ['opencode', ...args.map(shellToken)].join(' ') : 'opencode'
+  // runBounded: a timeout or app quit kills the whole tree on Windows, not only cmd.exe.
+  return runBounded(file, shell ? [] : args, {
+    ...(cwd !== undefined ? { cwd } : {}),
+    shell,
+    timeoutMs: OPENCODE_RUN_TIMEOUT_MS,
+    maxBuffer: OPENCODE_RUN_MAX_BUFFER
+  }).then((result) => {
+    if (result.error !== null) throw result.error
+    return result.stdout
   })
 }

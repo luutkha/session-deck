@@ -4,7 +4,7 @@ const spawn = vi.hoisted(() => ({ result: { error: undefined, stdout: '', stderr
 
 vi.mock('node:child_process', () => ({
   spawnSync: vi.fn(() => spawn.result),
-  execFile: vi.fn()
+  spawn: vi.fn()
 }))
 
 import { getOpencodeInfo, opencodeSupportsStandalone, resetOpencodeCapabilitiesForTests } from './capabilities'

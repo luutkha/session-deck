@@ -3,6 +3,7 @@
 import { execFile } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
+import { runBounded } from '../../app/boundedChild'
 import { createMacKeychainDeps, readMacKeychainPassword } from '../macKeychain'
 import type { ProviderHttpInit, ProviderHttpResponse, ProviderUsageDeps } from './providerUsageTypes'
 
@@ -101,26 +102,20 @@ export function opencodeDbQuery(sql: string): Promise<unknown> {
     const shell = process.platform === 'win32'
     const file = shell ? `opencode db "${sql}" --format json` : 'opencode'
     const args = shell ? [] : ['db', sql, '--format', 'json']
-    try {
-      execFile(
-        file,
-        args,
-        { shell, timeout: OPENCODE_DB_TIMEOUT_MS, windowsHide: true, encoding: 'utf8', maxBuffer: OPENCODE_DB_MAX_BUFFER },
-        (error, stdout) => {
-          if (error) {
-            resolve(null)
-            return
-          }
-          try {
-            resolve(JSON.parse(String(stdout)) as unknown)
-          } catch {
-            resolve(null)
-          }
+    // runBounded, not execFile: a timeout or app quit kills the whole tree, not only cmd.exe (LESSONS 2026-12-31).
+    void runBounded(file, args, { shell, timeoutMs: OPENCODE_DB_TIMEOUT_MS, maxBuffer: OPENCODE_DB_MAX_BUFFER }).then(
+      (result) => {
+        if (result.error !== null) {
+          resolve(null)
+          return
         }
-      )
-    } catch {
-      resolve(null)
-    }
+        try {
+          resolve(JSON.parse(result.stdout) as unknown)
+        } catch {
+          resolve(null)
+        }
+      }
+    )
   })
 }
 
