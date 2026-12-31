@@ -14,7 +14,9 @@ import {
 import type { EffectsPref, RendererPref } from '../Terminal/terminalRenderer'
 import type { RightClickMode } from '../Terminal/keymap'
 
-const RENDERERS: readonly RendererPref[] = ['auto', 'webgl', 'canvas', 'dom']
+const RENDERERS: readonly RendererPref[] = ['auto', 'webgl', 'dom']
+/** D155: the action may still say 'canvas' (contract + tool schema keep it); xterm 6 has no Canvas renderer. */
+export const CANVAS_REMOVED_NOTE = 'The Canvas renderer was removed in xterm 6; using DOM (the faster one without a GPU).'
 const EFFECTS: readonly EffectsPref[] = ['auto', 'full', 'reduced']
 
 /** The preferences as the window stores them: graphics and right-click live in their own stores, zoom/scrollback in one. */
@@ -42,8 +44,9 @@ export interface TerminalPrefsDeps {
 export type TerminalPrefsAction = Extract<JarvisUiAction, { readonly kind: 'terminalPrefs' }>
 
 function rendererOf(value: unknown): RendererPref {
+  if (value === 'canvas') return 'dom'
   if (typeof value === 'string' && (RENDERERS as readonly string[]).includes(value)) return value as RendererPref
-  throw new Error(`Unknown terminal renderer "${String(value)}". Use auto, webgl, canvas or dom.`)
+  throw new Error(`Unknown terminal renderer "${String(value)}". Use auto, webgl or dom.`)
 }
 
 function effectsOf(value: unknown): EffectsPref {
@@ -93,6 +96,7 @@ export function applyTerminalPrefs(action: TerminalPrefsAction, deps: TerminalPr
   const notes: string[] = []
 
   const renderer = action.renderer !== undefined ? rendererOf(action.renderer) : graphics.renderer
+  if (action.renderer === 'canvas') notes.push(CANVAS_REMOVED_NOTE)
   const effects = action.effects !== undefined ? effectsOf(action.effects) : graphics.effects
   const rightClick = action.rightClick !== undefined ? rightClickOf(action.rightClick) : rightClickBefore
 

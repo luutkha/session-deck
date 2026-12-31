@@ -44,7 +44,6 @@ const FONT_WEIGHT_CHOICES: readonly { readonly value: TermFontWeight; readonly l
 const RENDERER_CHOICES: readonly { readonly value: RendererPref; readonly label: string }[] = [
   { value: 'auto', label: 'Auto' },
   { value: 'webgl', label: 'WebGL' },
-  { value: 'canvas', label: 'Canvas' },
   { value: 'dom', label: 'DOM' }
 ]
 
@@ -61,7 +60,7 @@ const GPU_CHOICES: readonly { readonly value: GpuPref; readonly label: string }[
 ]
 
 function asRendererPref(value: string): RendererPref | null {
-  return value === 'auto' || value === 'webgl' || value === 'canvas' || value === 'dom' ? value : null
+  return value === 'auto' || value === 'webgl' || value === 'dom' ? value : null
 }
 
 function asEffectsPref(value: string): EffectsPref | null {

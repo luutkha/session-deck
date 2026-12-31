@@ -3,6 +3,7 @@ import {
   LIGHT_TERMINAL_THEME,
   TERMINAL_OPTIONS,
   TERMINAL_THEME,
+  scrollSensitivityFor,
   terminalOptionsFor,
   terminalThemeFor,
   windowsPtyFor
@@ -52,8 +53,9 @@ describe('TERMINAL_OPTIONS', () => {
     expect(TERMINAL_OPTIONS.convertEol).toBe(false)
   })
 
-  it('disables windowsMode because ConPTY handles win32 quirks itself', () => {
-    expect(TERMINAL_OPTIONS.windowsMode).toBe(false)
+  it('themes the xterm 6 scrollbar like the old CSS one (D155)', () => {
+    expect(TERMINAL_THEME.scrollbarSliderBackground).toBe('rgba(176, 176, 176, 0.28)')
+    expect(LIGHT_TERMINAL_THEME.scrollbarSliderBackground).toBe('rgba(102, 102, 102, 0.28)')
   })
 
   it('disables smooth scrolling so output never lags', () => {
@@ -150,5 +152,13 @@ describe('windowsPtyFor (D155)', () => {
     expect(windowsPtyFor('win32', 'garbage')).toBeUndefined()
     expect(windowsPtyFor('darwin', '15.1.0')).toBeUndefined()
     expect(windowsPtyFor('linux', '6.8.0')).toBeUndefined()
+  })
+})
+
+describe('scrollSensitivityFor (D155)', () => {
+  it('keeps the xterm 5 wheel speed off macOS (xterm 6 scrolls 50px a notch, Chromium reports 100px)', () => {
+    expect(scrollSensitivityFor('win32')).toBe(2)
+    expect(scrollSensitivityFor('linux')).toBe(2)
+    expect(scrollSensitivityFor('darwin')).toBe(1)
   })
 })

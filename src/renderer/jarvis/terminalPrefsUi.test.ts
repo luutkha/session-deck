@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { DEFAULT_TERM_VIEW, SCROLLBACK_MAX, SCROLLBACK_MIN, ZOOM_MAX, ZOOM_MIN, type TermView } from '../Terminal/termView'
 import type { EffectsPref, RendererPref } from '../Terminal/terminalRenderer'
 import type { RightClickMode } from '../Terminal/keymap'
-import { applyTerminalPrefs, describeTerminalPrefs, type TerminalPrefsDeps } from './terminalPrefsUi'
+import { CANVAS_REMOVED_NOTE, applyTerminalPrefs, describeTerminalPrefs, type TerminalPrefsDeps } from './terminalPrefsUi'
 
 interface FakeGraphics {
   renderer: RendererPref
@@ -143,6 +143,16 @@ describe('terminal preferences (D71)', () => {
         'Right-click: menu.'
       ].join('\n')
     )
-    expect(describeTerminalPrefs({ renderer: 'canvas', effects: 'full', scrollbackLines: 10_000, zoomPercent: 100, rightClick: 'paste' }, ['note'])).toContain('\nnote')
+    expect(describeTerminalPrefs({ renderer: 'dom', effects: 'full', scrollbackLines: 10_000, zoomPercent: 100, rightClick: 'paste' }, ['note'])).toContain('\nnote')
+  })
+})
+
+describe('a Canvas request after xterm 6 (D155)', () => {
+  it('stores DOM and says why', () => {
+    const t = setup()
+    const text = applyTerminalPrefs({ kind: 'terminalPrefs', renderer: 'canvas' }, t.deps)
+    expect(t.deps.setRendererPref).toHaveBeenCalledWith('dom')
+    expect(text).toContain('Terminal renderer: dom')
+    expect(text).toContain(CANVAS_REMOVED_NOTE)
   })
 })

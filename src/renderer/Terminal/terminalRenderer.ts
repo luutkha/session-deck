@@ -2,11 +2,15 @@
 // Pure rules: no React, DOM or IPC. The hooks read the preferences and the GPU info; the panes follow the result.
 import type { GpuMode } from '../../shared/types'
 
-/** What the user stored: 'auto' follows the measured GPU. */
-export type RendererPref = 'auto' | 'webgl' | 'canvas' | 'dom'
+/**
+ * What the user stored: 'auto' follows the measured GPU. D155: xterm 6 removed the Canvas renderer, so there is no
+ * 'canvas' choice any more; a stored 'canvas' (and Jarvis asking for one) reads as 'dom', the faster of the two
+ * without a GPU anyway (measured, see resolveRenderer).
+ */
+export type RendererPref = 'auto' | 'webgl' | 'dom'
 
 /** The renderer actually attached to a pane. 'dom' is xterm's built-in renderer (no addon). */
-export type RendererKind = 'webgl' | 'canvas' | 'dom'
+export type RendererKind = 'webgl' | 'dom'
 
 /** 'auto' reduces effects only when the GPU renders in software. */
 export type EffectsPref = 'auto' | 'full' | 'reduced'
@@ -17,7 +21,7 @@ export const DEFAULT_EFFECTS_PREF: EffectsPref = 'auto'
 /**
  * The renderer for a pane. An explicit preference always wins. 'auto' uses WebGL on a real GPU and the DOM renderer
  * when Chromium only renders in software (SwiftShader: WebGL then burns CPU per pane and runs at ~25 fps; measured
- * with --disable-gpu and 20 sessions: DOM 82% CPU / 147 fps, Canvas 166% CPU / 87 fps, WebGL 1,263% CPU / 28 fps,
+ * with --disable-gpu and 20 sessions: DOM 82% CPU / 147 fps, (the old) Canvas 166% CPU / 87 fps, WebGL 1,263% CPU / 28 fps,
  * and with 4,000 flooded lines per second DOM 28% CPU vs Canvas 59%, because the DOM only touches changed rows and
  * hidden panes do no work, see hiddenQueue). Before
  * main has answered (`gpuMode` null) the pane stays on the DOM renderer: no GPU addon is loaded until we know,
@@ -47,9 +51,13 @@ export function resolveReducedEffects(pref: EffectsPref, gpuMode: GpuMode | null
   return gpuMode === 'software' || fleetBusy
 }
 
-/** Invalid or missing stored values fall back to 'auto' (an old or hand-edited key never breaks a pane). */
+/**
+ * Invalid or missing stored values fall back to 'auto' (an old or hand-edited key never breaks a pane). A 'canvas'
+ * saved before D155 becomes 'dom': the person chose "not WebGL", and DOM is what is left.
+ */
 export function parseRendererPref(raw: string | null): RendererPref {
-  return raw === 'webgl' || raw === 'canvas' || raw === 'dom' || raw === 'auto' ? raw : DEFAULT_RENDERER_PREF
+  if (raw === 'canvas') return 'dom'
+  return raw === 'webgl' || raw === 'dom' || raw === 'auto' ? raw : DEFAULT_RENDERER_PREF
 }
 
 export function parseEffectsPref(raw: string | null): EffectsPref {

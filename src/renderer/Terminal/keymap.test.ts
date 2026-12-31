@@ -1,4 +1,5 @@
 import {
+  altWordJumpSequence,
   decideContextMenuAction,
   decideRightClick,
   isRightButton,
@@ -213,5 +214,24 @@ describe('decideRightClick (D59)', () => {
     expect(decideRightClick('paste', false, false)).toBe('paste')
     expect(decideRightClick('paste', true, false)).toBe('menu')
     expect(decideRightClick('paste', false, false, true)).toBe('menu')
+  })
+})
+
+describe('altWordJumpSequence (D155: xterm 6 dropped its Alt+arrow rewrite)', () => {
+  it('sends what xterm 5 sent: Ctrl+arrow off macOS, readline ESC b / ESC f on macOS', () => {
+    expect(altWordJumpSequence(key({ key: 'ArrowLeft', altKey: true }), 'win32')).toBe('\x1b[1;5D')
+    expect(altWordJumpSequence(key({ key: 'ArrowRight', altKey: true }), 'linux')).toBe('\x1b[1;5C')
+    expect(altWordJumpSequence(key({ key: 'ArrowLeft', altKey: true }), 'darwin')).toBe('\x1bb')
+    expect(altWordJumpSequence(key({ key: 'ArrowRight', altKey: true }), 'darwin')).toBe('\x1bf')
+  })
+
+  it('leaves everything else to xterm', () => {
+    expect(altWordJumpSequence(key({ key: 'ArrowLeft' }), 'win32')).toBeNull()
+    expect(altWordJumpSequence(key({ key: 'ArrowLeft', altKey: true, shiftKey: true }), 'win32')).toBeNull()
+    expect(altWordJumpSequence(key({ key: 'ArrowLeft', altKey: true, ctrlKey: true }), 'win32')).toBeNull()
+    expect(altWordJumpSequence(key({ key: 'ArrowLeft', altKey: true, metaKey: true }), 'darwin')).toBeNull()
+    expect(altWordJumpSequence(key({ key: 'ArrowUp', altKey: true }), 'win32')).toBeNull()
+    expect(altWordJumpSequence(key({ key: 'v', altKey: true }), 'win32')).toBeNull()
+    expect(altWordJumpSequence(key({ key: 'ArrowLeft', altKey: true, type: 'keyup' }), 'win32')).toBeNull()
   })
 })

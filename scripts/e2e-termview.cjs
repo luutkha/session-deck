@@ -127,25 +127,59 @@ async function main() {
     )
     t.check('Esc closes the bar and gives the keyboard back to the terminal', !!searchClosed)
 
-    // The built stylesheet is what the window loads: the arrow buttons must be gone.
-    const cssDir = path.join(ROOT, 'out', 'renderer', 'assets')
-    const cssFile = fs.existsSync(cssDir) ? fs.readdirSync(cssDir).find((name) => name.endsWith('.css')) : undefined
-    const cssText = cssFile === undefined ? '' : fs.readFileSync(path.join(cssDir, cssFile), 'utf8')
-    t.check('the terminal stylesheet hides the scrollbar arrow buttons', cssText.includes('::-webkit-scrollbar-button'))
-    // D155: the ::-webkit-scrollbar rules only apply while the standard scrollbar-width / scrollbar-color stay 'auto'
-    // (Chromium 121+ ignores them otherwise and Windows draws its own arrows).
-    const scrollbarStyle = await ev(`(() => { const s = getComputedStyle(document.querySelector('.xterm-viewport')); return s.scrollbarWidth + '|' + s.scrollbarColor })()`)
-    t.check('the terminal scrollbar uses the webkit rules (no Windows arrows, D155)', scrollbarStyle === 'auto|auto', String(scrollbarStyle))
+    // D155: xterm 6 draws its own scrollbar (VS Code's): no arrow buttons, slider coloured by the terminal theme.
+    const scrollbar = await ev(`(() => {
+      const bar = document.querySelector('.xterm .xterm-scrollable-element > .scrollbar.vertical')
+      const slider = bar && bar.querySelector('.slider')
+      const vp = document.querySelector('.xterm-viewport')
+      return { bar: !!bar, arrows: document.querySelectorAll('.xterm .scrollbar .scra').length, slider: slider ? getComputedStyle(slider).backgroundColor : null, nativeBar: vp ? vp.offsetWidth - vp.clientWidth : null }
+    })()`)
+    t.check(
+      "the terminal has xterm 6's own scrollbar: no arrow buttons, the muted theme slider, no empty native bar (D155)",
+      scrollbar.bar === true && scrollbar.arrows === 0 && scrollbar.slider === 'rgba(176, 176, 176, 0.28)' && scrollbar.nativeBar === 0,
+      JSON.stringify(scrollbar)
+    )
     const surface = await ev(`getComputedStyle(document.querySelector('.terminal-workspace, .terminal-host')).backgroundColor`)
     t.check('the terminal surface is the app background, not black (D155)', surface === 'rgb(10, 10, 10)', String(surface))
 
+    // ---- D155: Alt+Left still jumps a word (xterm 6 dropped the rewrite; keymap.altWordJumpSequence restores it)
+    if (process.platform === 'win32') {
+      await ev(`window.api.ptyWrite(${js(s.id)}, ${js('cls\r')})`)
+      await sleep(600)
+      await app.send('Input.insertText', { text: 'Write-Host aaa bbb' })
+      await sleep(300)
+      await app.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'ArrowLeft', code: 'ArrowLeft', windowsVirtualKeyCode: 37, modifiers: 1 })
+      await app.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowLeft', code: 'ArrowLeft', windowsVirtualKeyCode: 37, modifiers: 1 })
+      await sleep(300)
+      await app.send('Input.insertText', { text: 'X' })
+      await sleep(200)
+      await app.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, modifiers: 0 })
+      await app.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, modifiers: 0 })
+      const jumped = await waitFor(async () => {
+        const text = await ev(`window.api.ptyReplay(${js(s.id)}).then((r) => r.data)`)
+        return /aaa Xbbb/.test(String(text).replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '')) ? true : null
+      }, 5000, 250)
+      t.check('Alt+Left jumps back one word in PowerShell, like xterm 5 did (D155)', jumped === true)
+    }
+
     // ---- Ctrl+wheel zooms without scrolling the buffer
-    const scrollBefore = await ev('document.querySelector(".xterm-viewport")?.scrollTop ?? null')
+    // Scrollback to scroll through (the word-jump check above ran cls).
+    await ev(`window.api.ptyWrite(${js(s.id)}, ${js(process.platform === 'win32' ? '1..200 | ForEach-Object { "line $_" }\r' : 'seq 1 200\r')})`)
+    await sleep(1500)
+    /** D155: xterm 6 scrolls inside its own scrollable element; 'at the bottom' = the slider touches the end of its bar. */
+    const atBottom = () => ev('(() => { const b = document.querySelector(".xterm .scrollbar.vertical"); const s = b && b.querySelector(".slider"); if (!b || !s) return null; const br = b.getBoundingClientRect(); const sr = s.getBoundingClientRect(); return Math.abs(sr.bottom - br.bottom) <= 2 })()')
+    const scrollBefore = await atBottom()
     await app.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: rect.x, y: rect.y, deltaX: 0, deltaY: -120, modifiers: 2 })
     await sleep(400)
     const wheelZoom = await waitFor(async () => ((await zoomOf()) === 110 ? 110 : null), 4000, 200)
-    const scrollAfter = await ev('document.querySelector(".xterm-viewport")?.scrollTop ?? null')
-    t.check('Ctrl+wheel zooms in one step (no buffer scroll)', !!wheelZoom && scrollBefore === scrollAfter, `zoom=${String(await zoomOf())} scroll ${String(scrollBefore)} -> ${String(scrollAfter)}`)
+    const scrollAfter = await atBottom()
+    t.check('Ctrl+wheel zooms in one step (no buffer scroll: still at the bottom)', !!wheelZoom && scrollBefore === true && scrollAfter === true, `zoom=${String(await zoomOf())} atBottom ${String(scrollBefore)} -> ${String(scrollAfter)}`)
+    // Control: a plain wheel DOES scroll up, so the check above can fail.
+    await app.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: rect.x, y: rect.y, deltaX: 0, deltaY: -360, modifiers: 0 })
+    const scrolledUp = await waitFor(async () => ((await atBottom()) === false ? true : null), 3000, 150)
+    t.check('a plain wheel scrolls the buffer up (control for the Ctrl+wheel check)', scrolledUp === true)
+    await app.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: rect.x, y: rect.y, deltaX: 0, deltaY: 100000, modifiers: 0 })
+    await sleep(300)
 
     // ---- Settings > Terminal shows the live zoom and applies scrollback
     /** The pty's real height as the shell sees it (D155: a taller line height means fewer rows). */

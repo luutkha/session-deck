@@ -30,6 +30,10 @@ export const TERMINAL_THEME: ITheme = {
   cursor: '#cccccc',
   cursorAccent: '#1e1e1e',
   selectionBackground: '#264f78',
+  // D155 (xterm 6 draws its own scrollbar): the thumb colours of the old CSS one, muted text #b0b0b0 at 28/48/60%.
+  scrollbarSliderBackground: 'rgba(176, 176, 176, 0.28)',
+  scrollbarSliderHoverBackground: 'rgba(176, 176, 176, 0.48)',
+  scrollbarSliderActiveBackground: 'rgba(176, 176, 176, 0.6)',
   black: '#000000',
   red: '#cd3131',
   green: '#0dbc79',
@@ -55,6 +59,10 @@ export const LIGHT_TERMINAL_THEME: ITheme = {
   cursor: '#1e1e1e',
   cursorAccent: '#ffffff',
   selectionBackground: '#b4d5fe',
+  // D155: the light theme's muted text #666666 at the same strengths.
+  scrollbarSliderBackground: 'rgba(102, 102, 102, 0.28)',
+  scrollbarSliderHoverBackground: 'rgba(102, 102, 102, 0.48)',
+  scrollbarSliderActiveBackground: 'rgba(102, 102, 102, 0.6)',
   black: '#1e1e1e',
   red: '#cd3131',
   green: '#137800',
@@ -93,9 +101,9 @@ export function windowsPtyFor(platform: string | undefined, osVersion: string | 
 const DEFAULT_WEIGHTS = fontWeightsFor(DEFAULT_FONT_WEIGHT)
 
 /**
- * Options every terminal pane is constructed with. `convertEol` and
- * `windowsMode` stay off: ConPTY already emits CRLF and handles win32
- * quirks. `smoothScrollDuration` is 0 so burst output never lags behind.
+ * Options every terminal pane is constructed with. `convertEol` stays off: ConPTY already emits CRLF and handles
+ * win32 quirks (xterm 6 removed `windowsMode`; `windowsPty` below is the replacement). `smoothScrollDuration` is 0
+ * so burst output never lags behind.
  * D155: `rescaleOverlappingGlyphs` shrinks a symbol wider than its cell (Claude's ⏺ ✻ ⎿) instead of letting it
  * cover the next character; a pane you are not typing in hides its cursor (`cursorInactiveStyle: 'none'`), so no
  * hollow box sits on Claude's placeholder text.
@@ -113,9 +121,19 @@ export const TERMINAL_OPTIONS: ITerminalOptions = {
   scrollback: SCROLLBACK_LINES,
   allowProposedApi: true,
   convertEol: false,
-  windowsMode: false,
   smoothScrollDuration: SMOOTH_SCROLL_OFF,
   theme: TERMINAL_THEME
+}
+
+/**
+ * D155: the mouse-wheel speed xterm 5 had. xterm 6 scrolls through VS Code's scrollable element, which turns one
+ * wheel notch (`wheelDeltaY` 120) into 50px; xterm 5 scrolled by the event's `deltaY`, which Chromium on Windows and
+ * Linux reports as 100px per notch (wheelDeltaY = 1.2 x deltaY, touchpads included). 2 makes it 1:1 again, so scrolling
+ * back through a long Claude answer is not half as fast after the upgrade. macOS keeps xterm's default: its Chrome
+ * reports wheelDeltaY on another scale, and it was not measured.
+ */
+export function scrollSensitivityFor(platform: string | undefined): number {
+  return platform === 'darwin' ? 1 : 2
 }
 
 /** Whether reduced effects are on and whether the profile came from a saved user value. */

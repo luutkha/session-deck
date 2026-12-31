@@ -12,7 +12,6 @@ import {
 describe('resolveRenderer (no-GPU support)', () => {
   it('lets an explicit preference win over the measured GPU', () => {
     expect(resolveRenderer('webgl', 'software')).toBe('webgl')
-    expect(resolveRenderer('canvas', 'hardware')).toBe('canvas')
     expect(resolveRenderer('dom', 'hardware')).toBe('dom')
   })
 
@@ -52,7 +51,7 @@ describe('stored preference parsers', () => {
   it('accepts every valid value', () => {
     expect(parseRendererPref('auto')).toBe('auto')
     expect(parseRendererPref('webgl')).toBe('webgl')
-    expect(parseRendererPref('canvas')).toBe('canvas')
+    expect(parseRendererPref('canvas')).toBe('dom') // D155: saved before xterm 6 removed Canvas
     expect(parseRendererPref('dom')).toBe('dom')
     expect(parseEffectsPref('auto')).toBe('auto')
     expect(parseEffectsPref('full')).toBe('full')
