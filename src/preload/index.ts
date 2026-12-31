@@ -129,6 +129,7 @@ const api: Api = {
   viewerRequest: readViewerRequest(),
   changesWindowRequest: readChangesWindowRequest(),
   platform: process.platform,
+  osVersion: process.getSystemVersion(),
 
   getStore(): Promise<{ data: StoreData; runtime: readonly RuntimeState[]; rev?: number }> {
     return ipcRenderer.invoke(IPC.storeGet)

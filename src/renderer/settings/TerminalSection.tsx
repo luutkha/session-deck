@@ -1,9 +1,20 @@
-// Settings > Terminal (terminal comfort): zoom (live) and scrollback (new panes). Renderer-only profile in
+// Settings > Terminal (terminal comfort): zoom, line height and text weight (live, D155) and scrollback (new panes). Renderer-only profile in
 // localStorage (`sessiondeck.termview.v1`), shared app-wide. Right-click (D59): Orca's menu or quick copy/paste.
 // Graphics (D62): which xterm renderer, reduced effects, and the GPU acceleration preference (applied at restart).
 import { useEffect, useState, type ReactElement } from 'react'
 import { useTermView } from '../Terminal/useTermView'
-import { SCROLLBACK_MAX, SCROLLBACK_MIN, clampScrollback, fontSizeFor } from '../Terminal/termView'
+import {
+  DEFAULT_LINE_HEIGHT,
+  LINE_HEIGHT_MAX,
+  LINE_HEIGHT_MIN,
+  LINE_HEIGHT_STEP,
+  SCROLLBACK_MAX,
+  SCROLLBACK_MIN,
+  clampLineHeight,
+  clampScrollback,
+  fontSizeFor,
+  type TermFontWeight
+} from '../Terminal/termView'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import {
@@ -23,6 +34,11 @@ import type { GpuPref } from '../../shared/types'
 const RIGHT_CLICK_CHOICES: readonly { readonly mode: RightClickMode; readonly label: string }[] = [
   { mode: 'menu', label: 'Show menu' },
   { mode: 'paste', label: 'Copy / paste' }
+]
+
+const FONT_WEIGHT_CHOICES: readonly { readonly value: TermFontWeight; readonly label: string }[] = [
+  { value: 'light', label: 'Light' },
+  { value: 'regular', label: 'Regular' }
 ]
 
 const RENDERER_CHOICES: readonly { readonly value: RendererPref; readonly label: string }[] = [
@@ -255,6 +271,71 @@ export function TerminalSection(): ReactElement {
         <p className="text-xs text-muted-foreground">
           Ctrl+= zooms in, Ctrl+- zooms out, Ctrl+0 resets; Ctrl+wheel over a terminal works too. Zoom applies to
           every pane immediately.
+        </p>
+      </div>
+
+      <div className="flex flex-col gap-1.5">
+        <div className="flex items-center justify-between gap-2">
+          <Label className="text-[13px] font-medium text-foreground">Line height</Label>
+          <span data-testid="termview-line-height" className="text-xs tabular-nums text-muted-foreground">
+            {termView.lineHeight.toFixed(2)}
+          </span>
+        </div>
+        <div className="flex items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            aria-label="Decrease line height"
+            disabled={termView.lineHeight <= LINE_HEIGHT_MIN}
+            onClick={(): void => setTermView({ ...termView, lineHeight: clampLineHeight(termView.lineHeight - LINE_HEIGHT_STEP) })}
+          >
+            −
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            aria-label="Reset line height"
+            onClick={(): void => setTermView({ ...termView, lineHeight: DEFAULT_LINE_HEIGHT })}
+          >
+            {DEFAULT_LINE_HEIGHT.toFixed(2)}
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            aria-label="Increase line height"
+            disabled={termView.lineHeight >= LINE_HEIGHT_MAX}
+            onClick={(): void => setTermView({ ...termView, lineHeight: clampLineHeight(termView.lineHeight + LINE_HEIGHT_STEP) })}
+          >
+            +
+          </Button>
+        </div>
+        <p className="text-xs text-muted-foreground">
+          Space between rows, {LINE_HEIGHT_MIN.toFixed(1)} to {LINE_HEIGHT_MAX.toFixed(1)}. Applies to every pane immediately.
+        </p>
+      </div>
+
+      <div className="flex flex-col gap-1.5">
+        <Label className="text-[13px] font-medium text-foreground">Text weight</Label>
+        <div className="flex items-center gap-2" role="group" aria-label="Text weight">
+          {FONT_WEIGHT_CHOICES.map((choice) => (
+            <Button
+              key={choice.value}
+              type="button"
+              size="xs"
+              variant={termView.fontWeight === choice.value ? 'default' : 'outline'}
+              aria-pressed={termView.fontWeight === choice.value}
+              data-font-weight={choice.value}
+              onClick={(): void => setTermView({ ...termView, fontWeight: choice.value })}
+            >
+              {choice.label}
+            </Button>
+          ))}
+        </div>
+        <p className="text-xs text-muted-foreground">
+          Light looks thinner where the font has a light weight (Cascadia Code does); others stay regular.
         </p>
       </div>
 

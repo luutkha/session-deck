@@ -121,7 +121,7 @@ export function applyTerminalPrefs(action: TerminalPrefsAction, deps: TerminalPr
   if (renderer !== graphics.renderer) deps.setRendererPref(renderer)
   if (effects !== graphics.effects) deps.setEffectsPref(effects)
   if (scrollbackLines !== view.scrollbackLines || zoomPercent !== view.zoomPercent) {
-    deps.setTermView({ zoomPercent, scrollbackLines })
+    deps.setTermView({ ...view, zoomPercent, scrollbackLines })
   }
   if (rightClick !== rightClickBefore) deps.storeRightClickMode(rightClick)
 

@@ -6,8 +6,8 @@ import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { SearchAddon } from '@xterm/addon-search'
 import type { Id } from '../../shared/types'
 import { DEFAULT_THEME, type Theme } from '../theme/themePref'
-import { terminalOptionsFor, terminalThemeFor } from './terminalOptions'
-import { DEFAULT_TERM_VIEW, fontSizeFor, type TermView } from './termView'
+import { terminalOptionsFor, terminalThemeFor, windowsPtyFor } from './terminalOptions'
+import { DEFAULT_TERM_VIEW, fontSizeFor, fontWeightsFor, type TermView } from './termView'
 import type { RendererKind } from './terminalRenderer'
 import { registerLinkProvider } from './links/linkProvider'
 import { getHoveredLink, type HoveredLink } from './links/hoveredLink'
@@ -228,7 +228,7 @@ export function buildTerminalView(
   const term = new Terminal(terminalOptionsFor(options.termView ?? DEFAULT_TERM_VIEW, {
     reducedEffects: options.reducedEffects ?? false,
     explicit: options.explicitTermView ?? false
-  }, options.theme ?? DEFAULT_THEME))
+  }, options.theme ?? DEFAULT_THEME, windowsPtyFor(window.api.platform, window.api.osVersion)))
 
   const fitAddon = new FitAddon()
   term.loadAddon(fitAddon)
@@ -467,16 +467,29 @@ export function fitTerminalView(view: TerminalView, element: HTMLElement): void 
 }
 
 /**
- * Live zoom (terminal comfort): applies a profile's zoom to ONE mounted pane and refits it so the pty
- * receives the new cols/rows through the single existing fit path (no second resize path).
+ * Live text settings (terminal comfort, D155): applies a profile's zoom, line height and weight to ONE mounted pane
+ * and refits it so the pty receives the new cols/rows through the single existing fit path (no second resize path).
+ * Nothing changed = nothing is written (each option write makes xterm re-measure and repaint).
  */
-export function applyTerminalFontSize(view: TerminalView, zoomPercent: number): void {
-  const fontSize = fontSizeFor(zoomPercent)
-  if (view.term.options.fontSize === fontSize) {
-    return
+export function applyTerminalTypography(view: TerminalView, termView: Pick<TermView, 'zoomPercent' | 'lineHeight' | 'fontWeight'>): void {
+  const options = view.term.options
+  const fontSize = fontSizeFor(termView.zoomPercent)
+  const weights = fontWeightsFor(termView.fontWeight)
+  let changed = false
+  if (options.fontSize !== fontSize) {
+    options.fontSize = fontSize
+    changed = true
   }
-  view.term.options.fontSize = fontSize
-  if (view.openedElement !== null) {
+  if (options.lineHeight !== termView.lineHeight) {
+    options.lineHeight = termView.lineHeight
+    changed = true
+  }
+  if (options.fontWeight !== weights.normal || options.fontWeightBold !== weights.bold) {
+    options.fontWeight = weights.normal
+    options.fontWeightBold = weights.bold
+    changed = true
+  }
+  if (changed && view.openedElement !== null) {
     fitTerminalView(view, view.openedElement)
   }
 }

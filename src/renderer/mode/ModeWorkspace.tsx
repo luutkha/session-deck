@@ -12,7 +12,7 @@ import { TerminalSearchBar } from '../Terminal/TerminalSearchBar'
 import { TerminalContextMenu } from '../Terminal/TerminalContextMenu'
 import { useTerminalMenu } from '../Terminal/useTerminalMenu'
 import { useTermView } from '../Terminal/useTermView'
-import { applyTerminalFontSize } from '../Terminal/paneFactory'
+import { applyTerminalTypography } from '../Terminal/paneFactory'
 import type { GridPreset } from '../grid/gridLogic'
 import { HubView } from '../hub/HubView'
 import { OfficeView } from '../office/OfficeView'
@@ -215,10 +215,10 @@ export function ModeWorkspace(props: ModeWorkspaceProps): ReactElement {
   useEffect((): void => {
     for (const pane of panes.panesRef.current.values()) {
       if (pane.opened) {
-        applyTerminalFontSize(pane.view, termViewApi.termView.zoomPercent)
+        applyTerminalTypography(pane.view, termViewApi.termView)
       }
     }
-  }, [termViewApi.termView.zoomPercent, panes.panesRef])
+  }, [termViewApi.termView, panes.panesRef])
 
   // D132: layout / search / mode / session hotkeys (capture phase; works with the terminal focused).
   useAppShortcuts({

@@ -413,6 +413,8 @@ export interface Api {
   refreshUsage(): Promise<UsageRefreshResult>
   /** process.platform from preload (darwin / win32 / linux) — for platform-specific keys (D126). */
   readonly platform: NodeJS.Platform
+  /** D155: the OS version from preload (`process.getSystemVersion()`, e.g. "10.0.26100"); the terminal reads the Windows build from it. */
+  readonly osVersion?: string
   /** True when the OS clipboard has image pixels and no non-empty plain text (Electron native; sees Mac TIFF). */
   clipboardHasImage(): Promise<boolean>
   /** Rewrite the clipboard image as PNG so agents that reject Mac TIFF can read it (D128). */

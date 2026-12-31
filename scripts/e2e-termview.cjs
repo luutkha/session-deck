@@ -132,6 +132,12 @@ async function main() {
     const cssFile = fs.existsSync(cssDir) ? fs.readdirSync(cssDir).find((name) => name.endsWith('.css')) : undefined
     const cssText = cssFile === undefined ? '' : fs.readFileSync(path.join(cssDir, cssFile), 'utf8')
     t.check('the terminal stylesheet hides the scrollbar arrow buttons', cssText.includes('::-webkit-scrollbar-button'))
+    // D155: the ::-webkit-scrollbar rules only apply while the standard scrollbar-width / scrollbar-color stay 'auto'
+    // (Chromium 121+ ignores them otherwise and Windows draws its own arrows).
+    const scrollbarStyle = await ev(`(() => { const s = getComputedStyle(document.querySelector('.xterm-viewport')); return s.scrollbarWidth + '|' + s.scrollbarColor })()`)
+    t.check('the terminal scrollbar uses the webkit rules (no Windows arrows, D155)', scrollbarStyle === 'auto|auto', String(scrollbarStyle))
+    const surface = await ev(`getComputedStyle(document.querySelector('.terminal-workspace, .terminal-host')).backgroundColor`)
+    t.check('the terminal surface is the app background, not black (D155)', surface === 'rgb(10, 10, 10)', String(surface))
 
     // ---- Ctrl+wheel zooms without scrolling the buffer
     const scrollBefore = await ev('document.querySelector(".xterm-viewport")?.scrollTop ?? null')
@@ -142,6 +148,16 @@ async function main() {
     t.check('Ctrl+wheel zooms in one step (no buffer scroll)', !!wheelZoom && scrollBefore === scrollAfter, `zoom=${String(await zoomOf())} scroll ${String(scrollBefore)} -> ${String(scrollAfter)}`)
 
     // ---- Settings > Terminal shows the live zoom and applies scrollback
+    /** The pty's real height as the shell sees it (D155: a taller line height means fewer rows). */
+    const shellHeight = async () => {
+      const line = process.platform === 'win32' ? 'Write-Host ("H=" + [Console]::WindowHeight)' : 'echo "H=$(tput lines)"'
+      await ev(`window.api.ptyWrite(${js(s.id)}, ${js(line + '\r')})`)
+      await sleep(700)
+      const text = await ev(`window.api.ptyReplay(${js(s.id)}).then((r) => r.data)`)
+      const matches = [...String(text).matchAll(/H=(\d+)/g)]
+      return matches.length === 0 ? null : Number(matches[matches.length - 1][1])
+    }
+    const rowsAtDefaultLine = await shellHeight()
     await ev(`window.api.updateSettings({})`)
     await ev(`document.querySelector('[aria-label="Settings"], [aria-label="Open Settings"]')?.click()`)
     await sleep(500)
@@ -161,8 +177,30 @@ async function main() {
     await sleep(400)
     const scrollback = await ev(`JSON.parse(localStorage.getItem('sessiondeck.termview.v1') ?? '{}').scrollbackLines ?? null`)
     t.check('applying a scrollback setting persists it', scrollback === 1000, String(scrollback))
+
+    // D155: line height and text weight, live.
+    const lineLabel = () => ev('document.querySelector(\'[data-testid="termview-line-height"]\')?.innerText ?? null')
+    t.check('the Terminal settings page shows the default line height 1.10 (D155)', (await lineLabel()) === '1.10', String(await lineLabel()))
+    for (let i = 0; i < 4; i += 1) {
+      await ev(`document.querySelector('[aria-label="Increase line height"]')?.click()`)
+      await sleep(150)
+    }
+    const storedLine = await ev(`JSON.parse(localStorage.getItem('sessiondeck.termview.v1') ?? '{}').lineHeight ?? null`)
+    t.check('Increase line height x4 shows and stores 1.30 (D155)', (await lineLabel()) === '1.30' && storedLine === 1.3, `${String(await lineLabel())} stored=${String(storedLine)}`)
+    await ev(`document.querySelector('[data-font-weight="light"]')?.click()`)
+    await sleep(200)
+    const storedWeight = await ev(`JSON.parse(localStorage.getItem('sessiondeck.termview.v1') ?? '{}').fontWeight ?? null`)
+    const lightPressed = await ev(`document.querySelector('[data-font-weight="light"]')?.getAttribute('aria-pressed') ?? null`)
+    t.check('Text weight Light is pressed and stored (D155)', storedWeight === 'light' && lightPressed === 'true', `${String(storedWeight)} ${String(lightPressed)}`)
+
     await ev(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
-    await sleep(400)
+    await sleep(600)
+    const rowsAtTallLine = await shellHeight()
+    t.check(
+      'a taller line height reaches the shell live: fewer rows (D155)',
+      typeof rowsAtDefaultLine === 'number' && typeof rowsAtTallLine === 'number' && rowsAtTallLine < rowsAtDefaultLine,
+      `${String(rowsAtDefaultLine)} -> ${String(rowsAtTallLine)}`
+    )
 
     // ---- a graceful restart keeps the zoom
     await app.evaluate('window.api.quitApp()').catch(() => undefined)

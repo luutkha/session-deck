@@ -144,7 +144,8 @@
 /* ── Dark palette (default) ── */
 
 .dark {
-  --terminal-surface: #000000;
+  /* D155: the app background, so the terminal is not a black hole between the panels (xterm theme matches). */
+  --terminal-surface: #0a0a0a;
   --bg-titlebar: #121212;
   /* Session attention indicators (sidebar cards, tabs, status bar). */
   --attn-permission: #ffb300;

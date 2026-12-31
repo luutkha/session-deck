@@ -45,7 +45,7 @@ describe('terminal preferences (D71)', () => {
       t.deps
     )
     expect(t.graphics()).toEqual({ renderer: 'dom', effects: 'reduced' })
-    expect(t.view()).toEqual({ scrollbackLines: 5_000, zoomPercent: 110 })
+    expect(t.view()).toEqual({ ...DEFAULT_TERM_VIEW, scrollbackLines: 5_000, zoomPercent: 110 })
     expect(t.rightClick()).toBe('paste')
     // Zoom and scrollback share one stored profile: one write, not two.
     expect(t.deps.setTermView).toHaveBeenCalledTimes(1)
@@ -82,7 +82,7 @@ describe('terminal preferences (D71)', () => {
   })
 
   it('writes nothing when the values already match', () => {
-    const t = setup({ renderer: 'webgl', effects: 'reduced' }, { zoomPercent: 120, scrollbackLines: 20_000 }, 'paste')
+    const t = setup({ renderer: 'webgl', effects: 'reduced' }, { ...DEFAULT_TERM_VIEW, zoomPercent: 120, scrollbackLines: 20_000 }, 'paste')
     const text = applyTerminalPrefs(
       { kind: 'terminalPrefs', renderer: 'webgl', effects: 'reduced', zoomPercent: 120, scrollbackLines: 20_000, rightClick: 'copy-paste' },
       t.deps
@@ -97,14 +97,14 @@ describe('terminal preferences (D71)', () => {
   it('clamps zoom and scrollback and says so in the answer', () => {
     const t = setup()
     const text = applyTerminalPrefs({ kind: 'terminalPrefs', scrollbackLines: 500_000, zoomPercent: 20 }, t.deps)
-    expect(t.view()).toEqual({ scrollbackLines: SCROLLBACK_MAX, zoomPercent: ZOOM_MIN })
+    expect(t.view()).toEqual({ ...DEFAULT_TERM_VIEW, scrollbackLines: SCROLLBACK_MAX, zoomPercent: ZOOM_MIN })
     expect(text).toContain(`Scrollback 500000 lines is outside ${SCROLLBACK_MIN}-${SCROLLBACK_MAX}; set to ${SCROLLBACK_MAX} lines.`)
     expect(text).toContain(`Zoom 20% is outside ${ZOOM_MIN}-${ZOOM_MAX}%; set to ${ZOOM_MIN}%.`)
     expect(text).toContain(`Scrollback: ${SCROLLBACK_MAX} lines`)
 
     const up = setup()
     const upText = applyTerminalPrefs({ kind: 'terminalPrefs', zoomPercent: 500, scrollbackLines: 10 }, up.deps)
-    expect(up.view()).toEqual({ scrollbackLines: SCROLLBACK_MIN, zoomPercent: ZOOM_MAX })
+    expect(up.view()).toEqual({ ...DEFAULT_TERM_VIEW, scrollbackLines: SCROLLBACK_MIN, zoomPercent: ZOOM_MAX })
     expect(upText).toContain(`Zoom 500% is outside ${ZOOM_MIN}-${ZOOM_MAX}%; set to ${ZOOM_MAX}%.`)
     expect(upText).toContain(`Scrollback 10 lines is outside ${SCROLLBACK_MIN}-${SCROLLBACK_MAX}; set to ${SCROLLBACK_MIN} lines.`)
   })
@@ -112,7 +112,7 @@ describe('terminal preferences (D71)', () => {
   it('rounds a fractional value and says so', () => {
     const t = setup()
     const text = applyTerminalPrefs({ kind: 'terminalPrefs', zoomPercent: 130.6, scrollbackLines: 5_000.4 }, t.deps)
-    expect(t.view()).toEqual({ zoomPercent: 131, scrollbackLines: 5_000 })
+    expect(t.view()).toEqual({ ...DEFAULT_TERM_VIEW, zoomPercent: 131, scrollbackLines: 5_000 })
     expect(text).toContain('Zoom 130.6% was rounded to 131%.')
     expect(text).toContain('Scrollback 5000.4 was rounded to 5000 lines.')
   })

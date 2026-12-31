@@ -4,7 +4,8 @@ import {
   TERMINAL_OPTIONS,
   TERMINAL_THEME,
   terminalOptionsFor,
-  terminalThemeFor
+  terminalThemeFor,
+  windowsPtyFor
 } from './terminalOptions'
 
 const ANSI_COLOR_KEYS = [
@@ -16,15 +17,22 @@ const ANSI_COLOR_KEYS = [
 const HEX_COLOR = /^#[0-9a-f]{6}$/i
 
 describe('TERMINAL_OPTIONS', () => {
-  it('uses the Cascadia-first monospace font stack', () => {
+  it('uses a Cascadia-first stack with a real monospace on Mac and Linux before Courier (D155)', () => {
     expect(TERMINAL_OPTIONS.fontFamily).toBe(
-      "'Cascadia Code', 'Cascadia Mono', Consolas, 'Courier New', monospace"
+      "'Cascadia Code', 'Cascadia Mono', Menlo, 'DejaVu Sans Mono', 'Liberation Mono', Consolas, 'Courier New', monospace"
     )
   })
 
-  it('uses font size 14 with a tight 1.0 line height', () => {
-    expect(TERMINAL_OPTIONS.fontSize).toBe(14)
-    expect(TERMINAL_OPTIONS.lineHeight).toBe(1.0)
+  it('uses font size 13, line height 1.1 and regular weights (D155)', () => {
+    expect(TERMINAL_OPTIONS.fontSize).toBe(13)
+    expect(TERMINAL_OPTIONS.lineHeight).toBe(1.1)
+    expect(TERMINAL_OPTIONS.fontWeight).toBe(400)
+    expect(TERMINAL_OPTIONS.fontWeightBold).toBe(700)
+  })
+
+  it('hides the cursor of an unfocused pane and rescales overlapping symbols (D155)', () => {
+    expect(TERMINAL_OPTIONS.cursorInactiveStyle).toBe('none')
+    expect(TERMINAL_OPTIONS.rescaleOverlappingGlyphs).toBe(true)
   })
 
   it('uses a blinking block cursor', () => {
@@ -68,6 +76,19 @@ describe('terminalOptionsFor', () => {
     expect(terminalOptionsFor(DEFAULT_TERM_VIEW, { reducedEffects: false, explicit: false }).scrollback).toBe(10_000)
   })
 
+  it('applies the profile line height and weight (D155)', () => {
+    const options = terminalOptionsFor({ ...DEFAULT_TERM_VIEW, lineHeight: 1.3, fontWeight: 'light' })
+    expect(options.lineHeight).toBe(1.3)
+    expect(options.fontWeight).toBe(300)
+    expect(options.fontWeightBold).toBe(600)
+  })
+
+  it('sets windowsPty only when one is given', () => {
+    expect(terminalOptionsFor(DEFAULT_TERM_VIEW).windowsPty).toBeUndefined()
+    const pty = { backend: 'conpty' as const, buildNumber: 26100 }
+    expect(terminalOptionsFor(DEFAULT_TERM_VIEW, undefined, 'dark', pty).windowsPty).toEqual(pty)
+  })
+
   it('keeps the dark palette by default and builds a light pane on request (D89)', () => {
     expect(terminalOptionsFor(DEFAULT_TERM_VIEW).theme).toBe(TERMINAL_THEME)
     expect(terminalOptionsFor(DEFAULT_TERM_VIEW, undefined, 'light').theme).toBe(LIGHT_TERMINAL_THEME)
@@ -75,8 +96,8 @@ describe('terminalOptionsFor', () => {
 })
 
 describe('TERMINAL_THEME', () => {
-  it('uses the VS Code dark background and foreground', () => {
-    expect(TERMINAL_THEME.background).toBe('#000000')
+  it('uses the app background (D155) and the VS Code dark foreground', () => {
+    expect(TERMINAL_THEME.background).toBe('#0a0a0a')
     expect(TERMINAL_THEME.foreground).toBe('#cccccc')
   })
 
@@ -115,5 +136,19 @@ describe('LIGHT_TERMINAL_THEME (D89)', () => {
     expect(LIGHT_TERMINAL_THEME.green).toBe('#137800')
     expect(LIGHT_TERMINAL_THEME.blue).toBe('#0451a5')
     expect(LIGHT_TERMINAL_THEME.white).toBe('#595959')
+  })
+})
+
+describe('windowsPtyFor (D155)', () => {
+  it('describes ConPTY with the build from the OS version on Windows 10 21376+ / 11', () => {
+    expect(windowsPtyFor('win32', '10.0.26100')).toEqual({ backend: 'conpty', buildNumber: 26100 })
+    expect(windowsPtyFor('win32', '10.0.21376')).toEqual({ backend: 'conpty', buildNumber: 21376 })
+  })
+  it('says nothing for older or unknown builds (xterm would turn reflow off) and off Windows', () => {
+    expect(windowsPtyFor('win32', '10.0.19045')).toBeUndefined()
+    expect(windowsPtyFor('win32', undefined)).toBeUndefined()
+    expect(windowsPtyFor('win32', 'garbage')).toBeUndefined()
+    expect(windowsPtyFor('darwin', '15.1.0')).toBeUndefined()
+    expect(windowsPtyFor('linux', '6.8.0')).toBeUndefined()
   })
 })
